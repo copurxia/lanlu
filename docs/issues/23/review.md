@@ -79,11 +79,12 @@ run 1678 wayland-test 报 `rust-lld: error: unable to find library -llwp_native`
 ### 9. ci-required 的 skipped-need 延迟（CI 实测后改为无 needs 轮询）
 
 run 1678 的旧版 `ci-required`（needs 列表含 PR 上必然 skipped 的 `package`）在
-所有 need 结束后仍以 `Blocked by required conditions` 停留约 45 分钟，直到
-19:01 才被调度；调度后本身只跑 1m31s 并正确输出
+所有 need 结束后（最后一个 need 约 18:42 结束）仍以
+`Blocked by required conditions` 停留约 19 分钟，直到 19:01:42 才被调度；调度后
+本身只跑 1m31s 并正确输出
 `failed_jobs=[build, client-next-test, orm-test, server-test, wayland-test]` 与 exit 1。
-这与已知缺陷 go-gitea#27906（needs 指向 skipped job 时 `if: always()` 的依赖 job
-可能不按时调度）形态一致，本实例最终能跑但延迟不可控。
+这与已知问题 go-gitea#27906（needs 指向 skipped job 时 `if: always()` 的依赖 job
+可能延迟调度）形态一致；因果未证实，但本实例的延迟确实不可控。
 修复：**`ci-required` 不再使用 `needs`**——它自己重算 plan（base 逻辑与 plan job
 相同），用 `scripts/ci_wait_statuses.py` 轮询本 SHA 的 `Build / <job>` commit
 status（描述含 "skipped" → skipped），把扁平 `needs.json` 交给 `gate-result`。

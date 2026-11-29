@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """等待一次 Build workflow 的全部 job 得出结论，输出 gate 可消费的 needs.json。
 
-Gitea/Forgejo 已知问题：job 的 ``needs`` 指向被 ``if`` 跳过的 job 时，即使本 job
-写了 ``if: always()`` 也不会被调度（#27906 / #31070；本实例 run 1678 实测
-ci-required 永久 "Blocked by required conditions"）。因此 ci-required 不使用
+背景：job 的 ``needs`` 指向被 ``if`` 跳过的 job 时，``if: always()`` 的聚合 job
+可能长时间停在 "Blocked by required conditions"（go-gitea#27906 有同类报告；
+本实例 run 1678 实测旧版聚合 job 在所有 need 结束后约 19 分钟才被调度，因果未
+证实）。因此 ci-required 不使用
 ``needs``：自己轮询 commit status，把结果写成扁平 {job: result} 交给
 ``xtask gate-result --needs``。
 

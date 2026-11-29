@@ -1,6 +1,6 @@
 """scripts/ci_wait_statuses.py 的纯逻辑测试（issue #23）。
 
-ci-required 不使用 needs（Gitea 对 skipped need 不调度），而是轮询 commit
+ci-required 不使用 needs（旧版曾因 skipped 依赖延迟约 19 分钟才调度），而是轮询 commit
 status；这里覆盖 status→result 映射、context 过滤与超时兜底。
 """
 

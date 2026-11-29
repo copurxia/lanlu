@@ -130,12 +130,12 @@ $ ... marker 缺失 → exit=1，summary 记录 marker missing
 | guards 报 `PermissionError: '/repo'` | `test_coverage.py` 硬编码 `/repo`，runner 上该目录不可写 | 改用 `TemporaryDirectory` |
 | skipped job 的 commit status 是 `success (Has been skipped)` | Gitea 语义；只信 needs.result 会漏判 | marker step 写 `ran=true` job output；gate 对 plan 必需 job 检查 result + ran；单测覆盖 rich needs |
 | wayland-test 链接 `-llwp_native` 失败 | `packages/lwp/lib/liblwp_native.so` 不入库，独立 job 没有 guards 的前置生成 | job 内先 `bash packages/lwp/native/build.sh` 并装 `build-essential` |
-| ci-required 长时间 Blocked by required conditions | needs 含 skipped job 时框架调度延迟（go-gitea#27906 形态；run 1678 约 45 min 后才跑） | ci-required 去掉 `needs`，自己算 plan + `scripts/ci_wait_statuses.py` 轮询 commit status；`tests/test_ci_wait_statuses.py` 覆盖映射/超时 |
+| ci-required 长时间 Blocked by required conditions | needs 含 skipped job 时框架调度延迟（go-gitea#27906 形态；run 1678 约 19 min 后才跑） | ci-required 去掉 `needs`，自己算 plan + `scripts/ci_wait_statuses.py` 轮询 commit status；`tests/test_ci_wait_statuses.py` 覆盖映射/超时 |
 | wayland 单测 `Could not find wayland compositor` | 13 个 mock_compositor 用例需要真实 socket；GitHub 侧只跑 weston smoke | job 安装 weston，按 smoke 同款启动 headless backend 并设 `WAYLAND_DISPLAY` |
 
 wayland 本地验证：`bash packages/lwp/native/build.sh` 后
-`cargo test --no-run` 通过（链接修复有效）；18 例中 5 例通过、13 例因沙箱无
-weston 跳过，CI 用 headless weston 跑全量。
+`cargo test --no-run` 通过（链接修复有效）；18 例中 5 例通过、13 例**失败**
+（`Could not find wayland compositor`，沙箱无 weston），CI 用 headless weston 跑全量。
 
 run 1675 同时确认：`pull_request` 触发生效；plan 解析 base=`23fdd7cf` 成功并输出全量
 `ci` 布尔；10 个 job 全部注册；`ci-required` 正确聚合出
