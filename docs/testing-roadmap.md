@@ -99,11 +99,11 @@
 
 | 端/模块 | L0 | L1 | L2 | L3 | L4 | L5 | 阶段 |
 |---|---|---|---|---|---|---|---|
-| 服务端 routes/controller | route 清单/OpenAPI diff｜无 | handler 纯逻辑、DTO 序列化｜`cjpm test`｜无 | `bootstrapForTest` + `handleForTest` + 真 PG｜无 | 响应 golden fixture｜无 | 黑盒 API 冒烟｜无 | 负载/soak｜无 | Ph2 |
-| 服务端 auth/session | 权限矩阵 lint｜无 | token 过期/刷新/撤销｜无 | 401/403 中间件集成｜无 | cookie/header fixture｜无 | 登录链路 E2E｜无 | — | Ph2 |
-| 服务端 migrations | 顺序/lint｜无 | 版本解析｜无 | 空库 up/down + 事务｜无 | schema snapshot｜无 | 空库启动｜无 | 升级 soak｜无 | Ph2 |
-| 服务端 WASM host/plugin | capability manifest｜无 | 沙箱边界单测｜无 | wasm fixture host｜无 | host ABI fixture｜无 | 插件 E2E｜无 | fuzz/soak｜无 | Ph2 |
-| 服务端 DTO/interfaces | OpenAPI diff｜无 | 序列化单测｜无 | 路由响应快照｜无 | golden fixtures｜无 | — | — | Ph2 |
+| 服务端 routes/controller | route 清单/OpenAPI diff｜部分（#24） | handler 纯逻辑、DTO 序列化｜`cjpm test`｜有（#25） | `bootstrapForTest` + `handleForTest` + 真 PG｜有（#25：archive/search/tankoubon/asset/smart_filter） | 响应 golden fixture｜部分（#24） | 黑盒 API 冒烟｜无 | 负载/soak｜无 | Ph2 |
+| 服务端 auth/session | 权限矩阵 lint｜无 | token 过期/刷新/撤销｜无 | 401/403 中间件集成｜有（#25：匿名 401/普通 403/admin 200/login） | cookie/header fixture｜无 | 登录链路 E2E｜无 | — | Ph2 |
+| 服务端 migrations | 顺序/lint｜有（#25 排序/去重） | 版本解析｜有（#25） | 空库 up/down + 事务｜有（#25：全量 up + V009 down/up，schema teardown 兜底） | schema snapshot｜无 | 空库启动｜无 | 升级 soak｜无 | Ph2 |
+| 服务端 WASM host/plugin | capability manifest｜无 | 沙箱边界单测｜无 | wasm fixture host｜有（#25：host-call fixture，无需 WasmEdge） | host ABI fixture｜有（#25 请求/参数逐字节） | 插件 E2E｜无 | fuzz/soak｜无 | Ph2 |
+| 服务端 DTO/interfaces | OpenAPI diff｜部分（#24） | 序列化单测｜有（#25：auth/smart_filter/envelope） | 路由响应快照｜部分（#24 fixture） | golden fixtures｜有（#24） | — | — | Ph2 |
 | `csorm`/`postgresql-driver` | schema lint｜部分 | 24 + 87 例｜CI | PG container｜部分 | — | 启动冒烟｜无 | — | Ph1/Ph2 |
 | 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜`cjpm test`｜14 个测试文件 | fake HTTP server｜无 | 服务端 fixture｜无 | — | 断网 soak｜无 | Ph2 |
 | 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜无 | fake net/storage｜无 | — | headless 场景｜无 | — | Ph2 |
@@ -605,6 +605,27 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 
 **同 run 其余 job**：`orm-test` success 1m43s、`build` success 11m01s、`mcp` success 2m39s、`server-test` failure（gitcode reset）、`package` 1s 与 `guards` 3s failure（04:33 断线窗口，见 §5.1.1）。
 
+### 10.1.8 服务端 L2 测试基座（Phase 2B，issue #25）
+
+- 测试基座在 `apps/server/src/shared/testing/test_server_base.cj`（package
+  `lanlu.shared.testing`）：`bootstrapForTest()` 为每次测试创建独立 schema
+  （DSN `options=-csearch_path=<schema>,public`），跑完全部迁移并种入 admin/普通
+  用户 token；`TestServer.close()` 关池、`DROP SCHEMA ... CASCADE`、恢复 DSN。
+  `TestDbGate` 串行化所有 DB 测试（`DatabaseConfig`/`ConnectionPool` 是进程单例）。
+- L2 用例集中在 `apps/server/src/integration/`（package `lanlu.integration`），位于
+  生产依赖图之外——否则测试基座 import 根包 `buildLanluApp` 会与
+  `routes → contexts → testing → lanlu` 形成编译环（首轮编译已实证）。
+- 应用构造抽到 `apps/server/src/app.cj::buildLanluApp`，`main()` 与测试共用；
+  `handleForTest` 走真实 TCP + 完整中间件。
+- 覆盖：archive/search/tankoubon/asset/smart_filter 路由、auth 401/403/200 +
+  login、迁移空库 up + V009 down/up、WASM host-call fixture、auth/smart_filter/
+  envelope DTO。既有 `search_doc` / `tankoubon_list` DB 测试迁入同一基座。
+- 迁移 helper 的 table/column/index/view 探测改用 `current_schema()`（search_path=
+  public 时等价），使独立 schema 可用。
+- CI：`server-test` 主 step `--exclude-tags Integration` 保持 blocking；新增
+  `Run P0 L2 integration tests (non-blocking)` step（`--include-tags Integration`），
+  观察期至 **2026-12-07**，到期转 required。详见 `docs/issues/25/tests.md`。
+
 ### 10.2 五阶段路线图
 
 | 阶段 | 范围 | 角色 | 人日 | 退出标准 | 指标 | 回滚 |
@@ -612,7 +633,7 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 | Phase 0 可复现性前置 | 验证 b25f846 已跟踪完整性；处理嵌套仓；工具链单一事实源；lock 守卫三侧生效（不要求迁移 v1）；移除无效 submodule；desktop 1.2.0 验证构建 | 平台/构建 + 桌面 owner | 2–3 | 干净 clone 可构建；无嵌套 `.git`；lock 守卫生效且实测无漂移；doctor 通过；CI 不 clone 分支头；无效 submodule 移除 | 依赖完整性 100%；工具链版本唯一 | 每项独立 PR；工具链/lock 可单独 revert |
 | Phase 1 统一入口 + 已有测试真跑 | `justfile` + Python xtask；服务端根测试、MCP `cargo test`、Web test runner、移动维持 Jest、`packages/lcodec` 17 例、XML + summary | 平台 + 各端 owner | 3–5 | 服务端 12、桌面 261、移动 114（原 32 + Phase 2B 起新增 82）、MCP 30、lcodec 17 执行；Web 至少 4 例；summary 上传。若 lcodec 原生依赖阻断，必须在 issue 与 summary 中记录原因并显式延后 | 新增执行用例数；XML 上传率 100% | 可临时回落旧 workflow，但 required 保持旧命令 |
 | Phase 2A 契约 | OpenAPI 3.0 导出、P0 约 40 条路由元数据、关键 request/response fixture | 契约 owner + 服务端 owner | 6–8 | 契约导出可运行；P0 端点 fixture 入库；3.1 有独立 issue | 契约 diff 接入；P0 fixture 覆盖率 | 导出器 non-blocking；3.1 不反向阻塞 3.0 |
-| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例），其余端未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周 |
+| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；服务端已完成（#25：bootstrapForTest + handleForTest + 真 PG，覆盖 archive/search/tankoubon/asset/smart_filter/auth 401/403/migrations/WASM host/DTO）；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例）；桌面/extension 未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周（服务端 L2 观察期至 2026-12-07） |
 | Phase 3 分层门禁 + nightly | affected 闭包；PR L0–L3；merge queue；nightly Windows 子集、覆盖率基线、桌面 headless | 平台 owner + CI reviewer | 5–8 | 10 个漏包可正确触发；PR p50 ≤12 分钟；nightly ≤60 分钟；单一 required | 误触发/漏触发；PR p50/p95 | plan 支持全量兜底；新 required 观察一周 |
 | Phase 4 E2E/设备/性能/ratchet | Web Playwright、桌面视觉/交互、移动 Detox、MCP stdio、bench、覆盖率阻断、OHOS 清单 | 各端 owner + QA | 10–15 | 关键路径 nightly 稳定；bench 有基线；核心包 ratchet；OHOS release 清单自动收集 | nightly 成功率、flaky 率、覆盖率增量 | E2E/ratchet 默认不阻塞 PR |
 
