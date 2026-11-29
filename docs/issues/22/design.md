@@ -95,6 +95,12 @@ nightly 端到端首跑暴露：quality 卡在 `actions/setup-node@v4` 境外拉
 stderr 输出——服务端间歇 git 故障（build.yaml 国内化时已记录 554 形态）。
 两 job 的 checkout 补 3 次重试（5s/10s 退避，build.yaml 同款）+ 错误信息走 stdout。
 
+再追加（run 1660）：第三跑 quality 通过（2m10s，npmmirror/重试生效），android-release
+真实执行 20m21s 后败于 Gradle：`exclusiveContent` 触发 Gradle 9 独占模式，与 RN
+gradle-plugin included build 的 buildscript.repositories 冲突。init.gradle 改经典
+"init allprojects 先于 build.gradle → 镜像优先 + mavenCentral/google 兜底"模式，
+去掉 exclusiveContent 与 settingsEvaluated。
+
 ## 回滚
 
 单 commit revert 即可恢复原 workflow/build.gradle；新增脚本与测试为独立新文件，删除无副作用。发布产物（release/asset）不受回滚影响。

@@ -409,31 +409,28 @@ jobs:
       - name: Write Gradle init script (HuaweiCloud maven mirror)
         # google()/mavenCentral() 直连境外在自托管 runner 上不可靠（run 1642 实测
         # github.com 下载卡死）。华为云镜像聚合 google/central（2026-11-29 实测
-        # react-android 元数据 200）。exclusiveContent 与仓库声明顺序无关地强制
-        # 走镜像：四个面（project/buildscript/pluginManagement/dependencyResolution-
-        # Management）都注入，代价是镜像缺 artifact 时不再回落境外源（主 流 RN 依赖
-        # 均在镜像内，缺了会显式报错）。
+        # react-android 元数据 200）。init 的 allprojects 先于各项目 build.gradle
+        # 执行，镜像自然排在最前，缺失回落境外源。不用 exclusiveContent：
+        # Gradle 9 独占模式与 RN gradle-plugin included build 的
+        # buildscript.repositories 冲突（run 1660 实测 "cannot add repositories
+        # to buildscript.repositories"）。
         if: ${{ env.SKIP_BUILD != 'true' }}
         run: |
           set -eux
           mkdir -p "$HOME/.gradle"
           cat > "$HOME/.gradle/init.gradle" <<'EOF'
           def MIRROR = 'https://mirrors.huaweicloud.com/repository/maven/'
-          def mirrorFirst = {
-              exclusiveContent {
-                  forRepository { maven { url MIRROR } }
-                  filter { includeGroupByRegex ".*" }
-              }
-          }
           allprojects {
               buildscript {
-                  repositories(mirrorFirst)
+                  repositories {
+                      maven { url MIRROR }
+                  }
               }
-              repositories(mirrorFirst)
-          }
-          settingsEvaluated { settings ->
-              settings.pluginManagement.repositories(mirrorFirst)
-              settings.dependencyResolutionManagement.repositories(mirrorFirst)
+              repositories {
+                  maven { url MIRROR }
+                  mavenCentral()
+                  google()
+              }
           }
           EOF
 
