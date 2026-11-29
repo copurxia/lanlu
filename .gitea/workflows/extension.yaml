@@ -137,4 +137,4 @@ jobs:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
-          bash scripts/upload-artifact.sh extension-build apps/extension/build/chrome-mv3-prod
+          bash scripts/upload-artifact.sh extension-build --soft-fail apps/extension/build/chrome-mv3-prod

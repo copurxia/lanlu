@@ -125,4 +125,4 @@ jobs:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
-          bash scripts/upload-artifact.sh lanlu-mcp dist/lanlu-mcp-*.zip
+          bash scripts/upload-artifact.sh lanlu-mcp --soft-fail dist/lanlu-mcp-*.zip

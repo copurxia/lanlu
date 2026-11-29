@@ -6,24 +6,29 @@
 # 下载配套 scripts/download-artifact.sh。注意 retention-days 不再生效
 # （generic 包无保留期），需要清理时手动删包或后续加清理 job。
 #
-# 用法: upload-artifact.sh <name> [--allow-empty] <path>...
+# 用法: upload-artifact.sh <name> [--soft-fail] [--allow-empty] <path>...
 #   path 可为文件、目录（递归打包）或 glob（如 dist/*.zip）。
 #   --allow-empty 对齐 if-no-files-found: warn：无匹配文件时告警退出 0。
+#   --soft-fail 上传失败（如 401 reqPackageAccess，需配 ARTIFACT_TOKEN）时打
+#     ::error:: 标注但退出 0——产物是锦上添花，不烧掉整条 CI；要严格模式
+#     去掉该参数即可。
 # 凭证: 优先 ARTIFACT_TOKEN（带 package:write 的 PAT）；未配置回退
 #   CLONE_TOKEN（Actions 默认 token，若 scope 不够会 401 reqPackageAccess）。
 set -euo pipefail
 
 name=""
 allow_empty=0
+soft_fail=0
 paths=()
 for a in "$@"; do
   case "$a" in
     --allow-empty) allow_empty=1 ;;
+    --soft-fail) soft_fail=1 ;;
     *) if [ -z "$name" ]; then name="$a"; else paths+=("$a"); fi ;;
   esac
 done
 if [ -z "$name" ] || [ "${#paths[@]}" -eq 0 ]; then
-  echo "usage: $0 <name> [--allow-empty] <path>..." >&2
+  echo "usage: $0 <name> [--soft-fail] [--allow-empty] <path>..." >&2
   exit 2
 fi
 
@@ -74,7 +79,16 @@ out="$staging/${name}.tar.gz"
 tar -czf "$out" "${targs[@]}"
 ls -lah "$out"
 
-curl -sfS --retry 3 --connect-timeout 15 -X PUT \
-  -H "Authorization: token ${token}" \
-  --upload-file "$out" "$url"
-echo "artifact 上传完成: ${owner}/${name}@${version}"
+# --max-time 600：单次 PUT 硬上限；--connect-timeout 15；重试 2 次。
+# run 1607 mcp job 实测无总超时的 PUT 会磨 15 分钟然后失败。
+if curl -sfS --retry 2 --connect-timeout 15 --max-time 600 -X PUT \
+    -H "Authorization: token ${token}" \
+    --upload-file "$out" "$url"; then
+  echo "artifact 上传完成: ${owner}/${name}@${version}"
+elif [ "$soft_fail" -eq 1 ]; then
+  echo "::error::artifact $name 上传失败（多为 401 reqPackageAccess：给仓库配 secrets.ARTIFACT_TOKEN，PAT 带 package:write）。本次 CI 继续通过，产物未保留。"
+  exit 0
+else
+  echo "::error::artifact $name 上传失败" >&2
+  exit 1
+fi

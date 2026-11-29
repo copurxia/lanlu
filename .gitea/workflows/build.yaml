@@ -166,7 +166,7 @@ jobs:
     # 根包 12 个用例。数据库用例连不上库时会静默打印 [skip] 并返回成功，
     # 因此本 job 同时提供 PostgreSQL 服务并在测试后把 [skip] 视为失败。
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     services:
       postgres:
         image: postgres:17-alpine
@@ -379,7 +379,7 @@ jobs:
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
           # 替代 actions/upload-artifact@v3（境外拉取不可靠），走实例 Packages API
-          bash scripts/upload-artifact.sh server-test-results --allow-empty \
+          bash scripts/upload-artifact.sh server-test-results --soft-fail --allow-empty \
             apps/server/target/test-results/
 
   build:
@@ -637,7 +637,7 @@ jobs:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
-          bash scripts/upload-artifact.sh release app/main app/frontend
+          bash scripts/upload-artifact.sh release --soft-fail app/main app/frontend
   package:
     needs: build
     runs-on: ubuntu-latest
@@ -888,7 +888,7 @@ jobs:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
-          bash scripts/upload-artifact.sh lanlu-mcp dist/lanlu-mcp-*.zip
+          bash scripts/upload-artifact.sh lanlu-mcp --soft-fail dist/lanlu-mcp-*.zip
 
   client-next-test:
     # 桌面端 261 例。此前只在 .github 跑，而 GitHub 镜像停在 cd914c29，等于无验证。
@@ -1134,7 +1134,7 @@ jobs:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
-          bash scripts/upload-artifact.sh client-next-test-results --allow-empty \
+          bash scripts/upload-artifact.sh client-next-test-results --soft-fail --allow-empty \
             apps/desktop/target/test-results/
 
   guards:
