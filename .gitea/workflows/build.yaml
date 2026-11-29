@@ -1503,7 +1503,8 @@ jobs:
           if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
           bash scripts/apt-prepare.sh
           $SUDO apt-get install -y --no-install-recommends \
-            build-essential libwayland-dev libxkbcommon-dev pkg-config
+            build-essential libwayland-dev libxkbcommon-dev pkg-config \
+            weston libvulkan1
 
       - name: Build LWP native library
         # lplatform-wayland 的 build.rs 链接 liblwp_native.so；该产物不入库，
@@ -1511,8 +1512,29 @@ jobs:
         run: bash packages/lwp/native/build.sh
 
       - name: Run lplatform-wayland tests
+        # mock_compositor 的 13 个用例需要真实 Wayland socket；用 weston
+        # headless backend（与 GitHub client-next 的 smoke 同款）。
         run: |
+          set -euo pipefail
           . "$HOME/.cargo/env"
+          run_dir="$(mktemp -d)"
+          cleanup() {
+            kill "${weston_pid:-0}" 2>/dev/null || true
+            rm -rf "$run_dir"
+          }
+          trap cleanup EXIT
+          export XDG_RUNTIME_DIR="$run_dir"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --socket=lanlu-test --idle-time=0 \
+            --log="$run_dir/weston.log" >/dev/null 2>&1 &
+          weston_pid=$!
+          for _ in $(seq 1 100); do
+            [ -S "$XDG_RUNTIME_DIR/lanlu-test" ] && break
+            sleep 0.1
+          done
+          [ -S "$XDG_RUNTIME_DIR/lanlu-test" ] || {
+            echo "::error::weston headless 未起来"; tail -20 "$run_dir/weston.log"; exit 1; }
+          export WAYLAND_DISPLAY=lanlu-test
           cd packages/lplatform-wayland
           cargo test --quiet
 

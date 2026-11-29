@@ -119,6 +119,8 @@ class BuildWorkflowPlanTests(unittest.TestCase):
         self.assertIn("setup-musl-toolchain.sh", block)
         self.assertIn("libwayland-dev", block, "system 后端需要 wayland 链接库")
         self.assertIn("bash packages/lwp/native/build.sh", block, "build.rs 需要 liblwp_native.so")
+        self.assertIn("weston --backend=headless-backend.so", block, "mock_compositor 需要 socket")
+        self.assertIn("WAYLAND_DISPLAY=lanlu-test", block)
         self.assertIn("cd packages/lplatform-wayland", block)
         self.assertIn("cargo test", block)
 
