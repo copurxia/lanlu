@@ -18,13 +18,7 @@ jobs:
 
       - name: Install musl toolchain
         run: |
-          set -eux
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools curl
-          # runner 镜像不带 Rust 工具链，rustup/cargo 均需自装（run 983/986 教训）
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          . "$HOME/.cargo/env"
-          rustup target add x86_64-unknown-linux-musl
+          bash scripts/setup-musl-toolchain.sh
 
       - name: Build lanlu-mcp (static musl)
         run: |
