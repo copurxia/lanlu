@@ -15,6 +15,29 @@ CC_x86_64_unknown_linux_musl=musl-gcc \
 
 产物：`target/x86_64-unknown-linux-musl/release/lanlu-mcp`
 
+### 手动搭建 musl 构建环境
+
+容器镜像（如 Debian trixie）通常不带 Rust 工具链：`apt-get install musl-tools` 只提供
+musl libc 与 `musl-gcc`，**不会**提供 `rustup`/`cargo`，直接执行
+`rustup target add` 会报 `rustup: command not found`。仓库提供一键脚本（与 CI
+"Install musl toolchain" step 共用同一配方），在仓库根目录执行：
+
+```bash
+bash scripts/setup-musl-toolchain.sh
+```
+
+脚本依次安装 `musl-tools` + `curl`、引导安装 rustup、添加
+`x86_64-unknown-linux-musl` target（有 `sudo` 时用 `sudo apt-get`，root 容器直接
+`apt-get`）。注意事项：
+
+- **每个新 shell 都要重新加载环境**：PATH 不跨 shell 持久，脚本里的 `source` 只对
+  当前 shell 及其子进程生效。新开终端或进入 CI 的下一个 step 前先执行：
+  `source "$HOME/.cargo/env"`（CI 的 Build/Test step 已包含这一步）。
+- rustup 默认安装到 `$HOME/.cargo`（env 脚本与 `cargo` 所在目录）和
+  `$HOME/.rustup`（工具链与 target），root 用户下即 `/root/.cargo`、`/root/.rustup`。
+- 装好环境后按上面的构建命令编译；`CC_x86_64_unknown_linux_musl=musl-gcc`
+  用于让 Rust 静态链接 musl libc。
+
 ## 环境变量
 
 | 变量 | 必填 | 说明 |
