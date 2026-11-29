@@ -36,7 +36,7 @@
 - 本轮审计时 `packages/lbase`、`packages/lwindow/src/backend/`、`packages/lwindow/src/displays/` 曾为未跟踪路径；现已由 HEAD `b25f846` 跟踪（分别为 6、1、3 个文件），干净 checkout 不再缺少这些路径。Phase 0 仍需用干净 clone 验证完整性，而不是重新跟踪。
 - `apps/server/cjpm.lock` 不是空文件：`[requires]` 锁了 14 条 git 依赖的 commitId（8 直接 + 6 传递），但整体是 v0 旧格式（`version = 0`）；`apps/desktop/cjpm.lock` 及其余 21 个包 lock 为空属正常态——纯 path 依赖不生成锁条目。服务端 CI 在 `apps/server` 内执行 `cjpm update` 并守卫该 lock（三平台同款），仍不是只读安装。实测（Codex 用 1.2.0 在全新 `HOME` 与空 `~/.cjpm` 的冷缓存下执行）：`cjpm update` 退出码 0，`cjpm.lock` SHA256 不变（`1594a8b6…d8f21417`），`version` 仍为 `0`，14 条 commitId 全部未漂移——1.2.0 既不自动升级 v0→v1，也不刷新已锁 commit。
 - 工具链已统一：服务端与桌面 CI（Linux/Windows）都是 1.2.0（`toolchain/versions.toml`）；`apps/desktop/cjpm.toml:2` 的 `cjc-version = "1.1.0"` 是最低要求，不是 CI 安装版本。
-- 桌面路径白名单（`.github/workflows/client-next.yml:5`、`:30`）已补齐依赖闭包：`push` 与 `pull_request` 两处各 23 条，原漏掉的 10 个包及 `tools/`、`toolchain/`、`justfile` 均已纳入，无重复条目；完整的 affected matrix 仍列 Phase 3。
+- 桌面路径白名单（`.github/workflows/client-next.yml:5`、`:30`）已补齐依赖闭包：`push` 与 `pull_request` 两处各 23 条，原漏掉的 10 个包及 `tools/`、`toolchain/`、`justfile` 均已纳入，无重复条目；完整的 affected matrix 已由 issue #23 接入 Gitea CI（`.gitea/workflows/build.yaml` 的 `plan` / `ci-required`）。
 - `cangjie-repo.toml` 只是中心仓 registry 配置，与工具链版本无关；它不应出现在工具链裁决或测试缓存 key 的核心语义里。
 
 ### 1.3 测试能力不是瓶颈
@@ -185,6 +185,17 @@ GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分�
 4. 守卫：path 依赖目标不存在时，`build_graph` 默认记 `missing_path_dep: <pkg> -> <path>` warning 并跳过该边（`tools/xtask/graph.py:268-274`），`--strict` 下才抛 `ConfigError`（exit 2）；目标目录存在但未被 Git 跟踪时，`doctor` 记 warning（`tools/xtask/doctor.py:144-147`），`--strict` 下提升为 error（`doctor.py:150-152`）。CI guards 不带 `--strict`，干净 checkout 不会因此变红。
 
 至少纳入以下曾被漏掉的依赖：`lbase`、`lcodec`、`lwindow`、`lwp`、`lgpu`、`portcheck`、`lplatform-ohos`、`lplatform-wayland`、`lpack-ohos`、`sdl_stub_ffi`。以后新增包只改 manifest，不改 workflow 清单；依赖图缓存到 job artifact，允许一键回退“全量模式”。
+
+**Phase 3 落地（issue #23）**：`.gitea/workflows/build.yaml` 新增 `plan`、`wayland-test`、
+`ci-required` 三个 job。`plan` 运行 `python3 -m tools.xtask plan --github-matrix --base <sha>`
+并输出 `ci.orm/server/build/desktop/mcp/wayland/...` 布尔，`plan.json` / `matrix.json`
+作为 `ci-plan` artifact 入库；base 不可用、plan 失败或非 docs 的空计划自动回退全量。
+`lplatform-ohos`（无 manifest）与 `lplatform-wayland`（Cargo）已补进包图。
+各测试 job 用 `needs.plan.outputs.<group>` 门控，成功后由 `scripts/ci-summary.sh`
+写 `summary.json` 并上传；`ci-required` 以 `xtask gate-result --needs --plan` 聚合，
+plan 要求运行却被跳过的 job 也判红。PR 触发新增 `pull_request`（不用 `paths-ignore`：
+docs-only 走空计划，保证 required check 有结论），`package`（镜像）在 PR 跳过；
+普通分支 push 不再触发重型 build。
 
 ### 5.3 缓存、产物与并发
 
@@ -513,7 +524,7 @@ Phase 0 退出标准只保留仍待办项：干净 clone 可构建；无嵌套 `
 | lcodec 17 例 | **Gitea 侧已实测通过（17/17）** | `294bb31c` 在 `.gitea/workflows/build.yaml:326` 的 `build` job 构建完成后加 `Run lcodec tests`：`source cangjie/envsetup.sh` 后 `cd packages/lcodec && cjpm test --no-color --timeout-each 60s`；实测 run 1482（`129b470b`）`build` #6298：`PASSED: 17, SKIPPED: 0, ERROR: 0`。GitHub `client-next.yml:362-363` 保留同一命令 | 保留 GitHub 侧作为桌面链路的一环 |
 | 移动端 Jest | **已接线（`--ci` 硬化）** | `.github/workflows/client.yml:60`、`.gitea/workflows/client.yml:61`；本地 13 suites / 114 tests 通过（Phase 2B 起新增 5 套件 / 82 例：`a9fff46a` 46、`36803ef6` 9、`1eb69a58` 19、`19bdd372` 8） |
 | 桌面路径过滤闭包 | **Gitea 侧已实测生效** | `.github/workflows/client-next.yml:5`、`:30` 各 23 条，无重复；Gitea `client.yml` 实测：run 2472 的改动只涉及 `scripts/` 与 `.gitea/workflows/client.yml`，`quality` 仍触发（工作流自身在过滤内），`android-release` 被 `if` 跳过。GitHub 侧触发行为待镜像修复后观察 |
-| affected matrix | **仍列 Phase 3** | xtask 已能按包图产出计划，尚未替换静态白名单 |
+| affected matrix | **已接线（issue #23），待 CI 实测** | `.gitea/workflows/build.yaml` 的 `plan` 产出 `ci` 分组与 `plan.json`/`matrix.json` artifact；各测试 job 按 `needs.plan.outputs.*` 门控，`ci-required` 聚合 needs + summary + plan。10 个曾漏包的闭包由 `tools/xtask/tests/test_real_repo_closure.py` 锁定；PR p50 与全绿结论仍需实际 run 记录 |
 
 ### 10.1.2 移动端测试现状与已知问题（Phase 2B 测试审计）
 

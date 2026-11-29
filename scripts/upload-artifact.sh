@@ -44,6 +44,19 @@ url="${GITHUB_SERVER_URL}/api/packages/${owner}/generic/${name}/${version}/${nam
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 
+# -C 是累积语义：`-C d a -C d b` 的第二个 d 会相对第一个 d 解析而失败。
+# 统一转成绝对目录，多个文件同目录（如 target/ci/*.json）也能打包。
+add_path() {
+  local p="$1" dir base
+  if ! dir="$(cd "$(dirname "$p")" 2>/dev/null && pwd)"; then
+    echo "warning: 目录不存在，跳过: $p" >&2
+    return 0
+  fi
+  base="$(basename "$p")"
+  targs+=(-C "$dir" "$base")
+  total=$((total+1))
+}
+
 targs=()
 total=0
 for p in "${paths[@]}"; do
@@ -51,14 +64,12 @@ for p in "${paths[@]}"; do
     *[\*\?]*)
       # glob：逐个展开匹配项
       while IFS= read -r m; do
-        targs+=(-C "$(dirname "$m")" "$(basename "$m")")
-        total=$((total+1))
+        add_path "$m"
       done < <(compgen -G "$p" | sort)
       ;;
     *)
       if [ -e "$p" ]; then
-        targs+=(-C "$(dirname "$p")" "$(basename "$p")")
-        total=$((total+1))
+        add_path "$p"
       else
         echo "warning: 路径不存在，跳过: $p" >&2
       fi
@@ -78,6 +89,12 @@ fi
 out="$staging/${name}.tar.gz"
 tar -czf "$out" "${targs[@]}"
 ls -lah "$out"
+
+# 测试/本地演练用：只验证打包（含多文件同目录），不访问 Packages API。
+if [ "${UPLOAD_ARTIFACT_DRY_RUN:-0}" = "1" ]; then
+  echo "dry-run: 跳过上传 $name（$(basename "$out")）"
+  exit 0
+fi
 
 # --max-time 600：单次 PUT 硬上限；--connect-timeout 15；重试 2 次。
 # run 1607 mcp job 实测无总超时的 PUT 会磨 15 分钟然后失败。
