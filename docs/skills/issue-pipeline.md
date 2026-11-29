@@ -72,6 +72,36 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
   为控制 run 数，docs-only 的 skill/脚手架 lane 建议等主修复合并后再推，避免额外 run。
 - 当前 CI 的 `Setup Cangjie` / `Set up job` 阶段存在基础设施性失败（main 同样失败），
   不能据此判定代码回归；需区分「环境失败」与「测试失败」。
+- `build.yaml` 等 Cangjie 类 job 跑在 `container: ubuntu:26.04@sha256:...` 里，
+  docker.io 直连必挂（`vars.CI_BUILD_CONTAINER_IMAGE` 未配置）；client-next-test
+  同因全分支失败。这些是仓库外依赖，与代码回归无关。
+
+## CI run 判读（2026-11-29 补充）
+
+- `GET /api/v1/repos/.../actions/tasks` 列表**不含 waiting/pending 态 runs**：刚推送后
+  查它可能误判「没触发」。判读用 `GET /api/v1/repos/.../commits/<sha>/status`
+  （`pending: Waiting to run` = 已入队；`Blocked by required conditions` = 等 `needs`）。
+- `/actions/runs/{id}/jobs` API 在 Forgejo 15 是 404；job 日志走
+  `GET /copur/lanlu/actions/runs/{webindex}/jobs/{jobindex}/attempt/1/logs`
+  （要 ai token header，webindex 是 tasks 条目的 run_number）。
+- 带 `if:` 的 job（如 client.yml 的 `android-release`）先以 pending 等 `needs: quality`，
+  完成后才评估 `if`；quality 被取消 → 下游显示 `success: Has been skipped`，
+  **skip ≠ 成功验证**，判读必须看描述文本。
+- 自托管 runner 有 job 级超时击杀（`exceeds the maximum run time`）：job 卡在
+  境外下载时会以 `ctx: context deadline exceeded` 收场，日志尾部有原因。
+- 夜间合并窗口/其他会话可能推进 nightly：合并前先 `git fetch origin nightly`
+  并确认 `origin/main` 是其祖先（同步为 no-op），否则 fast-forward 会失败。
+
+## workflow 改动测试模式（2026-11-29，issue #22 建立）
+
+- `.gitea/workflows/client.yml` 按分支发布（nightly push/schedule → tag `nightly`；
+  main push → `v<package.json version>`），发布逻辑独立在
+  `scripts/gitea-release-publish.py`（`--check-only` 判重：0=已发布、3=未完成、2=错误）。
+- 回归测试 `tests/test_client_release.py`（stdlib unittest，无工具链依赖）：
+  静态契约断言 + mock Forgejo API 功能测试（`http.server` 线程内起假服务端）
+  + `extract_workflow_step` 模式——把 workflow 里 step 的 `run: |` 块原文提取
+  出来在临时 git 仓库执行做矩阵模拟，测试对象即真实脚本，不会漂移。
+- 单跑：`python3 -m unittest tests.test_client_release`（约 20–35s，含重试退避）。
 
 ## 失败处理
 
@@ -83,6 +113,8 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 | `tea` 评论 403（缺 `write:issue` scope） | 在报告与 PR 中说明评论未发出；不要伪造评论成功 |
 | 迁移版本依赖 | 在 requirements/design 中写明依赖的迁移（如 V030 将 `plugins.parameters` 转为 JSONB） |
 | 测试失败 | 先修复或降级；无法完成时给出阻塞点、复现命令、已尝试步骤，禁止伪造结果 |
+| job 被 `exceeds the maximum run time` 击杀 | 看 job 日志尾部定位卡点；多半是境外下载 stall（action 本体/二进制），换国内镜像或手动安装（见 `build.yaml` 的 npmmirror node 模式） |
+| 新 workflow 引入境外 `uses:` | `tests/test_ci_china.py` 守卫已覆盖 `*.yaml` 与 `*.yml`（client.yml 曾靠 .yml 后缀逃逸，run 1642 事故后修复）；含 setup-java/cache 等一律不允许 |
 
 ## 已知坑
 
