@@ -136,6 +136,27 @@ run 1675 同时确认：`pull_request` 触发生效；plan 解析 base=`23fdd7cf
 `ci` 布尔；10 个 job 全部注册；`ci-required` 正确聚合出
 `failed_jobs=[guards:failure, plan:failure]`（当时 guards 因 `/repo` 测试红）。
 
+### ci-required 新逻辑实跑（对 run 1678 的真实 commit status）
+
+```text
+$ CLONE_TOKEN=… python3 scripts/ci_wait_statuses.py --server https://git.copur.xyz \
+    --repo copur/lanlu --sha f6b147db… --out /tmp/needs-live.json
+{"build":"failure","client-next-test":"failure","guards":"success","mcp":"success",
+ "orm-test":"failure","package":"skipped","plan":"success","server-test":"failure",
+ "wayland-test":"failure"}          # 退出 0；package 的 "Has been skipped" 被正确归类
+
+$ gate-result … --needs /tmp/needs-live.json --plan plan-full.json \
+    --require-job plan --require-job guards
+exit 1   # failed_jobs=[build, client-next-test, orm-test, server-test, wayland-test]
+
+$ gate-result … --needs needs-docs.json（除 plan/guards 外全 skipped）--plan plan-empty.json
+exit 0   # docs-only 路径通过
+```
+
+新提交 `f3a440e9` / nightly `a3272616` 上的 `ci-required` 状态已从
+`Blocked by required conditions` 变为 `Waiting to run`，确认 skipped-need 调度缺陷
+已绕开；完整 run 正在 runner 队列中等待（外部失败与旧 run 占满队列）。
+
 ## 未能在本环境验证
 
 - Gitea Actions 实跑（`needs.plan.outputs`、`toJSON(needs)`、`always()` 的
