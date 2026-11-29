@@ -76,6 +76,19 @@ run 1678 wayland-test 报 `rust-lld: error: unable to find library -llwp_native`
 修复：wayland job 先 `bash packages/lwp/native/build.sh`，并补
 `build-essential`；静态测试锁定该步骤。
 
+### 9. Gitea 的 skipped need 会卡死 `always()` job（CI 实测后重构）
+
+run 1678 中 `ci-required` 永远停在 `Blocked by required conditions`：9 个 need
+全部结束（含 `package` skipped），但 job 从未被调度。这是 Gitea/Forgejo 已知问题：
+job 的 `needs` 指向被跳过的 job 时，即使 `if: always()` 也不会运行
+（go-gitea#27906，修复 PR #29464/#31070；本实例仍复现）。
+修复：**`ci-required` 不再使用 `needs`**——它自己重算 plan（base 逻辑与 plan job
+相同），用 `scripts/ci_wait_statuses.py` 轮询本 SHA 的 `Build / <job>` commit
+status（描述含 "skipped" → skipped），把扁平 `needs.json` 交给 `gate-result`。
+这样 docs-only PR（所有 gated job skipped）与部分受影响 PR 都能正常出结论。
+run 1678 的 plan job 已成功，只是旧版聚合 job 被框架卡住；新结构在本地单测与
+workflow 静态契约中覆盖，下一次 PR run 实测。
+
 ## 正确性检查
 
 | 检查 | 结果 |

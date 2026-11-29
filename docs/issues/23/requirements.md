@@ -45,9 +45,9 @@
 
 ## 假设
 
-- Forgejo Actions 支持 job 级 `needs.<job>.outputs.*` 与 `toJSON(needs)`（与 GitHub
-  Actions 语义一致）；若不支持，plan 无法门控，`ci-required` 会以 config 错误显红，
-  不会静默变绿。
+- Forgejo Actions 支持 job 级 `needs.<job>.outputs.*`（run 1678 已实测：gated job 全部
+  按 plan 输出启动）。`ci-required` 不使用 `needs`：本实例对"needs 指向 skipped job"
+  存在已知调度缺陷（go-gitea#27906），改为轮询 commit status（见 design）。
 - `github.event.pull_request.base.sha` 与 `github.event.before` 在 fetch 全历史后可解析；
   不可解析时 plan 回退全量。
 - 自托管 runner 复用工作区，checkout 步骤的 `git clean -ffdxq` 会清掉上一轮的
