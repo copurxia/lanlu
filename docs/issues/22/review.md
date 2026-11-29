@@ -65,6 +65,28 @@ setup-java/cache，防止回归。
 3. 移除 cache 后每次全量冷构建，耗时换取确定性。
 4. gradle-wrapper.properties 的镜像 URL 同时作用于 GitHub 侧/本地——腾讯镜像全球可达，风险低。
 
+## 第三轮审查（run 1667：40 分钟 runner 上限）
+
+run 1667（nightly 14902fa4）：**quality 首次通过（1m43s）**；android-release 真实执行
+39m16s，完成 checkout/npmmirror node/TUNA JDK/SDK 安装/华为云依赖解析，深入第三方库
+NDK 编译（nitro-modules → reanimated → worklets）后被 `RUN signal: terminated` 击杀。
+
+**击杀时刻对账（40 分钟上限证据）**：
+- 1667：task 接收 16:58:31Z + 40m = 17:38:31Z 击杀（秒级吻合）。
+- 7275：quality 接收 15:02:55Z + 20m（其 timeout-minutes: 20）= 15:22:55Z 击杀（秒级吻合）。
+- 结论：act_runner `runner.timeout` ≈ 40 分钟，job 实际上限 = min(job timeout-minutes, 40m)。
+  仓库侧 `timeout-minutes: 60` 无法超越宿主机上限。
+
+**已验证可用**（在 40m 内）：checkout 重试、npmmirror node、TUNA JDK、dl.google.com SDK、
+华为云 maven 全量依赖解析、腾讯 gradle wrapper、Gradle 配置与主工程编译。
+**被 40m 卡住**：第三方库 C++ 全量编译（单机双 worker 冷构建 >40m）。
+
+**未采取的方案**：跨 run 保留 node_modules/build 目录做增量续建（需放弃 `npm ci` 与
+全量 clean，给发布产物正确性引入状态风险——发布链路优先可复现性）。
+**给 owner 的 infra 选项**：① act_runner config.yml `runner.timeout` 提到 2h+；
+② 为 client 构建提供多核 runner；③ 可选：client.yml 并入 `lanlu-ci-queue` 串行组
+（防与其他 workflow 并发时 OOM，历史 run 1614-1616 同形态）。
+
 ## 结论
 
 实现覆盖 issue 全部验收标准的可本地验证部分（23 个新增测试 + 全仓 57 个测试通过）；构建与发布需 runner 实跑确认，失败会以红 job + 可定位错误暴露。
