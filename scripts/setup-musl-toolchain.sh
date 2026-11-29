@@ -16,8 +16,9 @@ else
   SUDO=
 fi
 
-$SUDO apt-get update
-# zip 供 Package step 打包；rust:*-slim 与 Debian slim 基础镜像都不带。
+# apt 源走 aliyun 内网 mirror，索引偶发损坏（run 1586 mcp job 实测）；
+# apt-prepare.sh 带重试并在损坏时切 TUNA 镜像。
+bash "$(dirname "${BASH_SOURCE[0]}")/apt-prepare.sh"
 $SUDO apt-get install -y --no-install-recommends musl-tools curl zip
 
 # 预装 Rust 的镜像先把工具链 bin 补回 PATH：调用方若经 `bash -lc` 启动（例如

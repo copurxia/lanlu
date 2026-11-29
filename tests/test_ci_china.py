@@ -60,10 +60,36 @@ class ScriptTests(unittest.TestCase):
             "scripts/download-artifact.sh",
             "scripts/setup-cangjie-toolchain.sh",
             "scripts/setup-musl-toolchain.sh",
+            "scripts/apt-prepare.sh",
         ):
             path = ROOT / rel
             self.assertTrue(path.is_file(), f"缺少 {rel}")
             self._assert_bash_n_ok(path)
+
+    def test_apt_prepare_switches_mirror_on_failure(self):
+        text = (ROOT / "scripts" / "apt-prepare.sh").read_text(encoding="utf-8")
+        self.assertIn("Acquire::Retries", text)
+        self.assertIn("mirrors.tuna.tsinghua.edu.cn", text)
+        self.assertIn("ubuntu.sources", text, "需兼容 24.04+ deb822 格式")
+
+    def test_toolchain_scripts_route_apt_through_prepare(self):
+        for rel in ("scripts/setup-musl-toolchain.sh", "scripts/setup-cangjie-toolchain.sh"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("apt-prepare.sh", text, f"{rel} 的 apt 需走 apt-prepare.sh")
+
+    def test_clone_steps_have_fetch_retry(self):
+        for wf in GITEA.glob("*.yaml"):
+            with self.subTest(workflow=wf.name):
+                text = wf.read_text(encoding="utf-8")
+                if "git_auth fetch -q --prune --force origin" in text:
+                    self.assertIn("fetch_refs", text, f"{wf.name} 的 clone 需带重试")
+
+    def test_container_image_overridable_by_repo_var(self):
+        build = (GITEA / "build.yaml").read_text(encoding="utf-8")
+        self.assertEqual(
+            build.count("vars.CI_BUILD_CONTAINER_IMAGE"), 2,
+            "两个 container job 都应支持 vars.CI_BUILD_CONTAINER_IMAGE 覆盖",
+        )
 
     def test_musl_script_prefers_rsproxy_with_official_fallback(self):
         text = (ROOT / "scripts" / "setup-musl-toolchain.sh").read_text(encoding="utf-8")
