@@ -1,6 +1,14 @@
 name: Build
 run-name: ${{ github.actor }} is trying to auto compile with Actions 🚀
 on: [push]
+
+# 并发组按 ref 隔离：同分支重复 push 取消旧 run（省资源），
+# 分支与 nightly 互不取消——否则推分支会 terminate 掉 nightly 在跑的 job
+# （run 1591/1602 两次实测）。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   orm-test:
     # ORM 三包（csorm / csorm_macros / postgresql-driver）cjpm test。

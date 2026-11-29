@@ -2,6 +2,14 @@ name: Build Extension
 run-name: ${{ github.actor }} is building browser extension 🚀
 on: [push]
 
+
+# 并发组按 ref 隔离：同分支重复 push 取消旧 run（省资源），
+# 分支与 nightly 互不取消——否则推分支会 terminate 掉 nightly 在跑的 job
+# （run 1591/1602 两次实测）。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-extension:
     runs-on: ubuntu-latest
