@@ -788,6 +788,24 @@ jobs:
           cjc -v
           cjpm build -V
 
+      - name: Verify OpenAPI contract artifact
+        # issue #24：导出链在 DB 初始化前早退（LANLU_EXPORT_CONTRACT），不依赖 PostgreSQL。
+        # ignite 的 SwaggerGenerator 用 HashMap 汇总路径，顺序不稳定，因此导出后由
+        # xtask 做键排序规范化再与入库 artifact 比对；不一致即失败。
+        run: |
+          set -eux
+          export CANGJIE_STDX_PATH="$PWD/stdx/linux_x86_64_cjnative/static/stdx"
+          export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+          unset GIT_DIR GIT_WORK_TREE
+          source cangjie/envsetup.sh
+          cd apps/server
+          LANLU_EXPORT_CONTRACT="$PWD/target/openapi.raw" ./target/release/bin/main
+          cd ../..
+          python3 -m tools.xtask contract write \
+            --raw apps/server/target/openapi.raw \
+            --spec contracts/openapi/lanlu.v1.json \
+            --check
+
       - name: Run lcodec tests
         # lcodec 单测 17 例。图片后端运行时 dlopen libvips，build job 已安装。
         run: |
@@ -1660,6 +1678,46 @@ jobs:
 
       - name: xtask self-tests
         run: python3 -m unittest discover -s tools/xtask/tests -t .
+
+      - name: Contract artifact check (P0 / fixtures / breaking)
+        # issue #24：契约变更必跑（L3）。guards 是 always 运行的 required 汇总路径，
+        # 不新增 job、不占额外 runner。base 不可用（首推/plan 失败）时跳过 breaking，
+        # P0/schema/fixture 校验始终执行。
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          OASDIFF_URL: ${{ vars.OASDIFF_URL }}
+        run: |
+          set -eux
+          OASDIFF_ARGS=""
+          if [ -n "${OASDIFF_URL:-}" ]; then
+            # 可选的 oasdiff 增强（owner 配置国内可达 URL 后启用）；默认用内置
+            # v1 append-only 检查，避免依赖 GitHub 出口。镜像下载失败时降级，
+            # 不让仓库外依赖把契约门禁拖红。
+            if curl -fsSL "$OASDIFF_URL" -o /tmp/oasdiff; then
+              chmod +x /tmp/oasdiff
+              OASDIFF_ARGS="--oasdiff /tmp/oasdiff"
+            else
+              echo "::warning::OASDIFF_URL 下载失败，回退内置 v1 append-only 检查"
+            fi
+          fi
+          BASE_SHA="${PR_BASE:-${PUSH_BEFORE:-}}"
+          BASE_ARGS=""
+          # main 处于合并窗口冻结期时，base 上可能还没有契约 artifact（issue #24 首次
+          # 引入即如此）；此时回退到 origin/nightly 作为 breaking 基线。两者都没有
+          # 才真正跳过（xtask 会输出 first-introduction warning）。
+          for ref in "$BASE_SHA" origin/nightly; do
+            [ -n "$ref" ] || continue
+            [ "$ref" != "0000000000000000000000000000000000000000" ] || continue
+            if git cat-file -e "${ref}:contracts/openapi/lanlu.v1.json" 2>/dev/null; then
+              BASE_ARGS="--base $ref"
+              break
+            fi
+          done
+          if [ -z "$BASE_ARGS" ]; then
+            echo "::warning::契约 breaking 基线不可用（base 与 origin/nightly 均无 artifact）——本轮跳过 breaking，P0/schema/fixture 校验仍然执行"
+          fi
+          python3 -m tools.xtask contract check --json $BASE_ARGS $OASDIFF_ARGS
 
       - name: Repository policy tests
         run: python3 -m unittest discover -s tests

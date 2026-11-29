@@ -25,6 +25,13 @@ main(): Int64 {
         load()
     }
 
+    // issue #24：契约导出模式。必须在数据库连接池/迁移之前返回，保证导出不依赖 DB。
+    match (getVariable("LANLU_EXPORT_CONTRACT")) {
+        case Some(path) =>
+            return exportContract(path)
+        case None => ()
+    }
+
     // 初始化日志系统（.env 已在上方加载，LOG_LEVEL 由日志系统自行读取）
     initializeLogging()
 
@@ -246,6 +253,9 @@ main(): Int64 {
         // 实测弱网 Chrome/curl 拉 50MB asset 均完整）
         alpnProtocols: ["h2", "http/1.1"],
         ))
+
+    // issue #24：运行期 Swagger 与 contracts/openapi/lanlu.v1.json 使用同一份元信息。
+    app.swagger(contractSwaggerInfo())
 
     installObservabilityMiddleware(app)
     installFrontendFallbackMiddleware(app)

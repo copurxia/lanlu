@@ -1,0 +1,5 @@
+{
+  "username": "alice",
+  "password": "secret",
+  "tokenName": "login"
+}

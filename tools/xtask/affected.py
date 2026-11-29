@@ -84,6 +84,12 @@ def affected(graph: PackageGraph, changed: list[str]) -> list[Target]:
             clean = clean[2:]
         if is_doc_path(clean):
             continue
+        if clean.startswith("contracts/"):
+            # issue #24：契约生成物/fixture 不是任何包的源码，但服务端导出校验、
+            # 桌面 fixture 测试与 xtask contract 测试都依赖它，按 L3 显式闭包。
+            for target_id in ("lanlu", "lanlu_client_next", "xtask"):
+                direct.setdefault(target_id, set()).add(path)
+            continue
         if clean.startswith("tools/xtask/"):
             direct.setdefault("xtask", set()).add(path)
             continue

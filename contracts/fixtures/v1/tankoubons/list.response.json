@@ -1,0 +1,28 @@
+{
+  "filtered": 1,
+  "result": [
+    {
+      "tankoubon_id": "t1",
+      "title": "Fixture Tankoubon",
+      "description": "golden fixture",
+      "tags": "tag1, ns:tag2",
+      "assets": {
+        "cover": 42
+      },
+      "children": [
+        "a1"
+      ],
+      "archive_count": 1,
+      "pagecount": 30,
+      "progress": 5,
+      "lastreadtime": 0,
+      "release_at": "2026-01-01T00:00:00Z",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-02T00:00:00Z",
+      "isnew": true,
+      "isfavorite": false
+    }
+  ],
+  "total": 1,
+  "next_cursor": ""
+}
