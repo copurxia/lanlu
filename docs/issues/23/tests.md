@@ -126,6 +126,7 @@ $ ... marker 缺失 → exit=1，summary 记录 marker missing
 | `plan` / `ci-required` upload 报 `tar: target/ci: Cannot open` | tar `-C` 累积语义，多文件同目录时第二个 `-C` 相对第一个目录解析 | `upload-artifact.sh` 先转绝对目录；`test_upload_script_packs_multiple_files_in_same_directory`（dry-run） |
 | guards 报 `PermissionError: '/repo'` | `test_coverage.py` 硬编码 `/repo`，runner 上该目录不可写 | 改用 `TemporaryDirectory` |
 | skipped job 的 commit status 是 `success (Has been skipped)` | Gitea 语义；只信 needs.result 会漏判 | marker step 写 `ran=true` job output；gate 对 plan 必需 job 检查 result + ran；单测覆盖 rich needs |
+| wayland-test 链接 `-llwp_native` 失败 | `packages/lwp/lib/liblwp_native.so` 不入库，独立 job 没有 guards 的前置生成 | job 内先 `bash packages/lwp/native/build.sh` 并装 `build-essential` |
 
 run 1675 同时确认：`pull_request` 触发生效；plan 解析 base=`23fdd7cf` 成功并输出全量
 `ci` 布尔；10 个 job 全部注册；`ci-required` 正确聚合出

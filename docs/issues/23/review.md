@@ -68,6 +68,14 @@ run 1675 的 commit status 中，被 `if` 跳过的 job 显示
 `ran=true` 到 job output；`gate.py` 对 plan 要求的 job 同时检查
 `result == success` 与 `outputs.ran == true`（扁平 needs 仍兼容）。
 
+### 8. wayland-test 缺 liblwp_native.so（CI 实测后修复）
+
+run 1678 wayland-test 报 `rust-lld: error: unable to find library -llwp_native`。
+`packages/lplatform-wayland/build.rs` 链接 `packages/lwp/lib/liblwp_native.so`，
+该产物不入库；GitHub 侧靠同 job 更早的 guards 步骤生成，独立 wayland job 没有。
+修复：wayland job 先 `bash packages/lwp/native/build.sh`，并补
+`build-essential`；静态测试锁定该步骤。
+
 ## 正确性检查
 
 | 检查 | 结果 |

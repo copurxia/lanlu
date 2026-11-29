@@ -1503,7 +1503,12 @@ jobs:
           if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
           bash scripts/apt-prepare.sh
           $SUDO apt-get install -y --no-install-recommends \
-            libwayland-dev libxkbcommon-dev pkg-config
+            build-essential libwayland-dev libxkbcommon-dev pkg-config
+
+      - name: Build LWP native library
+        # lplatform-wayland 的 build.rs 链接 liblwp_native.so；该产物不入库，
+        # 必须先在 packages/lwp/lib 生成（与 guards / GitHub client-next 同款）。
+        run: bash packages/lwp/native/build.sh
 
       - name: Run lplatform-wayland tests
         run: |
