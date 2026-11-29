@@ -21,7 +21,9 @@ if command -v sudo >/dev/null 2>&1; then
 else
   SUDO=
 fi
-command -v wget >/dev/null 2>&1 || $SUDO apt-get update && $SUDO apt-get install -y --no-install-recommends wget
+# apt 源走 aliyun 内网 mirror，索引偶发损坏；apt-prepare.sh 带重试与切源。
+bash "$(dirname "${BASH_SOURCE[0]}")/apt-prepare.sh"
+command -v wget >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recommends wget
 command -v unzip >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recommends unzip
 
 fetch() {

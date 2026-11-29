@@ -61,12 +61,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
@@ -96,11 +106,11 @@ jobs:
 
       - name: Install PostgreSQL client and libpq headers
         run: |
+          # apt-prepare.sh：aliyun 内网 mirror 索引偶发损坏，带重试与切源
+          bash scripts/apt-prepare.sh
           if command -v sudo >/dev/null 2>&1; then
-            sudo apt-get update
             sudo apt-get install -y --no-install-recommends libpq-dev postgresql-client
           else
-            apt-get update
             apt-get install -y --no-install-recommends libpq-dev postgresql-client
           fi
 
@@ -197,12 +207,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
@@ -348,7 +368,11 @@ jobs:
     # provides Ubuntu 26.04 libraries, so package smoke fails at startup.
     runs-on: ubuntu-latest
     container:
-      image: ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
+      # 国内 runner 按 digest 直连 docker.io 拉镜像会挂（run 1586 build /
+      # client-next-test 的 Set up job 1m 失败）。owner 配置仓库变量
+      # CI_BUILD_CONTAINER_IMAGE（内容相同的国内可达镜像）即自动使用；
+      # 未配置时保持原 digest 引用。
+      image: ${{ vars.CI_BUILD_CONTAINER_IMAGE || 'ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c' }}
     env:
       # xmake refuses to run as root unless explicitly allowed. Some CI runners execute as root.
       XMAKE_ROOT: 'y'
@@ -396,12 +420,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
@@ -615,12 +649,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
@@ -740,12 +784,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
@@ -806,7 +860,11 @@ jobs:
     # 编译与执行拆步后最坏耗时 = 30(编译看门狗) + 15(执行看门狗) + 约 20(准备阶段)。
     timeout-minutes: 90
     container:
-      image: ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
+      # 国内 runner 按 digest 直连 docker.io 拉镜像会挂（run 1586 build /
+      # client-next-test 的 Set up job 1m 失败）。owner 配置仓库变量
+      # CI_BUILD_CONTAINER_IMAGE（内容相同的国内可达镜像）即自动使用；
+      # 未配置时保持原 digest 引用。
+      image: ${{ vars.CI_BUILD_CONTAINER_IMAGE || 'ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c' }}
     env:
       # 桌面端工具链统一到 1.2.0（toolchain/versions.toml 的 desktop）：
       # 9 个直接依赖声明 cjc-version = "1.2.0"，且 1.1.3 对 --show-all-output 的支持未验证。
@@ -856,12 +914,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
@@ -1067,12 +1135,22 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
               '+refs/heads/*:refs/remotes/origin/*' \
               '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
-            exit 1
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
+            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
+            echo "::warning::fetch 首次失败，清理引用后重试一次"
+            sleep 3
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_refs || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
