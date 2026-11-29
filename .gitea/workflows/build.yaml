@@ -917,8 +917,14 @@ jobs:
           if curl --proto '=https' --tlsv1.2 -fsSL --max-time 20 -o /tmp/lanlu-rustup-init.sh \
               https://rsproxy.cn/rustup-init.sh; then
             export RUSTUP_DIST_SERVER=https://rsproxy.cn
-            export RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup/update
+            # rsproxy 镜像 static.rust-lang.org 整站布局，/rustup/update 会 404
+            export RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup
             sh /tmp/lanlu-rustup-init.sh -y --profile minimal
+            command -v rustup >/dev/null 2>&1 || {
+              echo "rsproxy 安装失败，回退官方源"
+              unset RUSTUP_DIST_SERVER RUSTUP_UPDATE_ROOT
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            }
           else
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           fi

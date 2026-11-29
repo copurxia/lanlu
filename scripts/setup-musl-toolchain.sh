@@ -36,15 +36,23 @@ done
 if ! command -v rustup >/dev/null 2>&1; then
   # CI 服务器在国内：优先 rsproxy（字节）镜像拉 rustup-init 与工具链，
   # 镜像不可达时回退官方源（GitHub runner 上同样可用，只是稍慢）。
-  if curl --proto '=https' --tlsv1.2 -fsSL --max-time 20 \
-      -o /tmp/lanlu-rustup-init.sh https://rsproxy.cn/rustup-init.sh; then
+  rsproxy_install() {
+    curl --proto '=https' --tlsv1.2 -fsSL --max-time 20 \
+      -o /tmp/lanlu-rustup-init.sh https://rsproxy.cn/rustup-init.sh || return 1
     export RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-https://rsproxy.cn}"
-    export RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-https://rsproxy.cn/rustup/update}"
+    # rsproxy 镜像的是 static.rust-lang.org 整站布局：/dist/... 与 /rustup/dist/...
+    # （写成 /rustup/update 会 404，rustup-init 拉不到安装器，2026-11-29 实测）
+    export RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-https://rsproxy.cn/rustup}"
     sh /tmp/lanlu-rustup-init.sh -y --profile minimal
-  else
-    echo "rsproxy 不可达，回退官方源安装 rustup"
+  }
+  official_install() {
+    echo "回退官方源安装 rustup"
+    unset RUSTUP_DIST_SERVER RUSTUP_UPDATE_ROOT
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-  fi
+  }
+  rsproxy_install || official_install
+  # 兜底校验：镜像源失败必须落到官方源，不能带着"半装"状态继续
+  command -v rustup >/dev/null 2>&1 || official_install
   export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 fi
 
