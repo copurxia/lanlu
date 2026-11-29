@@ -81,12 +81,15 @@ jobs:
           fi
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
-      - name: Setup Cangjie
-        uses: Zxilly/setup-cangjie@v3
-        with:
-          channel: sts
-          version: "1.2.0"
-          components: stdx
+      - name: Install Cangjie SDK (domestic)
+        # 替代 Zxilly/setup-cangjie@v3：action 本体与 SDK 都要境外拉取，国内
+        # runner 上经常把 job 拖死在 Setup Cangjie。改走仓库变量里的国内 URL
+        # （与 client-next job 的手动样板同源），由脚本注入 setup-cangjie 同款
+        # 环境（cjc/cjpm 进 PATH、CANGJIE_STDX_PATH_STATIC）。
+        env:
+          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
+          STDx_URL: ${{ vars.STDX_URL }}
+        run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH
         run: echo "CANGJIE_STDX_PATH=${CANGJIE_STDX_PATH_STATIC}/stdx" >> "${GITHUB_ENV}"
@@ -214,12 +217,15 @@ jobs:
           fi
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
-      - name: Setup Cangjie
-        uses: Zxilly/setup-cangjie@v3
-        with:
-          channel: sts
-          version: "1.2.0"
-          components: stdx
+      - name: Install Cangjie SDK (domestic)
+        # 替代 Zxilly/setup-cangjie@v3：action 本体与 SDK 都要境外拉取，国内
+        # runner 上经常把 job 拖死在 Setup Cangjie。改走仓库变量里的国内 URL
+        # （与 client-next job 的手动样板同源），由脚本注入 setup-cangjie 同款
+        # 环境（cjc/cjpm 进 PATH、CANGJIE_STDX_PATH_STATIC）。
+        env:
+          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
+          STDx_URL: ${{ vars.STDX_URL }}
+        run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH
         run: echo "CANGJIE_STDX_PATH=${CANGJIE_STDX_PATH_STATIC}/stdx" >> "${GITHUB_ENV}"
@@ -328,11 +334,13 @@ jobs:
 
       - name: Upload root test report
         if: always()
-        uses: actions/upload-artifact@v3
-        with:
-          name: server-test-results
-          path: apps/server/target/test-results/
-          if-no-files-found: warn
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          # 替代 actions/upload-artifact@v3（境外拉取不可靠），走实例 Packages API
+          bash scripts/upload-artifact.sh server-test-results --allow-empty \
+            apps/server/target/test-results/
 
   build:
     # Keep the build container on the exact runtime-image snapshot. Linking on
@@ -515,17 +523,32 @@ jobs:
           cd packages/lcodec
           cjpm test --no-color --timeout-each 60s
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24.14.1'
+      - name: Install Node.js (npmmirror)
+        # 替代 actions/setup-node@v4：action 本体与 nodejs.org 都在境外。
+        # 版本钉死对齐原 setup-node 输入；npmmirror 为国内镜像。
+        run: |
+          set -eux
+          if command -v node >/dev/null 2>&1 && [ "$(node -v)" = "v24.14.1" ]; then
+            echo "node 24.14.1 已就绪"
+          else
+            wget -qO /tmp/lanlu-node.tar.xz \
+              https://npmmirror.com/mirrors/node/v24.14.1/node-v24.14.1-linux-x64.tar.xz
+            mkdir -p /opt/lanlu-node
+            tar -xJf /tmp/lanlu-node.tar.xz -C /opt/lanlu-node --strip-components=1
+            echo "/opt/lanlu-node/bin" >> "${GITHUB_PATH}"
+          fi
       - name: Setup pnpm (corepack)
+        env:
+          # corepack 从 npm registry 拉 pnpm；国内走 npmmirror
+          COREPACK_NPM_REGISTRY: https://registry.npmmirror.com
         run: |
           set -eux
           corepack enable
           corepack prepare pnpm@10.33.0 --activate
           pnpm -v
       - name: Install frontend dependencies
+        env:
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           cd apps/web
           pnpm install --frozen-lockfile
@@ -548,14 +571,13 @@ jobs:
           cp apps/server/target/release/bin/main app/
           cp -r apps/web/out app/frontend/out
       - name: Archive production artifacts
-        # v4 的 @actions/artifact 2.x 走 GitHub Artifact v2 协议，Forgejo 未实现，
-        # 报 GHESNotSupportedError（run #1264）；v3 旧协议 Forgejo 兼容。
-        uses: actions/upload-artifact@v3
-        with:
-          name: release
-          path: |
-            app/main
-            app/frontend
+        # 替代 actions/upload-artifact@v3（境外拉取不可靠），走实例 Packages API；
+        # 原 v3/v4 协议差异注释随 action 一并退役。
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh release app/main app/frontend
   package:
     needs: build
     runs-on: ubuntu-latest
@@ -614,10 +636,12 @@ jobs:
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
       - name: Download artifact
-        uses: actions/download-artifact@v3
-        with:
-          name: release
-          path: ./app/
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          # 替代 actions/download-artifact@v3（境外拉取不可靠），走实例 Packages API
+          bash scripts/download-artifact.sh release ./app/
       - name: Set execute permissions
         run: chmod +x ./app/main
       - name: Set up Docker Buildx
@@ -768,10 +792,11 @@ jobs:
           ls -lah .
 
       - name: Upload lanlu-mcp artifact
-        uses: actions/upload-artifact@v3
-        with:
-          name: lanlu-mcp
-          path: dist/lanlu-mcp-*.zip
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh lanlu-mcp dist/lanlu-mcp-*.zip
 
   client-next-test:
     # 桌面端 261 例。此前只在 .github 跑，而 GitHub 镜像停在 cd914c29，等于无验证。
@@ -875,12 +900,12 @@ jobs:
           ls -l /usr/lib/x86_64-linux-gnu/libSDL3.so.0.4.2 \
                 /usr/lib/x86_64-linux-gnu/libSDL3_ttf.so.0.2.2
 
-      - name: Set up Cangjie 1.2.0
-        uses: Zxilly/setup-cangjie@v3
-        with:
-          channel: sts
-          version: 1.2.0
-          components: stdx
+      - name: Install Cangjie SDK (domestic)
+        # 同上：替代 Zxilly/setup-cangjie@v3，走国内源 + setup-cangjie 同款环境。
+        env:
+          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
+          STDx_URL: ${{ vars.STDX_URL }}
+        run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH
         run: echo "CANGJIE_STDX_PATH=${CANGJIE_STDX_PATH_STATIC}/stdx" >> "${GITHUB_ENV}"
@@ -888,8 +913,27 @@ jobs:
       - name: Install Rust and build lgpu native
         run: |
           set -eux
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          # 国内优先 rsproxy；不可达回退官方（与 scripts/setup-musl-toolchain.sh 同策略）
+          if curl --proto '=https' --tlsv1.2 -fsSL --max-time 20 -o /tmp/lanlu-rustup-init.sh \
+              https://rsproxy.cn/rustup-init.sh; then
+            export RUSTUP_DIST_SERVER=https://rsproxy.cn
+            export RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup/update
+            sh /tmp/lanlu-rustup-init.sh -y --profile minimal
+          else
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
           . "$HOME/.cargo/env"
+          # crates.io 镜像（仅当无既有配置）
+          if [ ! -f "$HOME/.cargo/config.toml" ]; then
+            mkdir -p "$HOME/.cargo"
+            cat > "$HOME/.cargo/config.toml" <<'TOML'
+          [source.crates-io]
+          replace-with = 'rsproxy-sparse'
+
+          [source.rsproxy-sparse]
+          registry = "sparse+https://rsproxy.cn/index/"
+          TOML
+          fi
           echo "$HOME/.cargo/bin" >> "${GITHUB_PATH}"
           cd packages/lgpu/native
           cargo build --release
@@ -968,11 +1012,12 @@ jobs:
 
       - name: Upload client-next test results
         if: always()
-        uses: actions/upload-artifact@v3
-        with:
-          name: client-next-test-results
-          path: apps/desktop/target/test-results/
-          if-no-files-found: warn
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh client-next-test-results --allow-empty \
+            apps/desktop/target/test-results/
 
   guards:
     # 静态门禁在 Gitea 侧始终运行：Gitea 是唯一实际验收通道，而 .github 的
@@ -1038,9 +1083,18 @@ jobs:
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
 
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+        # 替代 actions/setup-python@v5（境外拉取）。guards 只用标准库，系统
+        # python3 即可；缺失时 apt 安装。
+        run: |
+          set -eux
+          if ! command -v python3 >/dev/null 2>&1; then
+            if command -v sudo >/dev/null 2>&1; then
+              sudo apt-get update && sudo apt-get install -y python3
+            else
+              apt-get update && apt-get install -y python3
+            fi
+          fi
+          python3 --version
 
       - name: xtask doctor
         run: python3 -m tools.xtask doctor --json

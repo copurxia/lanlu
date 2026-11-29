@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# 安装仓颉 SDK 与 stdx（替代 Zxilly/setup-cangjie@v3）。
+#
+# 原 action 本体与 SDK 都要从境外拉取，国内自托管 runner 上经常把整个 job
+# 拖死在 Setup Cangjie。URL 改走仓库变量 vars.CANGJIE_URL / vars.STDX_URL
+# （国内源，与 client-next job 的手动安装样板同源）。
+#
+# 对 setup-cangjie 的调用方契约：
+#   - cjc/cjpm 进入 PATH（写 GITHUB_PATH）；
+#   - 注入 CANGJIE_STDX_PATH_STATIC（指向包含 stdx/ 的目录）与
+#     CANGJIE_STDX_PATH（写 GITHUB_ENV），原 "Export CANGJIE_STDX_PATH" step
+#     的 ${CANGJIE_STDX_PATH_STATIC}/stdx 继续可用。
+set -eux
+
+CANGJIE_URL="${CANGJIE_URL:?需要仓库变量 CANGJIE_URL}"
+STDx_URL="${STDx_URL:?需要仓库变量 STDx_URL}"
+PREFIX="${CANGJIE_INSTALL_PREFIX:-/opt}"
+
+if command -v sudo >/dev/null 2>&1; then
+  SUDO=sudo
+else
+  SUDO=
+fi
+command -v wget >/dev/null 2>&1 || $SUDO apt-get update && $SUDO apt-get install -y --no-install-recommends wget
+command -v unzip >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recommends unzip
+
+fetch() {
+  # 动网抖动会静默挂住（run 1490/1506 教训）：300s 看门狗 + 单次重试。
+  timeout 300 wget -qO "$2" "$1" || {
+    echo "::warning::下载 $1 首次失败或超时，重试一次"
+    timeout 300 wget -qO "$2" "$1"
+  }
+}
+
+rm -rf "$PREFIX/cangjie" "$PREFIX/stdx-root"
+mkdir -p "$PREFIX"
+
+fetch "$CANGJIE_URL" /tmp/lanlu-cangjie.tar.gz
+tar --no-same-owner --no-same-permissions -xzf /tmp/lanlu-cangjie.tar.gz -C "$PREFIX"
+# tar 根含 cangjie/（envsetup.sh、bin/ 等），对齐 client-next 的解包布局。
+
+fetch "$STDx_URL" /tmp/lanlu-stdx.zip
+mkdir -p "$PREFIX/stdx-root/.extract"
+unzip -q /tmp/lanlu-stdx.zip -d "$PREFIX/stdx-root/.extract"
+# zip 根布局未知（有的带 stdx/ 顶层目录，有的直接是 linux_x86_64_cjnative/），
+# 统一归一成 $PREFIX/stdx-root/stdx/...，保证 ${STATIC}/stdx 恒成立。
+if [ -d "$PREFIX/stdx-root/.extract/stdx" ]; then
+  mv "$PREFIX/stdx-root/.extract/stdx" "$PREFIX/stdx-root/stdx"
+  rm -rf "$PREFIX/stdx-root/.extract"
+else
+  mkdir -p "$PREFIX/stdx-root/stdx"
+  mv "$PREFIX/stdx-root/.extract/"* "$PREFIX/stdx-root/stdx/"
+  rmdir "$PREFIX/stdx-root/.extract"
+fi
+
+test -x "$PREFIX/cangjie/bin/cjc"
+test -d "$PREFIX/stdx-root/stdx/linux_x86_64_cjnative/static/stdx"
+
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "CANGJIE_STDX_PATH_STATIC=$PREFIX/stdx-root" >> "$GITHUB_ENV"
+  echo "CANGJIE_STDX_PATH=$PREFIX/stdx-root/stdx" >> "$GITHUB_ENV"
+fi
+if [ -n "${GITHUB_PATH:-}" ]; then
+  echo "$PREFIX/cangjie/bin" >> "$GITHUB_PATH"
+fi
+"$PREFIX/cangjie/bin/cjc" --version

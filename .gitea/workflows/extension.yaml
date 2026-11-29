@@ -60,15 +60,30 @@ jobs:
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+      - name: Install Node.js (npmmirror)
+        # 替代 actions/setup-node@v4：action 本体与 nodejs.org 都在境外。
+        # 原 setup-node 输入为 '20'（当时的最新 20.x），这里钉死 20.18.1。
+        run: |
+          set -eux
+          if command -v node >/dev/null 2>&1 && [ "$(node -v)" = "v20.18.1" ]; then
+            echo "node 20.18.1 已就绪"
+          else
+            if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+            wget -qO /tmp/lanlu-node.tar.xz \
+              https://npmmirror.com/mirrors/node/v20.18.1/node-v20.18.1-linux-x64.tar.xz
+            $SUDO mkdir -p /opt/lanlu-node
+            $SUDO tar -xJf /tmp/lanlu-node.tar.xz -C /opt/lanlu-node --strip-components=1
+            echo "/opt/lanlu-node/bin" >> "${GITHUB_PATH}"
+          fi
 
       - name: Install pnpm
+        env:
+          npm_config_registry: https://registry.npmmirror.com
         run: npm install -g pnpm@10.33.0
 
       - name: Install dependencies
+        env:
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           cd apps/extension
           pnpm install --frozen-lockfile
@@ -84,8 +99,9 @@ jobs:
           pnpm run typecheck
 
       - name: Archive extension artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: extension-build
-          path: apps/extension/build/chrome-mv3-prod
-          retention-days: 30
+        # 替代 actions/upload-artifact@v3（境外拉取不可靠），走实例 Packages API。
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh extension-build apps/extension/build/chrome-mv3-prod
