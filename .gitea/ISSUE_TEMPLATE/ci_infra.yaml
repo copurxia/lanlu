@@ -1,0 +1,54 @@
+name: "🛠 CI/基础设施问题"
+about: "CI 排队、网络超时、runner 资源等环境类失败（非代码回归）"
+title: "[环境] "
+labels: ["env/infra"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        判读纪律（docs/testing-roadmap.md §5.1.1）：**基础设施失败不是代码回归**——
+        网络（apt/github/gitcode 超时）、runner 资源（OOM/磁盘）、排队（waiting 无 runner）
+        造成的一切红，都不作为代码问题的证据，也不需要"修复提交"。
+
+        不确定是不是基础设施问题时，照常提交并在「疑似类别」选"不确定"。
+  - type: input
+    id: run_url
+    attributes:
+      label: run / job 链接
+      description: 例：https://git.copur.xyz/copur/lanlu/actions/runs/2901
+    validations:
+      required: true
+  - type: input
+    id: stage
+    attributes:
+      label: workflow / job / 失败阶段
+      description: 例：build.yaml / server-test / Setup Cangjie
+    validations:
+      required: true
+  - type: textarea
+    id: log_excerpt
+    attributes:
+      label: 日志关键片段
+      description: 直接粘贴失败行附近 5–20 行，不要只截图
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: 疑似类别
+      options:
+        - 网络（apt / github.com / gitcode / gradle 超时）
+        - runner 资源（OOM / 磁盘 / 卡死等待）
+        - 排队（waiting 长时间无 runner 接单）
+        - 工具链（cjc / cjpm / rustup / SDK 安装）
+        - 其他 / 不确定
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前自查
+      options:
+        - label: 已确认失败阶段不是本地测试断言（assertion）失败
+        - label: 同一 commit 本地复测过（如可本地运行）
+        - label: 已附失败 job 的日志链接

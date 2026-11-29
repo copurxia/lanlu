@@ -1,0 +1,75 @@
+name: "🐛 功能缺陷"
+about: "报告产品或 CI 中可复现的异常行为"
+title: "[bug] "
+labels: ["kind/bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先[搜索现有 issue](/copur/lanlu/issues?q=)避免重复。
+
+        > 提交后将触发自动化流水线处理；结构越完整，处理越快。
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰、具体地描述遇到的异常行为
+      placeholder: 智能分类筛选无法取消，切回文件夹分类后残留不可见选中态……
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从最小可复现路径开始，逐步列出
+      placeholder: |
+        1. 打开画廊
+        2. 切换到智能分类
+        3. ……
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 期望与实际
+      description: 期望发生什么、实际发生了什么
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: 环境（commit / 分支）
+      description: 例：main @ 2158f0ab 或 nightly @ e2bd1c29
+      placeholder: "分支 @ commit"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 影响端
+      options:
+        - 服务端（Gitea CI）
+        - 桌面（Linux）
+        - 桌面（Windows）
+        - Web
+        - Android
+        - OHOS
+        - 浏览器扩展
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图
+      description: 关键错误日志片段、截图或录屏；CI 失败请附 run/job 链接
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前自查
+      options:
+        - label: 已搜索，确认没有重复 issue
+        - label: 已附日志或截图
+        - label: 确认这不是网络/runner 等基础设施问题（不确定请改用「CI/基础设施问题」模板）
