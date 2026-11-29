@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -15,6 +16,12 @@ from .affected import (
     is_doc_path,
 )
 from .context import find_root
+from .contract import (
+    contract_breaking,
+    contract_check,
+    default_spec,
+    write_contract,
+)
 from .coverage import DEFAULT_BASELINE, run_coverage
 from .doctor import run_doctor
 from .errors import ConfigError, XtaskError
@@ -103,6 +110,28 @@ def _parser() -> argparse.ArgumentParser:
     coverage.add_argument("--ratchet", action="store_true", help="对比基线，覆盖率下降则失败")
     coverage.add_argument("--timeout-each", default=None)
     coverage.add_argument("--json", action="store_true")
+
+    contract = subparsers.add_parser("contract", help="OpenAPI 契约导出物校验（issue #24）")
+    contract_sub = contract.add_subparsers(dest="contract_command", required=True)
+
+    contract_write = contract_sub.add_parser("write", help="规范化导出的 OpenAPI 并写入/比对")
+    contract_write.add_argument("--raw", type=Path, required=True, help="服务端导出的原始 JSON")
+    contract_write.add_argument("--spec", type=Path, default=None, help="入库的契约路径")
+    contract_write.add_argument("--check", action="store_true", help="只比对不写入，过期则 exit 1")
+    contract_write.add_argument("--json", action="store_true")
+
+    contract_check_parser = contract_sub.add_parser("check", help="P0 覆盖 / schema / fixture / breaking")
+    contract_check_parser.add_argument("--spec", type=Path, default=None)
+    contract_check_parser.add_argument("--fixtures", type=Path, default=None)
+    contract_check_parser.add_argument("--base", default=None, help="git ref：对比 base 的契约做 v1 breaking 检查")
+    contract_check_parser.add_argument("--oasdiff", default=None, help="oasdiff 二进制路径；缺省用内置检查")
+    contract_check_parser.add_argument("--json", action="store_true")
+
+    contract_breaking_parser = contract_sub.add_parser("breaking", help="v1 只追加 / oasdiff breaking")
+    contract_breaking_parser.add_argument("--base", type=Path, required=True)
+    contract_breaking_parser.add_argument("--head", type=Path, required=True)
+    contract_breaking_parser.add_argument("--oasdiff", default=None)
+    contract_breaking_parser.add_argument("--json", action="store_true")
     return parser
 
 
@@ -284,6 +313,66 @@ def _run(args: argparse.Namespace, root: Path) -> int:
                     f"DROP  {item['id']}: {item['baseline']:.2f}% -> {item['current']:.2f}%"
                 )
         return code
+
+    if args.command == "contract":
+        if args.contract_command == "write":
+            raw = _rooted(root, args.raw)
+            spec = _rooted(root, args.spec) if args.spec else default_spec(root)
+            code, payload = write_contract(raw, spec, check=args.check)
+            if args.json:
+                _json(payload)
+            else:
+                print(f"contract write: {payload['status']} ({payload['spec']})")
+                if payload.get("diff"):
+                    print(payload["diff"])
+                if payload.get("hint"):
+                    print(payload["hint"])
+            return code
+
+        if args.contract_command == "check":
+            spec = _rooted(root, args.spec) if args.spec else None
+            fixtures = _rooted(root, args.fixtures) if args.fixtures else None
+            oasdiff = args.oasdiff or os.environ.get("OASDIFF_BIN")
+            code, payload = contract_check(
+                root,
+                spec_path=spec,
+                fixtures_dir=fixtures,
+                base_ref=args.base,
+                oasdiff=oasdiff,
+            )
+            if args.json:
+                _json(payload)
+            else:
+                print(
+                    f"contract check: {payload['status']} "
+                    f"(P0={payload['p0_operations']}, fixtures={payload['fixtures']}, "
+                    f"breaking={payload['breaking'].get('tool', 'skipped')})"
+                )
+                for warning in payload["warnings"]:
+                    print(f"WARN  {warning}")
+                for error in payload["errors"]:
+                    print(f"ERROR {error}")
+            return code
+
+        if args.contract_command == "breaking":
+            oasdiff = args.oasdiff or os.environ.get("OASDIFF_BIN")
+            code, payload = contract_breaking(
+                root,
+                base_path=_rooted(root, args.base),
+                head_path=_rooted(root, args.head),
+                oasdiff=oasdiff,
+            )
+            if args.json:
+                _json(payload)
+            else:
+                print(f"contract breaking: {payload['status']} ({payload['tool']})")
+                for change in payload.get("changes", []):
+                    print(f"BREAK {change}")
+                if payload.get("report"):
+                    print(payload["report"])
+            return code
+
+        raise ConfigError(f"unknown contract command: {args.contract_command}")
 
     if args.command == "gate-result":
         if args.plan and not args.needs:
