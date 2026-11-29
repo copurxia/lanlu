@@ -26,7 +26,7 @@ musl libc 与 `musl-gcc`，**不会**提供 `rustup`/`cargo`，直接执行
 bash scripts/setup-musl-toolchain.sh
 ```
 
-脚本依次安装 `musl-tools` + `curl`、引导安装 rustup、添加
+脚本依次安装 `musl-tools` + `curl` + `zip`、引导安装 rustup、添加
 `x86_64-unknown-linux-musl` target（有 `sudo` 时用 `sudo apt-get`，root 容器直接
 `apt-get`）。注意事项：
 

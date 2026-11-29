@@ -17,7 +17,8 @@ else
 fi
 
 $SUDO apt-get update
-$SUDO apt-get install -y --no-install-recommends musl-tools curl
+# zip 供 Package step 打包；rust:*-slim 与 Debian slim 基础镜像都不带。
+$SUDO apt-get install -y --no-install-recommends musl-tools curl zip
 
 # 预装 Rust 的镜像先把工具链 bin 补回 PATH：调用方若经 `bash -lc` 启动（例如
 # 旧的 CNB stage 或交互式 shell），Debian 的 /etc/profile 会为 root 重写 PATH，

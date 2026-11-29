@@ -34,6 +34,7 @@ class MuslSetupScriptTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("musl-tools", text)
         self.assertIn("curl", text)
+        self.assertIn("zip", text, "Package step 依赖 zip，slim 镜像不自带")
         self.assertIn("https://sh.rustup.rs", text)
         self.assertIn("--proto '=https' --tlsv1.2", text)
         self.assertIn('. "$HOME/.cargo/env"', text)

@@ -9,14 +9,14 @@
 ```bash
 #!/usr/bin/env bash
 set -eux
-# 1. apt 安装 musl-tools 与 curl（sudo 兼容 root 容器）
+# 1. apt 安装 musl-tools、curl、zip（sudo 兼容 root 容器；zip 供 Package step 用）
 if command -v sudo >/dev/null 2>&1; then
   SUDO=sudo
 else
   SUDO=
 fi
 $SUDO apt-get update
-$SUDO apt-get install -y --no-install-recommends musl-tools curl
+$SUDO apt-get install -y --no-install-recommends musl-tools curl zip
 # 2. 引导安装 rustup（runner/容器镜像不带 Rust 工具链）
 if ! command -v rustup >/dev/null 2>&1; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y

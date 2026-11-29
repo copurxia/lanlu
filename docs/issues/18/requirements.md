@@ -24,7 +24,7 @@ mcp 流水线（命令为 `musl-tools zip`、无 `sudo`、`bash -lc`），而该
 1. 手动搭建 musl 构建环境有一条**可直接复制执行**、顺序正确（先 rustup、后 target）的操作指引。
 2. 指引覆盖关键注意点：每个新 shell 都要重新 `. "$HOME/.cargo/env"`（PATH 不跨 shell），构建命令对齐 CI（`CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl`），rustup 默认安装位置。
 3. 本地手动步骤与 CI 单一来源：CI 的 "Install musl toolchain" step 改为调用同一脚本，消除两处配方漂移风险。
-4. CI 行为保持等价：仍安装 `musl-tools`+`curl`、安装 rustup、添加 musl target；不改变后续 Build/Test/Package 步骤。
+4. CI 行为保持等价：仍安装 `musl-tools`+`curl`+`zip`、安装 rustup、添加 musl target；不改变后续 Build/Test/Package 步骤。
 5. 所有持有 musl 安装步骤的 workflow（Gitea `cli.yaml`/`build.yaml`，GitHub `cli.yml`/`build.yml`）保持一致。
 6. 校验脚本语法与指引内容的可测试断言（静态测试）通过，不提交产物/凭证。
 7. CNB `.cnb.yml` 的 mcp 流水线不再依赖 login shell 的 `PATH`：Install/Build step 能直接使用镜像自带的 rustup/cargo，且只改脚本或 `.cnb.yml` 时也会触发该流水线。

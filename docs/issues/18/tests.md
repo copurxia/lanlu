@@ -11,7 +11,7 @@
 | 测试 | 覆盖的验收标准 |
 | --- | --- |
 | `test_script_exists_and_syntax_valid` | 脚本存在且 `bash -n` 语法正确（1） |
-| `test_script_installs_prerequisites_and_rustup` | 安装 musl-tools/curl、rustup 引导先于 target add、HTTPS 安全参数（1,2） |
+| `test_script_installs_prerequisites_and_rustup` | 安装 musl-tools/curl/zip、rustup 引导先于 target add、HTTPS 安全参数（1,2） |
 | `test_script_handles_missing_sudo` | root 容器无 sudo 场景（1） |
 | `test_script_fails_fast` | `set -eux` 失败即中止（5） |
 | `test_install_steps_delegate_to_script` | 四处 workflow 统一调用脚本，无内联配方（3,5） |
