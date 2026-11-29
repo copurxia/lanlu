@@ -30,6 +30,9 @@ fetch() {
   # cangjie-lang.cn 鉴权下载链路很慢：900s 窗口 ×2 次都不够，且 -qO 每次重试
   # 从头下载、进度不作数（run 1607 orm-test/server-test 实测 17m 失败）。
   # 改用 wget -c 断点续传：4 个 900s 窗口累计最多 60 分钟，进度跨窗口累积。
+  # 关键：先清掉上一轮 job 残留在共享 /tmp 的半包——runner 复用工作区，
+  # -c 续到陈旧文件会拼出损坏 tar（run 1609 orm-test 实测 tar 解包失败）。
+  rm -f "$2"
   for i in 1 2 3 4; do
     if timeout 900 wget -c -qO "$2" "$1"; then
       return 0
@@ -41,14 +44,29 @@ fetch() {
   return 1
 }
 
+verify_tarball() {
+  # 续传/截断都可能产出损坏包：解包前先验证一次，坏则删掉重新整包下载一轮。
+  case "$2" in
+    *.zip) verify_cmd=(unzip -tqq "$2") ;;
+    *)     verify_cmd=(tar -tzf "$2") ;;
+  esac
+  if ! "${verify_cmd[@]}" >/dev/null 2>&1; then
+    echo "::warning::$2 完整性校验失败（疑似损坏的续传包），删除后重新下载"
+    rm -f "$2"
+    timeout 900 wget -c -qO "$2" "$1"
+  fi
+}
+
 rm -rf "$PREFIX/cangjie" "$PREFIX/stdx-root"
 mkdir -p "$PREFIX"
 
 fetch "$CANGJIE_URL" /tmp/lanlu-cangjie.tar.gz
+verify_tarball "$CANGJIE_URL" /tmp/lanlu-cangjie.tar.gz
 tar --no-same-owner --no-same-permissions -xzf /tmp/lanlu-cangjie.tar.gz -C "$PREFIX"
 # tar 根含 cangjie/（envsetup.sh、bin/ 等），对齐 client-next 的解包布局。
 
 fetch "$STDx_URL" /tmp/lanlu-stdx.zip
+verify_tarball "$STDx_URL" /tmp/lanlu-stdx.zip
 mkdir -p "$PREFIX/stdx-root/.extract"
 unzip -q /tmp/lanlu-stdx.zip -d "$PREFIX/stdx-root/.extract"
 # zip 根布局未知（有的带 stdx/ 顶层目录，有的直接是 linux_x86_64_cjnative/），

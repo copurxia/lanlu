@@ -8,12 +8,13 @@ on:
     paths:
       - "apps/mcp/**"
 
-# 并发组按 ref 隔离：同分支重复 push 取消旧 run（省资源），
-# 分支与 nightly 互不取消——否则推分支会 terminate 掉 nightly 在跑的 job
-# （run 1591/1602 两次实测）。
+# 全局串行队列：单台宿主机同时跑 3 个重型 workflow 会被 OOM 杀掉
+# （run 1614-1616 实测：apt/rustup/cangjie 下载并发时三个 job 同时被
+# terminate）。三个 .gitea workflow 共用一个队列，先到先跑、不取消；
+# 跨分支也排队，推分支不会再打断 nightly。代价是 CI 串行变慢，稳定性优先。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: lanlu-ci-queue
+  cancel-in-progress: false
 
 jobs:
   build-mcp:
@@ -78,7 +79,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
