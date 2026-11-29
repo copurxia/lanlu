@@ -96,7 +96,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
@@ -248,7 +253,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
@@ -467,7 +477,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
@@ -702,7 +717,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
@@ -843,7 +863,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
@@ -979,7 +1004,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
@@ -1206,7 +1236,12 @@ jobs:
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
           # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git_auth fetch -q --unshallow --tags origin || {
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
               echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
           fi
           # pull_request 事件的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
