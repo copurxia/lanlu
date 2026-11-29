@@ -302,28 +302,28 @@ $:
       name: mcp
       ifModify:
         - apps/mcp/**
+        - .cnb.yml
+        - scripts/setup-musl-toolchain.sh
       runner:
         tags: cnb:arch:amd64
       docker:
-        # 默认镜像 cnbcool/default-build-env 没有 rustup/cargo（rustup: command not found, exit 127），
-        # mcp 构建需要自带 Rust 工具链的官方镜像。
+        # rust:*-slim 自带 rustup/cargo，位于 /usr/local/cargo/bin（镜像 ENV 的 PATH 里）。
+        # 但 Debian 的 /etc/profile 会为 root 无条件重写 PATH，`bash -l` 会丢掉它，
+        # 报 rustup/cargo command not found（issue #18）。因此涉及工具链的 step
+        # 一律用非 login shell，并显式补回 CARGO_HOME/bin。
         image: rust:1.98.1-slim
       env:
         TZ: Asia/Shanghai
       stages:
         - name: Install musl toolchain
           script: |
-            bash -lc '
-              set -eux
-              apt-get update
-              apt-get install -y --no-install-recommends musl-tools zip
-              rustup target add x86_64-unknown-linux-musl
-            '
+            bash -c 'bash scripts/setup-musl-toolchain.sh'
 
         - name: Build lanlu-mcp (static musl)
           script: |
-            bash -lc '
+            bash -c '
               set -eux
+              export PATH="${CARGO_HOME:-/usr/local/cargo}/bin:$PATH"
               cd apps/mcp
               CC_x86_64_unknown_linux_musl=musl-gcc \
                 cargo build --release --target x86_64-unknown-linux-musl
@@ -331,7 +331,7 @@ $:
 
         - name: Package lanlu-mcp zip
           script: |
-            bash -lc '
+            bash -c '
               set -eux
               rm -rf dist
               mkdir -p dist/lanlu-mcp

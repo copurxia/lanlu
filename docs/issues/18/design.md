@@ -9,14 +9,14 @@
 ```bash
 #!/usr/bin/env bash
 set -eux
-# 1. apt 安装 musl-tools 与 curl（sudo 兼容 root 容器）
+# 1. apt 安装 musl-tools、curl、zip（sudo 兼容 root 容器；zip 供 Package step 用）
 if command -v sudo >/dev/null 2>&1; then
   SUDO=sudo
 else
   SUDO=
 fi
 $SUDO apt-get update
-$SUDO apt-get install -y --no-install-recommends musl-tools curl
+$SUDO apt-get install -y --no-install-recommends musl-tools curl zip
 # 2. 引导安装 rustup（runner/容器镜像不带 Rust 工具链）
 if ! command -v rustup >/dev/null 2>&1; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -67,6 +67,22 @@ CC_x86_64_unknown_linux_musl=musl-gcc \
 ```
 
 并补充文字说明：镜像不带 Rust 工具链、`musl-tools` 不含 rustup、默认安装到 `$HOME/.cargo`/`$HOME/.rustup`、PATH 不跨 shell。
+
+## 追加修复：CNB mcp 流水线的真实失败点
+
+issue 的原始日志来自 `.cnb.yml` 的 mcp 流水线，而非 GitHub/Gitea workflow。该流水线
+已使用 `rust:1.98.1-slim`（自带 rustup/cargo，`CARGO_HOME=/usr/local/cargo`），失败
+原因是 Debian `/etc/profile` 为 root 重写 `PATH`，`bash -lc` 丢掉 `/usr/local/cargo/bin`。
+
+因此追加：
+
+1. `.cnb.yml` 的 mcp 流水线改用 `bash -c`（非 login shell）；Build step 显式
+   `export PATH="${CARGO_HOME:-/usr/local/cargo}/bin:$PATH"`；
+2. Install step 复用 `scripts/setup-musl-toolchain.sh`；
+3. `ifModify` 加入 `.cnb.yml` 与脚本路径，避免只改脚本/配置时不触发验证；
+4. 脚本兼容预装镜像：先探测 `${CARGO_HOME}/bin`、`$HOME/.cargo/bin`、
+   `/usr/local/cargo/bin` 下的 rustup，再决定是否 curl 安装；`$HOME/.cargo/env`
+   仅在存在时 source。
 
 ## 替代方案（未采纳）
 

@@ -26,7 +26,7 @@ musl libc 与 `musl-gcc`，**不会**提供 `rustup`/`cargo`，直接执行
 bash scripts/setup-musl-toolchain.sh
 ```
 
-脚本依次安装 `musl-tools` + `curl`、引导安装 rustup、添加
+脚本依次安装 `musl-tools` + `curl` + `zip`、引导安装 rustup、添加
 `x86_64-unknown-linux-musl` target（有 `sudo` 时用 `sudo apt-get`，root 容器直接
 `apt-get`）。注意事项：
 
@@ -35,6 +35,10 @@ bash scripts/setup-musl-toolchain.sh
   `source "$HOME/.cargo/env"`（CI 的 Build/Test step 已包含这一步）。
 - rustup 默认安装到 `$HOME/.cargo`（env 脚本与 `cargo` 所在目录）和
   `$HOME/.rustup`（工具链与 target），root 用户下即 `/root/.cargo`、`/root/.rustup`。
+- 若镜像已自带 Rust（如 `rust:*-slim`，`CARGO_HOME=/usr/local/cargo`），脚本会直接
+  复用。但 Debian 的 `/etc/profile` 会为 root 重写 `PATH`，`bash -l` 会丢掉
+  `/usr/local/cargo/bin`，此时请用非登录 shell（`bash -c`），或先执行
+  `export PATH="$CARGO_HOME/bin:$PATH"`（issue #18）。
 - 装好环境后按上面的构建命令编译；`CC_x86_64_unknown_linux_musl=musl-gcc`
   用于让 Rust 静态链接 musl libc。
 

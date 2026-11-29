@@ -23,6 +23,18 @@
 | 与 issue 无关文件 | ✅ 未改 Rust 源码/Cargo 文件；未提交产物、凭证、SQLite、日志 |
 | 回滚 | ✅ 单 commit 可 revert；脚本不改动用户既有工具链之外的系统状态 |
 
+## 追加修复审查（2026-11-29）
+
+原始日志来自 `.cnb.yml` 的 mcp 流水线，之前的四处 workflow 并非失败点。追加审查：
+
+| 检查项 | 结论 |
+| --- | --- |
+| 真实失败点 | ✅ 日志命令（`musl-tools zip`、无 sudo、`bash -lc`）与 `.cnb.yml` mcp stage 一致；已核对 `rust:1.98.1-slim` 的 base layer `/etc/profile` 会为 root 重写 PATH |
+| 非 login shell | ✅ Install/Build 改 `bash -c`；Package 只做 cp/zip，无工具链依赖，保持原样 |
+| 预装镜像兼容 | ✅ 脚本探测 `${CARGO_HOME}/bin` 等路径；`$HOME/.cargo/env` 改为存在才 source |
+| 触发条件 | ✅ `ifModify` 增加 `.cnb.yml`、`scripts/setup-musl-toolchain.sh` |
+| 测试 | ✅ 新增 2 例 CNB 静态断言；脚本断言增加 CARGO_HOME 兼容 |
+
 ## 审查结论
 
 通过（无阻塞问题）。风险项只有「cli path filter 可能不触发 PR run」和「沙箱无法本地编译验证」，均已在 PR/issue 中明示。
