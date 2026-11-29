@@ -68,12 +68,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }
@@ -214,12 +220,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }
@@ -427,12 +439,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }
@@ -571,14 +589,14 @@ jobs:
             tar -xJf /tmp/lanlu-node.tar.xz -C /opt/lanlu-node --strip-components=1
             echo "/opt/lanlu-node/bin" >> "${GITHUB_PATH}"
           fi
-      - name: Setup pnpm (corepack)
+      - name: Setup pnpm
+        # 容器内是 root，npm -g 直装即可；corepack 的 npm 签名校验在部分
+        # corepack 版本上会撞 keyid 轮换（run 1598 extension 实测），不用。
         env:
-          # corepack 从 npm registry 拉 pnpm；国内走 npmmirror
-          COREPACK_NPM_REGISTRY: https://registry.npmmirror.com
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           set -eux
-          corepack enable
-          corepack prepare pnpm@10.33.0 --activate
+          npm install -g pnpm@10.33.0
           pnpm -v
       - name: Install frontend dependencies
         env:
@@ -656,12 +674,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }
@@ -791,12 +815,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }
@@ -921,12 +951,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }
@@ -1142,12 +1178,18 @@ jobs:
               '+refs/pull/*/head:refs/remotes/pull/*'
           }
           if ! fetch_refs; then
-            # 动网抖动会偶发挂掉 fetch（run 1586 guards / run 1587 extension，
-            # 17~19s 即失败）：清理半损坏的引用后重试一次，再失败才退出。
-            echo "::warning::fetch 首次失败，清理引用后重试一次"
-            sleep 3
+            # 动网/服务端抖动会偶发挂掉 fetch：run 1586 guards / run 1587
+            # extension 17~19s 失败；run 1591 orm-test 两次 HTTP 554（服务端
+            # 间歇故障）。清理半损坏引用后最多再试 2 次（退避 5s/15s）。
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
             rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
-            fetch_refs || {
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
               echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
               exit 1
             }

@@ -27,10 +27,12 @@ command -v wget >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recomme
 command -v unzip >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recommends unzip
 
 fetch() {
-  # 动网抖动会静默挂住（run 1490/1506 教训）：300s 看门狗 + 单次重试。
-  timeout 300 wget -qO "$2" "$1" || {
+  # 动网抖动会静默挂住（run 1490/1506 教训）；cangjie-lang.cn 的鉴权下载链路
+  # 慢，300s 会正好卡死（run 1591 server-test 实测首次 300s 超时），给 900s
+  # 看门狗 + 单次重试。
+  timeout 900 wget -qO "$2" "$1" || {
     echo "::warning::下载 $1 首次失败或超时，重试一次"
-    timeout 300 wget -qO "$2" "$1"
+    timeout 900 wget -qO "$2" "$1"
   }
 }
 
