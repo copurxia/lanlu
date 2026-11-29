@@ -1,0 +1,130 @@
+# Issue #23 测试用例与执行记录
+
+## 测试策略
+
+分三层，全部不依赖仓颉/Node 工具链，可在沙箱与 CI 直接运行：
+
+| 层 | 文件 | 覆盖 |
+| --- | --- | --- |
+| 计划 / 闭包 | `tools/xtask/tests/test_plan.py`、`test_real_repo_closure.py` | affected 输出、`--full`、`--write-plan`、`--github-output`、空计划回退、10 个曾漏包 |
+| 聚合门禁 | `tools/xtask/tests/test_gate.py`、`test_summary.py` | needs 失败/取消、plan 要求但 job 跳过、summary schema、`--allow-empty-summaries` |
+| workflow 契约 | `tests/test_ci_plan.py`、`tests/test_ci_china.py` | 触发模型、plan 门控、summary 步骤、`ci-required` 聚合、无境外 action |
+
+先写测试并确认失败，再实现到全绿（红→绿顺序见下）。
+
+## 用例清单
+
+### 计划 / 闭包
+
+1. `test_01_docs_change_yields_empty_arrays`：docs 改动 → 空 matrix。
+2. `test_02_lbase_change_uses_downstream_closure`：`lbase` 改动 → 闭包含 `lanlu`? 否，
+   含 `lbase/lcodec/lwindow/lanlu_client_next`，不含 `portcheck`（合成仓依赖不同）。
+3. `test_03_toolchain_change_yields_full_matrix`：`toolchain/` → 全量。
+4. `test_07_full_plan_selects_every_target`：`--full` → 全目标 + `ci` 全 true。
+5. `test_08_write_plan_and_github_output`：原子写 `plan.json`/`matrix.json`，
+   `$GITHUB_OUTPUT` 形式的 `orm=false` / `mode=affected` / `full=false`。
+6. `test_09_unknown_non_doc_change_falls_back_to_full`：未知非 docs 路径 →
+   `mode=full`、`fallback=empty_non_docs`。
+7. `test_10_docs_only_change_stays_empty`：docs-only 不触发全量。
+8. `test_11_platform_targets_are_registered`：`lanlu-platform-wayland`、
+   `lplatform-ohos` 进入包图，改动只命中自己。
+9. `test_real_repo_closure`：
+   - 10 个曾漏包的占位文件都存在；
+   - 每个路径都产生非空目标并命中预期 CI 分组
+     （lbase/lcodec/lwindow/lwp/lgpu/portcheck/sdl_stub_ffi → desktop|build；
+     lplatform-ohos/lpack-ohos → guards；lplatform-wayland → wayland）；
+   - 6 个库包的闭包继续传播到 `lanlu_client_next`；
+   - docs-only → 空；`.gitea/**` → 全目标；
+   - `apps/web` 不触发 server/desktop/orm；`apps/mobile` 只触发 mobile。
+
+### 聚合门禁
+
+1. `test_job_failure_makes_gate_red`：`needs.build=failure` → exit 1，
+   `failed_jobs=["build:failure"]`。
+2. `test_cancelled_job_is_infrastructure_visible`：`cancelled` 同样判红。
+3. `test_skipped_job_is_allowed`：非必需 job `skipped` 不红。
+4. `test_plan_requirement_rejects_skipped_job`：plan 说 server 要跑，
+   `server-test=skipped` → exit 1 且 `required_jobs_not_passed` 含 `server-test`。
+5. `test_plan_requirement_accepts_successful_job`：成功则通过。
+6. `test_required_job_missing_from_needs`：`--require-job guards` 缺失 → 红。
+7. `test_summary_*`：`build_summary()` 的 passed/failed/skipped 状态与失败消息。
+8. `test_gate_allows_empty_summaries_when_allowed`：artifact 上传 soft-fail 时
+   （`ARTIFACT_TOKEN` 未配置）空 summary 不误红。
+9. `test_plan_requires_needs_for_gate`：`--plan` 缺 `--needs` → config error(2)。
+
+### workflow 契约
+
+1. `test_triggers_cover_main_nightly_and_pull_requests`：`pull_request` 触发、
+   不使用 `paths-ignore`（否则 required check 长期 pending）、`push.branches [main, nightly]`。
+2. `test_plan_job_uses_xtask_and_publishes_artifacts`：plan 命令、`--write-plan`、
+   `--github-output "$outfile"`、`--full` + `--fallback-reason` 兜底、全零 before、
+   `ci-plan` artifact。
+3. `test_gated_jobs_require_plan_outputs`：6 个 job 的
+   `needs.plan.outputs.<group> == 'true'`。
+4. `test_guards_runs_always_after_plan`、`test_package_is_excluded_from_pull_requests`。
+5. `test_each_test_job_writes_summary`：7 个 job 的 marker + `ci-summary.sh <target>`。
+6. `test_wayland_job_runs_cargo_tests`：rsproxy 工具链 + `cargo test`。
+7. `test_ci_required_aggregates_needs_summaries_and_plan`：`if: always()`、9 个 needs、
+   `toJSON(needs)`、下载 artifact、`gate-result --needs --plan --require-job`。
+8. `test_summary_script_delegates_to_xtask` + `bash -n`（`test_ci_china`）。
+
+## 红基线（实现前）
+
+```text
+$ python3 -m unittest tools.xtask.tests.test_gate tools.xtask.tests.test_plan
+Ran 22 tests
+FAILED (failures=1, errors=11)   # matrix 缺 mode/ci；--full/--write-plan 未实现
+
+$ python3 -m unittest tools.xtask.tests.test_real_repo_closure tests.test_ci_plan
+Ran 11 tests
+FAILED (failures=21, errors=1)   # workflow 无 plan/ci-required；两个平台包不在包图
+```
+
+## 绿基线（实现后）
+
+```text
+$ python3 -m unittest discover -s tools/xtask/tests -t .
+Ran 71 tests in 2.869s
+OK
+
+$ python3 -m unittest discover -s tests
+Ran 93 tests in 34.345s
+OK
+
+$ python3 tools/check-layering.sh && python3 tools/check-no-sdl.sh \
+  && python3 tools/check-no-file-bridge.sh && python3 tools/check-deps.py \
+  && python3 tools/check-platform-isolation.py && python3 tools/check-docs-consistency.py
+全部 exit 0（PASS）
+
+$ python3 -m tools.xtask doctor --json
+status=warning, errors=[]（仅 cjc/cjpm 缺失与 pnpm 版本告警）
+```
+
+### summary / 门禁 CLI 冒烟
+
+```text
+$ env -u CLONE_TOKEN -u ARTIFACT_TOKEN bash scripts/ci-summary.sh demo ok /tmp/cistest
+demo    passed
+（artifact 上传因无 token 失败，soft-fail 后 exit 0）
+exit=0
+$ ... marker 缺失 → exit=1，summary 记录 marker missing
+```
+
+### workflow 语法
+
+用 Go `gopkg.in/yaml.v3`（本机 module cache，不入库）解析
+`.gitea/workflows/build.yaml`：`OK jobs=10`；逐 job 确认 needs/if 与步骤顺序
+（plan → orm-test/server-test/build/package/mcp/client-next-test/wayland-test/guards
+→ ci-required）。
+
+## 未能在本环境验证
+
+- Gitea Actions 实跑（`needs.plan.outputs`、`toJSON(needs)`、`always()` 的
+  act_runner 行为）：本沙箱不执行 Actions；若表达式不被支持，`ci-required`
+  会以 config/必要 job 缺失显红，不会静默变绿。
+- 仓颉工具链缺失（`cjc`/`cjpm` not found），`server-test`/`client-next-test`/
+  `build` 的原生命令无法本地执行；这些 job 只做了 workflow 静态契约验证。
+- PR p50 ≤12 分钟：单 runner 队列 + 40 分钟上限，需实际 run 样本；本次只记录
+  plan 的本地耗时为秒级（<1s），不冒充 p50。
+- `lplatform-wayland` 的 `cargo test`：本机 cargo 存在但依赖未缓存，未执行；
+  CI 侧由 `wayland-test` job 首次实跑验证。

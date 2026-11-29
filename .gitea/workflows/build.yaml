@@ -1,6 +1,13 @@
 name: Build
 run-name: ${{ github.actor }} is trying to auto compile with Actions 🚀
-on: [push]
+# issue #23：PR 快速门禁。普通分支的 push 不再触发重型 build（由 PR run 承担），
+# 只保留集成分支 main / nightly。docs-only 也照常触发：plan 输出空矩阵后只跑
+# plan / guards / ci-required，保证单一 required 检查始终有结论（若用 paths-ignore
+# 跳过整个 workflow，required check 会长期 pending）。
+on:
+  push:
+    branches: [main, nightly]
+  pull_request:
 
 # 全局串行队列：单台宿主机同时跑 3 个重型 workflow 会被 OOM 杀掉
 # （run 1614-1616 实测：apt/rustup/cangjie 下载并发时三个 job 同时被
@@ -11,7 +18,163 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    # issue #23：affected 闭包计算。纯 stdlib（python3 + git），不装工具链、不进容器；
+    # base 不可用或 plan 失败/空计划（非 docs）时回退全量。plan.json / matrix.json
+    # 作为 ci-plan artifact 入库，供审计与 ci-required 聚合。
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      orm: ${{ steps.plan.outputs.orm }}
+      server: ${{ steps.plan.outputs.server }}
+      build: ${{ steps.plan.outputs.build }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      mcp: ${{ steps.plan.outputs.mcp }}
+      web: ${{ steps.plan.outputs.web }}
+      mobile: ${{ steps.plan.outputs.mobile }}
+      extension: ${{ steps.plan.outputs.extension }}
+      wayland: ${{ steps.plan.outputs.wayland }}
+      guards: ${{ steps.plan.outputs.guards }}
+      full: ${{ steps.plan.outputs.full }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Check out repository code
+        env:
+          CLONE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          CLONE_SHA: ${{ github.sha }}
+          CLONE_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # 不用 actions/checkout：该 action 每次运行都要从 github.com 拉取 action 本体，
+          # runner 出口网络抖动时会在 job 初始化阶段整体失败（run 1502 server-test：
+          # "could not fetch remote 'origin': Recv failure: Connection reset by peer"）。
+          # 这里改为直接向本实例 fetch。为了不引入语义变化，一次拉全部分支、tags 与
+          # PR head：比 actions/checkout 默认的 depth=1 更宽，affected/守卫的 git 依赖不受影响。
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+          cd "${GITHUB_WORKSPACE:-$PWD}"
+          # 复用工作目录时 .git 可能损坏（上一轮被中断），用 rev-parse 探测而不是只看目录存在。
+          if ! git rev-parse --git-dir >/dev/null 2>&1; then
+            rm -rf .git
+            git init -q
+          fi
+          if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$CLONE_URL"
+          else
+            git remote add origin "$CLONE_URL"
+          fi
+          # 自托管 runner 复用工作目录时，上一轮的未跟踪文件会挡住 checkout。
+          git clean -ffdxq
+          # 认证用环境变量而不是 `git -c http.extraheader=...`：后者会把 token 写进
+          # 进程 argv，同机任意用户 `ps` 可见。GIT_CONFIG_* 只进进程 environ，作用域
+          # 限于本 step 的 shell（函数内前置赋值，不 export，不影响后续步骤）。
+          git_auth() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
+          }
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
+              '+refs/heads/*:refs/remotes/origin/*' \
+              '+refs/tags/*:refs/tags/*' \
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
+          fi
+          # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
+          # 补齐历史，避免依赖 git 历史的步骤（affected、计数类守卫）静默失真。
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
+              echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
+          fi
+          # PR 的 github.sha 可能是服务端生成的合并提交，不在 heads/tags/pull
+          # 任何一个 ref 上；此时按 SHA 直接取（Forgejo 支持按 SHA fetch，本机已实测）。
+          if ! git rev-parse --verify -q "${CLONE_SHA}^{commit}" >/dev/null; then
+            git_auth fetch -q --force origin "$CLONE_SHA"
+          fi
+          git checkout -q --force "$CLONE_SHA"
+          echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
+
+      - name: Set up Python
+        run: |
+          set -eux
+          if ! command -v python3 >/dev/null 2>&1; then
+            if command -v sudo >/dev/null 2>&1; then
+              sudo apt-get update && sudo apt-get install -y python3
+            else
+              apt-get update && apt-get install -y python3
+            fi
+          fi
+          python3 --version
+
+      - name: Compute affected plan
+        id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base="${PUSH_BEFORE:-}"
+          if [ "${EVENT_NAME:-}" = "pull_request" ]; then
+            base="${PR_BASE:-}"
+          fi
+          valid=0
+          case "$base" in
+            ""|0000000000000000000000000000000000000000) ;;
+            *)
+              if git cat-file -e "${base}^{commit}" 2>/dev/null; then valid=1; fi
+              ;;
+          esac
+          mkdir -p target/ci
+          # 先写临时 outfile，成功后才 append 到 $GITHUB_OUTPUT：plan 失败回退时
+          # 不会留下半截 key=value。
+          outfile="$(mktemp)"
+          trap 'rm -f "$outfile"' EXIT
+          if [ "$valid" -eq 1 ]; then
+            if python3 -m tools.xtask plan --github-matrix --base "$base" \
+                 --write-plan target/ci --github-output "$outfile"; then
+              echo "plan: affected base=$base"
+              cat "$outfile" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            reason=planner_error
+            echo "::warning::affected plan 失败，回退全量矩阵"
+          else
+            reason=base_unavailable
+            echo "::warning::base 不可用（'$base'），回退全量矩阵"
+          fi
+          python3 -m tools.xtask plan --github-matrix --full --fallback-reason "$reason" \
+            --write-plan target/ci --github-output "$outfile"
+          cat "$outfile" >> "$GITHUB_OUTPUT"
+
+      - name: Upload plan artifacts
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh ci-plan --soft-fail --allow-empty \
+            target/ci/plan.json target/ci/matrix.json
+
   orm-test:
+    needs: plan
+    if: needs.plan.outputs.orm == 'true'
     # ORM 三包（csorm / csorm_macros / postgresql-driver）cjpm test。
     # 依赖真实 PostgreSQL：service 容器 + pg_trgm/unaccent 扩展 + bench_rows 种子。
     # 独立于主 build job（无需 vips/rocksdb 等重依赖），失败快速可见。
@@ -168,7 +331,19 @@ jobs:
           cd packages/postgresql-driver
           cjpm test
 
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-orm-test-ok
+
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh orm-test target/test-results/.ci-orm-test-ok
+
   server-test:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
     # 根包 12 个用例。数据库用例连不上库时会静默打印 [skip] 并返回成功，
     # 因此本 job 同时提供 PostgreSQL 服务并在测试后把 [skip] 视为失败。
     runs-on: ubuntu-latest
@@ -383,6 +558,9 @@ jobs:
             exit 1
           fi
 
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-server-test-ok
+
       - name: Upload root test report
         if: always()
         env:
@@ -393,7 +571,16 @@ jobs:
           bash scripts/upload-artifact.sh server-test-results --soft-fail --allow-empty \
             apps/server/target/test-results/
 
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh server-test target/test-results/.ci-server-test-ok
+
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     # Keep the build container on the exact runtime-image snapshot. Linking on
     # a bare runner gives the binary an Ubuntu 24.04 soname while Dockerfile
     # provides Ubuntu 26.04 libraries, so package smoke fails at startup.
@@ -414,7 +601,7 @@ jobs:
         run: |
           set -eux
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git nodejs
+          apt-get install -y --no-install-recommends ca-certificates git nodejs python3
           node --version
           git --version
 
@@ -654,8 +841,21 @@ jobs:
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
           bash scripts/upload-artifact.sh release --soft-fail app/main app/frontend
+
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-build-ok
+
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh build target/test-results/.ci-build-ok
+
   package:
     needs: build
+    # 镜像构建是长 job（L5），PR 快速门禁不等待；push 到 main/nightly 时仍随 build 运行。
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
@@ -802,6 +1002,8 @@ jobs:
           cache-from: type=registry,ref=${{ steps.image_meta.outputs.image }}-cache
 
   mcp:
+    needs: plan
+    if: needs.plan.outputs.mcp == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
@@ -916,7 +1118,19 @@ jobs:
         run: |
           bash scripts/upload-artifact.sh lanlu-mcp --soft-fail dist/lanlu-mcp-*.zip
 
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-mcp-ok
+
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh mcp target/test-results/.ci-mcp-ok
+
   client-next-test:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
     # 桌面端 261 例。此前只在 .github 跑，而 GitHub 镜像停在 cd914c29，等于无验证。
     # 复用 build job 的 26.04 容器：SDL3 走 Ubuntu 26.04 的 apt（3.4.2 / ttf 3.2.2），
     # soname 与仓库原先期望的 libSDL3.so.0.4.2 / libSDL3_ttf.so.0.2.2 一致。
@@ -942,7 +1156,7 @@ jobs:
         run: |
           set -eux
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git nodejs curl
+          apt-get install -y --no-install-recommends ca-certificates git nodejs curl python3
           node --version
 
       - name: Check out repository code
@@ -1168,7 +1382,117 @@ jobs:
           bash scripts/upload-artifact.sh client-next-test-results --soft-fail --allow-empty \
             apps/desktop/target/test-results/
 
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-client-next-test-ok
+
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh client-next-test target/test-results/.ci-client-next-test-ok
+
+  wayland-test:
+    # issue #23：lplatform-wayland 此前只在 GitHub guards 里"有 cargo 才跑"，
+    # Gitea 单 runner 没有 cargo 时等于从不执行。受影响时安装 rsproxy 工具链并跑
+    # 协议/编码单测（20 分钟量级，低于 runner 40 分钟上限）。
+    needs: plan
+    if: needs.plan.outputs.wayland == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository code
+        env:
+          CLONE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          CLONE_SHA: ${{ github.sha }}
+          CLONE_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # 与其它 job 同款：不走 actions/checkout，直接向本实例 fetch 并补全历史。
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+          cd "${GITHUB_WORKSPACE:-$PWD}"
+          if ! git rev-parse --git-dir >/dev/null 2>&1; then
+            rm -rf .git
+            git init -q
+          fi
+          if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$CLONE_URL"
+          else
+            git remote add origin "$CLONE_URL"
+          fi
+          git clean -ffdxq
+          git_auth() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
+          }
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
+              '+refs/heads/*:refs/remotes/origin/*' \
+              '+refs/tags/*:refs/tags/*' \
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
+          fi
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
+              echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
+          fi
+          if ! git rev-parse --verify -q "${CLONE_SHA}^{commit}" >/dev/null; then
+            git_auth fetch -q --force origin "$CLONE_SHA"
+          fi
+          git checkout -q --force "$CLONE_SHA"
+          echo "checked out $(git rev-parse HEAD)"
+
+      - name: Install Rust toolchain (domestic)
+        run: bash scripts/setup-musl-toolchain.sh
+
+      - name: Install Wayland build dependencies
+        # wayland-client/wayland-server 的 system 后端需要链接库；只装 runtime 在
+        # 裸 runner 上可能缺 unversioned .so，这里显式补 -dev 头文件/符号链接。
+        run: |
+          set -eux
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          bash scripts/apt-prepare.sh
+          $SUDO apt-get install -y --no-install-recommends \
+            libwayland-dev libxkbcommon-dev pkg-config
+
+      - name: Run lplatform-wayland tests
+        run: |
+          . "$HOME/.cargo/env"
+          cd packages/lplatform-wayland
+          cargo test --quiet
+
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-wayland-test-ok
+
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh wayland-test target/test-results/.ci-wayland-test-ok
+
   guards:
+    needs: plan
+    # L0 静态门禁始终运行（即使 plan 失败），并作为 ci-required 的必需 job。
+    if: always()
     # 静态门禁在 Gitea 侧始终运行：Gitea 是唯一实际验收通道，而 .github 的
     # guards job 受镜像阻塞。本 job 覆盖 .github/workflows/client-next.yml 的 guards
     # 中**不需要仓颉工具链**的部分：静态扫描（deps/platform/layering/SDL/文件桥/docs）
@@ -1324,3 +1648,163 @@ jobs:
           bash tools/check-no-sdl.sh
           bash tools/check-no-file-bridge.sh
           python3 tools/check-docs-consistency.py
+
+      - name: Mark tests passed
+        run: mkdir -p target/test-results && touch target/test-results/.ci-guards-ok
+
+      - name: Write summary
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: bash scripts/ci-summary.sh guards target/test-results/.ci-guards-ok
+
+  ci-required:
+    # issue #23：单一 required。只聚合，不跑业务测试；任一 job 失败/cancelled/
+    # timed_out、plan 要求运行却被跳过、summary 出现 failed/infra/config → 红。
+    if: always()
+    needs:
+      - plan
+      - orm-test
+      - server-test
+      - build
+      - package
+      - mcp
+      - client-next-test
+      - wayland-test
+      - guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository code
+        env:
+          CLONE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          CLONE_SHA: ${{ github.sha }}
+          CLONE_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+          cd "${GITHUB_WORKSPACE:-$PWD}"
+          if ! git rev-parse --git-dir >/dev/null 2>&1; then
+            rm -rf .git
+            git init -q
+          fi
+          if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$CLONE_URL"
+          else
+            git remote add origin "$CLONE_URL"
+          fi
+          git clean -ffdxq
+          git_auth() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
+          }
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
+              '+refs/heads/*:refs/remotes/origin/*' \
+              '+refs/tags/*:refs/tags/*' \
+              '+refs/pull/*/head:refs/remotes/pull/*'
+          }
+          if ! fetch_refs; then
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
+          fi
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
+              echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
+          fi
+          if ! git rev-parse --verify -q "${CLONE_SHA}^{commit}" >/dev/null; then
+            git_auth fetch -q --force origin "$CLONE_SHA"
+          fi
+          git checkout -q --force "$CLONE_SHA"
+          echo "checked out $(git rev-parse HEAD)"
+
+      - name: Set up Python
+        run: |
+          set -eux
+          if ! command -v python3 >/dev/null 2>&1; then
+            if command -v sudo >/dev/null 2>&1; then
+              sudo apt-get update && sudo apt-get install -y python3
+            else
+              apt-get update && apt-get install -y python3
+            fi
+          fi
+          python3 --version
+
+      - name: Download summaries and plan
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          set -u
+          mkdir -p target/ci-summaries target/ci
+          for job in orm-test server-test build mcp client-next-test wayland-test guards; do
+            if bash scripts/download-artifact.sh "summary-$job" "target/ci-summaries/$job"; then
+              echo "summary: $job"
+            else
+              echo "::warning::summary-$job 不可用（job 可能被跳过或 ARTIFACT_TOKEN 未配置）"
+            fi
+          done
+          if ! bash scripts/download-artifact.sh ci-plan target/ci; then
+            echo "::warning::ci-plan artifact 不可用，改用 needs.plan.outputs 重建"
+          fi
+
+      - name: Aggregate gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          PLAN_ORM: ${{ needs.plan.outputs.orm }}
+          PLAN_SERVER: ${{ needs.plan.outputs.server }}
+          PLAN_BUILD: ${{ needs.plan.outputs.build }}
+          PLAN_DESKTOP: ${{ needs.plan.outputs.desktop }}
+          PLAN_MCP: ${{ needs.plan.outputs.mcp }}
+          PLAN_WEB: ${{ needs.plan.outputs.web }}
+          PLAN_MOBILE: ${{ needs.plan.outputs.mobile }}
+          PLAN_EXTENSION: ${{ needs.plan.outputs.extension }}
+          PLAN_WAYLAND: ${{ needs.plan.outputs.wayland }}
+          PLAN_GUARDS: ${{ needs.plan.outputs.guards }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$NEEDS_JSON" > target/ci/needs.json
+          if [ ! -s target/ci/plan.json ]; then
+            # artifact 上传是 soft-fail（ARTIFACT_TOKEN 未配置时必然失败），
+            # 用 plan job 的 outputs 重建最小 plan，不因产物缺失误红。
+            python3 - <<'PY'
+          import json, os
+          keys = ("orm", "server", "build", "desktop", "mcp", "web", "mobile", "extension", "wayland", "guards")
+          ci = {key: os.environ.get("PLAN_" + key.upper()) == "true" for key in keys}
+          with open("target/ci/plan.json", "w", encoding="utf-8") as handle:
+              json.dump({"mode": "reconstructed", "ci": ci}, handle)
+          PY
+          fi
+          python3 -m tools.xtask gate-result \
+            --summary target/ci-summaries \
+            --allow-empty-summaries \
+            --needs target/ci/needs.json \
+            --plan target/ci/plan.json \
+            --require-job plan \
+            --require-job guards \
+            --json | tee target/ci/gate.json
+
+      - name: Upload gate report
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh ci-gate --soft-fail --allow-empty \
+            target/ci/gate.json target/ci/needs.json target/ci/plan.json

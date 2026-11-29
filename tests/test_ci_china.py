@@ -66,6 +66,7 @@ class ScriptTests(unittest.TestCase):
             "scripts/setup-cangjie-toolchain.sh",
             "scripts/setup-musl-toolchain.sh",
             "scripts/apt-prepare.sh",
+            "scripts/ci-summary.sh",
         ):
             path = ROOT / rel
             self.assertTrue(path.is_file(), f"缺少 {rel}")
