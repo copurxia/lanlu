@@ -62,14 +62,16 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 - PR 描述含变更、测试证据、风险、回滚；issue 评论含根因、修复、PR 链接、验证结果。
 - 不合并 master、不部署、不手动 dispatch、不 push master。
 
-## CI 触发事实（2026-11-28）
+## CI 触发事实（2026-11-28，2026-11-30 更新）
 
-- `build.yaml` / `extension.yaml` / `build.yml` / `extension.yml` 均为 `on: [push]`，**没有** `pull_request` 触发器。
-  推送分支即产生 build + extension 两个 run；开 PR 不会再触发它们。
+- `extension.yaml` / `build.yml` / `extension.yml` 仍为 `on: [push]`（GitHub 镜像另有
+  路径过滤）；推送分支会触发 Gitea extension 一次。
+- **`build.yaml` 自 issue #23 起改为 `push.branches: [main, nightly]` + `pull_request`**：
+  普通分支 push 不再跑重型 build，PR run 是主门禁；docs-only PR 也触发（plan 空矩阵，
+  只跑 plan/guards/ci-required），不使用 `paths-ignore`（否则 required check 会长期 pending）。
+- `package`（镜像构建）在 PR 事件 `if: github.event_name != 'pull_request'` 跳过。
 - `cli.yaml`（`apps/mcp/**`）与 `client.yml`（`apps/mobile/**`）有路径过滤的 `pull_request` 触发。
 - `client-next.yml` 为 `apps/desktop/**` 等路径的 push（及可能的 PR）触发。
-- 因此「开 PR 只触发一次 PR run」的假设在本仓库对 build 主流程不成立；推送即跑。
-  为控制 run 数，docs-only 的 skill/脚手架 lane 建议等主修复合并后再推，避免额外 run。
 - 当前 CI 的 `Setup Cangjie` / `Set up job` 阶段存在基础设施性失败（main 同样失败），
   不能据此判定代码回归；需区分「环境失败」与「测试失败」。
 - `build.yaml` 等 Cangjie 类 job 跑在 `container: ubuntu:26.04@sha256:...` 里，
@@ -103,6 +105,27 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
   出来在临时 git 仓库执行做矩阵模拟，测试对象即真实脚本，不会漂移。
 - 单跑：`python3 -m unittest tests.test_client_release`（约 20–35s，含重试退避）。
 
+## affected 门禁（2026-11-30，issue #23 建立）
+
+`build.yaml` 的 PR 门禁分三层，全部可在本地静态验证：
+
+| 层 | job | 命令 / 产物 |
+| --- | --- | --- |
+| plan | `plan` | `python3 -m tools.xtask plan --github-matrix --base <sha> --write-plan target/ci --github-output "$GITHUB_OUTPUT"`；失败/空计划 `--full --fallback-reason ...` |
+| execute | 既有 job | `needs.plan.outputs.<group> == 'true'`；成功后 marker + `scripts/ci-summary.sh <target> <marker>` |
+| aggregate | `ci-required` | `gate-result --summary target/ci-summaries --allow-empty-summaries --needs needs.json --plan plan.json --require-job plan --require-job guards` |
+
+- `CI_GROUPS` 在 `tools/xtask/affected.py`；`PLAN_JOB_MAP` 在 `tools/xtask/gate.py`。
+- 10 个曾漏包由 `tools/xtask/tests/test_real_repo_closure.py` 锁定（真实 manifest）。
+- **Gitea 把 skipped job 报成 commit status success（"Has been skipped"）**：不能只信
+  `needs.<job>.result`。每个受门控 job 的 marker step 写 `ran=true` job output，
+  gate 对 plan 必需 job 同时检查 result 与 `outputs.ran`；扁平 needs 兼容。
+- **artifact 上传 soft-fail**（未配 `secrets.ARTIFACT_TOKEN` 时 401）：gate 以 needs +
+  `needs.plan.outputs` 重建的 plan 为主，summary 只作补充；`--allow-empty-summaries`。
+- 自测命令：
+  `python3 -m unittest discover -s tools/xtask/tests -t .`、
+  `python3 -m unittest tests.test_ci_plan`。
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -115,6 +138,9 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 | 测试失败 | 先修复或降级；无法完成时给出阻塞点、复现命令、已尝试步骤，禁止伪造结果 |
 | job 被 `exceeds the maximum run time` 击杀 | 看 job 日志尾部定位卡点；多半是境外下载 stall（action 本体/二进制），换国内镜像或手动安装（见 `build.yaml` 的 npmmirror node 模式） |
 | 新 workflow 引入境外 `uses:` | `tests/test_ci_china.py` 守卫已覆盖 `*.yaml` 与 `*.yml`（client.yml 曾靠 .yml 后缀逃逸，run 1642 事故后修复）；含 setup-java/cache 等一律不允许 |
+| `tar: <dir>: Cannot open: No such file or directory` | 多为 `upload-artifact.sh` 多文件同目录：tar `-C` 是累积语义。脚本已改绝对目录；用 `UPLOAD_ARTIFACT_DRY_RUN=1` 复现 |
+| 测试在 runner 上 `PermissionError: '/repo'` | 不要硬编码 `/repo`（runner 工作区属主不是 runner 用户）；用 `TemporaryDirectory` |
+| plan 要求运行的 job 显示 `success (Has been skipped)` | Gitea 语义；看 marker step 的 `ran=true` job output 是否出现在 needs.outputs |
 
 ## 已知坑
 
@@ -125,5 +151,9 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 ## 相关文件
 
 - `tools/xtask/`（测试编排）
+- `.gitea/workflows/build.yaml`（plan / 门控 / summary / ci-required）
+- `scripts/ci-summary.sh`、`scripts/upload-artifact.sh`、`scripts/download-artifact.sh`
+- `tests/test_ci_plan.py`、`tools/xtask/tests/test_real_repo_closure.py`
+- `docs/issues/23/{requirements,design,tests,review}.md`（本门禁的设计与实测记录）
 - `toolchain/versions.toml`（Cangjie 1.2.0 / Node / pnpm / Python 版本）
 - `justfile`（`just test`、`just ci`）
