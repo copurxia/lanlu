@@ -111,6 +111,8 @@ jobs:
           set -eux
           mkdir -p "$HOME/.npm-global"
           npm install -g --prefix "$HOME/.npm-global" pnpm@10.33.0
+          # GITHUB_PATH 只对后续 step 生效；本步内验证要手动 export
+          export PATH="$HOME/.npm-global/bin:$PATH"
           echo "$HOME/.npm-global/bin" >> "${GITHUB_PATH}"
           pnpm -v
 
