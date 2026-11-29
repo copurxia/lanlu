@@ -48,6 +48,23 @@
 3. tag `nightly` 不随 commit 移动（release body 携带最新 sha）——issue 只要求 release id 不变 + asset 替换，tag 移动未列入需求，避免 tag/release 分离操作风险。
 4. schedule 与 main push 共享 concurrency group（ref=main），极端情况 schedule 被 main push 取消——原配置即如此，未在本 issue 改动。
 
+## 第二轮审查（run 1642 事故后）
+
+**事故**：nightly 端到端首跑，quality 在 checkout 成功后卡死 `actions/setup-node@v4`
+境外拉 node 19 分钟，被 job 超时击杀；android-release 因 `needs` 连带 skip。
+**根因**：client.yml 仍含 4 类境外 action（setup-node/setup-java/cache/upload-artifact），
+此前国内化守卫 `test_ci_china.py` 只 glob `*.yaml`，`.yml` 逃逸。
+**修复**：见 design.md「去境外化」表——全部替换为已落地模式（build.yaml 的
+npmmirror node、upload-artifact.sh）或沙箱 curl 验证 200/302 的国内镜像
+（TUNA Adoptium、腾讯 gradle、华为云 maven）；守卫扩到 `*.yml` 并禁用
+setup-java/cache，防止回归。
+
+**剩余风险**：
+1. 华为云镜像若缺个别 artifact，构建显式报错（不静默回落）——主流 RN 依赖已抽查。
+2. dl.google.com（SDK/NDK）在 runner 网络的实际吞吐未验证，首跑才见分晓。
+3. 移除 cache 后每次全量冷构建，耗时换取确定性。
+4. gradle-wrapper.properties 的镜像 URL 同时作用于 GitHub 侧/本地——腾讯镜像全球可达，风险低。
+
 ## 结论
 
 实现覆盖 issue 全部验收标准的可本地验证部分（23 个新增测试 + 全仓 57 个测试通过）；构建与发布需 runner 实跑确认，失败会以红 job + 可定位错误暴露。

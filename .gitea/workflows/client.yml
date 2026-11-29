@@ -91,14 +91,25 @@ jobs:
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
+      - name: Install Node.js (npmmirror)
+        # 替代 actions/setup-node@v4：action 本体与 nodejs.org 下载都在境外，
+        # run 1642 实测卡在 node-versions 下载近 20 分钟撞 job 超时被杀。
+        # 版本钉死 v22.20.0（对齐原 setup-node 的 node-version: "22"）。
+        run: |
+          set -eux
+          if command -v node >/dev/null 2>&1 && [ "$(node -v)" = "v22.20.0" ]; then
+            echo "node 22.20.0 已就绪"
+          else
+            wget -qO /tmp/lanlu-node.tar.xz \
+              https://npmmirror.com/mirrors/node/v22.20.0/node-v22.20.0-linux-x64.tar.xz
+            mkdir -p "$HOME/lanlu-node"
+            tar -xJf /tmp/lanlu-node.tar.xz -C "$HOME/lanlu-node" --strip-components=1
+            echo "$HOME/lanlu-node/bin" >> "${GITHUB_PATH}"
+          fi
 
       - name: Install dependencies
+        env:
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           set -eux
           cd apps/mobile
@@ -278,34 +289,44 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "channel=$channel publish=$publish tag=$tag asset=$asset skip_build=$skip_build"
 
-      - name: Set up Node.js
+      - name: Install Node.js (npmmirror)
         if: ${{ env.SKIP_BUILD != 'true' }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
+        run: |
+          set -eux
+          if command -v node >/dev/null 2>&1 && [ "$(node -v)" = "v22.20.0" ]; then
+            echo "node 22.20.0 已就绪"
+          else
+            wget -qO /tmp/lanlu-node.tar.xz \
+              https://npmmirror.com/mirrors/node/v22.20.0/node-v22.20.0-linux-x64.tar.xz
+            mkdir -p "$HOME/lanlu-node"
+            tar -xJf /tmp/lanlu-node.tar.xz -C "$HOME/lanlu-node" --strip-components=1
+            echo "$HOME/lanlu-node/bin" >> "${GITHUB_PATH}"
+          fi
 
       - name: Install dependencies
         if: ${{ env.SKIP_BUILD != 'true' }}
+        env:
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           set -eux
           cd apps/mobile
           npm ci --no-audit --no-fund
 
-      - name: Set up JDK
+      - name: Install JDK 17 (Tsinghua Adoptium mirror)
+        # 替代 actions/setup-java@v4：action 本体与 adoptium API 都在境外。
+        # 清华 TUNA 镜像，版本钉死；$HOME 持久复用（自托管 runner）。
         if: ${{ env.SKIP_BUILD != 'true' }}
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Cache Android SDK
-        if: ${{ env.SKIP_BUILD != 'true' }}
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/android-sdk
-          key: android-sdk-${{ runner.os }}-12266719-platforms-37.0-build-37.0.0-ndk-27.1.12297006-cmake-3.22.1
+        run: |
+          set -eux
+          jdk_dir="$HOME/lanlu-jdk17"
+          if [ ! -x "$jdk_dir/bin/java" ]; then
+            wget -qO /tmp/lanlu-jdk17.tar.gz \
+              https://mirrors.tuna.tsinghua.edu.cn/Adoptium/17/jdk/x64/linux/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz
+            mkdir -p "$jdk_dir"
+            tar -xzf /tmp/lanlu-jdk17.tar.gz -C "$jdk_dir" --strip-components=1
+          fi
+          echo "JAVA_HOME=$jdk_dir" >> "$GITHUB_ENV"
+          echo "$jdk_dir/bin" >> "$GITHUB_PATH"
 
       - name: Set up Android SDK
         if: ${{ env.SKIP_BUILD != 'true' }}
@@ -363,16 +384,36 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      - name: Cache Gradle
+      - name: Write Gradle init script (HuaweiCloud maven mirror)
+        # google()/mavenCentral() 直连境外在自托管 runner 上不可靠（run 1642 实测
+        # github.com 下载卡死）。华为云镜像聚合 google/central（2026-11-29 实测
+        # react-android 元数据 200）。exclusiveContent 与仓库声明顺序无关地强制
+        # 走镜像：四个面（project/buildscript/pluginManagement/dependencyResolution-
+        # Management）都注入，代价是镜像缺 artifact 时不再回落境外源（主 流 RN 依赖
+        # 均在镜像内，缺了会显式报错）。
         if: ${{ env.SKIP_BUILD != 'true' }}
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+        run: |
+          set -eux
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/init.gradle" <<'EOF'
+          def MIRROR = 'https://mirrors.huaweicloud.com/repository/maven/'
+          def mirrorFirst = {
+              exclusiveContent {
+                  forRepository { maven { url MIRROR } }
+                  filter { includeGroupByRegex ".*" }
+              }
+          }
+          allprojects {
+              buildscript {
+                  repositories(mirrorFirst)
+              }
+              repositories(mirrorFirst)
+          }
+          settingsEvaluated { settings ->
+              settings.pluginManagement.repositories(mirrorFirst)
+              settings.dependencyResolutionManagement.repositories(mirrorFirst)
+          }
+          EOF
 
       - name: Build release APK
         if: ${{ env.SKIP_BUILD != 'true' }}
@@ -396,11 +437,14 @@ jobs:
 
       - name: Upload release APK artifact
         if: ${{ env.SKIP_BUILD != 'true' }}
-        uses: actions/upload-artifact@v3
-        with:
-          name: client-android-release
-          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
-          retention-days: 14
+        # 替代 actions/upload-artifact@v3（境外拉取不可靠）：走实例 Packages API，
+        # 与 build.yaml 同款脚本。--soft-fail：产物是锦上添花，不烧掉发布主流程。
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh client-android-release --soft-fail --allow-empty \
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 
       - name: Publish release
         # 发布失败必须红：gitea-release-publish.py 对非 404 错误、创建失败、
