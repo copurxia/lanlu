@@ -89,6 +89,15 @@ status（描述含 "skipped" → skipped），把扁平 `needs.json` 交给 `gat
 run 1678 的 plan job 已成功，只是旧版聚合 job 被框架卡住；新结构在本地单测与
 workflow 静态契约中覆盖，下一次 PR run 实测。
 
+### 10. wayland 单测需要 Wayland socket（本地实跑后修复）
+
+`cargo test --no-run` 通过（`liblwp_native.so` 修复有效），但 18 个用例里 13 个
+mock_compositor 用例报 `Could not find wayland compositor`。GitHub 侧只跑
+weston smoke、不跑 `cargo test`，所以此前没暴露。修复：wayland job 安装
+`weston libvulkan1`，测试步骤按 `tools/smoke-weston.sh` 同款启动
+`weston --backend=headless-backend.so` 并设 `WAYLAND_DISPLAY`。
+本沙箱无 weston，无法本地跑完 18 例；编译链接已验证。
+
 ## 正确性检查
 
 | 检查 | 结果 |
