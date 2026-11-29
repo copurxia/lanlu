@@ -11,13 +11,18 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GITEA = ROOT / ".gitea" / "workflows"
-WORKFLOWS = sorted(GITEA.glob("*.yaml"))
+# client.yml 曾因只 glob *.yaml 长期逃过本守卫（setup-node 等 4 类境外 action
+# 遗留，run 1642 实测卡死 node 下载撞 job 超时）。.yaml 与 .yml 都纳入。
+WORKFLOWS = sorted(list(GITEA.glob("*.yaml")) + list(GITEA.glob("*.yml")))
 BANNED_ACTIONS = (
     "actions/upload-artifact",
     "actions/download-artifact",
     "Zxilly/setup-cangjie",
     "actions/setup-node",
     "actions/setup-python",
+    # issue #22：setup-java 与 cache 同为境外 action 本体 + 境外 API，一并禁用
+    "actions/setup-java",
+    "actions/cache",
 )
 
 

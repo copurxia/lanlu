@@ -68,6 +68,29 @@ GET /repos/{repo}/releases/tags/{tag}
 - 复用 `softprops/action-gh-release`（GitHub 侧做法）：境外 action，违反 docs/ci-runner-china.md 约束。
 - 保留 `curl ... || true` 仅修 tag 逻辑：验收 7 要求失败红 + 可定位，`|| true` 必须消失。
 
+## 追加：client.yml 去境外化（run 1642 事故后，第二轮）
+
+nightly 端到端首跑暴露：quality 卡在 `actions/setup-node@v4` 境外拉 node 近 20 分钟，
+撞 job `timeout-minutes: 20` 被杀（"exceeds the maximum run time"），android-release
+连带 skip——**境外依赖使 #22 的"稳定构建"在该 runner 上不可达成**。此前国内化改造
+（PR #21）只清了 `*.yaml`，`.yml` 成盲区（`tests/test_ci_china.py` glob 修复）。
+
+替换清单（全部沿用仓库既有模式或实测可达镜像，2026-11-29 沙箱逐一 curl 验证）：
+
+| 境外项 | 替换 |
+| --- | --- |
+| `actions/setup-node@v4`（两 job） | npmmirror 手动装 node v22.20.0（build.yaml 同款模式） |
+| npm ci 默认 registry | `npm_config_registry=https://registry.npmmirror.com` |
+| `actions/setup-java@v4` | 清华 TUNA Adoptium JDK 17.0.21.1+2 tarball，装 `$HOME` 复用 |
+| `actions/cache@v4` ×2 | 移除（Gitea 侧从未命中过，纯冷路径） |
+| `actions/upload-artifact@v3` | `scripts/upload-artifact.sh`（实例 Packages API，--soft-fail） |
+| Gradle 依赖 google()/mavenCentral() | init.gradle 注入华为云镜像 + `exclusiveContent`（与声明顺序无关地强制优先，project/buildscript/pluginManagement/settings 四面覆盖） |
+| gradle wrapper services.gradle.org | 腾讯云镜像 `gradle-9.4.1-bin.zip`（gradle-wrapper.properties，全局受益） |
+| Android SDK dl.google.com | 保留（境内一般可达，已有重试参数） |
+
+代价：镜像缺 artifact 时不回落境外源（`exclusiveContent` 的语义），主流 RN 依赖均在
+镜像内，缺失会显式报错而非静默。init.gradle 随 job 写入 `$HOME/.gradle`，不入库。
+
 ## 回滚
 
 单 commit revert 即可恢复原 workflow/build.gradle；新增脚本与测试为独立新文件，删除无副作用。发布产物（release/asset）不受回滚影响。

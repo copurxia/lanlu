@@ -16,6 +16,8 @@
 | A6 | 发布走 `scripts/gitea-release-publish.py`；发布路径不得出现 `|| true` 吞错 | 2/7 |
 | A7 | release body 含短 sha、run URL、debug 签名说明 | 1/2/9 |
 | A8 | versionCode 公式为 yymmdd + 日内递增 nn，且结果 < 2^31 | 8 |
+| A9 | `.gitea` workflow 无任何境外 `uses:`（`test_ci_china` 守卫扩到 `*.yml`，禁用项含 setup-java/cache） | 1 |
+| A10 | 全部 run: 块 `bash -n` 语法校验通过 | 1 |
 
 ## B. 功能测试（stdlib mock Forgejo API，跑发布脚本）
 
