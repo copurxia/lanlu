@@ -113,15 +113,19 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 | --- | --- | --- |
 | plan | `plan` | `python3 -m tools.xtask plan --github-matrix --base <sha> --write-plan target/ci --github-output "$GITHUB_OUTPUT"`；失败/空计划 `--full --fallback-reason ...` |
 | execute | 既有 job | `needs.plan.outputs.<group> == 'true'`；成功后 marker + `scripts/ci-summary.sh <target> <marker>` |
-| aggregate | `ci-required` | `gate-result --summary target/ci-summaries --allow-empty-summaries --needs needs.json --plan plan.json --require-job plan --require-job guards` |
+| aggregate | `ci-required` | **无 `needs`**：自己重算 plan + `scripts/ci_wait_statuses.py` 轮询 commit status → `gate-result --summary target/ci-summaries --allow-empty-summaries --needs needs.json --plan plan.json --require-job plan --require-job guards` |
 
 - `CI_GROUPS` 在 `tools/xtask/affected.py`；`PLAN_JOB_MAP` 在 `tools/xtask/gate.py`。
 - 10 个曾漏包由 `tools/xtask/tests/test_real_repo_closure.py` 锁定（真实 manifest）。
 - **Gitea 把 skipped job 报成 commit status success（"Has been skipped"）**：不能只信
-  `needs.<job>.result`。每个受门控 job 的 marker step 写 `ran=true` job output，
-  gate 对 plan 必需 job 同时检查 result 与 `outputs.ran`；扁平 needs 兼容。
-- **artifact 上传 soft-fail**（未配 `secrets.ARTIFACT_TOKEN` 时 401）：gate 以 needs +
-  `needs.plan.outputs` 重建的 plan 为主，summary 只作补充；`--allow-empty-summaries`。
+  `needs.<job>.result`。受门控 job 的 marker step 还会写 `ran=true` job output 作为第二证据。
+- **Gitea 的 skipped need 会卡死 `always()` job**（go-gitea#27906；本实例 run 1678 实测
+  ci-required 永久 `Blocked by required conditions`）：聚合 job **不要用 `needs`**。
+  `ci-required` 自己算 plan，用 `scripts/ci_wait_statuses.py` 轮询
+  `GET /commits/<sha>/status`，把 `Build / <job>` 的 success/skipped/failure 写成扁平
+  `needs.json`，再交给 `gate-result`。
+- **artifact 上传 soft-fail**（未配 `secrets.ARTIFACT_TOKEN` 时 401）：gate 以轮询结果 +
+  自己重算的 plan 为主，summary 只作补充；`--allow-empty-summaries`。
 - 自测命令：
   `python3 -m unittest discover -s tools/xtask/tests -t .`、
   `python3 -m unittest tests.test_ci_plan`。
@@ -141,6 +145,7 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 | `tar: <dir>: Cannot open: No such file or directory` | 多为 `upload-artifact.sh` 多文件同目录：tar `-C` 是累积语义。脚本已改绝对目录；用 `UPLOAD_ARTIFACT_DRY_RUN=1` 复现 |
 | 测试在 runner 上 `PermissionError: '/repo'` | 不要硬编码 `/repo`（runner 工作区属主不是 runner 用户）；用 `TemporaryDirectory` |
 | plan 要求运行的 job 显示 `success (Has been skipped)` | Gitea 语义；看 marker step 的 `ran=true` job output 是否出现在 needs.outputs |
+| 聚合 job 永久 `Blocked by required conditions` | `needs` 指向被跳过的 job（go-gitea#27906）；聚合 job 去掉 `needs`，轮询 commit status |
 
 ## 已知坑
 
