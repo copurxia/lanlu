@@ -1707,21 +1707,14 @@ jobs:
         run: bash scripts/ci-summary.sh guards target/test-results/.ci-guards-ok
 
   ci-required:
-    # issue #23：单一 required。只聚合，不跑业务测试；任一 job 失败/cancelled/
-    # timed_out、plan 要求运行却被跳过、summary 出现 failed/infra/config → 红。
-    if: always()
-    needs:
-      - plan
-      - orm-test
-      - server-test
-      - build
-      - package
-      - mcp
-      - client-next-test
-      - wayland-test
-      - guards
+    # issue #23：单一 required。Gitea/Forgejo 已知问题：job 的 needs 指向被 if
+    # 跳过的 job 时，本 job 即使 if: always() 也不会被调度（#27906 / #31070；
+    # run 1678 实测 ci-required 永久 "Blocked by required conditions"）。
+    # 因此这里不使用 needs：自己算 plan、轮询 Build/<job> 的 commit status，
+    # 把结论写成扁平 needs.json 再交给 gate-result 聚合。
+    # 被跳过的 job 在 commit status description 里带 "Has been skipped"。
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - name: Check out repository code
         env:
@@ -1793,13 +1786,59 @@ jobs:
           fi
           python3 --version
 
-      - name: Download summaries and plan
+      - name: Compute affected plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base="${PUSH_BEFORE:-}"
+          if [ "${EVENT_NAME:-}" = "pull_request" ]; then
+            base="${PR_BASE:-}"
+          fi
+          valid=0
+          case "$base" in
+            ""|0000000000000000000000000000000000000000) ;;
+            *)
+              if git cat-file -e "${base}^{commit}" 2>/dev/null; then valid=1; fi
+              ;;
+          esac
+          mkdir -p target/ci target/ci-summaries
+          if [ "$valid" -eq 1 ]; then
+            if python3 -m tools.xtask plan --github-matrix --base "$base" \
+                 --write-plan target/ci >/tmp/ci-plan-matrix.json 2>/tmp/ci-plan.log; then
+              echo "plan: affected base=$base"
+              cat /tmp/ci-plan.log || true
+              exit 0
+            fi
+            echo "::warning::affected plan 失败，改用全量"
+            python3 -m tools.xtask plan --github-matrix --full --fallback-reason planner_error \
+              --write-plan target/ci >/dev/null
+          else
+            echo "::warning::base 不可用，改用全量"
+            python3 -m tools.xtask plan --github-matrix --full --fallback-reason base_unavailable \
+              --write-plan target/ci >/dev/null
+          fi
+
+      - name: Wait for build jobs
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_wait_statuses.py \
+            --server "$GITHUB_SERVER_URL" \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$GITHUB_SHA" \
+            --timeout 2100 --interval 20 \
+            --out target/ci/needs.json
+
+      - name: Download summaries and aggregate gate
         env:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
         run: |
-          set -u
-          mkdir -p target/ci-summaries target/ci
+          set -uo pipefail
           for job in orm-test server-test build mcp client-next-test wayland-test guards; do
             if bash scripts/download-artifact.sh "summary-$job" "target/ci-summaries/$job"; then
               echo "summary: $job"
@@ -1807,39 +1846,8 @@ jobs:
               echo "::warning::summary-$job 不可用（job 可能被跳过或 ARTIFACT_TOKEN 未配置）"
             fi
           done
-          if ! bash scripts/download-artifact.sh ci-plan target/ci; then
-            echo "::warning::ci-plan artifact 不可用，改用 needs.plan.outputs 重建"
-          fi
-
-      - name: Aggregate gate
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-          PLAN_ORM: ${{ needs.plan.outputs.orm }}
-          PLAN_SERVER: ${{ needs.plan.outputs.server }}
-          PLAN_BUILD: ${{ needs.plan.outputs.build }}
-          PLAN_DESKTOP: ${{ needs.plan.outputs.desktop }}
-          PLAN_MCP: ${{ needs.plan.outputs.mcp }}
-          PLAN_WEB: ${{ needs.plan.outputs.web }}
-          PLAN_MOBILE: ${{ needs.plan.outputs.mobile }}
-          PLAN_EXTENSION: ${{ needs.plan.outputs.extension }}
-          PLAN_WAYLAND: ${{ needs.plan.outputs.wayland }}
-          PLAN_GUARDS: ${{ needs.plan.outputs.guards }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$NEEDS_JSON" > target/ci/needs.json
-          # 诊断：Gitea 对 skipped job 报 success，ran output 是"真跑过"的证据。
           echo "needs: $(cat target/ci/needs.json)"
-          if [ ! -s target/ci/plan.json ]; then
-            # artifact 上传是 soft-fail（ARTIFACT_TOKEN 未配置时必然失败），
-            # 用 plan job 的 outputs 重建最小 plan，不因产物缺失误红。
-            python3 - <<'PY'
-          import json, os
-          keys = ("orm", "server", "build", "desktop", "mcp", "web", "mobile", "extension", "wayland", "guards")
-          ci = {key: os.environ.get("PLAN_" + key.upper()) == "true" for key in keys}
-          with open("target/ci/plan.json", "w", encoding="utf-8") as handle:
-              json.dump({"mode": "reconstructed", "ci": ci}, handle)
-          PY
-          fi
+          set +e
           python3 -m tools.xtask gate-result \
             --summary target/ci-summaries \
             --allow-empty-summaries \
@@ -1848,12 +1856,8 @@ jobs:
             --require-job plan \
             --require-job guards \
             --json | tee target/ci/gate.json
-
-      - name: Upload gate report
-        if: always()
-        env:
-          CLONE_TOKEN: ${{ github.token }}
-          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
-        run: |
+          rc=$?
+          set -e
           bash scripts/upload-artifact.sh ci-gate --soft-fail --allow-empty \
-            target/ci/gate.json target/ci/needs.json target/ci/plan.json
+            target/ci/gate.json target/ci/needs.json target/ci/plan.json || true
+          exit "$rc"

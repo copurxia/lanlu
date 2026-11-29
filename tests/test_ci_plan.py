@@ -122,22 +122,18 @@ class BuildWorkflowPlanTests(unittest.TestCase):
         self.assertIn("cd packages/lplatform-wayland", block)
         self.assertIn("cargo test", block)
 
-    def test_ci_required_aggregates_needs_summaries_and_plan(self) -> None:
+    def test_ci_required_aggregates_statuses_summaries_and_plan(self) -> None:
         block = job_block(self.text, "ci-required")
-        self.assertIn("if: always()", block)
-        for required in (
-            "plan",
-            "orm-test",
-            "server-test",
-            "build",
-            "package",
-            "mcp",
-            "client-next-test",
-            "wayland-test",
-            "guards",
-        ):
-            self.assertIn(required, block, f"ci-required needs 缺少 {required}")
-        self.assertIn("toJSON(needs)", block)
+        # Gitea/Forgejo bug：needs 指向 skipped job 时本 job 不会被调度（#27906）。
+        self.assertNotRegex(
+            block, r"(?m)^    needs:", "ci-required 不能依赖 needs，否则 skipped 会把门禁卡死"
+        )
+        self.assertIn("scripts/ci_wait_statuses.py", block)
+        self.assertIn("--repo \"$GITHUB_REPOSITORY\"", block)
+        self.assertIn("--sha \"$GITHUB_SHA\"", block)
+        self.assertIn("--out target/ci/needs.json", block)
+        self.assertIn("--write-plan target/ci", block, "ci-required 自己重算 plan")
+        self.assertIn("--fallback-reason", block)
         self.assertIn("download-artifact.sh", block)
         self.assertIn("summary-$job", block)
         self.assertIn("gate-result", block)
@@ -147,6 +143,7 @@ class BuildWorkflowPlanTests(unittest.TestCase):
         self.assertIn("--require-job guards", block)
         self.assertIn("--allow-empty-summaries", block)
         self.assertIn("upload-artifact.sh ci-gate", block)
+        self.assertNotIn("toJSON(needs)", block)
 
     def test_no_job_runs_business_tests_without_plan(self) -> None:
         # package 只依赖 build；其余业务 job 必须直接 needs plan。

@@ -138,7 +138,7 @@
 
 | 流水线 | 触发 | 内容 | 预算 | required |
 |---|---|---|---|---|
-| PR 快速门禁 | 所有 PR；仅 docs/`*.md` 可 `paths-ignore` | L0 全局；L1/L2 受影响包；L3 契约 | p50 10–12 分钟，p95 ≤15 | 单一 `ci-required` 聚合 |
+| PR 快速门禁 | 所有 PR；docs-only 走空计划（不用 paths-ignore，required 才有结论） | L0 全局；L1/L2 受影响包；L3 契约 | p50 10–12 分钟，p95 ≤15 | 单一 `ci-required` 聚合 |
 | Merge queue | `merge_group` | 同 PR，强制受影响 L2 | ≤18 分钟 | 同一聚合检查 |
 | Nightly | 每日定时 + 手动 | 全量 L0–L4、覆盖率、Windows 子集、Web E2E、Android debug、MCP | 45–60 分钟 | 失败通知，不阻塞 PR |
 | Release | tag/手动 | 全量、签名产物、OHOS 人工清单、性能/bench | 90–120 分钟 | release gate |
@@ -192,7 +192,10 @@ GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分�
 作为 `ci-plan` artifact 入库；base 不可用、plan 失败或非 docs 的空计划自动回退全量。
 `lplatform-ohos`（无 manifest）与 `lplatform-wayland`（Cargo）已补进包图。
 各测试 job 用 `needs.plan.outputs.<group>` 门控，成功后由 `scripts/ci-summary.sh`
-写 `summary.json` 并上传；`ci-required` 以 `xtask gate-result --needs --plan` 聚合，
+写 `summary.json` 并上传；`ci-required` **不使用 `needs`**（Gitea 对 needs 含 skipped job
+的 always() job 不调度，go-gitea#27906），改为自己重算 plan +
+`scripts/ci_wait_statuses.py` 轮询 commit status，再以
+`xtask gate-result --needs --plan` 聚合；
 plan 要求运行却被跳过的 job 也判红。PR 触发新增 `pull_request`（不用 `paths-ignore`：
 docs-only 走空计划，保证 required check 有结论），`package`（镜像）在 PR 跳过；
 普通分支 push 不再触发重型 build。

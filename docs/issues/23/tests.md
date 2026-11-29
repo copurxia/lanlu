@@ -64,9 +64,12 @@
 4. `test_guards_runs_always_after_plan`、`test_package_is_excluded_from_pull_requests`。
 5. `test_each_test_job_writes_summary`：7 个 job 的 marker + `ci-summary.sh <target>`。
 6. `test_wayland_job_runs_cargo_tests`：rsproxy 工具链 + `cargo test`。
-7. `test_ci_required_aggregates_needs_summaries_and_plan`：`if: always()`、9 个 needs、
-   `toJSON(needs)`、下载 artifact、`gate-result --needs --plan --require-job`。
+7. `test_ci_required_aggregates_statuses_summaries_and_plan`：**无 `needs`**、
+   自己算 plan、`ci_wait_statuses.py` 轮询、下载 summary、`gate-result --needs
+   --plan --require-job`、`ci-gate` artifact。
 8. `test_summary_script_delegates_to_xtask` + `bash -n`（`test_ci_china`）。
+9. `tests/test_ci_wait_statuses.py`：success/skipped/failure/pending 映射、
+   `Build / ` 上下文过滤、等待到全部结论、超时 timed_out。
 
 ## 红基线（实现前）
 
@@ -84,11 +87,11 @@ FAILED (failures=21, errors=1)   # workflow 无 plan/ci-required；两个平台�
 
 ```text
 $ python3 -m unittest discover -s tools/xtask/tests -t .
-Ran 74 tests in 5.849s
+Ran 74 tests in 2.362s
 OK
 
 $ python3 -m unittest discover -s tests
-Ran 94 tests in 35.951s
+Ran 101 tests in 34.423s
 OK
 
 $ python3 tools/check-layering.sh && python3 tools/check-no-sdl.sh \
@@ -127,6 +130,7 @@ $ ... marker 缺失 → exit=1，summary 记录 marker missing
 | guards 报 `PermissionError: '/repo'` | `test_coverage.py` 硬编码 `/repo`，runner 上该目录不可写 | 改用 `TemporaryDirectory` |
 | skipped job 的 commit status 是 `success (Has been skipped)` | Gitea 语义；只信 needs.result 会漏判 | marker step 写 `ran=true` job output；gate 对 plan 必需 job 检查 result + ran；单测覆盖 rich needs |
 | wayland-test 链接 `-llwp_native` 失败 | `packages/lwp/lib/liblwp_native.so` 不入库，独立 job 没有 guards 的前置生成 | job 内先 `bash packages/lwp/native/build.sh` 并装 `build-essential` |
+| ci-required 永久 Blocked by required conditions | Gitea/Forgejo 不为 `needs` 含 skipped job 的 `always()` job 调度（go-gitea#27906） | ci-required 去掉 `needs`，自己算 plan + `scripts/ci_wait_statuses.py` 轮询 commit status；`tests/test_ci_wait_statuses.py` 覆盖映射/超时 |
 
 run 1675 同时确认：`pull_request` 触发生效；plan 解析 base=`23fdd7cf` 成功并输出全量
 `ci` 布尔；10 个 job 全部注册；`ci-required` 正确聚合出

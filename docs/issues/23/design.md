@@ -107,22 +107,31 @@ workflow 模式（不依赖 `steps.*.outcome` 等表达式上下文）：
 
 ## ci-required 契约
 
-```yaml
-ci-required:
-  if: always()
-  needs: [plan, orm-test, server-test, build, package, mcp, client-next-test, wayland-test, guards]
+**不使用 `needs`**。Gitea/Forgejo 已知问题：job 的 `needs` 指向被 `if` 跳过的 job
+时，即使本 job 写 `if: always()` 也不会被调度（go-gitea#27906；修复
+PR #29464/#31070 未覆盖本实例；run 1678 实测永远 Blocked by required conditions）。
+
+```text
+ci-required (无 needs，timeout 40m)
+  1. checkout + 自己重算 plan（与 plan job 相同的 base 逻辑，失败回退全量）
+  2. python3 scripts/ci_wait_statuses.py --sha $GITHUB_SHA --out target/ci/needs.json
+     - 轮询 GET /api/v1/repos/{repo}/commits/{sha}/status
+     - 只取 "Build / <job>" 上下文（9 个 job，排除 ci-required 自身）
+     - success + description 含 skipped → result=skipped；failure/error → failure
+     - 全部非 pending 才返回；超时（2100s）→ timed_out（fail-closed）
+  3. 下载 summary-*（缺失只 warning）
+  4. xtask gate-result --summary target/ci-summaries --needs needs.json
+       --plan plan.json --require-job plan --require-job guards --allow-empty-summaries
 ```
 
-1. 下载 `summary-*`（缺失只 warning）与 `ci-plan`（缺失则用 `needs.plan.outputs` 重建）。
-2. `needs.json` 由 `${{ toJSON(needs) }}` 写入文件。
-3. `xtask gate-result --summary target/ci-summaries --needs needs.json --plan plan.json
-   --require-job plan --require-job guards --allow-empty-summaries`。
-4. 判定优先级：summary `config_error`(2) > `infra_error`(3) > failed/必要 job 未成功(1)
+1. 判定优先级：summary `config_error`(2) > `infra_error`(3) > failed/必要 job 未成功(1)
    > quarantine_only(4) > passed(0)。job 结果 `failure/cancelled/timed_out/startup_failure`
    一律 1；plan 要求但 job `skipped` 一律 1（防止 `if` 写错导致静默漏测）。
-5. `package`（镜像构建）不纳入 plan→job 必需集合：PR 上 `if: github.event_name != 'pull_request'`
-   跳过，push 上失败仍通过 `needs` 聚合变红。
-6. 聚合结果（needs/plan/gate）上传为 `ci-gate` artifact，便于审计。
+2. `package`（镜像构建）不在 `PLAN_JOB_MAP` 中，PR push 都只由 workflow 总结果体现
+   失败；快速门禁不等待镜像构建。
+3. 聚合结果（needs/plan/gate）上传为 `ci-gate` artifact，便于审计。
+4. 各测试 job 的 `ran=true` job output 仍保留：它是"真跑过"的第二证据，未来若
+   恢复 needs 模式可直接使用；当前 gate 以 commit status 为主。
 
 ## 触发模型
 
