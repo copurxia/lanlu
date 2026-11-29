@@ -192,8 +192,8 @@ GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分�
 作为 `ci-plan` artifact 入库；base 不可用、plan 失败或非 docs 的空计划自动回退全量。
 `lplatform-ohos`（无 manifest）与 `lplatform-wayland`（Cargo）已补进包图。
 各测试 job 用 `needs.plan.outputs.<group>` 门控，成功后由 `scripts/ci-summary.sh`
-写 `summary.json` 并上传；`ci-required` **不使用 `needs`**（Gitea 对 needs 含 skipped job
-的 always() job 不调度，go-gitea#27906），改为自己重算 plan +
+写 `summary.json` 并上传；`ci-required` **不使用 `needs`**（旧版 needs 聚合 job 曾延迟
+约 19 分钟才调度，形态同 go-gitea#27906 报告），改为自己重算 plan +
 `scripts/ci_wait_statuses.py` 轮询 commit status，再以
 `xtask gate-result --needs --plan` 聚合；
 plan 要求运行却被跳过的 job 也判红。PR 触发新增 `pull_request`（不用 `paths-ignore`：

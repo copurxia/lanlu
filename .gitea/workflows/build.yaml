@@ -1729,11 +1729,11 @@ jobs:
         run: bash scripts/ci-summary.sh guards target/test-results/.ci-guards-ok
 
   ci-required:
-    # issue #23：单一 required。Gitea/Forgejo 已知问题：job 的 needs 指向被 if
-    # 跳过的 job 时，本 job 即使 if: always() 也不会被调度（#27906 / #31070；
-    # run 1678 实测 ci-required 永久 "Blocked by required conditions"）。
-    # 因此这里不使用 needs：自己算 plan、轮询 Build/<job> 的 commit status，
-    # 把结论写成扁平 needs.json 再交给 gate-result 聚合。
+    # issue #23：单一 required，不使用 needs。run 1678 实测：旧版 needs 聚合 job 在
+    # 所有 need 结束后仍显示 "Blocked by required conditions" 约 19 分钟才被调度
+    # （随后正确 exit 1；形态与 go-gitea#27906 的报告一致，因果未证实）。
+    # 因此这里自己算 plan、轮询 Build/<job> 的 commit status，把结论写成扁平
+    # needs.json 再交给 gate-result 聚合。
     # 被跳过的 job 在 commit status description 里带 "Has been skipped"。
     runs-on: ubuntu-latest
     timeout-minutes: 40

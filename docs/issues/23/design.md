@@ -107,9 +107,9 @@ workflow 模式（不依赖 `steps.*.outcome` 等表达式上下文）：
 
 ## ci-required 契约
 
-**不使用 `needs`**。Gitea/Forgejo 已知问题：job 的 `needs` 指向被 `if` 跳过的 job
-时，即使本 job 写 `if: always()` 也不会被调度（go-gitea#27906；修复
-PR #29464/#31070 未覆盖本实例；run 1678 实测永远 Blocked by required conditions）。
+**不使用 `needs`**。run 1678 实测：旧版 needs 聚合 job 在所有 need 结束后仍显示
+`Blocked by required conditions` 约 19 分钟才被调度（随后正确 exit 1）；形态与
+go-gitea#27906 的报告一致，因果未证实。轮询方案不依赖框架对 skipped need 的调度行为。
 
 ```text
 ci-required (无 needs，timeout 40m)

@@ -126,9 +126,12 @@ class BuildWorkflowPlanTests(unittest.TestCase):
 
     def test_ci_required_aggregates_statuses_summaries_and_plan(self) -> None:
         block = job_block(self.text, "ci-required")
-        # Gitea/Forgejo bug：needs 指向 skipped job 时本 job 不会被调度（#27906）。
+        # run 1678 实测：needs 指向 skipped job 时，always() 聚合 job 在所有 need
+        # 结束后仍 Blocked 约 19 分钟才被调度（形态同 go-gitea#27906 报告）。
         self.assertNotRegex(
-            block, r"(?m)^    needs:", "ci-required 不能依赖 needs，否则 skipped 会把门禁卡死"
+            block,
+            r"(?m)^    needs:",
+            "ci-required 不能依赖 needs：skipped 依赖会让聚合长时间不出结论",
         )
         self.assertIn("scripts/ci_wait_statuses.py", block)
         self.assertIn("--repo \"$GITHUB_REPOSITORY\"", block)
