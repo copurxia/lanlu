@@ -101,6 +101,12 @@ class ScriptTests(unittest.TestCase):
             "rsproxy 必须先于官方源尝试",
         )
         self.assertIn("rsproxy-sparse", text, "需要 crates.io 镜像配置")
+        # 回归：PATH 注入必须先于 rustup 校验，否则刚装好的 rustup 被误判
+        # 失败而重复走官方安装（run 1597 cli job 实测）
+        self.assertLess(
+            text.index('export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"\n  command -v rustup'),
+            text.index("command -v rustup >/dev/null 2>&1 || official_install"),
+        )
 
     def test_upload_script_uses_instance_packages_api(self):
         text = (ROOT / "scripts" / "upload-artifact.sh").read_text(encoding="utf-8")
@@ -125,7 +131,11 @@ class WorkflowDomesticTests(unittest.TestCase):
         self.assertIn("npmmirror.com/mirrors/node/", ext)
         self.assertIn("npmmirror.com/mirrors/node/", build)
         self.assertIn("registry.npmmirror.com", ext)
-        self.assertIn("COREPACK_NPM_REGISTRY", build)
+        self.assertIn("npm_config_registry", build)
+        # corepack prepare 会撞 npm 签名轮换（run 1598）——禁止实际调用，
+        # 注释里解释原因不受影响
+        self.assertNotIn("corepack prepare", ext)
+        self.assertNotIn("corepack enable", ext)
 
     def test_artifact_sites_have_token_env(self):
         for wf in GITEA.glob("*.yaml"):

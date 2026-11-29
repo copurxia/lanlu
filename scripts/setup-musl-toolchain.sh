@@ -52,9 +52,11 @@ if ! command -v rustup >/dev/null 2>&1; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
   }
   rsproxy_install || official_install
-  # 兜底校验：镜像源失败必须落到官方源，不能带着"半装"状态继续
-  command -v rustup >/dev/null 2>&1 || official_install
+  # 注意顺序：先把工具链 bin 加进 PATH 再校验——否则刚装好的 rustup 找不到，
+  # 会误触发 official_install 重复安装（run 1597 cli job 实测：rsproxy 装好
+  # 却被误判失败，回退官方源后被墙挂死）。
   export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+  command -v rustup >/dev/null 2>&1 || official_install
 fi
 
 # crates.io 国内镜像（rsproxy sparse index）。仅当没有任何 cargo 配置时写入，

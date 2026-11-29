@@ -92,17 +92,18 @@ jobs:
             echo "/opt/lanlu-node/bin" >> "${GITHUB_PATH}"
           fi
 
-      - name: Install pnpm (corepack)
-        # 不用 npm install -g：全局 prefix（/usr/local/lib）对 runner 用户不可写
-        # （run 1592 EACCES）。corepack 随 npmmirror node 发行，shim 装回 node 目录，
-        # 包体下载到用户缓存；COREPACK_NPM_REGISTRY 走国内源。
+      - name: Install pnpm (user prefix)
+        # 两个坑都已实测：npm install -g 直装会 EACCES（/usr/local/lib 对
+        # runner 用户不可写，run 1592）；corepack 的签名校验会撞 npm 密钥轮换
+        # （Cannot find matching keyid，run 1598）。改用用户级 prefix 安装，
+        # 不需要 sudo，也不做签名校验；registry 走 npmmirror。
         env:
-          COREPACK_NPM_REGISTRY: https://registry.npmmirror.com
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           set -eux
-          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
-          $SUDO corepack enable pnpm
-          corepack prepare pnpm@10.33.0 --activate
+          mkdir -p "$HOME/.npm-global"
+          npm install -g --prefix "$HOME/.npm-global" pnpm@10.33.0
+          echo "$HOME/.npm-global/bin" >> "${GITHUB_PATH}"
           pnpm -v
 
       - name: Install dependencies

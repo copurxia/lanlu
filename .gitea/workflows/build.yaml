@@ -589,14 +589,14 @@ jobs:
             tar -xJf /tmp/lanlu-node.tar.xz -C /opt/lanlu-node --strip-components=1
             echo "/opt/lanlu-node/bin" >> "${GITHUB_PATH}"
           fi
-      - name: Setup pnpm (corepack)
+      - name: Setup pnpm
+        # 容器内是 root，npm -g 直装即可；corepack 的 npm 签名校验在部分
+        # corepack 版本上会撞 keyid 轮换（run 1598 extension 实测），不用。
         env:
-          # corepack 从 npm registry 拉 pnpm；国内走 npmmirror
-          COREPACK_NPM_REGISTRY: https://registry.npmmirror.com
+          npm_config_registry: https://registry.npmmirror.com
         run: |
           set -eux
-          corepack enable
-          corepack prepare pnpm@10.33.0 --activate
+          npm install -g pnpm@10.33.0
           pnpm -v
       - name: Install frontend dependencies
         env:
