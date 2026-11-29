@@ -70,11 +70,23 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
-              '+refs/heads/*:refs/remotes/origin/*' \
-              '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+          # 服务端间歇性 git 故障（554/瞬时拒连）在自托管 runner 上常见，
+          # build.yaml 同款 3 次重试；错误同时打 stdout（Forgejo 日志对部分
+          # stderr 缺失，run 1649 失败时无输出可定位）。指数退避 5s/10s。
+          fetch_ok=0
+          for attempt in 1 2 3; do
+            if git_auth fetch -q --prune --force origin \
+                '+refs/heads/*:refs/remotes/origin/*' \
+                '+refs/tags/*:refs/tags/*' \
+                '+refs/pull/*/head:refs/remotes/pull/*'; then
+              fetch_ok=1
+              break
+            fi
+            echo "::warning::fetch 第 $attempt 次失败（git.copur.xyz 间歇故障），重试前等待 $((attempt * 5))s"
+            sleep $((attempt * 5))
+          done
+          if [ "$fetch_ok" -ne 1 ]; then
+            echo "::error::fetch 失败：$CLONE_URL（重试 3 次耗尽；检查 github.token 读权限与服务端状态）"
             exit 1
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；
@@ -181,11 +193,21 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          if ! git_auth fetch -q --prune --force origin \
-              '+refs/heads/*:refs/remotes/origin/*' \
-              '+refs/tags/*:refs/tags/*' \
-              '+refs/pull/*/head:refs/remotes/pull/*'; then
-            echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+          # 与 quality 同款：3 次重试 + 错误走 stdout（run 1649 教训）
+          fetch_ok=0
+          for attempt in 1 2 3; do
+            if git_auth fetch -q --prune --force origin \
+                '+refs/heads/*:refs/remotes/origin/*' \
+                '+refs/tags/*:refs/tags/*' \
+                '+refs/pull/*/head:refs/remotes/pull/*'; then
+              fetch_ok=1
+              break
+            fi
+            echo "::warning::fetch 第 $attempt 次失败（git.copur.xyz 间歇故障），重试前等待 $((attempt * 5))s"
+            sleep $((attempt * 5))
+          done
+          if [ "$fetch_ok" -ne 1 ]; then
+            echo "::error::fetch 失败：$CLONE_URL（重试 3 次耗尽；检查 github.token 读权限与服务端状态）"
             exit 1
           fi
           # actions/checkout 默认 depth=1，复用旧工作区时仓库可能是 shallow 的；

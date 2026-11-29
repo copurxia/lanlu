@@ -91,6 +91,10 @@ nightly 端到端首跑暴露：quality 卡在 `actions/setup-node@v4` 境外拉
 代价：镜像缺 artifact 时不回落境外源（`exclusiveContent` 的语义），主流 RN 依赖均在
 镜像内，缺失会显式报错而非静默。init.gradle 随 job 写入 `$HOME/.gradle`，不入库。
 
+再追加（run 1649）：nightly 第二跑 quality 在 checkout 步骤 39s 失败、日志无
+stderr 输出——服务端间歇 git 故障（build.yaml 国内化时已记录 554 形态）。
+两 job 的 checkout 补 3 次重试（5s/10s 退避，build.yaml 同款）+ 错误信息走 stdout。
+
 ## 回滚
 
 单 commit revert 即可恢复原 workflow/build.gradle；新增脚本与测试为独立新文件，删除无副作用。发布产物（release/asset）不受回滚影响。
