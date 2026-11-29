@@ -34,8 +34,35 @@ done
 # runner/容器镜像不带 Rust 工具链，rustup/cargo 需自装（run 983/986 教训）。
 # 已有 rustup 的镜像跳过安装，但继续走 source + target add，保证两种环境一致。
 if ! command -v rustup >/dev/null 2>&1; then
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+  # CI 服务器在国内：优先 rsproxy（字节）镜像拉 rustup-init 与工具链，
+  # 镜像不可达时回退官方源（GitHub runner 上同样可用，只是稍慢）。
+  if curl --proto '=https' --tlsv1.2 -fsSL --max-time 20 \
+      -o /tmp/lanlu-rustup-init.sh https://rsproxy.cn/rustup-init.sh; then
+    export RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-https://rsproxy.cn}"
+    export RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-https://rsproxy.cn/rustup/update}"
+    sh /tmp/lanlu-rustup-init.sh -y --profile minimal
+  else
+    echo "rsproxy 不可达，回退官方源安装 rustup"
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+  fi
   export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+fi
+
+# crates.io 国内镜像（rsproxy sparse index）。仅当没有任何 cargo 配置时写入，
+# 不覆盖镜像预装（rust:*-slim）或本机/GitHub runner 上已有的源配置。
+if [ ! -f "${CARGO_HOME:-$HOME/.cargo}/config.toml" ] \
+   && [ ! -f "${CARGO_HOME:-$HOME/.cargo}/config" ]; then
+  mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+  cat > "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'TOML'
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+git-fetch-with-cli = true
+TOML
 fi
 
 # rustup 默认把 env 写到 $HOME/.cargo/env；预装镜像用的是 ${CARGO_HOME}/env 且
