@@ -175,6 +175,8 @@ jobs:
   orm-test:
     needs: plan
     if: needs.plan.outputs.orm == 'true'
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     # ORM 三包（csorm / csorm_macros / postgresql-driver）cjpm test。
     # 依赖真实 PostgreSQL：service 容器 + pg_trgm/unaccent 扩展 + bench_rows 种子。
     # 独立于主 build job（无需 vips/rocksdb 等重依赖），失败快速可见。
@@ -332,7 +334,11 @@ jobs:
           cjpm test
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-orm-test-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-orm-test-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         if: always()
@@ -344,6 +350,8 @@ jobs:
   server-test:
     needs: plan
     if: needs.plan.outputs.server == 'true'
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     # 根包 12 个用例。数据库用例连不上库时会静默打印 [skip] 并返回成功，
     # 因此本 job 同时提供 PostgreSQL 服务并在测试后把 [skip] 视为失败。
     runs-on: ubuntu-latest
@@ -559,7 +567,11 @@ jobs:
           fi
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-server-test-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-server-test-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload root test report
         if: always()
@@ -581,6 +593,8 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.build == 'true'
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     # Keep the build container on the exact runtime-image snapshot. Linking on
     # a bare runner gives the binary an Ubuntu 24.04 soname while Dockerfile
     # provides Ubuntu 26.04 libraries, so package smoke fails at startup.
@@ -843,7 +857,11 @@ jobs:
           bash scripts/upload-artifact.sh release --soft-fail app/main app/frontend
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-build-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-build-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         if: always()
@@ -1004,6 +1022,8 @@ jobs:
   mcp:
     needs: plan
     if: needs.plan.outputs.mcp == 'true'
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
@@ -1119,7 +1139,11 @@ jobs:
           bash scripts/upload-artifact.sh lanlu-mcp --soft-fail dist/lanlu-mcp-*.zip
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-mcp-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-mcp-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         if: always()
@@ -1131,6 +1155,8 @@ jobs:
   client-next-test:
     needs: plan
     if: needs.plan.outputs.desktop == 'true'
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     # 桌面端 261 例。此前只在 .github 跑，而 GitHub 镜像停在 cd914c29，等于无验证。
     # 复用 build job 的 26.04 容器：SDL3 走 Ubuntu 26.04 的 apt（3.4.2 / ttf 3.2.2），
     # soname 与仓库原先期望的 libSDL3.so.0.4.2 / libSDL3_ttf.so.0.2.2 一致。
@@ -1383,7 +1409,11 @@ jobs:
             apps/desktop/target/test-results/
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-client-next-test-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-client-next-test-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         if: always()
@@ -1398,6 +1428,8 @@ jobs:
     # 协议/编码单测（20 分钟量级，低于 runner 40 分钟上限）。
     needs: plan
     if: needs.plan.outputs.wayland == 'true'
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1480,7 +1512,11 @@ jobs:
           cargo test --quiet
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-wayland-test-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-wayland-test-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         if: always()
@@ -1493,6 +1529,8 @@ jobs:
     needs: plan
     # L0 静态门禁始终运行（即使 plan 失败），并作为 ci-required 的必需 job。
     if: always()
+    outputs:
+      ran: ${{ steps.mark.outputs.ran }}
     # 静态门禁在 Gitea 侧始终运行：Gitea 是唯一实际验收通道，而 .github 的
     # guards job 受镜像阻塞。本 job 覆盖 .github/workflows/client-next.yml 的 guards
     # 中**不需要仓颉工具链**的部分：静态扫描（deps/platform/layering/SDL/文件桥/docs）
@@ -1650,7 +1688,11 @@ jobs:
           python3 tools/check-docs-consistency.py
 
       - name: Mark tests passed
-        run: mkdir -p target/test-results && touch target/test-results/.ci-guards-ok
+        id: mark
+        run: |
+          mkdir -p target/test-results
+          touch target/test-results/.ci-guards-ok
+          echo "ran=true" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         if: always()
@@ -1780,6 +1822,8 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$NEEDS_JSON" > target/ci/needs.json
+          # 诊断：Gitea 对 skipped job 报 success，ran output 是"真跑过"的证据。
+          echo "needs: $(cat target/ci/needs.json)"
           if [ ! -s target/ci/plan.json ]; then
             # artifact 上传是 soft-fail（ARTIFACT_TOKEN 未配置时必然失败），
             # 用 plan job 的 outputs 重建最小 plan，不因产物缺失误红。

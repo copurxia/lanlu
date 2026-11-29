@@ -8,8 +8,11 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -106,6 +109,10 @@ class BuildWorkflowPlanTests(unittest.TestCase):
                 self.assertIn(f"ci-summary.sh {target} ", block)
                 self.assertIn("if: always()", block, "summary 步骤必须 always 执行")
                 self.assertIn(f".ci-{job}-ok", block, "成功标记缺失会让 summary 误判 failed")
+                # Gitea 把 skipped job 报成 success；ran output 用于 gate 区分真跑过。
+                self.assertIn("ran: ${{ steps.mark.outputs.ran }}", block)
+                self.assertIn("id: mark", block)
+                self.assertIn('echo "ran=true"', block)
 
     def test_wayland_job_runs_cargo_tests(self) -> None:
         block = job_block(self.text, "wayland-test")
@@ -157,6 +164,42 @@ class SummaryContractTests(unittest.TestCase):
         self.assertIn("--target", text)
         self.assertIn("upload-artifact.sh", text)
         self.assertIn("summary-$target", text)
+
+    def test_upload_script_packs_multiple_files_in_same_directory(self) -> None:
+        # 回归 run 1675 plan/ci-required：tar 的 -C 是累积语义，
+        # `-C target/ci a -C target/ci b` 的第二个 -C 会相对第一个解析而失败。
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp) / "repo"
+            (work / "target" / "ci").mkdir(parents=True)
+            (work / "target" / "ci" / "plan.json").write_text("{}", encoding="utf-8")
+            (work / "target" / "ci" / "matrix.json").write_text("{}", encoding="utf-8")
+            env = dict(os.environ)
+            env.update(
+                {
+                    "CLONE_TOKEN": "dummy",
+                    "ARTIFACT_TOKEN": "dummy",
+                    "GITHUB_REPOSITORY": "copur/lanlu",
+                    "GITHUB_SHA": "0123456789abcdef",
+                    "GITHUB_SERVER_URL": "https://example.invalid",
+                    "UPLOAD_ARTIFACT_DRY_RUN": "1",
+                }
+            )
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT / "scripts" / "upload-artifact.sh"),
+                    "ci-plan",
+                    "--soft-fail",
+                    "target/ci/plan.json",
+                    "target/ci/matrix.json",
+                ],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, proc.returncode, proc.stderr)
+            self.assertIn("dry-run", proc.stdout)
 
     def test_plan_script_writes_outputs_before_committing_to_github_output(self) -> None:
         text = BUILD.read_text(encoding="utf-8")

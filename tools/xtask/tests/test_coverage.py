@@ -96,10 +96,16 @@ class CompareBaselineTests(unittest.TestCase):
 
 
 class CollectPackageTests(unittest.TestCase):
+    def setUp(self):
+        # 不要硬编码 /repo：自托管 runner 的 /repo 属于其他用户，非 root 进程
+        # mkdir 会 PermissionError（run 1675 guards 实测）。每个用例用独立临时目录。
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output = self.root / "target/coverage"
+
     def test_happy_path_records_percent_and_html(self):
         run, calls = make_run(stdout="total coverage: 63.2%\n")
         record = cov.collect_package(
-            Path("/repo"), make_target(), Path("/repo/target/coverage"), 900, run=run
+            self.root, make_target(), self.output, 900, run=run
         )
         self.assertEqual(record["status"], "passed")
         self.assertEqual(record["percent"], 63.2)
@@ -119,7 +125,7 @@ class CollectPackageTests(unittest.TestCase):
             }
 
         record = cov.collect_package(
-            Path("/repo"), make_target(), Path("/repo/target/coverage"), 900, run=missing
+            self.root, make_target(), self.output, 900, run=missing
         )
         self.assertEqual(record["status"], "config_error")
         self.assertEqual(record["exit_code"], 2)
@@ -127,7 +133,7 @@ class CollectPackageTests(unittest.TestCase):
     def test_test_failure_stops_before_cjcov(self):
         run, calls = make_run(stdout="FAILED", code=1)
         record = cov.collect_package(
-            Path("/repo"), make_target(), Path("/repo/target/coverage"), 900, run=run
+            self.root, make_target(), self.output, 900, run=run
         )
         self.assertEqual(record["status"], "failed")
         self.assertEqual(len(calls), 1, "测试失败时不应再跑 cjcov")
@@ -136,7 +142,7 @@ class CollectPackageTests(unittest.TestCase):
     def test_unparseable_percent_stays_null(self):
         run, _ = make_run(stdout="done\n")
         record = cov.collect_package(
-            Path("/repo"), make_target(), Path("/repo/target/coverage"), 900, run=run
+            self.root, make_target(), self.output, 900, run=run
         )
         self.assertEqual(record["status"], "passed")
         self.assertIsNone(record["percent"])

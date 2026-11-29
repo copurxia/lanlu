@@ -96,7 +96,9 @@ python3 -m tools.xtask summary \
 workflow 模式（不依赖 `steps.*.outcome` 等表达式上下文）：
 
 1. 测试步骤全部成功后在测试步骤末尾 `touch target/test-results/.<job>-ok`
-   （或单独一个默认 `if: success()` 的标记步骤）。
+   （或单独一个默认 `if: success()` 的标记步骤），并把 `ran=true` 写入
+   `$GITHUB_OUTPUT`，作为 job output 暴露给 `ci-required`
+   （Gitea 把 skipped job 报成 success，需要执行证据）。
 2. 最终 `if: always()` 的 "Write and upload summary" 步骤读标记文件；
    有标记 → `passed`，否则 → `failed`（job 已经红了，summary 只做取证）。
 3. 同一 job 上传 `summary-<job>` artifact（Packages API，soft-fail）。

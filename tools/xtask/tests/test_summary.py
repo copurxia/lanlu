@@ -124,6 +124,39 @@ class CliTests(unittest.TestCase):
         payload = json.loads(stdout.getvalue())
         self.assertIn("server-test", payload["gate"]["required_jobs_not_passed"])
 
+    def test_gate_rejects_rich_needs_without_ran_output(self) -> None:
+        summary = self._write("summary.json", build_summary("guards", "passed"))
+        needs = self._write(
+            "needs.json",
+            {
+                "plan": "success",
+                "guards": {"result": "success", "outputs": {"ran": "true"}},
+                "server-test": {"result": "success", "outputs": {}},
+            },
+        )
+        plan = self._write("plan.json", {"mode": "affected", "ci": {"server": True}})
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = main(
+                [
+                    "--root",
+                    str(self.root),
+                    "gate-result",
+                    "--summary",
+                    str(summary),
+                    "--needs",
+                    str(needs),
+                    "--plan",
+                    str(plan),
+                    "--require-job",
+                    "plan",
+                    "--json",
+                ]
+            )
+        self.assertEqual(1, code)
+        payload = json.loads(stdout.getvalue())
+        self.assertIn("server-test", payload["gate"]["required_jobs_not_passed"])
+
     def test_gate_allows_empty_summaries_when_allowed(self) -> None:
         needs = self._write(
             "needs.json", {"plan": "success", "guards": "success"}

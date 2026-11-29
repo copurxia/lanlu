@@ -20,11 +20,32 @@ PLAN_JOB_MAP = {
 }
 
 
+def _job_result(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("result") or value.get("status") or "unknown")
+    return str(value)
+
+
+def _job_ran(value: Any) -> bool | None:
+    """``ran`` 是 job 成功时由 marker step 写入的 output。
+
+    Gitea 把被 ``if`` 跳过的 job 也报成 commit status ``success``
+    （description 为 "Has been skipped"），不能只靠 needs.result 判断。
+    扁平 needs（单测/旧调用）返回 None，仅按 result 判断。
+    """
+    if isinstance(value, dict):
+        outputs = value.get("outputs")
+        if isinstance(outputs, dict):
+            return outputs.get("ran") == "true"
+        return False
+    return None
+
+
 def evaluate_gate(
     summaries: list[dict[str, Any]],
     required: list[str],
     *,
-    needs: dict[str, str] | None = None,
+    needs: dict[str, Any] | None = None,
     plan: dict[str, Any] | None = None,
     require_jobs: tuple[str, ...] = (),
 ) -> tuple[int, dict[str, Any]]:
@@ -42,21 +63,24 @@ def evaluate_gate(
     failed_jobs: list[str] = []
     required_jobs_not_passed: list[str] = []
     if needs is not None:
-        for name, result in sorted(needs.items()):
+        for name, value in sorted(needs.items()):
+            result = _job_result(value)
             if result in FAILING_JOB_RESULTS:
                 failed_jobs.append(f"{name}:{result}")
         for name in require_jobs:
-            if needs.get(name) != "success":
+            if _job_result(needs.get(name)) != "success":
                 required_jobs_not_passed.append(name)
         if isinstance(plan, dict):
             ci = plan.get("ci", {})
             if isinstance(ci, dict):
                 for group, job in PLAN_JOB_MAP.items():
+                    if ci.get(group) is not True:
+                        continue
+                    value = needs.get(job)
+                    ran = _job_ran(value)
                     if (
-                        ci.get(group) is True
-                        and needs.get(job) != "success"
-                        and job not in required_jobs_not_passed
-                    ):
+                        _job_result(value) != "success" or ran is False
+                    ) and job not in required_jobs_not_passed:
                         required_jobs_not_passed.append(job)
 
     if any(status == "config_error" for status in statuses):

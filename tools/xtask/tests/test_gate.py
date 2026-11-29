@@ -83,6 +83,32 @@ class GateTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertEqual(["build:cancelled"], merged["gate"]["failed_jobs"])
 
+    def test_skipped_reported_as_success_without_ran_output_fails(self) -> None:
+        # Gitea 把被 if 跳过的 job 报成 status success；没有 marker output 视为没跑。
+        code, merged = evaluate_gate(
+            [summary("passed")],
+            [],
+            needs={
+                "server-test": {"result": "success", "outputs": {}},
+                "guards": {"result": "success", "outputs": {"ran": "true"}},
+            },
+            plan={"ci": {"server": True}},
+        )
+        self.assertEqual(1, code)
+        self.assertIn("server-test", merged["gate"]["required_jobs_not_passed"])
+
+    def test_ran_output_confirms_required_job_executed(self) -> None:
+        code, _ = evaluate_gate(
+            [summary("passed")],
+            [],
+            needs={
+                "server-test": {"result": "success", "outputs": {"ran": "true"}},
+                "guards": {"result": "success", "outputs": {"ran": "true"}},
+            },
+            plan={"ci": {"server": True}},
+        )
+        self.assertEqual(0, code)
+
 
 if __name__ == "__main__":
     unittest.main()

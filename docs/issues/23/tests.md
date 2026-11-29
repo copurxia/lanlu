@@ -84,11 +84,11 @@ FAILED (failures=21, errors=1)   # workflow 无 plan/ci-required；两个平台�
 
 ```text
 $ python3 -m unittest discover -s tools/xtask/tests -t .
-Ran 71 tests in 2.869s
+Ran 74 tests in 5.849s
 OK
 
 $ python3 -m unittest discover -s tests
-Ran 93 tests in 34.345s
+Ran 94 tests in 35.951s
 OK
 
 $ python3 tools/check-layering.sh && python3 tools/check-no-sdl.sh \
@@ -116,6 +116,20 @@ $ ... marker 缺失 → exit=1，summary 记录 marker missing
 `.gitea/workflows/build.yaml`：`OK jobs=10`；逐 job 确认 needs/if 与步骤顺序
 （plan → orm-test/server-test/build/package/mcp/client-next-test/wayland-test/guards
 → ci-required）。
+
+## CI 实测回归（run 1675，2026-11-29/30）
+
+首次 PR run 暴露 3 个真实问题，均已修复并加回归：
+
+| 现象 | 根因 | 修复 / 回归 |
+| --- | --- | --- |
+| `plan` / `ci-required` upload 报 `tar: target/ci: Cannot open` | tar `-C` 累积语义，多文件同目录时第二个 `-C` 相对第一个目录解析 | `upload-artifact.sh` 先转绝对目录；`test_upload_script_packs_multiple_files_in_same_directory`（dry-run） |
+| guards 报 `PermissionError: '/repo'` | `test_coverage.py` 硬编码 `/repo`，runner 上该目录不可写 | 改用 `TemporaryDirectory` |
+| skipped job 的 commit status 是 `success (Has been skipped)` | Gitea 语义；只信 needs.result 会漏判 | marker step 写 `ran=true` job output；gate 对 plan 必需 job 检查 result + ran；单测覆盖 rich needs |
+
+run 1675 同时确认：`pull_request` 触发生效；plan 解析 base=`23fdd7cf` 成功并输出全量
+`ci` 布尔；10 个 job 全部注册；`ci-required` 正确聚合出
+`failed_jobs=[guards:failure, plan:failure]`（当时 guards 因 `/repo` 测试红）。
 
 ## 未能在本环境验证
 

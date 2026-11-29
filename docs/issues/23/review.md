@@ -43,6 +43,31 @@ Gitea act_runner 对 Actions 表达式上下文的支持随版本漂移。summar
 "测试步骤成功后 touch marker 文件"；`if: always()` 的 summary 步骤只读文件系统。
 这样最坏情况是 job 红了 summary 也红，不会把失败误判为通过。
 
+### 5. `upload-artifact.sh` 多文件同目录打包失败（CI 实测后修复）
+
+run 1675 的 `plan` / `ci-required` 在 upload 步骤报
+`tar: target/ci: Cannot open: No such file or directory`。根因：tar 的 `-C` 是
+累积语义，脚本对同目录两个文件生成 `-C target/ci a -C target/ci b`，第二个
+`-C` 相对第一个目录解析成 `target/ci/target/ci`。
+修复：先把路径目录转成绝对路径再 `-C`；新增 `UPLOAD_ARTIFACT_DRY_RUN=1` 与
+`test_upload_script_packs_multiple_files_in_same_directory` 回归。
+
+### 6. `test_coverage.py` 硬编码 `/repo` 导致 guards 在 runner 上红（CI 实测后修复）
+
+run 1675 guards 的 `xtask self-tests` 报
+`PermissionError: [Errno 13] Permission denied: '/repo'`。测试用
+`Path("/repo")` 构造包根，runner 工作区 `/repo` 属于其他用户，非 root 进程
+无法 mkdir。修复：`CollectPackageTests` 每个用例使用独立
+`TemporaryDirectory`；本地 root 环境不再掩盖该问题。
+
+### 7. Gitea 把 skipped job 报成 commit status success（CI 实测后加固）
+
+run 1675 的 commit status 中，被 `if` 跳过的 job 显示
+`success (Has been skipped)`。若只信 `needs.<job>.result`，"plan 要求运行却被
+跳过"会被误判为通过。加固：每个受门控 job 的 marker step 写
+`ran=true` 到 job output；`gate.py` 对 plan 要求的 job 同时检查
+`result == success` 与 `outputs.ran == true`（扁平 needs 仍兼容）。
+
 ## 正确性检查
 
 | 检查 | 结果 |
@@ -50,7 +75,8 @@ Gitea act_runner 对 Actions 表达式上下文的支持随版本漂移。summar
 | plan 空矩阵（docs-only）不触发业务 job | `ci_groups` 全 false；workflow 门控 `== 'true'` |
 | 未知非 docs 改动不静默漏测 | 自动 `empty_non_docs` 全量兜底 |
 | plan 失败/`base` 不可用 | workflow 回退 `--full`；plan job 成功但 plan.json 记录原因；两者都失败则 job 红 |
-| plan 要求运行但 job 被跳过 | `evaluate_gate` 的 `PLAN_JOB_MAP` 判 `required_jobs_not_passed` → exit 1 |
+| plan 要求运行但 job 被跳过 | `PLAN_JOB_MAP` + `ran=true` output 双重检查 → exit 1 |
+| Gitea skipped 显示 success | 不只看 needs.result；marker step 的 `ran=true` 是执行证据 |
 | 任一 job `failure/cancelled/timed_out` | `needs` 聚合 → exit 1 |
 | summary `failed/infra_error/config_error` | 既有 `evaluate_gate` 优先级（2/3/1） |
 | summary artifact 缺失 | 不单独判红，job 结果仍聚合 |
@@ -95,7 +121,9 @@ Gitea act_runner 对 Actions 表达式上下文的支持随版本漂移。summar
    守卫覆盖，不伪造"测试已跑"。
 3. PR p50 ≤12 分钟未实测：本环境无法产生可信 CI 样本；plan 本地耗时已记录。
 4. `lplatform-wayland` 的 `cargo test` 未在本机执行（依赖未缓存），由首次 CI run 验证。
-5. Gitea `needs.<job>.outputs` / `toJSON(needs)` 的运行时语义未在本沙箱验证；
-   若不被支持，门控会 fail-closed（job 跳过 → ci-required 红），不会静默变绿。
+5. Gitea `needs.<job>.outputs` / `toJSON(needs)` 的语义已在 run 1675 部分实测：
+   plan base 解析与 job 注册正常；skipped job 显示 success（已用 `ran` output 加固）。
+   仍需一次 plan 成功的 run 验证 outputs 透传与 gated job 实跑；若 outputs 不生效，
+   门控会 fail-closed（job 跳过 → ci-required 红），不会静默变绿。
 6. 构建容器依赖 `vars.CI_BUILD_CONTAINER_IMAGE`（仓库外配置），未配置时
    `build` / `client-next-test` 仍会在 Set up job 失败；这是既有阻塞，不是本 issue 引入。

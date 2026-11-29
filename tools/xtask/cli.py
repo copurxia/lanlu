@@ -139,16 +139,23 @@ def _load_json_object(path: Path) -> dict:
     return payload
 
 
-def _load_job_results(path: Path) -> dict[str, str]:
-    """接受 ``toJSON(needs)``（{job: {result: ...}}）或扁平 {job: result}。"""
+def _load_job_results(path: Path) -> dict[str, object]:
+    """接受 ``toJSON(needs)``（{job: {result, outputs}}）或扁平 {job: result}。
+
+    保留 outputs（至少 ``ran``），因为 Gitea 会把被跳过的 job 报成
+    commit status success；gate 用 marker step 写入的 ran=true 区分"真跑过"。
+    """
     payload = _load_json_object(path)
-    results: dict[str, str] = {}
+    results: dict[str, object] = {}
     for name, value in payload.items():
         if isinstance(value, dict):
-            result = value.get("result") or value.get("status") or "unknown"
+            outputs = value.get("outputs")
+            results[str(name)] = {
+                "result": value.get("result") or value.get("status") or "unknown",
+                "outputs": dict(outputs) if isinstance(outputs, dict) else {},
+            }
         else:
-            result = value
-        results[str(name)] = str(result)
+            results[str(name)] = value
     return results
 
 
