@@ -51,5 +51,5 @@ crates.io 等）不可靠：轻则下载慢，重则 job 在 `Set up job` 阶段
 | 名称 | 用途 | 权限要求 |
 | --- | --- | --- |
 | `ARTIFACT_TOKEN`（secret） | upload/download-artifact.sh 调 Packages API | package:write；未配置时回退 Actions 默认 token，若 CI 里 401 `reqPackageAccess` 则必须配置 |
-| `NIGHTLY_SYNC_TOKEN`（secret） | nightly-sync workflow 回流 main | repo main 写权限 |
+| `NIGHTLY_SYNC_TOKEN`（secret） | merge-window workflow 每周回流 main | repo main 写权限 |
 | `vars.CANGJIE_URL` / `vars.STDX_URL`（仓库变量） | setup-cangjie-toolchain.sh | 国内可直连的 SDK / STDx 下载地址 |

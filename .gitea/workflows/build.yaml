@@ -1272,6 +1272,9 @@ jobs:
       - name: xtask self-tests
         run: python3 -m unittest discover -s tools/xtask/tests -t .
 
+      - name: Repository policy tests
+        run: python3 -m unittest discover -s tests
+
       - name: Dependency whitelist
         run: python3 tools/check-deps.py
 

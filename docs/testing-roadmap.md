@@ -158,17 +158,20 @@
 | 残留 `uses:` 仍单点依赖 github.com | `bfe7b753` 已把 11 处 `actions/checkout` 换成本地 clone（`github.server_url` + token），run 1506/1511 实证 `checked out … (1091 commits)` 且不再访问 github.com。但 `.gitea/workflows/**` 仍有 **23 处**活跃 `uses:`（`build.yaml` 14、`client.yml` 6、`extension.yaml` 2、`cli.yaml` 1），按 action 拆：`upload-artifact` 7、`setup-node` 4、`setup-cangjie` 3、`build-push-action` 2、`cache` 2，`setup-buildx`/`login`/`setup-python`/`setup-java`/`download-artifact` 各 1 | 任一 action 取不到，job 在 `Set up job` 阶段即失败：run 1511 的 `guards`(3s) 与 `package`(1s) 就是 04:33 runner→github 代理断线（`192.168.0.202` 连不上，日志停在 `git fetch 'https://github.com/actions/setup-python'` 与 `actions/download-artifact`），同一窗口 extension run 1512 的 7 个 job 全挂，而 run 1509 的 `guards` 为 success——**瞬时断线，不是配置回归**。缓解：后续改动不新引 `uses:`；action 缓存/镜像属 owner 配置 |
 | 外部 git 依赖无重试、无 pin | 构建期直接 clone 两个外部仓库：`cjpm.toml:15` 的 `ignite`（`gitcode.com/copur/ignite-cangjie.git`，`branch = "stdx"`）与 `.gitea/workflows/build.yaml:270`、`:448` 的 WasmEdge（`github.com/WasmEdge/WasmEdge`）。run 1511 的 `server-test` 因 gitcode 瞬时 reset 失败（同 run 的 `build` 用同一套依赖成功）；WasmEdge 在 run 1490/1506 各静默挂起一次（后者 22 分钟，占死单 runner） | WasmEdge 侧已由 `ba1747e9` 加 `timeout 300` + 单次重试，run 1511 实测 clone 10–13s、**重试未触发**；gitcode 侧仍无看门狗。两者都跟分支头而非固定提交。推荐方案：vendored tarball + sha256 校验（独立 PR，代价是仓库体积与升级流程）；次选 runner 侧镜像缓存（需 owner）。在此之前，此类失败按基础设施失败归类 |
 
-### 5.1.2 nightly 分支策略（2026-11-29 修订：nightly 定时回流 main）
+### 5.1.2 nightly 分支策略（2026-11-29 修订：每周合并窗口，模仿 Linux merge window）
 
-分支默认合并到 `nightly` 做集成验证；`nightly` CI 全绿后，由定时任务把已验证内容回流 `main`：
+分支默认合并到 `nightly` 做集成验证；`main` 只在每周固定合并窗口内接收 nightly 累计的变更，窗口外保持冻结：
 
 1. **默认合入 nightly**：PR 创建后，把 head 分支合并到 `nightly`；合并前先把最新 `main` 同步进 `nightly`，避免 nightly 长期偏离主线。
-2. **定时回流 main**：`.gitea/workflows/nightly-sync.yml`（每天 06:30 北京时间 cron + 手动 dispatch）把 `nightly` 合并回 `main`。门禁：nightly HEAD 的所有 Actions run 全部 `success` 才回流，否则安全跳过（不回流半绿状态）。`main` 未分叉时 fast-forward，已分叉时产生普通 merge commit。
-3. **完成的分支即收尾**：某批改动已随回流进入 `main` 后，对应 PR 关闭（注明由 nightly 回流带入）、远端分支删除。
-4. **冲突即跳过**：合并冲突或推送失败时不强行覆盖，跳过并在 issue 与 PR 注明原因。
-5. **不改写历史**：任何环节**绝不 force push**；回流 `main` 只用正常 merge/fast-forward。
-6. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 nightly-sync.yml 落到 `main` 后才会定时触发，首次回流需手动执行。
-7. **回流通配**：workflow 里推送用 `secrets.NIGHTLY_SYNC_TOKEN`（带 `main` 写权限的 PAT），未配置时退回 Actions 默认 token；若 `main` 设了分支保护，需为该 token 放行。
+2. **每周合并窗口**：`.gitea/workflows/merge-window.yml` 在**每周一 06:30（北京时间）**触发，窗口持续到**周二 06:30**。窗口内把 `nightly` 合入 `main`；窗口外 `main` 冻结，不做自动合并。
+3. **窗口边界用 merge commit**：即使 `main` 是 `nightly` 的祖先也使用 `--no-ff`，提交信息带 `merge window YYYY-Www` 标记，便于按窗口审计；任何环节**绝不 force push**。
+4. **一个窗口只合一次**：成功后推送 `merge-window/YYYY-Www` 注解 tag 作为窗口完成标记；同一窗口重复触发直接跳过。
+5. **入场门禁**：只有 nightly HEAD 的所有 Actions run 全部 `success` 才合并（等价于 linux-next 先跑绿）；拿不到结论、仍在排队或未全绿一律跳过，不合并半绿状态。
+6. **基线一致**：`main` 必须是 `nightly` 的祖先。若 `main` 有 nightly 未包含的提交（例如窗口外紧急修复），窗口跳过，先手工把 `main` 合入 `nightly` 并重新跑绿。
+7. **紧急合并**：窗口外只有手动 dispatch 且 `force=true` + `reason` 非空时才执行；其余窗口外触发一律拒绝。
+8. **完成的分支即收尾**：某批改动已随窗口进入 `main` 后，对应 PR 关闭（注明由合并窗口带入）、远端分支删除；合并冲突或推送失败不强行覆盖，跳过并在 issue 与 PR 注明原因。
+9. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 `merge-window.yml` 落到 `main` 后才会定时触发；首次激活需要先把它带入 `main`。
+10. **回流通配**：workflow 推送用 `secrets.NIGHTLY_SYNC_TOKEN`（带 `main` 写权限的 PAT），未配置时退回 Actions 默认 token；若 `main` 设了分支保护，需为该 token 放行。
 
 GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分支在镜像上，含 `nightly`，但比 Gitea 落后数个 merge，非实时）。GitHub Actions 已随 nightly 推送自动触发且通过（`Build` #185/#179、`Build lanlu-mcp` #25 实测绿）。唯一已知红点：`Client CI` 定时构建的发布步骤偶发 `Too many retries.`（GitHub API 瞬时故障，run #16），已在 client.yml 加失败重试。
 
