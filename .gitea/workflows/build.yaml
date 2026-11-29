@@ -554,10 +554,13 @@ jobs:
           set -euo pipefail
           cd apps/server
           mkdir -p target/test-results
+          # issue #25：新加的 P0 L2 用例带 @Tag[Integration]，由下一步单独跑，
+          # 先 non-blocking 一周。这里排除后，既有测试保持 blocking。
           cjpm test \
             --no-color \
             --timeout-each 60s \
             --show-all-output \
+            --exclude-tags Integration \
             --report-path "$PWD/target/test-results/server" \
             --report-format xml \
             2>&1 | tee target/test-results/server-test.log
@@ -565,6 +568,36 @@ jobs:
             echo "::error::Database tests printed [skip]; PostgreSQL prerequisites are not ready"
             exit 1
           fi
+
+      - name: Run P0 L2 integration tests (non-blocking)
+        # issue #25：新 L2 用例先观察一周，2026-12-07 后转 required：
+        #   1) 删除软失败分支与结尾的 exit 0；
+        #   2) 改为 set -euo pipefail（失败即红）；
+        #   3) 在 ci-required 中纳入本 step 的结论（当前 marker 不依赖它）。
+        run: |
+          set -uo pipefail
+          cd apps/server
+          mkdir -p target/test-results
+          cjpm test \
+            --no-color \
+            --timeout-each 120s \
+            --show-all-output \
+            --include-tags Integration \
+            --report-path "$PWD/target/test-results/server-l2" \
+            --report-format xml \
+            2>&1 | tee target/test-results/server-l2.log
+          l2_status=${PIPESTATUS[0]}
+          if grep -Fq '[skip]' target/test-results/server-l2.log; then
+            echo "::warning::L2 integration tests printed [skip]; PostgreSQL prerequisites are not ready (non-blocking until 2026-12-07)"
+            l2_status=1
+          fi
+          if [ "$l2_status" -ne 0 ]; then
+            echo "::warning::P0 L2 integration tests failed (non-blocking until 2026-12-07); see server-l2.log"
+          else
+            echo "P0 L2 integration tests passed"
+          fi
+          # 观察期：不阻断 server-test/ci-required。
+          exit 0
 
       - name: Mark tests passed
         id: mark
