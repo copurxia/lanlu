@@ -6,6 +6,19 @@
 
 **根因**：Debian/Ubuntu 容器镜像不带 Rust 工具链。`musl-tools` 只提供 musl libc 与 `musl-gcc` 包装器，不提供 `rustup`/`cargo`。CI 里正确的顺序是先通过 `https://sh.rustup.rs` 引导安装 rustup，再 `. "$HOME/.cargo/env"` 注入 PATH，最后添加 musl target。
 
+## 真实失败点（2026-11-29 更正）
+
+上述归因只覆盖「手动搭建 / 无 Rust 的裸 runner」。原始日志实际来自 CNB 的 `.cnb.yml`
+mcp 流水线（命令为 `musl-tools zip`、无 `sudo`、`bash -lc`），而该流水线已经声明
+`image: rust:1.98.1-slim`：
+
+- 该镜像自带 rustup/cargo，位于 `/usr/local/cargo/bin`（`CARGO_HOME=/usr/local/cargo`）；
+- 但它基于 Debian trixie，`/etc/profile` 会为 root 无条件重写 `PATH`，
+  `bash -lc`（login shell）把 `/usr/local/cargo/bin` 丢掉，于是 `rustup`/`cargo`
+  都找不到（exit 127）；
+- 因此修复点还包括 `.cnb.yml`：mcp 流水线改用非 login shell，并显式补回
+  `CARGO_HOME/bin`；共享脚本需兼容预装镜像，不再假设 `$HOME/.cargo/env` 一定存在。
+
 ## 验收标准
 
 1. 手动搭建 musl 构建环境有一条**可直接复制执行**、顺序正确（先 rustup、后 target）的操作指引。
@@ -14,6 +27,7 @@
 4. CI 行为保持等价：仍安装 `musl-tools`+`curl`、安装 rustup、添加 musl target；不改变后续 Build/Test/Package 步骤。
 5. 所有持有 musl 安装步骤的 workflow（Gitea `cli.yaml`/`build.yaml`，GitHub `cli.yml`/`build.yml`）保持一致。
 6. 校验脚本语法与指引内容的可测试断言（静态测试）通过，不提交产物/凭证。
+7. CNB `.cnb.yml` 的 mcp 流水线不再依赖 login shell 的 `PATH`：Install/Build step 能直接使用镜像自带的 rustup/cargo，且只改脚本或 `.cnb.yml` 时也会触发该流水线。
 
 ## 边界与非目标
 

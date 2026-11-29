@@ -68,6 +68,22 @@ CC_x86_64_unknown_linux_musl=musl-gcc \
 
 并补充文字说明：镜像不带 Rust 工具链、`musl-tools` 不含 rustup、默认安装到 `$HOME/.cargo`/`$HOME/.rustup`、PATH 不跨 shell。
 
+## 追加修复：CNB mcp 流水线的真实失败点
+
+issue 的原始日志来自 `.cnb.yml` 的 mcp 流水线，而非 GitHub/Gitea workflow。该流水线
+已使用 `rust:1.98.1-slim`（自带 rustup/cargo，`CARGO_HOME=/usr/local/cargo`），失败
+原因是 Debian `/etc/profile` 为 root 重写 `PATH`，`bash -lc` 丢掉 `/usr/local/cargo/bin`。
+
+因此追加：
+
+1. `.cnb.yml` 的 mcp 流水线改用 `bash -c`（非 login shell）；Build step 显式
+   `export PATH="${CARGO_HOME:-/usr/local/cargo}/bin:$PATH"`；
+2. Install step 复用 `scripts/setup-musl-toolchain.sh`；
+3. `ifModify` 加入 `.cnb.yml` 与脚本路径，避免只改脚本/配置时不触发验证；
+4. 脚本兼容预装镜像：先探测 `${CARGO_HOME}/bin`、`$HOME/.cargo/bin`、
+   `/usr/local/cargo/bin` 下的 rustup，再决定是否 curl 安装；`$HOME/.cargo/env`
+   仅在存在时 source。
+
 ## 替代方案（未采纳）
 
 - **只修 README，不动 CI**：无法防止 CI 与手动步骤再次漂移，issue 根因是“两处配方”，单一来源更稳。

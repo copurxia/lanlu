@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 安装 lanlu-mcp 静态 musl 构建所需的工具链。
 #
-# CI 与本地手动搭建共用此脚本（issue #18）：Debian/Ubuntu 镜像不带 Rust
-# 工具链，musl-tools 只提供 musl libc/musl-gcc，rustup/cargo 必须单独引导安装。
-# 注意：PATH 不跨 shell，每个新 shell（含 CI 的后续 step）都要重新执行
+# CI 与本地手动搭建共用此脚本（issue #18）。需要兼容两类环境：
+#   - 裸 runner（Gitea/GitHub）：没有 Rust 工具链，rustup 装到 $HOME/.cargo；
+#   - 预装镜像（CNB 的 rust:*-slim）：CARGO_HOME=/usr/local/cargo，rustup 在
+#     /usr/local/cargo/bin，且不保证存在 $HOME/.cargo/env。
+# 注意：PATH 不跨 shell，每个新 shell（含 CI 的后续 step）仍要自行加载
 #   . "$HOME/.cargo/env"
 set -eux
 
@@ -17,11 +19,28 @@ fi
 $SUDO apt-get update
 $SUDO apt-get install -y --no-install-recommends musl-tools curl
 
+# 预装 Rust 的镜像先把工具链 bin 补回 PATH：调用方若经 `bash -lc` 启动（例如
+# 旧的 CNB stage 或交互式 shell），Debian 的 /etc/profile 会为 root 重写 PATH，
+# 把 /usr/local/cargo/bin 丢掉，于是报 rustup: command not found（issue #18）。
+# 这里不依赖 login shell，也不依赖 env 文件里的内容。
+for dir in "${CARGO_HOME:-}" "$HOME/.cargo" /usr/local/cargo; do
+  if [ -n "$dir" ] && [ -x "$dir/bin/rustup" ]; then
+    export PATH="$dir/bin:$PATH"
+    break
+  fi
+done
+
 # runner/容器镜像不带 Rust 工具链，rustup/cargo 需自装（run 983/986 教训）。
 # 已有 rustup 的镜像跳过安装，但继续走 source + target add，保证两种环境一致。
 if ! command -v rustup >/dev/null 2>&1; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+  export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 fi
 
-. "$HOME/.cargo/env"
+# rustup 默认把 env 写到 $HOME/.cargo/env；预装镜像用的是 ${CARGO_HOME}/env 且
+# 不保证存在，上面已显式补过 PATH，这里只在文件存在时 source。
+if [ -f "$HOME/.cargo/env" ]; then
+  . "$HOME/.cargo/env"
+fi
+
 rustup target add x86_64-unknown-linux-musl
