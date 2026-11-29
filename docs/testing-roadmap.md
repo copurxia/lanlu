@@ -342,6 +342,13 @@ P0 端点（auth/archive/search/tankoubon/asset，约 40 条）先做：**6–8 
 3. Phase 3 按包锁 baseline，启用 ratchet。
 4. Phase 4 对核心包和变更行阻断，外围包保持包级 ratchet。
 
+**2026-11-29 落地（Phase 2 首步：采集+基线，不阻断）**：
+
+- `python3 -m tools.xtask coverage [--package lanlu]`：按包执行 `cjpm test --coverage`（无 `--parallel`）+ `cjcov --html-details`，输出 `target/coverage/merged.json` 与 HTML。百分比从输出解析，**解析不到一律置 null，不编造数字**；cjpm/cjcov 缺失按 runner 惯例记 `config_error`（exit 2）。
+- `.gitea/workflows/coverage.yml`：每周六 07:00（北京时间）+ 手动 dispatch，环境与 server-test 同源（PostgreSQL、原生 FFI 依赖），并复用 server-test 的 `[skip]` 防线——连不上库的"覆盖率"直接失败。产物经 Packages API 上传（`coverage-<ISO周>`）。
+- `--write-baseline`（默认 `coverage/baseline.json`）固化基线，需人工提交入库；`--ratchet` 对比基线只允许上升或持平（exit 1），**暂未接入任何门禁**，等基线跑稳后进入 Phase 3。
+- 单元测试：`tools/xtask/tests/test_coverage.py`（解析/对比/落盘逻辑，不依赖仓颉工具链）。
+
 ### 7.2 采集与合并
 
 - v1 覆盖率作业按包执行，**不使用 `--parallel`**；`cjpm test --coverage` 产生原始数据，`cjcov --root=./ --html-details -o html_output` 生成报告。
@@ -349,6 +356,15 @@ P0 端点（auth/archive/search/tankoubon/asset，约 40 条）先做：**6–8 
 - `--branches` 是实验特性，只进报告，不阻断。
 - 门禁公式：`threshold(pkg) = baseline(pkg) - 0.5pp`。核心包 `net/storage/decode/protocol` 额外要求变更行覆盖；外围包只做包级 ratchet。
 - 新增核心包若无覆盖率数据，直接失败，避免“新包绕过门禁”。
+
+### 7.2.1 新增代码测试守卫（2026-11-29 落地）
+
+覆盖率门禁就位前的兜底：`guards` job 新增 `python3 tools/check-new-tests.py`——以 `merge-base(HEAD, origin/main)` 为基线，凡**新增**产品源码文件（`apps/*`、`packages/*` 的 `.cj`/`.ts`/`.tsx`/`.js`/`.rs` 等）必须伴随同区域测试证据：
+
+- 证据：同区域新增/修改 `*_test.cj` / `*.spec.ts(x)` / `*.test.ts(x)` / `__tests__/`；Rust 亦接受文件内 `#[cfg(test)]`。
+- 豁免：`docs/ .gitea/ .github/ scripts/ tests/ tools/`、web 的 Next.js 约定文件（page/layout/route 等）与 `*.d.ts`。
+- 显式逃生口：提交信息注明 `No-Test-Needed: <理由>`（CI 放行，理由留痕）；基线不可判定时 fail-open（警告 exit 0），不烧 CI。
+- 单元测试：`tests/test_new_tests_guard.py`。
 
 ### 7.3 性能
 

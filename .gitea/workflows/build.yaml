@@ -1281,6 +1281,11 @@ jobs:
       - name: Platform isolation
         run: python3 tools/check-platform-isolation.py
 
+      - name: New code test guard
+        # 新增产品源码必须伴随同区域测试；豁免须在提交信息注明 No-Test-Needed。
+        # 基线为 merge-base(HEAD, origin/main)，无法确定基线时 fail-open。
+        run: python3 tools/check-new-tests.py
+
       # LWP 生成物必须与 IDL 一致（生成物入库，CI 校验无 diff）
       - name: LWP generated artifacts are up to date
         run: python3 tools/lwp-gen.py --check

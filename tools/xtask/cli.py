@@ -8,6 +8,7 @@ from typing import Sequence
 
 from .affected import affected, build_github_matrix, build_plan, collect_changed, git_head
 from .context import find_root
+from .coverage import DEFAULT_BASELINE, run_coverage
 from .doctor import run_doctor
 from .errors import ConfigError, XtaskError
 from .gate import evaluate_gate
@@ -55,6 +56,21 @@ def _parser() -> argparse.ArgumentParser:
     gate.add_argument("--summary", action="append", required=True)
     gate.add_argument("--require", action="append", default=[])
     gate.add_argument("--json", action="store_true")
+
+    coverage = subparsers.add_parser("coverage")
+    coverage.add_argument("--package", action="append", default=[])
+    coverage.add_argument("--output", type=Path, default=Path("target/coverage"))
+    coverage.add_argument(
+        "--write-baseline",
+        nargs="?",
+        const=DEFAULT_BASELINE,
+        default=None,
+        help=f"把摘要固化为基线（默认 {DEFAULT_BASELINE}），需人工提交",
+    )
+    coverage.add_argument("--baseline", type=Path, default=None, help="ratchet 对比的基线路径")
+    coverage.add_argument("--ratchet", action="store_true", help="对比基线，覆盖率下降则失败")
+    coverage.add_argument("--timeout-each", default=None)
+    coverage.add_argument("--json", action="store_true")
     return parser
 
 
@@ -136,6 +152,34 @@ def _run(args: argparse.Namespace, root: Path) -> int:
             for target in summary["targets"]:
                 print(f"{target['id']}\t{target['status']}\t{target['passed']}/{target['total']}")
         return summary_exit_code(summary)
+
+    if args.command == "coverage":
+        output = args.output if args.output.is_absolute() else root / args.output
+        baseline = args.baseline if args.baseline else Path(DEFAULT_BASELINE)
+        baseline = baseline if baseline.is_absolute() else root / baseline
+        code, payload = run_coverage(
+            root,
+            packages=args.package,
+            output=output,
+            baseline=baseline,
+            write_baseline=Path(args.write_baseline) if args.write_baseline else None,
+            ratchet=args.ratchet,
+            timeout_override=args.timeout_each,
+        )
+        if args.json:
+            _json(payload)
+        else:
+            print(f"coverage: {payload['status']}")
+            for pkg in payload["packages"]:
+                percent = "-" if pkg.get("percent") is None else f"{pkg['percent']:.2f}%"
+                print(f"{pkg['id']}\t{pkg['status']}\t{percent}")
+            for warning in payload["warnings"]:
+                print(f"WARN  {warning}")
+            for item in payload.get("ratchet", {}).get("drops", []):
+                print(
+                    f"DROP  {item['id']}: {item['baseline']:.2f}% -> {item['current']:.2f}%"
+                )
+        return code
 
     if args.command == "gate-result":
         paths = _summary_paths(args.summary, root)
