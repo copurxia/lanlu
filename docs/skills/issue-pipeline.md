@@ -131,6 +131,65 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
   `python3 -m unittest discover -s tools/xtask/tests -t .`、
   `python3 -m unittest tests.test_ci_plan`。
 
+## 契约流水线（2026-11-30，issue #24 建立）
+
+契约单一事实源是 ignite 的 `RouteOption`，不手写 OpenAPI：
+
+```text
+contracts/openapi/lanlu.v1.json   # 生成物入库；xtask 键排序规范化后比对
+contracts/fixtures/v1/            # golden fixture + manifest.json
+apps/server/src/routes/api/contract_metadata.cj  # 64 条 P0 RouteOption 集中表
+apps/server/src/contract_export.cj               # LANLU_EXPORT_CONTRACT 导出入口
+tools/xtask/contract.py                          # write / check / breaking
+```
+
+```bash
+# 1) 导出（不依赖 DB：main() 在 DatabaseConfig/迁移前早退）
+cd apps/server
+LANLU_EXPORT_CONTRACT="$PWD/target/openapi.raw" ./target/release/bin/main
+cd ../..
+
+# 2) 规范化写入 / CI 只比对
+python3 -m tools.xtask contract write --raw apps/server/target/openapi.raw \
+  --spec contracts/openapi/lanlu.v1.json [--check]
+
+# 3) P0 覆盖 + fixture schema + breaking
+python3 -m tools.xtask contract check
+python3 -m tools.xtask contract check --base origin/nightly
+```
+
+- **必须规范化**：ignite `SwaggerGenerator` 用 `HashMap` 汇总路径，迭代顺序不稳定；
+  直接提交原始输出会让 diff 守卫抖动。`contract write` 做 `sort_keys` + 2 空格缩进。
+- `contract check`：P0 前缀（auth/archives/assets/tankoubons + `/api/search`、
+  `/api/download_url`、`/api/metadata_plugin`）每条必须有 summary/tags/2xx response
+  schema（HEAD 豁免响应体）；fixture 按 manifest 与 request/response schema 校验；
+  v1 只追加 breaking（删 path/method/response/property、type/format 变化、
+  nullable 收紧、新增 required、收紧 enum、删参数/参数变 required）。
+- CI：build job 在 `cjpm build` 后跑导出 + `contract write --check`；guards job（always）
+  跑 `contract check`，base 缺失时回退 `origin/nightly`；`contracts/**` 在
+  `tools/xtask/affected.py` 显式闭包到 `lanlu`/`lanlu_client_next`/`xtask`。
+- oasdiff 是可选增强：`OASDIFF_BIN` 或 `vars.OASDIFF_URL` 存在时委托
+  `oasdiff breaking --fail-on ERR`，二进制不可执行/下载失败时降级内置检查
+  （国内 runner 不无条件拉 GitHub）。
+- fixture 双端锁：服务端 `contract_fixture_test.cj` 对 login 响应逐字节比对
+  `JsonCodec.encode`（fixture 必须保持 JsonWriter 紧凑单行）；桌面
+  `contract_fixture_test.cj` 用同一批 fixture 反序列化。新增 fixture 要登记
+  `contracts/fixtures/v1/manifest.json`。
+- 自测：`python3 -m unittest tools.xtask.tests.test_contract`、
+  `python3 -m unittest tests.test_contract_artifact`。
+
+### 本机验证无 1.2.0 SDK 时的替代（仅本地，CI 仍用仓库变量）
+
+```bash
+source /workspace/lanlu/.research-local/.compiler-dl/cangjie-1115/envsetup.sh
+# 与 SDK 同 build 的 stdx：Cangjie/nightly_build release 的 cangjie-stdx-...zip；
+# cjpm 1.3 要求 path-option 指向叶子目录（不是父目录）：
+export CANGJIE_STDX_PATH=/workspace/lanlu/.research-local/.compiler-dl/stdx-nightly/linux_x86_64_cjnative/static/stdx
+# 服务端 C bridge 依赖（CI server-test 同款）：
+apt-get install -y libpq-dev libarchive-dev libavif-dev libbrotli-dev \
+  libargon2-dev libvips-dev libheif-dev librocksdb-dev libsqlite3-dev libmysqlclient-dev
+```
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -147,12 +206,19 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 | 测试在 runner 上 `PermissionError: '/repo'` | 不要硬编码 `/repo`（runner 工作区属主不是 runner 用户）；用 `TemporaryDirectory` |
 | plan 要求运行的 job 显示 `success (Has been skipped)` | Gitea 语义；看 marker step 的 `ran=true` job output 是否出现在 needs.outputs |
 | 聚合 job 长时间 `Blocked by required conditions` | `needs` 指向被跳过的 job（go-gitea#27906 形态）；聚合 job 去掉 `needs`，轮询 commit status |
+| `contract write --check` 报 out_of_date | 服务端重新导出后跑 `contract write`（无 `--check`）并提交 artifact；不要手改 JSON |
+| oasdiff 下载/执行失败 | 内置 v1 append-only 检查兜底；`try_oasdiff` 对 OSError 返回 warning 而非 traceback |
+| `cjpm test` 依赖扫描阶段零输出挂住 | 本机 1.3.0-alpha 实测 cjc 阻塞在 `anon_pipe_write`、cjpm futex 等待；用 `-j 1 --parallel 1` 复跑（CI 1.2.0 未复现） |
 
 ## 已知坑
 
 - `plugins` 表列顺序：`has_schema`(BOOLEAN, $17) 在 `parameters`(JSONB, $18) 之前；`::jsonb` 只能落在 $18（issue #13）。
 - DAO 中 `vjson()` 绑定 JSONB 文本，写 `::jsonb` 列；`vbool()` 直接绑 BOOLEAN。
 - `tools.xtask` 会聚合所有 `cjpm.toml`；`apps/server` 是 `lanlu` 目标，`apps/server` 之外的 Cangjie 包为独立 target。
+- 用 1.3.0-alpha 工具链构建会**重写 `apps/server/cjpm.lock` 为 version=1 格式**（依赖图展开）；这是本机工具链差异，提交前必须 `git checkout -- apps/server/cjpm.lock`，否则 CI 的 `cjpm update` 零 diff 守卫会红。
+- `bin-dependencies.path-option` 在 cjpm 1.3 下必须指向 `.../linux_x86_64_cjnative/static/stdx`（含 `.cjo` 的叶子目录）；指向父目录会报假错误 “imports package ... but it is not added as a dependency”。
+- 契约 fixture 的 login 响应是**紧凑单行**（服务端逐字节比对）；其他 fixture 可格式化，但改动后都要过 `contract check`。
+- 契约导出会包含**全部**已注册路由（非 P0 以默认 `200 OK` 出现），因此新增/删除任何路由都会让 artifact diff 守卫变化，属预期。
 
 ## 相关文件
 
@@ -160,6 +226,9 @@ cd apps/server && cjpm test --parallel nCores --timeout-each 600s
 - `.gitea/workflows/build.yaml`（plan / 门控 / summary / ci-required）
 - `scripts/ci-summary.sh`、`scripts/upload-artifact.sh`、`scripts/download-artifact.sh`
 - `tests/test_ci_plan.py`、`tools/xtask/tests/test_real_repo_closure.py`
-- `docs/issues/23/{requirements,design,tests,review}.md`（本门禁的设计与实测记录）
+- `contracts/`（`openapi/lanlu.v1.json` 生成物、`fixtures/v1/`、README）
+- `tools/xtask/contract.py`、`tests/test_contract_artifact.py`
+- `docs/issues/24/{requirements,design,tests,review}.md`（契约 Phase 2A 记录）
+- `docs/issues/23/{requirements,design,tests,review}.md`（affected 门禁设计与实测记录）
 - `toolchain/versions.toml`（Cangjie 1.2.0 / Node / pnpm / Python 版本）
 - `justfile`（`just test`、`just ci`）
