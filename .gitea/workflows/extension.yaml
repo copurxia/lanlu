@@ -3,12 +3,13 @@ run-name: ${{ github.actor }} is building browser extension 🚀
 on: [push]
 
 
-# 并发组按 ref 隔离：同分支重复 push 取消旧 run（省资源），
-# 分支与 nightly 互不取消——否则推分支会 terminate 掉 nightly 在跑的 job
-# （run 1591/1602 两次实测）。
+# 全局串行队列：单台宿主机同时跑 3 个重型 workflow 会被 OOM 杀掉
+# （run 1614-1616 实测：apt/rustup/cangjie 下载并发时三个 job 同时被
+# terminate）。三个 .gitea workflow 共用一个队列，先到先跑、不取消；
+# 跨分支也排队，推分支不会再打断 nightly。代价是 CI 串行变慢，稳定性优先。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: lanlu-ci-queue
+  cancel-in-progress: false
 
 jobs:
   build-extension:
