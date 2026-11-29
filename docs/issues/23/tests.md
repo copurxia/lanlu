@@ -130,7 +130,7 @@ $ ... marker 缺失 → exit=1，summary 记录 marker missing
 | guards 报 `PermissionError: '/repo'` | `test_coverage.py` 硬编码 `/repo`，runner 上该目录不可写 | 改用 `TemporaryDirectory` |
 | skipped job 的 commit status 是 `success (Has been skipped)` | Gitea 语义；只信 needs.result 会漏判 | marker step 写 `ran=true` job output；gate 对 plan 必需 job 检查 result + ran；单测覆盖 rich needs |
 | wayland-test 链接 `-llwp_native` 失败 | `packages/lwp/lib/liblwp_native.so` 不入库，独立 job 没有 guards 的前置生成 | job 内先 `bash packages/lwp/native/build.sh` 并装 `build-essential` |
-| ci-required 永久 Blocked by required conditions | Gitea/Forgejo 不为 `needs` 含 skipped job 的 `always()` job 调度（go-gitea#27906） | ci-required 去掉 `needs`，自己算 plan + `scripts/ci_wait_statuses.py` 轮询 commit status；`tests/test_ci_wait_statuses.py` 覆盖映射/超时 |
+| ci-required 长时间 Blocked by required conditions | needs 含 skipped job 时框架调度延迟（go-gitea#27906 形态；run 1678 约 45 min 后才跑） | ci-required 去掉 `needs`，自己算 plan + `scripts/ci_wait_statuses.py` 轮询 commit status；`tests/test_ci_wait_statuses.py` 覆盖映射/超时 |
 | wayland 单测 `Could not find wayland compositor` | 13 个 mock_compositor 用例需要真实 socket；GitHub 侧只跑 weston smoke | job 安装 weston，按 smoke 同款启动 headless backend 并设 `WAYLAND_DISPLAY` |
 
 wayland 本地验证：`bash packages/lwp/native/build.sh` 后
@@ -161,6 +161,10 @@ exit 0   # docs-only 路径通过
 新提交 `f3a440e9` / nightly `a3272616` 上的 `ci-required` 状态已从
 `Blocked by required conditions` 变为 `Waiting to run`，确认 skipped-need 调度缺陷
 已绕开；完整 run 正在 runner 队列中等待（外部失败与旧 run 占满队列）。
+
+旧版 needs-gate（run 1678）最终在 19:01 被调度并正确输出 exit 1：
+`failed_jobs=[build, client-next-test, orm-test, server-test, wayland-test]`，
+`required_jobs_not_passed` 同集合；说明门禁聚合逻辑本身正确，只是调度延迟不可控。
 
 ## 未能在本环境验证
 
