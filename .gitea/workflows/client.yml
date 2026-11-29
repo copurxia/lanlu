@@ -11,6 +11,11 @@ on:
       - "apps/mobile/**"
       - ".gitea/workflows/client.yml"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "发布到 Release（false = 仅构建验证，不发布）"
+        type: boolean
+        default: true
   schedule:
     # Daily 20:30 UTC (~04:30 北京时间) nightly build
     - cron: "30 20 * * *"
@@ -123,18 +128,20 @@ jobs:
 
   android-release:
     name: Android release APK
-    # 单 runner 无法承受每次 push 都跑一次冷缓存 Gradle 构建：push/PR 只跑
-    # quality，APK 构建保留给 schedule 与 workflow_dispatch。
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    # 按分支发布（issue #22）：nightly/main 的 push、schedule、workflow_dispatch
+    # 都构建并发布；PR 与普通分支 push 只跑 quality。schedule 在默认分支触发，
+    # 由 checkout/resolve 步骤强制切到 nightly，不用 main 内容冒充。
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     needs: quality
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         env:
           CLONE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           CLONE_SHA: ${{ github.sha }}
           CLONE_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -eu
           # 不用 actions/checkout：该 action 每次运行都要从 github.com 拉取 action 本体，
@@ -183,8 +190,96 @@ jobs:
           fi
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
+          # schedule 在默认分支（main）上触发；nightly 构建必须真正使用 nightly 的
+          # 内容，否则会用 main 冒充 nightly 发布。checkout 步骤已 fetch 全部分支。
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            if ! git rev-parse -q --verify origin/nightly >/dev/null; then
+              echo "::error::schedule 触发但 origin/nightly 不存在，无法从 nightly 构建" >&2
+              exit 1
+            fi
+            git checkout -q --force origin/nightly
+            echo "schedule：已切换到 nightly（$(git rev-parse HEAD)）"
+          fi
+
+      - name: Resolve release channel and parameters
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DISPATCH_PUBLISH: ${{ inputs.publish }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -eu
+          # 发布用的 sha 必须是实际 checkout 的 HEAD：schedule 事件的 github.sha
+          # 指向默认分支 main，直接用会把 main 的 sha 写进 nightly release body。
+          sha="$(git rev-parse HEAD)"
+          echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
+
+          version="$(python3 -c 'import json;print(json.load(open("apps/mobile/package.json"))["version"])')"
+          echo "package.json version=$version（版本号单一事实源）"
+
+          channel=none
+          case "$EVENT" in
+            schedule) channel=nightly ;;
+            workflow_dispatch|push)
+              case "$REF" in
+                refs/heads/nightly) channel=nightly ;;
+                refs/heads/main) channel=version ;;
+              esac ;;
+          esac
+
+          publish=false
+          if [ "$channel" != "none" ]; then
+            # workflow_dispatch 的 publish=false 只做构建验证；其他事件一律发布。
+            if [ "$EVENT" != "workflow_dispatch" ] || [ "$DISPATCH_PUBLISH" != "false" ]; then
+              publish=true
+            fi
+          fi
+
+          tag=nightly
+          asset="lanlu-client-nightly.apk"
+          if [ "$channel" = "version" ]; then
+            tag="v$version"
+            asset="lanlu-client-$version.apk"
+          fi
+
+          # 版本未变化的 main push：release 已发布（含 asset）→ 连构建一起跳过
+          # （单 runner 冷缓存 Gradle 构建耗时约 30 分钟）。release 已建但缺
+          # asset 视为未完成发布，继续构建补传。判重走发布脚本（token 不进 argv）：
+          # 0=已发布，3=未完成发布，其他=查询失败必须红，不得当"不存在"处理。
+          skip_build=false
+          if [ "$channel" = "version" ] && [ "$publish" = "true" ]; then
+            rc=0
+            python3 scripts/gitea-release-publish.py --check-only \
+              --server "${SERVER_URL%/}" \
+              --repository "$REPOSITORY" \
+              --tag "$tag" \
+              --asset-name "$asset" || rc=$?
+            case "$rc" in
+              0)
+                skip_build=true
+                echo "release $tag 已存在（版本 $version 未变化）：跳过构建与发布，不覆盖既有 release"
+                ;;
+              3) echo "release $tag 未完成发布（不存在或缺 asset）：继续构建并发布/补传" ;;
+              *)
+                echo "::error::查询 release $tag 失败（exit=$rc，仅 404 视为不存在），请检查 TOKEN 权限与实例连通性"
+                exit 1
+                ;;
+            esac
+          fi
+
+          {
+            echo "CHANNEL=$channel"
+            echo "PUBLISH=$publish"
+            echo "RELEASE_TAG=$tag"
+            echo "ASSET_NAME=$asset"
+            echo "SKIP_BUILD=$skip_build"
+          } >> "$GITHUB_ENV"
+          echo "channel=$channel publish=$publish tag=$tag asset=$asset skip_build=$skip_build"
 
       - name: Set up Node.js
+        if: ${{ env.SKIP_BUILD != 'true' }}
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -192,24 +287,28 @@ jobs:
           cache-dependency-path: apps/mobile/package-lock.json
 
       - name: Install dependencies
+        if: ${{ env.SKIP_BUILD != 'true' }}
         run: |
           set -eux
           cd apps/mobile
           npm ci --no-audit --no-fund
 
       - name: Set up JDK
+        if: ${{ env.SKIP_BUILD != 'true' }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Cache Android SDK
+        if: ${{ env.SKIP_BUILD != 'true' }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/android-sdk
           key: android-sdk-${{ runner.os }}-12266719-platforms-37.0-build-37.0.0-ndk-27.1.12297006-cmake-3.22.1
 
       - name: Set up Android SDK
+        if: ${{ env.SKIP_BUILD != 'true' }}
         env:
           ANDROID_HOME: ${{ runner.temp }}/android-sdk
           ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
@@ -265,6 +364,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
       - name: Cache Gradle
+        if: ${{ env.SKIP_BUILD != 'true' }}
         uses: actions/cache@v4
         with:
           path: |
@@ -275,6 +375,7 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Build release APK
+        if: ${{ env.SKIP_BUILD != 'true' }}
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: "2"
           GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Djava.net.preferIPv4Addresses=true"
@@ -282,58 +383,42 @@ jobs:
           set -eux
           cd apps/mobile/android
           chmod +x gradlew
-          # 与 nightly 相同的 versionCode 递进策略（yymmddnn），保证可覆盖安装。
-          code="$(( $(date -u +%y%m%d) * 100 + 3 ))"
+          # versionCode = yymmddnn，nn = 时*4 + 分/15（0–95，15 分钟粒度）。
+          # 由固定 +3 改为随时间推进：同日多次 push/nightly 构建的 versionCode
+          # 单调不减；同一 15 分钟窗口内两次构建等值（Android 允许等值覆盖安装，
+          # 仅拒绝更低值）。8 位数值远小于 2^31 上限。
+          code="$(( $(date -u +%y%m%d) * 100 + 10#$(date -u +%H) * 4 + 10#$(date -u +%M) / 15 ))"
           echo "$code" > version-code.txt
-          echo "push release versionCode=$code"
+          echo "channel=$CHANNEL versionCode=$code"
           ./gradlew assembleRelease --no-daemon --max-workers=2 \
             -Dorg.gradle.internal.http.socketTimeout=180000 \
             -Dorg.gradle.internal.http.connectionTimeout=60000
 
       - name: Upload release APK artifact
+        if: ${{ env.SKIP_BUILD != 'true' }}
         uses: actions/upload-artifact@v3
         with:
           name: client-android-release
           path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 14
 
-      - name: Publish to nightly release
-        # 仅定时/手动发布；push/PR 已不再构建 APK（android-release job 已门控）。
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      - name: Publish release
+        # 发布失败必须红：gitea-release-publish.py 对非 404 错误、创建失败、
+        # 上传失败一律 exit 2；version 通道判重命中时打印明确日志并以 0 退出。
+        if: ${{ env.SKIP_BUILD != 'true' && env.PUBLISH == 'true' }}
         env:
-          SERVER_URL: ${{ github.server_url }}
-          REPOSITORY: ${{ github.repository }}
-          password: ${{ secrets.TOKEN }}
+          TOKEN: ${{ secrets.TOKEN }}
         run: |
-          set -eux
+          set -eu
           apk="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
           test -f "$apk"
-          api="${SERVER_URL%/}/api/v1/repos/${REPOSITORY}"
-          auth="Authorization: token $password"
-
-          release_json=$(curl -sf -H "$auth" "$api/releases/tags/nightly" || true)
-          if [ -z "$release_json" ]; then
-            release_json=$(curl -sf -X POST -H "$auth" -H "Content-Type: application/json" \
-              -d "{\"tag_name\":\"nightly\",\"name\":\"Nightly\",\"body\":\"Android nightly build (app-release.apk). Install over a previous nightly build; signing key is stable.\",\"draft\":false,\"prerelease\":true}" \
-              "$api/releases")
-          fi
-          release_id=$(printf '%s' "$release_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-
-          curl -sf -X PATCH -H "$auth" -H "Content-Type: application/json" \
-            -d "{\"body\":\"Android nightly build for commit ${GITHUB_SHA::7}. Install over a previous nightly build; signing key is stable.\"}" \
-            "$api/releases/$release_id" >/dev/null
-          asset_id=$(printf '%s' "$release_json" | python3 -c '
-            import json,sys
-            data = json.load(sys.stdin)
-            for a in data.get("assets", []):
-                if a["name"] == "lanlu-client-nightly.apk":
-                    print(a["id"])
-                    break
-          ' || true)
-          if [ -n "$asset_id" ]; then
-            curl -sf -X DELETE -H "$auth" "$api/releases/$release_id/assets/$asset_id" >/dev/null
-          fi
-          curl -sf -X POST -H "$auth" \
-            -F "attachment=@$apk" \
-            "$api/releases/$release_id/assets?name=lanlu-client-nightly.apk" >/dev/null
-          echo "Published lanlu-client-nightly.apk to nightly release (commit ${GITHUB_SHA::7})"
+          run_url="${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          python3 scripts/gitea-release-publish.py \
+            --server "${GITHUB_SERVER_URL%/}" \
+            --repository "$GITHUB_REPOSITORY" \
+            --channel "$CHANNEL" \
+            --tag "$RELEASE_TAG" \
+            --asset-name "$ASSET_NAME" \
+            --apk "$apk" \
+            --sha "$BUILD_SHA" \
+            --run-url "$run_url"
