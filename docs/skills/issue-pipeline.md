@@ -190,6 +190,47 @@ apt-get install -y libpq-dev libarchive-dev libavif-dev libbrotli-dev \
   libargon2-dev libvips-dev libheif-dev librocksdb-dev libsqlite3-dev libmysqlclient-dev
 ```
 
+## 服务端 L2 测试基座（2026-11-30，issue #25 建立）
+
+```text
+apps/server/src/shared/testing/test_server_base.cj    # bootstrapForTest / withTestServer / TestSchema / TestDbGate
+apps/server/src/integration/                          # 生产依赖图之外的 L2 测试包（package lanlu.integration）
+apps/server/src/app.cj                                # buildLanluApp：main() 与测试共用
+apps/server/src/infrastructure/migrations/bootstrap/   # MigrationBootstrap.registerAll()
+apps/server/fixtures/                                 # WASM host-call fixture
+```
+
+- **独立 schema**：`bootstrapForTest()` 生成 `lanlu_it_<ms>_<seq>`，DSN 追加
+  `options=-csearch_path=<schema>,public`，跑全量迁移并种入 admin/普通用户 token；
+  `close()` 关池 + `DROP SCHEMA ... CASCADE` + 恢复 `DB_STRING`。
+- **必须串行**：`DatabaseConfig`/`ConnectionPool` 是进程单例，所有 DB 测试经
+  `TestDbGate` 互斥；不要并发 bootstrap。
+- **包布局**：测试基座 import 根包 `buildLanluApp`，只能被 `lanlu.integration`
+  这类生产依赖图之外的包引用；放进 contexts/migrations 的测试会触发
+  `routes → … → testing → lanlu → routes` 编译环（首轮实测）。
+- **CI**：`server-test` 主 step `--exclude-tags Integration` 保持 blocking；
+  新 L2 step `--include-tags Integration` 先 non-blocking（观察期至 2026-12-07）。
+- **本机跑**：
+
+```bash
+source /workspace/lanlu/.research-local/.compiler-dl/cangjie-1115/envsetup.sh
+export CANGJIE_STDX_PATH=/workspace/lanlu/.research-local/.compiler-dl/stdx-nightly/linux_x86_64_cjnative/static/stdx
+export DB_STRING='postgres://pgtest:pgtest@127.0.0.1:5432/lanlutest?sslmode=disable&pool.max=5'
+cd apps/server
+cjpm test --no-color --timeout-each 120s --show-all-output            # 全部
+cjpm test --no-color --include-tags Integration --show-all-output     # 仅 L2
+cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既有
+```
+
+- **坑 1**：`cjpm update` 前要先构建 `packages/{postgresql-driver,rocksdb_ffi}/native/*.a`
+  （CI 的 `Pre-generate C bridge static libs` step），否则报
+  `can not find the library 'lanlu_pg_bridge'`。
+- **坑 2**：alpha cjpm 会重写 `apps/server/cjpm.lock` 为 v1，提交前
+  `git checkout -- apps/server/cjpm.lock`。
+- **坑 3**：`cjpm test` 的 tag 过滤在**运行期**生效，编译期仍会编译全部测试文件；
+  L2 编译错误会先让主 step 变红，这是预期（代码必须可编译）。
+- **迁移 down**：接口只有 up；仅 V009 有 down，整体回滚靠 DROP SCHEMA。
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -209,6 +250,9 @@ apt-get install -y libpq-dev libarchive-dev libavif-dev libbrotli-dev \
 | `contract write --check` 报 out_of_date | 服务端重新导出后跑 `contract write`（无 `--check`）并提交 artifact；不要手改 JSON |
 | oasdiff 下载/执行失败 | 内置 v1 append-only 检查兜底；`try_oasdiff` 对 OSError 返回 warning 而非 traceback |
 | `cjpm test` 依赖扫描阶段零输出挂住 | 本机 1.3.0-alpha 实测 cjc 阻塞在 `anon_pipe_write`、cjpm futex 等待；用 `-j 1 --parallel 1` 复跑（CI 1.2.0 未复现） |
+| `cjpm update` 报 `can not find the library 'lanlu_pg_bridge'` / `lanlu_rocksdb_bridge` | 先按 CI 的 `Pre-generate C bridge static libs` 构建 `packages/*/native/*.a` |
+| 测试基座 import 根包后出现 `cyclic dependency: routes → … → testing → lanlu → routes` | `lanlu.shared.testing` 只能被生产依赖图之外的 `lanlu.integration` 引用；不要在 contexts/migrations 包内 import 它 |
+| L2 用例打印 `[skip]` | 数据库不可达/扩展缺失；CI 的 `[skip]` 守卫会判红。本地起 PG + 预装 `pg_trgm`/`unaccent` |
 
 ## 已知坑
 
@@ -219,11 +263,18 @@ apt-get install -y libpq-dev libarchive-dev libavif-dev libbrotli-dev \
 - `bin-dependencies.path-option` 在 cjpm 1.3 下必须指向 `.../linux_x86_64_cjnative/static/stdx`（含 `.cjo` 的叶子目录）；指向父目录会报假错误 “imports package ... but it is not added as a dependency”。
 - 契约 fixture 的 login 响应是**紧凑单行**（服务端逐字节比对）；其他 fixture 可格式化，但改动后都要过 `contract check`。
 - 契约导出会包含**全部**已注册路由（非 P0 以默认 `200 OK` 出现），因此新增/删除任何路由都会让 artifact diff 守卫变化，属预期。
+- 服务端 DB 测试每个用例重建 schema + 全量迁移（本地约 1.5–2s/例）；用例增长后应改
+  「suite 级 schema + 事务/TRUNCATE」，但当前 ~15 例可接受。
+- `Migration` 接口只有 `up()`；写迁移测试时不要假设 `down()` 存在（仅 V009 有）。
 
 ## 相关文件
 
 - `tools/xtask/`（测试编排）
-- `.gitea/workflows/build.yaml`（plan / 门控 / summary / ci-required）
+- `.gitea/workflows/build.yaml`（plan / 门控 / summary / ci-required / L2 non-blocking step）
+- `apps/server/src/shared/testing/test_server_base.cj`、`apps/server/src/integration/`
+  （服务端 L2 测试基座与用例包，issue #25）
+- `apps/server/src/infrastructure/migrations/bootstrap/bootstrap.cj`
+  （迁移注册单一入口；测试与 main 共用）
 - `scripts/ci-summary.sh`、`scripts/upload-artifact.sh`、`scripts/download-artifact.sh`
 - `tests/test_ci_plan.py`、`tools/xtask/tests/test_real_repo_closure.py`
 - `contracts/`（`openapi/lanlu.v1.json` 生成物、`fixtures/v1/`、README）
