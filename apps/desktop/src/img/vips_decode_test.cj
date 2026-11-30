@@ -1,6 +1,6 @@
 package lanlu_client_next.img
 
-import std.fs.{remove, Directory, File, Path}
+import std.fs.{remove, File, Path}
 import stdx.encoding.base64.fromBase64String
 
 // 1x1 PNG（与 image_cache_test 同一张标准测试图；private 顶层声明按文件隔离，不冲突）
@@ -16,7 +16,7 @@ private let WEBP_64_B64 = "UklGRkIBAABXRUJQVlA4IDYBAAAQCQCdASpAAEAAPjEWiEKiISEgr
 
 @Test
 func decodePngToRgba(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let src = "${dir}/in.png"
     let bytes = fromBase64String(PNG_1PX_B64) ?? Array<UInt8>(0, repeat: 0)
     File.writeTo(Path(src), bytes)
@@ -35,7 +35,7 @@ func decodePngToRgba(): Unit {
 
 @Test
 func decodeBadBytesThrows(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let src = "${dir}/bad.img"
     // 只有 PNG magic 没有 IHDR 的截断文件：任何解码器都无法处理，必须抛异常。
     File.writeTo(Path(src), [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8])
@@ -51,7 +51,7 @@ func decodeBadBytesThrows(): Unit {
 
 @Test
 func decodeJpegFullSize(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let src = "${dir}/cover.img" // 缓存惯例的 .img 后缀：JPEG 判定走内容魔数，不走扩展名
     let bytes = fromBase64String(JPEG_64_B64) ?? Array<UInt8>(0, repeat: 0)
     File.writeTo(Path(src), bytes)
@@ -65,7 +65,7 @@ func decodeJpegFullSize(): Unit {
 
 @Test
 func decodeJpegShrinkOnLoad(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let src = "${dir}/cover.img"
     let bytes = fromBase64String(JPEG_64_B64) ?? Array<UInt8>(0, repeat: 0)
     File.writeTo(Path(src), bytes)
@@ -87,7 +87,7 @@ func decodeJpegShrinkOnLoad(): Unit {
 
 @Test
 func decodeWebpShrinkOnLoad(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let src = "${dir}/cover.img" // 缓存惯例的 .img 后缀：WebP 判定走 RIFF/WEBP 魔数，不走扩展名
     let bytes = fromBase64String(WEBP_64_B64) ?? Array<UInt8>(0, repeat: 0)
     File.writeTo(Path(src), bytes)

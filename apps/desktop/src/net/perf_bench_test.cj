@@ -1,7 +1,7 @@
 package lanlu_client_next.net
 
 import std.collection.ArrayList
-import std.fs.{Directory, File, OpenMode, Path}
+import std.fs.{File, OpenMode, Path}
 import std.time.MonoTime
 
 private func makeBenchItems(count: Int64): ArrayList<SearchItem> {
@@ -23,7 +23,8 @@ private func makeBenchItems(count: Int64): ArrayList<SearchItem> {
 
 @Test
 func perfBenchmarkSearchItemStoreAndQuery(): Unit {
-    let path = Directory.createTemp(Path("/tmp")).toString()
+    let path = testTempDir().toString()
+    let outDir = testTempDir()
     let cache = OfflineCache.open(path).getOrThrow()
     for (n in [1000, 10000, 100000]) {
         let items = makeBenchItems(n)
@@ -61,7 +62,7 @@ func perfBenchmarkSearchItemStoreAndQuery(): Unit {
             }
             fullMs = (MonoTime.now() - startFull).toMilliseconds()
         }
-        let _ = File(Path("/tmp/lanlu-bench-${n}.txt"), OpenMode.Write).write(
+        let _ = File(Path("${outDir}/lanlu-bench-${n}.txt"), OpenMode.Write).write(
             "writeMs=${writeMs}\nopenMs=${openMs}\nread100Ms=${readMs}\nfullScanMs=${fullMs}\nfullCount=${fullCount}\ntotal=${total}".toArray())
         @Expect(reopened.size, n)
     }
@@ -70,7 +71,7 @@ func perfBenchmarkSearchItemStoreAndQuery(): Unit {
 
 @Test
 func perfBenchmarkPrefixScanVsCursor(): Unit {
-    let path = Directory.createTemp(Path("/tmp")).toString()
+    let path = testTempDir().toString()
     let cache = OfflineCache.open(path).getOrThrow()
     let items = makeBenchItems(100000)
     let _ = cache.storeSearchItems("srv", "acct", "scan:100k", "zh",

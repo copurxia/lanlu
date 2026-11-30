@@ -521,9 +521,16 @@ public class OfflineCache {
         try {
             let key = progressKey(serverHash, accountScope, arcid)
             var retryCount: Int64 = 0
+            // 失败重试只更新重试元数据：必须保留原 page/queued_at，否则补报失败一次后
+            // 队列里的页码会被写成 0（重启恢复用例 #26 发现的真实数据丢失）。
+            var page: Int64 = 0
+            var queuedAt: Int64 = 0
             match (db.getBytesResult(key.toArray())) {
                 case RocksDbOperationResult<Array<UInt8>>.Ok(v) =>
-                    retryCount = parseJsonInt64Field(String.fromUtf8(v), "retry_count", 0)
+                    let existing = String.fromUtf8(v)
+                    retryCount = parseJsonInt64Field(existing, "retry_count", 0)
+                    page = parseJsonInt64Field(existing, "page", 0)
+                    queuedAt = parseJsonInt64Field(existing, "queued_at", 0)
                 case _ => ()
             }
             let now = DateTime.now().toUnixTimeStamp().toMilliseconds()
@@ -538,6 +545,8 @@ public class OfflineCache {
             let out = ByteBuffer()
             let w = JsonWriter(out)
             w.startObject()
+            w.writeName("page").writeValue(page)
+            w.writeName("queued_at").writeValue(queuedAt)
             w.writeName("retry_count").writeValue(retryCount + 1)
             w.writeName("next_attempt_at").writeValue(now + backoffMs)
             w.writeName("last_error").writeValue(if (error.size > 128) {

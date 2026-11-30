@@ -1,6 +1,6 @@
 package lanlu_client_next.img
 
-import std.fs.{exists, remove, Directory, File, Path}
+import std.fs.{exists, remove, File, Path}
 import std.io.OutputStream
 import std.sync.SyncCounter
 import stdx.encoding.base64.fromBase64String
@@ -63,7 +63,7 @@ private class FailureBox {
 // 同一原始 key 并发未命中：single-flight 保证只有一个下载者，其余等待定稿结果。
 @Test
 func singleFlightDeduplicatesConcurrentMiss(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let counter = FetchCounter()
     // 模拟慢下载：拉大并发窗口，确保两个调用者都在 leader 完成前到达门闩。
@@ -89,7 +89,7 @@ func singleFlightDeduplicatesConcurrentMiss(): Unit {
 // writer 返回 0（空响应）：不生成正式缓存文件，抛“图片内容为空”，临时文件已清理。
 @Test
 func emptyWriterDoesNotPublishCache(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let writer = TestWriter(FetchCounter(), Array<UInt8>(0, repeat: 0))
     var threw = false
@@ -107,7 +107,7 @@ func emptyWriterDoesNotPublishCache(): Unit {
 // leader 下载失败：等待者不重复下载，并抛同一异常（上层任务置 error，重试可重新拉取）。
 @Test
 func singleFlightPropagatesLeaderFailure(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let counter = FetchCounter()
     // 失败同样要拉大并发窗口：与 singleFlightDeduplicatesConcurrentMiss 同理，确保第二个
@@ -142,7 +142,7 @@ func singleFlightPropagatesLeaderFailure(): Unit {
 
 @Test
 func cacheStoresRawBytesAndHits(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let counter = FetchCounter()
     let writer = TestWriter(counter, testPngBytes())
@@ -171,7 +171,7 @@ func sanitizeKeepsSafeChars(): Unit {
 
 @Test
 func sweepRemovesOldest(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let writer = TestWriter(FetchCounter(), testPngBytes())
     let _ = cache.ensureCached("asset:1", writer)
@@ -183,7 +183,7 @@ func sweepRemovesOldest(): Unit {
 
 @Test
 func sweepSkipsInFlightBin(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let writer = TestWriter(FetchCounter(), testPngBytes())
     let img = cache.ensureCached("asset:1", writer)
@@ -199,7 +199,7 @@ func sweepSkipsInFlightBin(): Unit {
 @Test
 func sweepCollectsLegacyPng(): Unit {
     // 新口径：目录内除 .bin 外所有文件都是清理候选，旧管线遗留的 .png 也能被清。
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let legacy = "${dir}/cache/asset_1.png"
     File.writeTo(Path(legacy), testPngBytes())
@@ -210,7 +210,7 @@ func sweepCollectsLegacyPng(): Unit {
 
 @Test
 func decodeFailureEvictsCache(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let counter = FetchCounter()
     // 截断的 PNG（只有 magic 没有 IHDR）：能定稿落盘，但任何解码器都处理不了。
@@ -236,7 +236,7 @@ func decodeFailureEvictsCache(): Unit {
 // E4: backdrop 解码缩放到目标宽度后仍能正确输出 RGBA 像素。
 @Test
 func decodeBackdropResizesToTargetWidth(): Unit {
-    let dir = Directory.createTemp(Path("."))
+    let dir = testTempDir()
     let cache = ImageCache("${dir}/cache")
     let path = cache.ensureCached("asset:backdrop_test", TestWriter(FetchCounter(), testPngBytes()))
     // 1x1 PNG 缩放到 48px 宽：scale = 48.0 / 1.0 = 48.0，输出 48×48
