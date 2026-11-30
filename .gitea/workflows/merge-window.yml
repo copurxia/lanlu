@@ -58,9 +58,38 @@ jobs:
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
           }
-          git_auth fetch -q --prune --force origin \
-            '+refs/heads/main:refs/remotes/origin/main' \
-            '+refs/heads/nightly:refs/remotes/origin/nightly'
+          # issue #52：Gitea 服务端 pack 生成过慢时会以 HTTP 554、
+          # "error: RPC failed" 或 "fatal: expected 'packfile'" 结束。
+          # 窗口一周才跑一次，不能因一次传输抖动静默丢失整周（2026-W49 实测）。
+          # 失败后清理半损坏的远端引用与 FETCH_HEAD 再试；退避 5s/15s。
+          # stderr 必须并入 stdout：Forgejo 日志会丢 stderr，run 1736 因此
+          # 只留下没有错误文本的 exit 1。
+          FETCH_ATTEMPTS=3
+          fetch_attempt=1
+          fetch_ok=0
+          while [ "$fetch_attempt" -le "$FETCH_ATTEMPTS" ]; do
+            echo "git fetch 尝试 $fetch_attempt/$FETCH_ATTEMPTS"
+            if git_auth fetch --prune --force origin \
+                '+refs/heads/main:refs/remotes/origin/main' \
+                '+refs/heads/nightly:refs/remotes/origin/nightly' 2>&1; then
+              fetch_ok=1
+              break
+            fi
+            echo "::warning::git fetch 第 $fetch_attempt/$FETCH_ATTEMPTS 次失败（HTTP 554 / RPC failed / expected 'packfile' 均重试）"
+            # 半损坏引用会让下一次 fetch 直接失败，先清干净。
+            rm -rf .git/refs/remotes
+            rm -f .git/FETCH_HEAD
+            if [ "$fetch_attempt" -eq 1 ]; then
+              sleep 5
+            elif [ "$fetch_attempt" -eq 2 ]; then
+              sleep 15
+            fi
+            fetch_attempt=$((fetch_attempt + 1))
+          done
+          if [ "$fetch_ok" -ne 1 ]; then
+            echo "::error::git fetch 在 $FETCH_ATTEMPTS 次尝试后仍失败（HTTP 554 / RPC failed / expected 'packfile'）；合并窗口终止，main 未改动"
+            exit 1
+          fi
           echo "main=$(git rev-parse origin/main) nightly=$(git rev-parse origin/nightly)"
 
       - name: Enforce merge window and sync nightly into main
@@ -124,9 +153,36 @@ jobs:
 
           # 规则 4（入场门禁）：nightly HEAD 的所有 run 必须全部 success。
           # 有 failure/cancelled、仍在排队、或拿不到结论时一律跳过（安全默认）。
+          # issue #52：宿主机降级时 Gitea 会返回 HTTP 554、超时或 0 字节响应。
+          # 先退避重试 3 次；仍拿不到结论则不合并（安全默认不变），但以
+          # ::error:: + 非零退出让窗口失败可见——2026-W49 曾连续 3 次在
+          # Clone/门禁阶段因 554 静默丢窗口（旧逻辑 exit 0 且 job 显示成功）。
           API="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/actions/runs?limit=50"
-          body=$(curl -sf -H "Authorization: token $CLONE_TOKEN" "$API") || {
-            echo "拉取 Actions run 列表失败，跳过本次合并"; exit 0; }
+          API_ATTEMPTS=3
+          api_attempt=1
+          api_ok=0
+          body=""
+          while [ "$api_attempt" -le "$API_ATTEMPTS" ]; do
+            echo "actions/runs 拉取尝试 $api_attempt/$API_ATTEMPTS"
+            if api_body=$(curl -sfS --connect-timeout 10 --max-time 60 \
+                -H "Authorization: token $CLONE_TOKEN" "$API" 2>&1) \
+                && [ -n "$api_body" ]; then
+              body="$api_body"
+              api_ok=1
+              break
+            fi
+            echo "::warning::actions/runs 拉取失败（第 $api_attempt/$API_ATTEMPTS 次，HTTP 554/超时/空响应）：${api_body:-<empty>}"
+            if [ "$api_attempt" -eq 1 ]; then
+              sleep 5
+            elif [ "$api_attempt" -eq 2 ]; then
+              sleep 15
+            fi
+            api_attempt=$((api_attempt + 1))
+          done
+          if [ "$api_ok" -ne 1 ]; then
+            echo "::error::actions/runs 重试 $API_ATTEMPTS 次仍不可用（HTTP 554/超时/空响应）；为安全起见不合并，合并窗口 $WINDOW_ID 本次跳过，请人工检查后补跑"
+            exit 1
+          fi
           success=0; total=0
           while IFS= read -r obj; do
             case "$obj" in
