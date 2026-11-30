@@ -22,7 +22,7 @@
 | 端 | 现有测试资产 | CI 真实执行情况 | 主要缺口 |
 |---|---|---|---|
 | 服务端 | 5 个测试文件、12 个 `@Test`，位于 `apps/server/src/contexts/archive/domain/`、`apps/server/src/infrastructure/kv/`、`apps/server/src/shared/config/` | 根包 `cjpm test` 已由独立 `server-test` job 执行（Gitea `build.yaml` 实测通过，run 1482 `PASSED: 12, SKIPPED: 0`）；子包 csorm / pg-driver 为 `:78`、`:84` | routes/controller/auth/migration/WASM host/DTO 基本零测试；无 HTTP 集成与 E2E |
-| 桌面端 | 29 个测试文件、261 个 `@Test`，集中在 `client-next/src/net/`、`app/`、`ui/`、`storage/`、`img/`、`i18n/` | Linux 执行 `cjpm test --parallel nCores --timeout-each 60s --report-format xml`（`.github/workflows/client-next.yml:372-377`）；Windows 只执行 `rocksdb_ffi`（`:554`） | `model.cj` 状态机、主 API 客户端、离线恢复、UI 关键路径与真实交互 E2E 缺失 |
+| 桌面端 | 35 个测试文件、283 个 `@Test`，集中在 `apps/desktop/src/net/`、`app/`、`ui/`、`storage/`、`img/`、`i18n/` | Linux 执行 `cjpm test --parallel 1 --timeout-each 60s --report-format xml`（Gitea `build.yaml` 的 `client-next-test`；GitHub `client-next.yml` 同参）；Windows 只执行 `rocksdb_ffi`（`:554`） | `model.cj` 状态机、API 重试/超时、离线崩溃恢复已由 #26 补齐；UI 关键路径与真实交互 E2E、Windows GUI 仍缺 |
 | Web | 3 个测试文件、19 个用例 | 已执行 frozen install + typecheck + test:ci（`.github/workflows/build.yml:323`、`:328`、`:333`），随后 build（`:338`） | 19 例已全部迁移到 Vitest 并接入 CI（`frontend/package.json:7` 起有 `typecheck`/`test`/`test:ci`）；仍无组件交互与 E2E 测试 |
 | 移动端 | 13 个测试文件、114 个用例（原 8 文件/32 例 + 新增 5 文件/82 例：`a9fff46a` 46、`36803ef6` 9、`1eb69a58` 19、`19bdd372` 8），Jest | **执行 `npm test -- --runInBand --ci`**（`.github/workflows/client.yml:60`、`.gitea/workflows/client.yml:61`） | Phase 2B 已覆盖 6 个 offline store、进度队列重放、`api/client.ts` 拦截器与服务器地址校验；IPv6/协议相对/无 server 场景已覆盖；`api/lanlu.ts`、`api/admin.ts`、session/storage、25 个 screen 仍缺测试；无 Detox/Maestro E2E |
 | extension | 0 | 只 build + typecheck（`.github/workflows/extension.yml:29`、`:34`） | 单测、浏览器 API fake、扩展 E2E 全缺 |
@@ -105,9 +105,9 @@
 | 服务端 WASM host/plugin | capability manifest｜无 | 沙箱边界单测｜无 | wasm fixture host｜有（#25：host-call fixture，无需 WasmEdge） | host ABI fixture｜有（#25 请求/参数逐字节） | 插件 E2E｜无 | fuzz/soak｜无 | Ph2 |
 | 服务端 DTO/interfaces | OpenAPI diff｜部分（#24） | 序列化单测｜有（#25：auth/smart_filter/envelope） | 路由响应快照｜部分（#24 fixture） | golden fixtures｜有（#24） | — | — | Ph2 |
 | `csorm`/`postgresql-driver` | schema lint｜部分 | 24 + 87 例｜CI | PG container｜部分 | — | 启动冒烟｜无 | — | Ph1/Ph2 |
-| 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜`cjpm test`｜14 个测试文件 | fake HTTP server｜无 | 服务端 fixture｜无 | — | 断网 soak｜无 | Ph2 |
-| 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜无 | fake net/storage｜无 | — | headless 场景｜无 | — | Ph2 |
-| 桌面 storage/offline | schema/version｜无 | 临时目录 CRUD｜部分 | 崩溃/重启恢复｜无 | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
+| 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜有（#26：重试策略/分片重试/read timeout/离线回退 6 例，假时钟） | fake HTTP server｜有（#26：`FakeHttpServer` 127.0.0.1 临时端口） | 服务端 fixture｜部分（#24 契约 fixture 4 例） | — | 断网 soak｜无 | Ph2 |
+| 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜有（#26：`model_flow_test.cj` 10 例） | fake net/storage｜有（#26：fake HTTP + 注入临时 OfflineCache） | — | headless 场景｜无 | — | Ph2 |
+| 桌面 storage/offline | schema/version｜有（`db_schema_test`） | 临时目录 CRUD｜有（`offline_cache_test` 等） | 崩溃/重启恢复｜有（#26：运行中 DB 目录快照重开 2 例，含 WAL/progress retry 状态） | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
 | 桌面 ui reader/library/login | `cjlint`｜仅报告 | helper/logic｜5 个测试文件 | widget 状态｜无 | — | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
 | 桌面 lcodec/lwindow/lgpu | ABI/符号｜部分 | 17/47 等现有例｜部分 | stub FFI/离屏渲染｜部分 | 协议 fixture｜无 | render smoke｜部分 | GPU/真机｜无 | Ph1/Ph4 |
 
@@ -626,6 +626,41 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
   `Run P0 L2 integration tests (non-blocking)` step（`--include-tags Integration`），
   观察期至 **2026-12-07**，到期转 required。详见 `docs/issues/25/tests.md`。
 
+### 10.1.9 桌面 P0 补测与并行前置（2026-11-30，issue #26）
+
+- **新增 18 例**：`app/model_flow_test.cj` 10 例（登录成功/失败、TOTP、切服成功/401/
+  幂等、上传成功/fileExists/失败、taskpool SSE 快照与换筛选）；`net/retry_timeout_test.cj`
+  6 例（退避纯函数、408/429/5xx 重试、4xx 不重试、假时钟分片重试、read timeout、超时后
+  离线回退）；`net/offline_cache_crash_test.cj` 2 例（运行中 DB 目录快照重开，响应/进度
+  重试状态/搜索对象恢复）。桌面现为 **283 例**（net 126 / app 101 / ui 29 / img 15 /
+  storage 10 / i18n 2）。
+- **修复**：`OfflineCache.markProgressFailed` 原实现重写进度记录时丢掉
+  `page/queued_at`，补报失败一次后页码变 0；崩溃恢复用例复现并已修复。
+- **共享工作目录写者清零**：`img/image_cache_test.cj` 9 处、`img/vips_decode_test.cj`
+  5 处 `Directory.createTemp(Path("."))` 改为 `testTempDir()`（TMPDIR/TEMP/TMP/HOME，
+  全部不可用即失败，不回退 cwd）；`net/perf_bench_test.cj` 固定
+  `/tmp/lanlu-bench-<n>.txt` 改为独立临时目录。桌面范围内 `createTemp(Path("."))`
+  与固定 `/tmp` 输出均为 0。
+- **串行/并行对比**（本机 14 核、Cangjie 1.2.0、SDL3 桩库；同一测试二进制，仅执行阶段）：
+
+  | 模式 | 耗时 | 结果 |
+  | --- | ---: | --- |
+  | `--parallel 1` | 13.03s | 283/283 PASSED |
+  | `--parallel 4` | 7.63s | 283/283 PASSED |
+  | `--parallel nCores` ×3 | 6.58–6.76s | 283/283 PASSED（3/3 稳定） |
+
+- **决定：暂不恢复 CI 的 `nCores`，保留 `--parallel 1`。** 理由：并行在本机确实快约
+  6.3 秒，但 CI 的 `client-next-test` 是 13 分钟级的编译+准备 job，6 秒相对收益可忽略；
+  run 1509 的 48 分钟零输出挂起根因始终未取到（日志被 runner 截断），共享写者只是
+  已证实存在的竞争面，不能证明并行安全。共享写者清零后，恢复 nCores 已不再有已知
+  阻断项，建议作为独立 CI 实验（先观察 1–2 次 nightly/PR run）再改。
+- **剩余同类写者（不在本 issue 范围）**：`packages/lcodec/src/decode.cj` 在
+  TMPDIR/HOME 都缺失时回退 `Path(".")`（生产降级路径）；
+  `packages/lcodec-rehearsal` 仍有 10 处 `createTemp(Path("."))`（不在桌面 CI 测试链）。
+- 本机验证环境：Ubuntu 24.04 + 系统 libvips/rocksdb/ffmpeg/libass/vlc + SDL3 桩库；
+  CI 仍是 Ubuntu 26.04 + 真实 SDL3。本 issue 新增用例不依赖 SDL 绘制。
+  详见 `docs/issues/26/{requirements,design,tests,review}.md`。
+
 ### 10.2 五阶段路线图
 
 | 阶段 | 范围 | 角色 | 人日 | 退出标准 | 指标 | 回滚 |
@@ -633,7 +668,7 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 | Phase 0 可复现性前置 | 验证 b25f846 已跟踪完整性；处理嵌套仓；工具链单一事实源；lock 守卫三侧生效（不要求迁移 v1）；移除无效 submodule；desktop 1.2.0 验证构建 | 平台/构建 + 桌面 owner | 2–3 | 干净 clone 可构建；无嵌套 `.git`；lock 守卫生效且实测无漂移；doctor 通过；CI 不 clone 分支头；无效 submodule 移除 | 依赖完整性 100%；工具链版本唯一 | 每项独立 PR；工具链/lock 可单独 revert |
 | Phase 1 统一入口 + 已有测试真跑 | `justfile` + Python xtask；服务端根测试、MCP `cargo test`、Web test runner、移动维持 Jest、`packages/lcodec` 17 例、XML + summary | 平台 + 各端 owner | 3–5 | 服务端 12、桌面 261、移动 114（原 32 + Phase 2B 起新增 82）、MCP 30、lcodec 17 执行；Web 至少 4 例；summary 上传。若 lcodec 原生依赖阻断，必须在 issue 与 summary 中记录原因并显式延后 | 新增执行用例数；XML 上传率 100% | 可临时回落旧 workflow，但 required 保持旧命令 |
 | Phase 2A 契约 | OpenAPI 3.0 导出、P0 约 40 条路由元数据、关键 request/response fixture | 契约 owner + 服务端 owner | 6–8 | 契约导出可运行；P0 端点 fixture 入库；3.1 有独立 issue | 契约 diff 接入；P0 fixture 覆盖率 | 导出器 non-blocking；3.1 不反向阻塞 3.0 |
-| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；服务端已完成（#25：bootstrapForTest + handleForTest + 真 PG，覆盖 archive/search/tankoubon/asset/smart_filter/auth 401/403/migrations/WASM host/DTO）；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例）；桌面/extension 未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周（服务端 L2 观察期至 2026-12-07） |
+| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；服务端已完成（#25：bootstrapForTest + handleForTest + 真 PG，覆盖 archive/search/tankoubon/asset/smart_filter/auth 401/403/migrations/WASM host/DTO）；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例）；桌面 P0 已覆盖（#26：model 状态机 10 例、net 重试/超时 6 例、离线崩溃恢复 2 例，桌面 283 例）；extension 未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周（服务端 L2 观察期至 2026-12-07） |
 | Phase 3 分层门禁 + nightly | affected 闭包；PR L0–L3；merge queue；nightly Windows 子集、覆盖率基线、桌面 headless | 平台 owner + CI reviewer | 5–8 | 10 个漏包可正确触发；PR p50 ≤12 分钟；nightly ≤60 分钟；单一 required | 误触发/漏触发；PR p50/p95 | plan 支持全量兜底；新 required 观察一周 |
 | Phase 4 E2E/设备/性能/ratchet | Web Playwright、桌面视觉/交互、移动 Detox、MCP stdio、bench、覆盖率阻断、OHOS 清单 | 各端 owner + QA | 10–15 | 关键路径 nightly 稳定；bench 有基线；核心包 ratchet；OHOS release 清单自动收集 | nightly 成功率、flaky 率、覆盖率增量 | E2E/ratchet 默认不阻塞 PR |
 
