@@ -269,6 +269,43 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
   CI job 是 13 分钟级、绝对收益约 6s，run 1509 的 48 分钟挂起根因未取到。
   详见 `docs/testing-roadmap.md` §10.1.9。
 
+## lint 基线门禁（2026-11-30，issue #31 建立）
+
+```text
+tools/check-lint.py                   # cjfmt staging+diff / cjlint JSON / baseline / 新增文件判定
+tools/lint-baseline.toml              # toolchain + 按目录包的 format/lint 存量计数
+tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 工具 / workflow / 版本
+```
+
+- **CI 位置**：`.gitea/workflows/build.yaml` 的 `client-next-test`（已有 1.2.0 SDK）
+  在 SDK 安装后、Rust/编译前执行；artifact `lint-report` 由 `if: always()` 上传
+  （soft-fail）。不在 guards 装 SDK（10 分钟预算；issue #31 依赖项允许挪到已有
+  SDK 的 job）。失败时该 job 的 marker 不写，经 `plan.desktop` → `ci-required` 变红。
+- **命令对齐**：`cjfmt -d <staging> -c apps/desktop/cangjie-format.toml`；
+  `cjlint -f apps/desktop/src -r json`。`toolchain/versions.toml` desktop 与
+  baseline `toolchain` 双重校验，版本不一致 exit 2。
+- **判定**：`git diff --diff-filter=A --find-renames <base>...HEAD` 的新增 `.cj`
+  有格式 diff 或 lint issue → exit 1。存量计数只报告，不判红——cjlint 1.2.0 的
+  G.FUN.03 等跨文件规则输出顺序相关（同一条 issue 会在 `net/`、`img/` 孪生测试
+  文件间移动），Phase 3 ratchet 暂缓。
+- **baseline 必须来自干净树**：
+
+  ```bash
+  git archive HEAD apps/desktop/src apps/desktop/build.cj \
+    apps/desktop/cangjie-format.toml | tar -x -C /tmp/lint-clean
+  source /workspace/.cjv/toolchains/sts-1.2.0/envsetup.sh
+  python3 tools/check-lint.py --root /tmp/lint-clean \
+    --baseline /tmp/lint-baseline.toml --write-baseline
+  ```
+
+  主 worktree 的 `apps/desktop/src/ui/embedded_logo.cj` 是 gitignore 生成物，不能
+  进 baseline（会多 2 条 lint）；CI 在构建前跑 lint，对应干净 checkout。
+- **本机跑**：脚本从 `cjc` 反推 SDK 根并补 `CANGJIE_HOME`/`LD_LIBRARY_PATH`
+  （cjlint 1.2.0 无 RUNPATH）；FUSE 工作区不要对每条 issue 做 `Path.resolve()`
+  （实测可挂住数分钟），报告路径已改为纯字符串归一化。
+- **验证**：`python3 -m unittest tests.test_lint_gate -v`；真实基线与新增文件探针
+  的复现命令见 `docs/issues/31/tests.md`。
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -295,6 +332,10 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
 | `build-script: symbol lookup error ... CJ_MCC_StartLocalRegion` | `apps/desktop/build-script-cache` 是 alpha 编译的旧二进制；删除该缓存后用 1.2.0 重编 |
 | 链接报 `rust_eh_personality` multiple definition | 本地 `liblgpu_native.a` / `libfontkit_native.a` 来自不同 rustc；本地构建副本可临时加 `--allow-multiple-definition`，不要入库 |
 | `xtask test` 显示 `total=0` 但 status=passed | cjpm 1.2 的 `--report-path` 是目录（每用例 XML）；xtask 按单文件解析。以直接 `cjpm test` Summary 为准 |
+| `cjfmt`/`cjlint` 版本与 baseline `toolchain` 不一致 | 用新 SDK 重跑 `tools/check-lint.py --write-baseline` 并提交；不要手改计数 |
+| lint 门禁把新增文件判红 | 本地 `python3 tools/check-lint.py --base origin/main --report-dir /tmp/lint` 复现；格式按 `cjfmt.diff` 修，lint 按 `cjlint.json` 修 |
+| `cjlint 未生成报告` / `cjfmt 执行失败` | 看 `target/lint/*.log`；工具缺失/非零退出按 config_error（exit 2），不要当成通过 |
+| baseline 出现 `embedded_logo.cj` 的计数 | 该文件是 gitignore 生成物；用 `git archive HEAD` 的干净树重生成 baseline |
 
 ## 已知坑
 
@@ -324,6 +365,9 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
 - `tests/test_ci_plan.py`、`tools/xtask/tests/test_real_repo_closure.py`
 - `contracts/`（`openapi/lanlu.v1.json` 生成物、`fixtures/v1/`、README）
 - `tools/xtask/contract.py`、`tests/test_contract_artifact.py`
+- `tools/check-lint.py`、`tools/lint-baseline.toml`、`tests/test_lint_gate.py`
+  （桌面 cjfmt/cjlint 报告与存量基线，issue #31）
+- `docs/issues/31/{requirements,design,tests,review}.md`（lint Phase 1/2 记录）
 - `docs/issues/24/{requirements,design,tests,review}.md`（契约 Phase 2A 记录）
 - `docs/issues/23/{requirements,design,tests,review}.md`（affected 门禁设计与实测记录）
 - `toolchain/versions.toml`（Cangjie 1.2.0 / Node / pnpm / Python 版本）
