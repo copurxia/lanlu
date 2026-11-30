@@ -312,6 +312,45 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
   「suite 级 schema + 事务/TRUNCATE」，但当前 ~15 例可接受。
 - `Migration` 接口只有 `up()`；写迁移测试时不要假设 `down()` 存在（仅 V009 有）。
 
+## extension 单测基座（2026-11-30，issue #27 建立）
+
+```text
+apps/extension/test/
+  fakes/chrome.ts            # storage/tabs/runtime/messaging/alarms/action，callback + onChanged
+  fakes/fetch.ts             # 请求记录、JSON/SSE 响应；未配置 URL 直接抛错
+  background-harness.ts      # new Function 加载真实 background.js + 只读出口 + waitFor
+  fixtures/message-protocol.json  # popup 消息 / 队列 persist / 服务端 SSE v2 六类事件
+  background.test.ts / background-logic.test.ts / message-protocol.test.ts / lib-chrome.test.ts
+```
+
+```bash
+cd apps/extension
+pnpm install --frozen-lockfile
+pnpm test            # vitest run：4 files / 61 tests
+pnpm run typecheck   # test/**/*.ts 也在 tsconfig include 内
+pnpm run build       # plasmo 入口不变，测试不打进产物
+```
+
+- 不重构 `background.js`：它无 import/export、顶层注册 chrome 监听；harness 用
+  `new Function` 注入 fake chrome/fetch，并在末尾追加只读出口。出口引用的函数改名会
+  让测试加载即抛 `ReferenceError`（有意，避免静默失去覆盖）。
+- fake fetch 对未配置 URL 抛错，测试不会触网；`setTimeout` 钳制 ≤5ms（SSE completed
+  内部有 200/700ms 读详情重试），断言用 `waitFor` 等最终状态，不用固定 sleep。
+- CI：`.gitea/workflows/extension.yaml` 与 `.github/workflows/extension.yml` 在
+  install 后、build/typecheck 前执行 `pnpm test`；触发条件未改（仍 push-only）。
+- **基于 main 的分支注意**：main 的 `.gitea/workflows/build.yaml` 仍是 `on: [push]`
+  （无分支过滤），push 分支会触发全量 build；nightly 才有 affected 门禁。改
+  `.gitea/**` / `.github/**` 还会让 plan 走 `CONFIG_PREFIXES` 全量兜底。
+- 2026-11-30 实测：push 触发 extension run 1747，但 checkout 的 `git fetch` 连续
+  524/554（`fatal: expected 'packfile'`），job 在 install/test 前失败；同期
+  `build.yaml` run 1746 的 orm/server/mcp/guards 同样 554，build/client-next 为
+  docker.io 超时。属仓库外基础设施，不能当作代码信号；也不要 push 空 commit 重跑
+  （追加 run）。
+- issue #27 的测试暴露并修复了 `pickLatestEntryByUrl` 比较器 bug（第二个操作数误用
+  `b.createdAt`，应为 `a.createdAt`）；回归用例在 `background-logic.test.ts`。
+- 基于 main 的 issue branch 改 `docs/testing-roadmap.md` 会与 nightly 的 #26 修改
+  冲突；按规则跳过 nightly 自动合并，在 issue/PR 注明，留给合并窗口。
+
 ## 相关文件
 
 - `tools/xtask/`（测试编排）
@@ -326,5 +365,9 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
 - `tools/xtask/contract.py`、`tests/test_contract_artifact.py`
 - `docs/issues/24/{requirements,design,tests,review}.md`（契约 Phase 2A 记录）
 - `docs/issues/23/{requirements,design,tests,review}.md`（affected 门禁设计与实测记录）
+- `apps/extension/test/`、`apps/extension/vitest.config.ts`
+  （extension fake 浏览器 API、background harness、协议 fixture，issue #27）
+- `.gitea/workflows/extension.yaml`、`.github/workflows/extension.yml`
+  （extension `pnpm test` 接入点）
 - `toolchain/versions.toml`（Cangjie 1.2.0 / Node / pnpm / Python 版本）
 - `justfile`（`just test`、`just ci`）
