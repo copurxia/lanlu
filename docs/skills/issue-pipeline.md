@@ -231,6 +231,44 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
   L2 编译错误会先让主 step 变红，这是预期（代码必须可编译）。
 - **迁移 down**：接口只有 up；仅 V009 有 down，整体回滚靠 DROP SCHEMA。
 
+## 桌面 P0 测试与并行前置（2026-11-30，issue #26）
+
+- **测试缝隙（默认行为不变）**：`LanluApi` 构造新增可选 `readTimeout` /
+  `uploadReadTimeout` / `sleepFn`；上传分片重试收敛到 `net/retry.cj` 的
+  `RetryPolicy`（408/429/5xx，1s/2s/4s 指数退避，上限 8s）。假时钟测试传
+  `sleepFn: {d => recorder.sleep(d)}` 记录 Duration，不再真 sleep。
+- **fake net**：`apps/desktop/src/net/fake_http_server_test.cj` 的 `FakeHttpServer`
+  绑 `127.0.0.1:0`，解析请求行/头/Content-Length body，handler 返回
+  `FakeHttpResponse(status, body, contentType, stallMs)`；每请求 `Connection: close`。
+- **model 状态机**：`app/model_flow_test.cj` 用 `AppModel(settings, persistSettings:,
+  offlineCachePrewarm: Some(spawn { OfflineCache.open(tempDir) }))` 走真实生产路径；
+  fake server 模拟 info/login/TOTP/me/categories/search/upload/taskpool/SSE。
+  驱动方式：调用 model 方法 → 循环 `pump()` 直到目标 State → `commitPendingPage()`
+  （`navigate()` 只置 pending，不立即改 `page.value`）。上传轮询用注入 sleeper
+  瞬时完成；taskpool SSE 用 `event: snapshot\ndata: {...}\n\n` 响应体。
+- **离线崩溃恢复**：写入后**不 close**，递归复制运行中的 RocksDB 目录（含 WAL），
+  重开副本验证 response/progress/search 对象；数据量要小、复制期间无并发写者。
+  该用例发现并修复 `markProgressFailed` 丢 `page/queued_at` 的真实缺陷。
+- **共享工作目录写者**：测试临时目录统一 `testTempDir()`（TMPDIR/TEMP/TMP/HOME，
+  全部不可用即失败，**不回退 cwd**）；固定 `/tmp/...` 输出改独立临时目录。
+- **本机跑桌面测试（1.2.0，无 SDL3 时）**：
+  - 工具链：`/workspace/.cjv/toolchains/sts-1.2.0` + `/workspace/.cjv/stdx/sts-1.2.0/static/stdx`；
+    FUSE 工作区 stat 很慢，建议把源码/工具链/构建产物复制到 `/tmp` 本地盘再跑。
+  - 首轮 `cjpm test --no-run -j 8 --parallel 1` 会跑各包 build.cj（含 cargo）；
+    之后加 `--skip-script` 跳过，否则每次 cargo 重链 native 很慢。
+  - SDL3/TTF 用 `tools/verify-cui-interactions.sh` 同款桩库；系统装
+    libavformat/avcodec/avutil/libass/libvlc/libvips/librocksdb。
+  - 本机 Rust 静态库若来自不同 rustc 版本，链接会报 `rust_eh_personality`
+    重复定义；只在本地构建副本的 `cjpm.toml` 加 `--allow-multiple-definition`，
+    **不要入库**（CI 同一 rustc 构建无此问题）。
+  - cjpm 1.2 的 `--report-path` 是**目录**（每用例一个 XML）；`tools.xtask`
+    按单文件解析会显示 `total=0`，但退出码/status 仍可为 passed，以直接
+    `cjpm test` 的 Summary 为准。
+- **串行/并行数据（本机 14 核，283 例）**：串行 13.03s；`--parallel 4` 7.63s；
+  `--parallel nCores` 3 轮 6.58–6.76s，均 283/283。CI 仍保留 `--parallel 1`：
+  CI job 是 13 分钟级、绝对收益约 6s，run 1509 的 48 分钟挂起根因未取到。
+  详见 `docs/testing-roadmap.md` §10.1.9。
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -253,13 +291,20 @@ cjpm test --no-color --exclude-tags Integration --show-all-output     # 仅既�
 | `cjpm update` 报 `can not find the library 'lanlu_pg_bridge'` / `lanlu_rocksdb_bridge` | 先按 CI 的 `Pre-generate C bridge static libs` 构建 `packages/*/native/*.a` |
 | 测试基座 import 根包后出现 `cyclic dependency: routes → … → testing → lanlu → routes` | `lanlu.shared.testing` 只能被生产依赖图之外的 `lanlu.integration` 引用；不要在 contexts/migrations 包内 import 它 |
 | L2 用例打印 `[skip]` | 数据库不可达/扩展缺失；CI 的 `[skip]` 守卫会判红。本地起 PG + 预装 `pg_trgm`/`unaccent` |
+| `parse the 'cjpm.lock' file failed` / lock 变成 `version = 1` | 1.3.0-alpha 构建会重写 lock（桌面 `apps/desktop/cjpm.lock` 同样）；用 1.2.0 前 `git checkout --` 对应 lock |
+| `build-script: symbol lookup error ... CJ_MCC_StartLocalRegion` | `apps/desktop/build-script-cache` 是 alpha 编译的旧二进制；删除该缓存后用 1.2.0 重编 |
+| 链接报 `rust_eh_personality` multiple definition | 本地 `liblgpu_native.a` / `libfontkit_native.a` 来自不同 rustc；本地构建副本可临时加 `--allow-multiple-definition`，不要入库 |
+| `xtask test` 显示 `total=0` 但 status=passed | cjpm 1.2 的 `--report-path` 是目录（每用例 XML）；xtask 按单文件解析。以直接 `cjpm test` Summary 为准 |
 
 ## 已知坑
 
 - `plugins` 表列顺序：`has_schema`(BOOLEAN, $17) 在 `parameters`(JSONB, $18) 之前；`::jsonb` 只能落在 $18（issue #13）。
 - DAO 中 `vjson()` 绑定 JSONB 文本，写 `::jsonb` 列；`vbool()` 直接绑 BOOLEAN。
 - `tools.xtask` 会聚合所有 `cjpm.toml`；`apps/server` 是 `lanlu` 目标，`apps/server` 之外的 Cangjie 包为独立 target。
-- 用 1.3.0-alpha 工具链构建会**重写 `apps/server/cjpm.lock` 为 version=1 格式**（依赖图展开）；这是本机工具链差异，提交前必须 `git checkout -- apps/server/cjpm.lock`，否则 CI 的 `cjpm update` 零 diff 守卫会红。
+- 用 1.3.0-alpha 工具链构建会**重写 `apps/server/cjpm.lock` 与 `apps/desktop/cjpm.lock`
+  为 version=1 格式**（依赖图展开）；这是本机工具链差异，提交前必须
+  `git checkout -- apps/server/cjpm.lock apps/desktop/cjpm.lock`，否则 CI 的
+  `cjpm update` 零 diff 守卫会红，1.2.0 的 cjpm 也会直接解析失败。
 - `bin-dependencies.path-option` 在 cjpm 1.3 下必须指向 `.../linux_x86_64_cjnative/static/stdx`（含 `.cjo` 的叶子目录）；指向父目录会报假错误 “imports package ... but it is not added as a dependency”。
 - 契约 fixture 的 login 响应是**紧凑单行**（服务端逐字节比对）；其他 fixture 可格式化，但改动后都要过 `contract check`。
 - 契约导出会包含**全部**已注册路由（非 P0 以默认 `200 OK` 出现），因此新增/删除任何路由都会让 artifact diff 守卫变化，属预期。
