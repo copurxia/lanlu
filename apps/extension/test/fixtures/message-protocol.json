@@ -1,0 +1,436 @@
+{
+  "version": 1,
+  "description": "Wire protocol fixtures for the Lanlu extension. Field names follow apps/server/src/contexts/task/interfaces/http/taskpool_controller.cj buildTaskStreamData (v2: task + stream) and the zustand persist queue used by src/store/download-queue.ts.",
+  "settings": {
+    "serverUrl": "http://lanlu.test",
+    "token": "test-token",
+    "categoryId": "1",
+    "autoCloseTabOnComplete": false
+  },
+  "popupToBackground": {
+    "pollNow": {
+      "request": {
+        "type": "lanlu_poll_now"
+      },
+      "response": {
+        "ok": 1
+      }
+    },
+    "unknownType": {
+      "request": {
+        "type": "not_a_lanlu_message"
+      },
+      "response": null
+    }
+  },
+  "storage": {
+    "queueKey": "lanlu_download_queue",
+    "settingsKey": "lanlu_settings",
+    "statusCacheKey": "lanlu_tab_status_cache",
+    "persistedQueue": {
+      "state": {
+        "entries": [
+          {
+            "id": "fixture-entry",
+            "url": "https://example.com/watch/42",
+            "title": "Fixture",
+            "tabId": 42,
+            "createdAt": 1700000000000,
+            "updatedAt": 1700000001000,
+            "status": "running",
+            "downloadTaskId": 4242,
+            "downloadProgress": 10
+          }
+        ]
+      },
+      "version": 1
+    }
+  },
+  "sse": [
+    {
+      "name": "download-progress",
+      "kind": "download",
+      "entry": {
+        "id": "dl-progress",
+        "url": "https://example.com/watch/1",
+        "status": "queued",
+        "tabId": 11,
+        "downloadTaskId": 101,
+        "createdAt": 1000,
+        "updatedAt": 1000
+      },
+      "streamEvent": {
+        "v": 2,
+        "event_type": "snapshot",
+        "task": {
+          "id": 101,
+          "name": "下载",
+          "task_type": "download",
+          "status": "running",
+          "progress": 42,
+          "message": "正在下载",
+          "phase": "downloading",
+          "waiting_reason": "",
+          "plugin_namespace": "",
+          "parameters": "",
+          "result": "",
+          "priority": 0,
+          "group_id": "",
+          "timeout_at": "",
+          "trigger_source": "",
+          "created_at": "",
+          "started_at": "",
+          "completed_at": ""
+        },
+        "stream": {
+          "mode": "snapshot",
+          "log_tail": "line1\nline2",
+          "log_delta": "line2",
+          "log_bytes": 11
+        }
+      },
+      "detail": {
+        "id": 101,
+        "status": "running",
+        "progress": 42,
+        "message": "正在下载",
+        "result": "",
+        "phase": "downloading",
+        "waiting_reason": ""
+      },
+      "expected": {
+        "status": "running",
+        "downloadProgress": 42,
+        "downloadMessage": "正在下载",
+        "downloadCompleted": false,
+        "phase": "downloading",
+        "waitingReason": ""
+      },
+      "expectedAbsent": [
+        "scanTaskId",
+        "callbackTaskId",
+        "archiveId",
+        "error"
+      ]
+    },
+    {
+      "name": "download-completed",
+      "kind": "download",
+      "autoClose": true,
+      "entry": {
+        "id": "dl-completed",
+        "url": "https://example.com/watch/2",
+        "status": "running",
+        "tabId": 12,
+        "downloadTaskId": 102,
+        "createdAt": 2000,
+        "updatedAt": 2000
+      },
+      "streamEvent": {
+        "v": 2,
+        "event_type": "snapshot",
+        "task": {
+          "id": 102,
+          "name": "下载",
+          "task_type": "download",
+          "status": "completed",
+          "progress": 100,
+          "message": "下载完成",
+          "phase": "downloaded",
+          "waiting_reason": "",
+          "plugin_namespace": "",
+          "parameters": "",
+          "result": "",
+          "priority": 0,
+          "group_id": "",
+          "timeout_at": "",
+          "trigger_source": "",
+          "created_at": "",
+          "started_at": "",
+          "completed_at": ""
+        },
+        "stream": {
+          "mode": "snapshot",
+          "log_tail": "done",
+          "log_delta": "done",
+          "log_bytes": 4
+        }
+      },
+      "detail": {
+        "id": 102,
+        "status": "completed",
+        "progress": 100,
+        "message": "下载完成",
+        "phase": "downloaded",
+        "result": "{\"task_id\":103,\"callback_task_id\":104}",
+        "waiting_reason": ""
+      },
+      "expected": {
+        "status": "completed",
+        "downloadCompleted": true,
+        "downloadProgress": 100,
+        "downloadMessage": "下载完成",
+        "scanTaskId": 103,
+        "callbackTaskId": 104
+      },
+      "expectedAbsent": [
+        "archiveId",
+        "error"
+      ]
+    },
+    {
+      "name": "download-completed-awaiting-scan",
+      "kind": "download",
+      "entry": {
+        "id": "dl-awaiting-scan",
+        "url": "https://example.com/watch/3",
+        "status": "running",
+        "tabId": 13,
+        "downloadTaskId": 109,
+        "createdAt": 2500,
+        "updatedAt": 2500
+      },
+      "streamEvent": {
+        "v": 2,
+        "event_type": "task",
+        "task": {
+          "id": 109,
+          "name": "下载",
+          "task_type": "download",
+          "status": "completed",
+          "progress": 100,
+          "message": "下载完成",
+          "phase": "downloaded",
+          "waiting_reason": "",
+          "plugin_namespace": "",
+          "parameters": "",
+          "result": "",
+          "priority": 0,
+          "group_id": "",
+          "timeout_at": "",
+          "trigger_source": "",
+          "created_at": "",
+          "started_at": "",
+          "completed_at": ""
+        },
+        "stream": {
+          "mode": "delta",
+          "log_tail": "",
+          "log_delta": "",
+          "log_bytes": 0
+        }
+      },
+      "detail": {
+        "id": 109,
+        "status": "completed",
+        "progress": 100,
+        "message": "下载完成",
+        "phase": "downloaded",
+        "result": "{}",
+        "waiting_reason": ""
+      },
+      "expected": {
+        "status": "completed",
+        "downloadCompleted": true,
+        "downloadProgress": 100,
+        "downloadMessage": "下载完成"
+      },
+      "expectedAbsent": [
+        "scanTaskId",
+        "callbackTaskId",
+        "archiveId",
+        "error"
+      ]
+    },
+    {
+      "name": "callback-completed",
+      "kind": "callback",
+      "entry": {
+        "id": "cb-completed",
+        "url": "https://example.com/watch/4",
+        "status": "completed",
+        "tabId": 14,
+        "downloadCompleted": true,
+        "callbackTaskId": 105,
+        "createdAt": 3000,
+        "updatedAt": 3000
+      },
+      "streamEvent": {
+        "v": 2,
+        "event_type": "task",
+        "task": {
+          "id": 105,
+          "name": "后处理",
+          "task_type": "callback",
+          "status": "completed",
+          "progress": 100,
+          "message": "后处理完成",
+          "phase": "processed",
+          "waiting_reason": "",
+          "plugin_namespace": "",
+          "parameters": "",
+          "result": "",
+          "priority": 0,
+          "group_id": "",
+          "timeout_at": "",
+          "trigger_source": "",
+          "created_at": "",
+          "started_at": "",
+          "completed_at": ""
+        },
+        "stream": {
+          "mode": "delta",
+          "log_tail": "",
+          "log_delta": "ok",
+          "log_bytes": 2
+        }
+      },
+      "detail": {
+        "id": 105,
+        "status": "completed",
+        "progress": 100,
+        "message": "后处理完成",
+        "result": "{\"scan_task_id\":106}",
+        "phase": "processed",
+        "waiting_reason": ""
+      },
+      "expected": {
+        "status": "completed",
+        "callbackProgress": 100,
+        "callbackMessage": "后处理完成",
+        "scanTaskId": 106
+      },
+      "expectedAbsent": [
+        "archiveId",
+        "error"
+      ]
+    },
+    {
+      "name": "scan-completed",
+      "kind": "scan",
+      "autoClose": true,
+      "entry": {
+        "id": "scan-completed",
+        "url": "https://example.com/watch/5",
+        "status": "completed",
+        "tabId": 15,
+        "downloadCompleted": true,
+        "scanTaskId": 107,
+        "createdAt": 4000,
+        "updatedAt": 4000
+      },
+      "streamEvent": {
+        "v": 2,
+        "event_type": "task",
+        "task": {
+          "id": 107,
+          "name": "扫描",
+          "task_type": "scan",
+          "status": "completed",
+          "progress": 100,
+          "message": "扫描完成",
+          "phase": "scanned",
+          "waiting_reason": "",
+          "plugin_namespace": "",
+          "parameters": "",
+          "result": "",
+          "priority": 0,
+          "group_id": "",
+          "timeout_at": "",
+          "trigger_source": "",
+          "created_at": "",
+          "started_at": "",
+          "completed_at": ""
+        },
+        "stream": {
+          "mode": "delta",
+          "log_tail": "",
+          "log_delta": "archive",
+          "log_bytes": 7
+        }
+      },
+      "detail": {
+        "id": 107,
+        "status": "completed",
+        "progress": 100,
+        "message": "扫描完成",
+        "result": "{\"archive_id\":\"arc-107\"}",
+        "phase": "scanned",
+        "waiting_reason": ""
+      },
+      "expected": {
+        "status": "completed",
+        "scanProgress": 100,
+        "scanMessage": "扫描完成",
+        "archiveId": "arc-107"
+      },
+      "expectedAbsent": [
+        "error"
+      ]
+    },
+    {
+      "name": "download-failed",
+      "kind": "download",
+      "entry": {
+        "id": "dl-failed",
+        "url": "https://example.com/watch/6",
+        "status": "running",
+        "tabId": 16,
+        "downloadTaskId": 108,
+        "createdAt": 5000,
+        "updatedAt": 5000
+      },
+      "streamEvent": {
+        "v": 2,
+        "event_type": "task",
+        "task": {
+          "id": 108,
+          "name": "下载",
+          "task_type": "download",
+          "status": "failed",
+          "progress": 30,
+          "message": "下载失败：404",
+          "phase": "",
+          "waiting_reason": "",
+          "plugin_namespace": "",
+          "parameters": "",
+          "result": "",
+          "priority": 0,
+          "group_id": "",
+          "timeout_at": "",
+          "trigger_source": "",
+          "created_at": "",
+          "started_at": "",
+          "completed_at": ""
+        },
+        "stream": {
+          "mode": "delta",
+          "log_tail": "",
+          "log_delta": "",
+          "log_bytes": 0
+        }
+      },
+      "detail": {
+        "id": 108,
+        "status": "failed",
+        "progress": 30,
+        "message": "下载失败：404",
+        "result": "",
+        "phase": "",
+        "waiting_reason": ""
+      },
+      "expected": {
+        "status": "failed",
+        "downloadProgress": 30,
+        "downloadMessage": "下载失败：404",
+        "downloadCompleted": false,
+        "error": "下载失败：404"
+      },
+      "expectedAbsent": [
+        "scanTaskId",
+        "callbackTaskId",
+        "archiveId"
+      ]
+    }
+  ]
+}

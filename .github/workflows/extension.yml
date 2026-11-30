@@ -23,6 +23,12 @@ jobs:
           cd apps/extension
           pnpm install --frozen-lockfile
 
+      - name: Test extension
+        # issue #27：浏览器 API fake + background/SSE/消息协议单测（Vitest，纯 Node）。
+        run: |
+          cd apps/extension
+          pnpm test
+
       - name: Build extension
         run: |
           cd apps/extension

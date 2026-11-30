@@ -9,6 +9,8 @@
     "build": "plasmo build --src-path=.",
     "package": "plasmo package --src-path=.",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "prebuild": "node scripts/sync-logo.mjs"
   },
   "manifest": {
@@ -41,6 +43,7 @@
     "plasmo": "^0.90.5",
     "postcss": "^8.5.10",
     "tailwindcss": "^3.4.19",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
   }
 }

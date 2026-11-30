@@ -25,7 +25,7 @@
 | 桌面端 | 29 个测试文件、261 个 `@Test`，集中在 `client-next/src/net/`、`app/`、`ui/`、`storage/`、`img/`、`i18n/` | Linux 执行 `cjpm test --parallel nCores --timeout-each 60s --report-format xml`（`.github/workflows/client-next.yml:372-377`）；Windows 只执行 `rocksdb_ffi`（`:554`） | `model.cj` 状态机、主 API 客户端、离线恢复、UI 关键路径与真实交互 E2E 缺失 |
 | Web | 3 个测试文件、19 个用例 | 已执行 frozen install + typecheck + test:ci（`.github/workflows/build.yml:323`、`:328`、`:333`），随后 build（`:338`） | 19 例已全部迁移到 Vitest 并接入 CI（`frontend/package.json:7` 起有 `typecheck`/`test`/`test:ci`）；仍无组件交互与 E2E 测试 |
 | 移动端 | 13 个测试文件、114 个用例（原 8 文件/32 例 + 新增 5 文件/82 例：`a9fff46a` 46、`36803ef6` 9、`1eb69a58` 19、`19bdd372` 8），Jest | **执行 `npm test -- --runInBand --ci`**（`.github/workflows/client.yml:60`、`.gitea/workflows/client.yml:61`） | Phase 2B 已覆盖 6 个 offline store、进度队列重放、`api/client.ts` 拦截器与服务器地址校验；IPv6/协议相对/无 server 场景已覆盖；`api/lanlu.ts`、`api/admin.ts`、session/storage、25 个 screen 仍缺测试；无 Detox/Maestro E2E |
-| extension | 0 | 只 build + typecheck（`.github/workflows/extension.yml:29`、`:34`） | 单测、浏览器 API fake、扩展 E2E 全缺 |
+| extension | 4 个测试文件、61 例（Vitest：background 19 + logic 18 + protocol 10 + lib 14） | **执行 `pnpm test` + build + typecheck**（`.gitea/workflows/extension.yaml`、`.github/workflows/extension.yml`，issue #27） | 浏览器 API fake、background/SSE/消息协议已覆盖；扩展 E2E 仍缺（Ph4） |
 | MCP | 6 个文件、30 个 Rust 用例 | **构建后执行 `cargo test --locked`**（Gitea `mcp` job 实测通过，run 2468 #6184；GitHub `.github/workflows/cli.yml:35-41` 待镜像修复；`.gitea` 的 `cli.yaml`、`build.yaml` 同步） | 测试已接线；无 stdio/tool 集成测试 |
 
 服务端 `apps/server/cjpm.toml`、桌面 `apps/desktop/cjpm.toml`、Web `apps/web/package.json`、移动 `apps/mobile/package.json` 是四端各自的构建事实源；目前没有统一的本地/CI 任务入口。
@@ -121,7 +121,7 @@
 | 移动 offline stores | eslint/tsc｜CI | 6 个 store｜CI 28 例（2 套件，`a9fff46a`） | fake timers/队列重放/持久化恢复｜已覆盖 | — | Detox｜无 | 电池/soak｜无 | Ph2 |
 | 移动 api/lanlu.ts/拦截器 | typecheck｜CI | 1186 行客户端｜无 | axios mock/MSW｜`client/src/api/client.test.ts` 40 例（同源解析器、拦截器、URL 工具）；`api/lanlu.ts` 业务端点仍无 | fixture｜无 | Detox｜无 | — | Ph2 |
 | 移动 screens | typecheck｜CI | 仅 4 个 reader helper｜CI | 渲染测试｜无 | — | Detox｜无 | — | Ph2/Ph4 |
-| extension | typecheck/build｜CI | 0 | 浏览器 API fake｜无 | — | 扩展 Playwright｜无 | — | Ph2/Ph4 |
+| extension | typecheck/build｜CI | 61 例 4 套件（Vitest）｜CI `pnpm test` | 浏览器 API fake（storage/tabs/runtime/messaging/alarms）｜61 例 | SSE v2 payload/队列持久化 fixture｜`test/fixtures/message-protocol.json` | 扩展 Playwright｜无 | — | Ph2/Ph4 |
 | MCP | `cargo fmt/clippy`｜无 | 30 例存在｜CI 跑（Gitea 实测通过，run 2468） | stdio/tool 集成｜无 | tool schema｜无 | 客户端冒烟｜无 | — | Ph1/Ph2 |
 
 ### 4.4 桌面三档
@@ -582,7 +582,7 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 | Phase 0 可复现性前置 | 验证 b25f846 已跟踪完整性；处理嵌套仓；工具链单一事实源；lock 守卫三侧生效（不要求迁移 v1）；移除无效 submodule；desktop 1.2.0 验证构建 | 平台/构建 + 桌面 owner | 2–3 | 干净 clone 可构建；无嵌套 `.git`；lock 守卫生效且实测无漂移；doctor 通过；CI 不 clone 分支头；无效 submodule 移除 | 依赖完整性 100%；工具链版本唯一 | 每项独立 PR；工具链/lock 可单独 revert |
 | Phase 1 统一入口 + 已有测试真跑 | `justfile` + Python xtask；服务端根测试、MCP `cargo test`、Web test runner、移动维持 Jest、`packages/lcodec` 17 例、XML + summary | 平台 + 各端 owner | 3–5 | 服务端 12、桌面 261、移动 114（原 32 + Phase 2B 起新增 82）、MCP 30、lcodec 17 执行；Web 至少 4 例；summary 上传。若 lcodec 原生依赖阻断，必须在 issue 与 summary 中记录原因并显式延后 | 新增执行用例数；XML 上传率 100% | 可临时回落旧 workflow，但 required 保持旧命令 |
 | Phase 2A 契约 | OpenAPI 3.0 导出、P0 约 40 条路由元数据、关键 request/response fixture | 契约 owner + 服务端 owner | 6–8 | 契约导出可运行；P0 端点 fixture 入库；3.1 有独立 issue | 契约 diff 接入；P0 fixture 覆盖率 | 导出器 non-blocking；3.1 不反向阻塞 3.0 |
-| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例），其余端未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周 |
+| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例），extension 已覆盖 61 例（issue #27：background 事件/SSE/badge/auto-close + 消息协议 fixture）；其余端未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周 |
 | Phase 3 分层门禁 + nightly | affected 闭包；PR L0–L3；merge queue；nightly Windows 子集、覆盖率基线、桌面 headless | 平台 owner + CI reviewer | 5–8 | 10 个漏包可正确触发；PR p50 ≤12 分钟；nightly ≤60 分钟；单一 required | 误触发/漏触发；PR p50/p95 | plan 支持全量兜底；新 required 观察一周 |
 | Phase 4 E2E/设备/性能/ratchet | Web Playwright、桌面视觉/交互、移动 Detox、MCP stdio、bench、覆盖率阻断、OHOS 清单 | 各端 owner + QA | 10–15 | 关键路径 nightly 稳定；bench 有基线；核心包 ratchet；OHOS release 清单自动收集 | nightly 成功率、flaky 率、覆盖率增量 | E2E/ratchet 默认不阻塞 PR |
 
