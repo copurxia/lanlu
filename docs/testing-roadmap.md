@@ -108,7 +108,7 @@
 | 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜有（#26：重试策略/分片重试/read timeout/离线回退 6 例，假时钟） | fake HTTP server｜有（#26：`FakeHttpServer` 127.0.0.1 临时端口） | 服务端 fixture｜部分（#24 契约 fixture 4 例） | — | 断网 soak｜无 | Ph2 |
 | 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜有（#26：`model_flow_test.cj` 10 例） | fake net/storage｜有（#26：fake HTTP + 注入临时 OfflineCache） | — | headless 场景｜无 | — | Ph2 |
 | 桌面 storage/offline | schema/version｜有（`db_schema_test`） | 临时目录 CRUD｜有（`offline_cache_test` 等） | 崩溃/重启恢复｜有（#26：运行中 DB 目录快照重开 2 例，含 WAL/progress retry 状态） | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
-| 桌面 ui reader/library/login | `cjlint`｜仅报告 | helper/logic｜5 个测试文件 | widget 状态｜无 | — | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
+| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 | widget 状态｜无 | — | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
 | 桌面 lcodec/lwindow/lgpu | ABI/符号｜部分 | 17/47 等现有例｜部分 | stub FFI/离屏渲染｜部分 | 协议 fixture｜无 | render smoke｜部分 | GPU/真机｜无 | Ph1/Ph4 |
 
 ### 4.3 Web、移动端、extension、MCP 矩阵
@@ -489,6 +489,20 @@ xtask 子命令至少包括：`doctor`、`setup`、`affected`、`build <target>`
 | Phase 2 | 新增文件必须通过格式/ lint；存量按包 baseline |
 | Phase 3 | 按包 ratchet；触碰的包若恶化则失败 |
 | Phase 4 | 核心包全量 blocking；例外必须 CODEOWNERS 审批并有到期日 |
+
+**现状（issue #31，2026-11-30）**：Phase 1 + Phase 2 已接入 Gitea 桌面侧。
+
+- `tools/check-lint.py` 按 GitHub quality job 同款命令跑 cjfmt/cjlint，产出
+  `lint-report.json` / `cjfmt.diff` / `cjlint.json` / `summary.md`；
+  `client-next-test`（已有 1.2.0 SDK）负责执行并上传 `lint-report` artifact。
+- 存量按 `tools/lint-baseline.toml` 的包计数冻结：计数与 baseline 的差异只报告，
+  **新增 `.cj` 文件违规才判红**（Phase 2）。Phase 3 的按包 ratchet 暂缓——实测
+  cjlint 1.2.0 的跨文件规则输出顺序相关（G.FUN.03 会在孪生测试文件间移动），
+  计数不可稳定复现，待输出归一化后再启用。
+- 覆盖范围与 GitHub 桌面 quality job 一致（`apps/desktop/src` + `build.cj`）；
+  服务端/`packages/**` 的同类门禁是后续项。
+- 工具链升级（如 1.2.0 → 新版本）必须重跑 `--write-baseline` 并提交，
+  否则脚本 exit 2（禁止跨版本比较计数）。
 
 ### 9.4 自动化治理
 

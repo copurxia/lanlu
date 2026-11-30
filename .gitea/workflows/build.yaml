@@ -1344,6 +1344,47 @@ jobs:
       - name: Export CANGJIE_STDX_PATH
         run: echo "CANGJIE_STDX_PATH=${CANGJIE_STDX_PATH_STATIC}/stdx" >> "${GITHUB_ENV}"
 
+      - name: Lint report and baseline gate (issue #31)
+        # 复用本 job 已有的 1.2.0 SDK：guards 没有仓颉工具链且只有 10 分钟预算，
+        # 国内 SDK 下载会把 always 运行的 L0 门禁拖红（issue #31 依赖项允许挪到
+        # 已有 SDK 的 job）。命令与 .github/workflows/client-next.yml 桌面 quality
+        # job 对齐：cjfmt -d <staging> -c apps/desktop/cangjie-format.toml；
+        # cjlint -f apps/desktop/src -r json。
+        # 存量按 tools/lint-baseline.toml 的包计数冻结（只报告；Phase 3 ratchet
+        # 未启用）。新增文件违规会让本 job 失败，从而由 plan.desktop →
+        # ci-required 聚合为红。
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base="${PUSH_BEFORE:-}"
+          if [ "${EVENT_NAME:-}" = "pull_request" ]; then
+            base="${PR_BASE:-}"
+          fi
+          python3 tools/check-lint.py --base "$base" --report-dir target/lint
+
+      - name: Upload lint reports
+        # 报告是 Phase 1 的交付物：任何结局都尝试上传；上传失败不影响 job（soft-fail）。
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          if [ -d target/lint ]; then
+            bash scripts/upload-artifact.sh lint-report --soft-fail --allow-empty target/lint/
+          else
+            echo "::warning::target/lint 不存在（lint 步骤在生成报告前失败？）"
+          fi
+
+      - name: Lint summary
+        if: always()
+        run: |
+          if [ -f target/lint/summary.md ]; then
+            cat target/lint/summary.md >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Install Rust and build lgpu native
         run: |
           set -eux
