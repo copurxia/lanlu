@@ -87,9 +87,31 @@ python3 -m unittest discover -s tests
 | xtask 单测 | `python3 -m unittest discover -s tools/xtask/tests -t .` | `Ran 99 tests`，**OK** |
 | 依赖解析 | `cjpm update`（1.3.0-alpha 本机） | success |
 | build 模式（核心验收） | `cjpm build` | **success（0 error）**；`lanlu.shared.testing` 编译通过 |
-| 服务端全量测试 | `cjpm test --skip-build --parallel 1 --timeout-each 180s`（本地 PG，`DB_STRING`） | **TOTAL: 33 / PASSED: 33 / SKIPPED: 0 / ERROR: 0 / FAILED: 0** |
+| 服务端全量测试 | `cjpm test --skip-build --parallel 1 --timeout-each 180s`（本地 PG，`DB_STRING`） | **TOTAL: 35 / PASSED: 35 / SKIPPED: 0 / ERROR: 0 / FAILED: 0**（含新增 bootstrap 2 例） |
+| 新增测试守卫 | `python3 tools/check-new-tests.py --base 14bc54c6` | OK（`bootstrap_test.cj` 为 `apps/server` 区域测试证据） |
 | lock 守卫 | `git checkout -- apps/server/cjpm.lock` | 恢复 `version = 0`，无 diff |
 
-CI（GitHub `Build` push run 与 Gitea PR run）在推送后自动触发；为避免追加
-run，结果只记入 issue 评论与本流水线最终报告，不再二次提交文档。
+### bootstrap 纯构造测试（2 例）
+
+| 用例 | 断言 |
+| --- | --- |
+| `contractSwaggerInfoStableTest` | title=`Lanlu API`、version=`1.0.0`、description 含 `RouteOption`（运行期 /swagger 与契约导出同源） |
+| `buildLanluAppRegistersRoutesTest` | 构造出的 `App.router.getRoutes().size > 0`（不连 DB/不监听端口） |
+
+## CI 首轮判读与修复（2026-11-30）
+
+- PR run **3089**（index 1773）/ nightly run **3090**（index 1774）：
+  - **guards 真实失败**：`tools/check-new-tests.py` 判定新增产品文件
+    `apps/server/src/bootstrap/contract.cj` 缺少 `apps/server` 区域测试证据。
+    修复：新增 `apps/server/src/bootstrap/bootstrap_test.cj`（2 例），本地
+    `check-new-tests.py` 复算为 OK。
+  - **基础设施失败**（与代码无关）：`orm-test` / `server-test` 卡在仓颉 SDK
+    下载（cangjie-lang.cn wget 超时），`build` / `client-next-test` 卡在
+    `docker.io` 镜像 digest 拉取（i/o timeout），nightly `plan` 在
+    `Check out repository code` 失败（fetch）。
+  - `plan`（PR）、`mcp`、`wayland-test`、`Build Extension` 成功。
+- 因首轮 guards 为真实门禁违规，修复提交会触发一次 PR synchronize run；
+  这是修复失败门禁所必需，非手动 dispatch。
+
+CI 结果只记入 issue 评论与本流水线最终报告，不再为记录结果二次提交文档。
 

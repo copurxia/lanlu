@@ -31,6 +31,7 @@
 ```text
 apps/server/src/bootstrap/app.cj                    新增（buildLanluApp）
 apps/server/src/bootstrap/contract.cj               新增（contractSwaggerInfo）
+apps/server/src/bootstrap/bootstrap_test.cj         新增（2 例纯构造测试；check-new-tests 证据）
 apps/server/src/app.cj                              删除
 apps/server/src/contract_export.cj                  改 import、删 contractSwaggerInfo
 apps/server/src/main.cj                             增加 lanlu.bootstrap import

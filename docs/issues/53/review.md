@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `apps/server/src/bootstrap/app.cj` | 新增 | `buildLanluApp` 逐字搬移（package `lanlu.bootstrap`） |
 | `apps/server/src/bootstrap/contract.cj` | 新增 | `contractSwaggerInfo` 搬移 |
+| `apps/server/src/bootstrap/bootstrap_test.cj` | 新增 | 2 例纯构造测试；同时满足 `check-new-tests.py` 的区域测试证据 |
 | `apps/server/src/app.cj` | 删除 | 根包不再持有应用构造 |
 | `apps/server/src/contract_export.cj` | 修改 | 根包导出壳保留；改 import `lanlu.bootstrap.contractSwaggerInfo` |
 | `apps/server/src/main.cj` | 修改 | 增加 `import lanlu.bootstrap.buildLanluApp` |
@@ -33,7 +34,7 @@ main/master、未部署、未手动 dispatch。
 | 误报风险 | 守卫按 `src/` 实际子包目录判定，新增子包无需改守卫；支持通配/花括号/别名/`public import`，忽略注释；有 16 例正反用例 |
 | CI 影响 | `.github/**` 属 `CONFIG_PREFIXES`，PR 会触发全量矩阵（issue #23 设计如此）；GitHub `Build` 本身 `on: [push]`，推送后自动验证 |
 | 文档 | skill 与 roadmap 的旧结论已改正；issue-52 的夜间合并章节不受影响（相关文件列表插入点已避开其 hunk） |
-| 未完成/风险 | 本地为 1.3.0-alpha 工具链（CI 为 1.2.0）；`cjpm.lock` 被 alpha 改写，提交前恢复；GitHub Build 结果待 run |
+| 未完成/风险 | 本地为 1.3.0-alpha 工具链（CI 为 1.2.0）；`cjpm.lock` 被 alpha 改写，提交前恢复；CI 首轮 guards 的真实违规（新增产品文件缺区域测试）已由 `bootstrap_test.cj` 修复；`build`/`server-test`/`orm-test`/`client-next-test` 首轮失败均为 SDK 下载或 docker.io 拉取等基础设施问题，需以第二轮 run 复核 |
 
 ## 审查结论
 
