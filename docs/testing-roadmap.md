@@ -166,11 +166,11 @@
 2. **每周合并窗口**：`.gitea/workflows/merge-window.yml` 在**每周一 06:30（北京时间）**触发，窗口持续到**周二 06:30**。窗口内把 `nightly` 合入 `main`；窗口外 `main` 冻结，不做自动合并。
 3. **窗口边界用 merge commit**：即使 `main` 是 `nightly` 的祖先也使用 `--no-ff`，提交信息带 `merge window YYYY-Www` 标记，便于按窗口审计；任何环节**绝不 force push**。
 4. **一个窗口只合一次**：成功后推送 `merge-window/YYYY-Www` 注解 tag 作为窗口完成标记；同一窗口重复触发直接跳过。
-5. **入场门禁**：只有 nightly HEAD 的所有 Actions run 全部 `success` 才合并（等价于 linux-next 先跑绿）；拿不到结论、仍在排队或未全绿一律跳过，不合并半绿状态。
+5. **入场门禁**：只有 nightly HEAD 的所有 Actions run 全部 `success` 才合并（等价于 linux-next 先跑绿）；拿不到结论、仍在排队或未全绿一律跳过，不合并半绿状态。`actions/runs` 拉取按 5s/15s 退避最多重试 3 次（HTTP 554、超时、0 字节响应均视为失败）；重试耗尽仍拿不到结论时**不合并**，且 workflow 以 `::error::` + 非零退出让窗口失败可见（不再静默成功；2026-W49 因 554 静默丢窗口，见 issue #52）。
 6. **基线一致**：`main` 必须是 `nightly` 的祖先。若 `main` 有 nightly 未包含的提交（例如窗口外紧急修复），窗口跳过，先手工把 `main` 合入 `nightly` 并重新跑绿。
 7. **紧急合并**：窗口外只有手动 dispatch 且 `force=true` + `reason` 非空时才执行；其余窗口外触发一律拒绝。
 8. **完成的分支即收尾**：某批改动已随窗口进入 `main` 后，对应 PR 关闭（注明由合并窗口带入）、远端分支删除；合并冲突或推送失败不强行覆盖，跳过并在 issue 与 PR 注明原因。
-9. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 `merge-window.yml` 落到 `main` 后才会定时触发；首次激活需要先把它带入 `main`。
+9. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 `merge-window.yml` 落到 `main` 后才会定时触发；首次激活需要先把它带入 `main`。Clone 阶段的 `git fetch` 对 HTTP 554、`expected 'packfile'`、`RPC failed`（以及不可达等传输失败）最多重试 3 次，退避 5s/15s；每次失败先清理 `.git/refs/remotes` 与 `FETCH_HEAD` 再试，最终失败输出 `::error::` 并非零退出。fetch/错误输出统一走 stdout：Forgejo 会丢 stderr，2026-W49 run 1736 因此只剩无错误文本的 exit 1（issue #52）。
 10. **回流通配**：workflow 推送用 `secrets.NIGHTLY_SYNC_TOKEN`（带 `main` 写权限的 PAT），未配置时退回 Actions 默认 token；若 `main` 设了分支保护，需为该 token 放行。
 
 GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分支在镜像上，含 `nightly`，但比 Gitea 落后数个 merge，非实时）。GitHub Actions 已随 nightly 推送自动触发且通过（`Build` #185/#179、`Build lanlu-mcp` #25 实测绿）。唯一已知红点：`Client CI` 定时构建的发布步骤偶发 `Too many retries.`（GitHub API 瞬时故障，run #16），已在 client.yml 加失败重试。
