@@ -195,7 +195,9 @@ apt-get install -y libpq-dev libarchive-dev libavif-dev libbrotli-dev \
 ```text
 apps/server/src/shared/testing/test_server_base.cj    # bootstrapForTest / withTestServer / TestSchema / TestDbGate
 apps/server/src/integration/                          # 生产依赖图之外的 L2 测试包（package lanlu.integration）
-apps/server/src/app.cj                                # buildLanluApp：main() 与测试共用
+apps/server/src/bootstrap/app.cj                      # buildLanluApp：main() 与测试共用（package lanlu.bootstrap）
+apps/server/src/bootstrap/contract.cj                 # contractSwaggerInfo（运行期 Swagger 与导出共用）
+apps/server/src/contract_export.cj                    # 根包导出壳 exportContract
 apps/server/src/infrastructure/migrations/bootstrap/   # MigrationBootstrap.registerAll()
 apps/server/fixtures/                                 # WASM host-call fixture
 ```
@@ -205,9 +207,18 @@ apps/server/fixtures/                                 # WASM host-call fixture
   `close()` 关池 + `DROP SCHEMA ... CASCADE` + 恢复 `DB_STRING`。
 - **必须串行**：`DatabaseConfig`/`ConnectionPool` 是进程单例，所有 DB 测试经
   `TestDbGate` 互斥；不要并发 bootstrap。
-- **包布局**：测试基座 import 根包 `buildLanluApp`，只能被 `lanlu.integration`
-  这类生产依赖图之外的包引用；放进 contexts/migrations 的测试会触发
-  `routes → … → testing → lanlu → routes` 编译环（首轮实测）。
+- **包布局（issue #53 修正）**：根包 `lanlu` 是 `output-type = "executable"`，
+  `cjpm build` 把根包编成可执行文件，**.cjo 只在 `target/release/bin/`，子包
+  拿不到**——任何子包都不得 `import lanlu.<符号>` / `import lanlu.*`，否则
+  `cjpm build` 报 `error: can not find package 'lanlu'`。`cjpm test` 以库方式
+  编译根包，长期掩盖了该缺陷（GitHub Build 2026-11-30 连红就是它）。
+  共享代码放子包（如 `lanlu.bootstrap`），依赖方向只能 root → subpackage。
+  静态守卫：`python3 tools/check-server-package-layout.py`（GitHub
+  `Build backend` 直接执行；Gitea 由 guards 的
+  `python3 -m unittest discover -s tests` 覆盖）。
+- `lanlu.shared.testing` 仍只能被 `lanlu.integration` 这类生产依赖图之外的包
+  引用；放进 contexts/migrations 会触发 `routes → … → testing → routes`
+  编译环（首轮实测）。
 - **CI**：`server-test` 主 step `--exclude-tags Integration` 保持 blocking；
   新 L2 step `--include-tags Integration` 先 non-blocking（观察期至 2026-12-07）。
 - **本机跑**：
@@ -326,6 +337,7 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 | oasdiff 下载/执行失败 | 内置 v1 append-only 检查兜底；`try_oasdiff` 对 OSError 返回 warning 而非 traceback |
 | `cjpm test` 依赖扫描阶段零输出挂住 | 本机 1.3.0-alpha 实测 cjc 阻塞在 `anon_pipe_write`、cjpm futex 等待；用 `-j 1 --parallel 1` 复跑（CI 1.2.0 未复现） |
 | `cjpm update` 报 `can not find the library 'lanlu_pg_bridge'` / `lanlu_rocksdb_bridge` | 先按 CI 的 `Pre-generate C bridge static libs` 构建 `packages/*/native/*.a` |
+| `cjpm build` 报 `can not find package 'lanlu'`（子包 import 根包符号） | 根包是 executable，子包拿不到 `.cjo`；把共享代码移到子包（如 `lanlu.bootstrap`），用 `python3 tools/check-server-package-layout.py` 定位违规；`cjpm test` 全绿不代表 build 能过 |
 | 测试基座 import 根包后出现 `cyclic dependency: routes → … → testing → lanlu → routes` | `lanlu.shared.testing` 只能被生产依赖图之外的 `lanlu.integration` 引用；不要在 contexts/migrations 包内 import 它 |
 | L2 用例打印 `[skip]` | 数据库不可达/扩展缺失；CI 的 `[skip]` 守卫会判红。本地起 PG + 预装 `pg_trgm`/`unaccent` |
 | `parse the 'cjpm.lock' file failed` / lock 变成 `version = 1` | 1.3.0-alpha 构建会重写 lock（桌面 `apps/desktop/cjpm.lock` 同样）；用 1.2.0 前 `git checkout --` 对应 lock |
@@ -365,6 +377,8 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 - `tests/test_ci_plan.py`、`tools/xtask/tests/test_real_repo_closure.py`
 - `contracts/`（`openapi/lanlu.v1.json` 生成物、`fixtures/v1/`、README）
 - `tools/xtask/contract.py`、`tests/test_contract_artifact.py`
+- `tools/check-server-package-layout.py`、`tests/test_server_package_layout.py`
+  （服务端子包不得 import 根包的静态守卫，issue #53）
 - `tools/check-lint.py`、`tools/lint-baseline.toml`、`tests/test_lint_gate.py`
   （桌面 cjfmt/cjlint 报告与存量基线，issue #31）
 - `docs/issues/31/{requirements,design,tests,review}.md`（lint Phase 1/2 记录）

@@ -627,10 +627,16 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
   用户 token；`TestServer.close()` 关池、`DROP SCHEMA ... CASCADE`、恢复 DSN。
   `TestDbGate` 串行化所有 DB 测试（`DatabaseConfig`/`ConnectionPool` 是进程单例）。
 - L2 用例集中在 `apps/server/src/integration/`（package `lanlu.integration`），位于
-  生产依赖图之外——否则测试基座 import 根包 `buildLanluApp` 会与
-  `routes → contexts → testing → lanlu` 形成编译环（首轮编译已实证）。
-- 应用构造抽到 `apps/server/src/app.cj::buildLanluApp`，`main()` 与测试共用；
-  `handleForTest` 走真实 TCP + 完整中间件。
+  生产依赖图之外，避免 `routes → contexts → testing` 形成编译环。
+- 应用构造在 `apps/server/src/bootstrap/app.cj::buildLanluApp`（package
+  `lanlu.bootstrap`），`main()` 与测试共用；`handleForTest` 走真实 TCP + 完整中间件。
+  **包布局约束（issue #53）**：`apps/server` 根包是 `output-type = "executable"`，
+  `cjpm build` 时子包拿不到根包 `.cjo`，因此任何子包不得 import 根包符号。
+  原 `test_server_base.cj` 的 `import lanlu.buildLanluApp` 只在 `cjpm build`
+  暴露（`cjpm test` 以库方式编译根包，长期全绿掩盖）；共享代码统一放子包，
+  依赖方向只能 root → subpackage。静态守卫：
+  `tools/check-server-package-layout.py`（GitHub `Build backend` 直接执行，
+  Gitea guards 经 `tests/test_server_package_layout.py` 覆盖）。
 - 覆盖：archive/search/tankoubon/asset/smart_filter 路由、auth 401/403/200 +
   login、迁移空库 up + V009 down/up、WASM host-call fixture、auth/smart_filter/
   envelope DTO。既有 `search_doc` / `tankoubon_list` DB 测试迁入同一基座。
