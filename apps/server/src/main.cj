@@ -8,6 +8,7 @@ import lanlu.contexts.user.domain.*
 import lanlu.contexts.system.application.*
 import lanlu.contexts.plugin.domain.*
 import lanlu.infrastructure.migrations.*
+import lanlu.infrastructure.migrations.bootstrap.*
 import lanlu.infrastructure.migrations.versions.*
 import lanlu.infrastructure.migrations.extensions.*
 import lanlu.infrastructure.kv.*
@@ -23,6 +24,13 @@ main(): Int64 {
     // 先加载环境变量（如果 .env 文件存在）
     if (exists(".env")) {
         load()
+    }
+
+    // issue #24：契约导出模式。必须在数据库连接池/迁移之前返回，保证导出不依赖 DB。
+    match (getVariable("LANLU_EXPORT_CONTRACT")) {
+        case Some(path) =>
+            return exportContract(path)
+        case None => ()
     }
 
     // 初始化日志系统（.env 已在上方加载，LOG_LEVEL 由日志系统自行读取）
@@ -50,39 +58,9 @@ main(): Int64 {
     logger.debug("Server configuration", ("host", host), ("port", portStr))
     logger.debug("Application starting... step 7: database config loaded")
 
-    // 注册并运行数据库迁移
+    // 注册并运行数据库迁移（注册清单与测试基座共用 MigrationBootstrap）
     logger.debug("Application starting... step 8: running database migrations")
-    MigrationRegistry.register(V001_InitialSchema())
-    MigrationRegistry.register(V002_TankoubonMetadataAndAutocreate())
-    MigrationRegistry.register(V003_CategoryCoverAssetId())
-    MigrationRegistry.register(V004_TankoubonCoverAssetGuard())
-    MigrationRegistry.register(V005_ArchivesWithTagsCoverAsset())
-    MigrationRegistry.register(V007_TankoubonArchivesOrderIndex())
-    MigrationRegistry.register(V008_ArchivesCategoryPathFilenameIndex())
-    MigrationRegistry.register(V009_ArchivePageMetadata())
-    MigrationRegistry.register(V010_ArchiveTankoubonAssetsJson())
-    MigrationRegistry.register(V011_UnifiedMetadataStore())
-    MigrationRegistry.register(V012_CanonicalMetadataCleanup())
-    MigrationRegistry.register(V013_MetadataTimeSemanticsUnification())
-    MigrationRegistry.register(V014_BackfillTagDictionaryFromMetadataTags())
-    MigrationRegistry.register(V015_RecommendationTracking())
-    MigrationRegistry.register(V016_DropTaskGroupKv())
-    MigrationRegistry.register(V017_TaskpoolStateModel())
-    MigrationRegistry.register(V018_PageMetadataAttachments())
-    MigrationRegistry.register(V019_UserWebauthnCredentials())
-    MigrationRegistry.register(V020_UserTotpCredentials())
-    MigrationRegistry.register(V021_UserTokensSecurityMetadata())
-    MigrationRegistry.register(V022_UserPasswordHashArgon2id())
-    MigrationRegistry.register(V023_PluginHooksReplaceLoginFrom())
-    MigrationRegistry.register(V024_SearchAndRecommendationHotPathIndexes())
-    MigrationRegistry.register(V025_UserTargetState())
-    MigrationRegistry.register(V026_AddSourceIdRegexToPlugins())
-    MigrationRegistry.register(V027_DropUserTankoubonFavorites())
-    MigrationRegistry.register(V028_UserTokensTimestamptz())
-    MigrationRegistry.register(V029_SearchDocIndex())
-    MigrationRegistry.register(V030_JsonbColumns())
-    ExtensionMigrationRegistry.register(X013_PgTrgmCurrentState())
-    ExtensionMigrationRegistry.register(X013_UnaccentCurrentState())
+    MigrationBootstrap.registerAll()
 
     // 初始化数据库连接池（迁移层也依赖此池，须先初始化）
     logger.debug("Application starting... step 8-pool: initializing connection pool")
@@ -221,45 +199,13 @@ main(): Int64 {
         logger.info("SSL/TLS disabled in system settings")
     }
 
-    // 10MB 分片上传需预留 multipart 包装开销，因此请求体上限略高于 10MB
-    let app = App(config: Config(
-        appName: "lanlu",
-        appVersion: appVersion,
-        serverHeader: "Lanlu",
-        bodyLimit: 12 * 1024 * 1024,
-        enableSwagger: true,
-        enablePrintSwaggerUrl: false,
-        enableBannerSignature: false,
-        enableTlsPrecheck: true,
-        // h2 流控下客户端慢读（弱网拉大图）会让 writer.write 阻塞在流控窗口上，
-        // 默认 30s 写超时是整个响应的墙钟预算，到点强杀流 —— 浏览器表现为大图
-        // "加载一半 + 协议错误"（已实测复现：50KB/s 拉 5MB 在 30s 处被截断）。
-        // 放宽到 10 分钟：10 分钟内 80KB/s 也能传完 ~47MB，覆盖弱网大文件场景。
-        // 这是 HTTP/2 能保持开启的前提，勿回调紧。
-        writeTimeout: Duration.second * 600,
-        // 关闭 ignite 网络变更监控：其内部 getPreferredLocalIP 的 UdpSocket.close 未放在 finally 中，
-        // 在容器网络异常时会每 2 秒周期性泄漏一个 UDP socket fd（ignite fd 审计 #4）
-        enableNetworkChangeNotice: false,
+    // 应用构造与测试基座共用 buildLanluApp（路由/中间件/Swagger 完全一致）
+    logger.debug("Application starting... step 15: building app")
+    let app = buildLanluApp(
+        appVersion,
         tlsCertFile: if (sslEnabled) { sslCertFile } else { "" },
-        tlsKeyFile: if (sslEnabled) { sslKeyFile } else { "" },
-        // 协商 HTTP/2（writeTimeout 已放宽，弱网大文件截断的根因已消除，
-        // 实测弱网 Chrome/curl 拉 50MB asset 均完整）
-        alpnProtocols: ["h2", "http/1.1"],
-        ))
-
-    installObservabilityMiddleware(app)
-    installFrontendFallbackMiddleware(app)
-
-    // 覆盖 ignite 默认 404 handler：默认实现用 sendString 输出 "Cannot GET /"，
-    // 会先把 content-type: text/plain 写入响应。frontendFallbackMiddleware 随后
-    // 服务静态 HTML 时再追加 text/html，两个值拼成
-    // "text/plain; charset=utf-8,text/html; charset=utf-8"。
-    // 空 handler 保持 404 状态码交给 fallback 中间件接管，不再污染响应头。
-    app.notFound({ _ => })
-
-    // 注册所有路由
-    logger.debug("Application starting... step 15: registering routes")
-    Routes.register(app)
+        tlsKeyFile: if (sslEnabled) { sslKeyFile } else { "" }
+    )
     logger.info("Application starting... step 16: routes registered")
 
     if (sslEnabled) {

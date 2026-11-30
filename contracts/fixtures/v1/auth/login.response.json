@@ -1,0 +1,1 @@
+{"code":200,"message":"ok","data":{"user":{"id":7,"username":"alice","isAdmin":true,"avatarAssetId":0},"token":{"id":3,"name":"login","prefix":"ab","token":"fixture-token-0001"}}}

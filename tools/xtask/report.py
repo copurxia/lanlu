@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -139,3 +140,76 @@ def summary_exit_code(summary: dict[str, Any]) -> int:
     if statuses and all(status == "quarantine_only" for status in statuses):
         return 4
     return 0
+
+
+def build_summary(
+    target_id: str,
+    status: str,
+    *,
+    duration_ms: int = 0,
+    total: int = 0,
+    passed: int = 0,
+    failed: int = 0,
+    skipped: int = 0,
+    message: str | None = None,
+    run_id: str | None = None,
+) -> dict[str, Any]:
+    """构造单个 CI job 的 summary.json（schema 与 ``xtask test`` 一致）。
+
+    workflow 用标记文件判断成功/失败，再由本函数落盘；这样不依赖
+    ``steps.<id>.outcome`` 等 Actions 表达式上下文。
+    """
+    failures: list[dict[str, Any]] = []
+    if message and status in {"failed", "config_error", "infra_error"}:
+        failures.append(
+            {
+                "test_id": target_id,
+                "kind": "process",
+                "message": message,
+                "file": None,
+                "line": None,
+            }
+        )
+    target = {
+        "id": target_id,
+        "ecosystem": "ci",
+        "status": status,
+        "exit_code": {
+            "passed": 0,
+            "skipped": 0,
+            "failed": 1,
+            "config_error": 2,
+            "infra_error": 3,
+            "quarantine_only": 4,
+        }.get(status, 1),
+        "duration_ms": duration_ms,
+        "total": total,
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "flaky": 0,
+        "quarantined": 0,
+        "report": None,
+        "failures": failures,
+    }
+    summary: dict[str, Any] = {
+        "version": 1,
+        "run_id": run_id
+        or datetime.now(timezone.utc).strftime("ci-%Y%m%dT%H%M%SZ"),
+        "status": "passed",
+        "duration_ms": duration_ms,
+        "targets": [target],
+        "warnings": [],
+        "errors": [],
+    }
+    code = summary_exit_code(summary)
+    summary["status"] = {
+        0: "passed",
+        1: "failed",
+        2: "config_error",
+        3: "infra_error",
+        4: "quarantine_only",
+    }[code]
+    if status == "skipped":
+        summary["status"] = "skipped"
+    return summary

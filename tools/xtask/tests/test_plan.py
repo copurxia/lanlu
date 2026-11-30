@@ -53,6 +53,15 @@ class GitHubMatrixPlanTests(unittest.TestCase):
         self._write("apps/mobile/package.json", json.dumps({"name": "LanluClient"}))
         self._write("apps/extension/package.json", json.dumps({"name": "extension"}))
         self._write("apps/mcp/Cargo.toml", '[package]\nname = "lanlu-mcp"\nversion = "0.1.0"\n')
+        self._write(
+            "packages/lplatform-wayland/Cargo.toml",
+            '[package]\nname = "lanlu-platform-wayland"\nversion = "0.1.0"\n',
+        )
+        self._write("packages/lplatform-wayland/tests/mock.rs", "// test\n")
+        self._write(
+            "packages/lplatform-ohos/selftest/run-tests.sh",
+            "#!/usr/bin/env bash\nexit 0\n",
+        )
         self._write("tools/xtask/cli.py", "# xtask target marker\n")
         self._git("init", "-q")
         self._git("add", "-A")
@@ -152,13 +161,85 @@ class GitHubMatrixPlanTests(unittest.TestCase):
             "missing_path_dep: portcheck -> ../cangjie-gui", stderr
         )
 
-    def test_06_base_is_required(self) -> None:
+    def test_06_base_or_full_is_required(self) -> None:
         stderr = io.StringIO()
-        with self.assertRaises(SystemExit) as raised:
-            with contextlib.redirect_stderr(stderr):
-                main(["--root", str(self.root), "plan", "--github-matrix"])
-        self.assertEqual(2, raised.exception.code)
+        with contextlib.redirect_stderr(stderr):
+            code = main(["--root", str(self.root), "plan", "--github-matrix"])
+        self.assertEqual(2, code)
         self.assertIn("--base", stderr.getvalue())
+
+    def test_07_full_plan_selects_every_target(self) -> None:
+        matrix, _ = self._matrix("--full")
+        self.assertEqual("full", matrix["mode"])
+        self.assertEqual("requested_full", matrix["fallback"])
+        self.assertTrue(all(matrix["ci"].values()))
+        self.assertEqual(
+            {"lanlu", "lbase", "lcodec", "lwindow", "portcheck", "lanlu_client_next"},
+            {item["pkg"] for item in matrix["cangjie"]},
+        )
+        self.assertEqual(
+            {"web:frontend", "mobile:client", "extension:extension", "mcp"},
+            {item["target"] for item in matrix["clients"]},
+        )
+        self.assertTrue(matrix["ci"]["wayland"])
+
+    def test_08_write_plan_and_github_output(self) -> None:
+        self._write("docs/notes.md", "# notes\n")
+        matrix, _ = self._matrix(
+            "--base",
+            "HEAD",
+            "--write-plan",
+            "target/ci",
+            "--github-output",
+            "target/ci/ci.env",
+        )
+        self.assertEqual("affected", matrix["mode"])
+        plan = json.loads((self.root / "target/ci/plan.json").read_text(encoding="utf-8"))
+        self.assertEqual([], plan["targets"])
+        self.assertIn("ci", plan)
+        written_matrix = json.loads(
+            (self.root / "target/ci/matrix.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(matrix, written_matrix)
+        lines = (self.root / "target/ci/ci.env").read_text(encoding="utf-8").splitlines()
+        self.assertIn("orm=false", lines)
+        self.assertIn("mode=affected", lines)
+        self.assertIn("full=false", lines)
+
+    def test_09_unknown_non_doc_change_falls_back_to_full(self) -> None:
+        self._write("tests/notes.txt", "changed\n")
+        matrix, _ = self._matrix("--base", "HEAD")
+        self.assertEqual("full", matrix["mode"])
+        self.assertEqual("empty_non_docs", matrix["fallback"])
+        self.assertTrue(all(matrix["ci"].values()))
+
+    def test_10_docs_only_change_stays_empty(self) -> None:
+        self._write("docs/notes.md", "# notes\n")
+        matrix, _ = self._matrix("--base", "HEAD")
+        self.assertEqual("affected", matrix["mode"])
+        self.assertEqual([], matrix["cangjie"])
+        self.assertEqual([], matrix["clients"])
+        self.assertFalse(any(matrix["ci"].values()))
+
+    def test_11_platform_targets_are_registered(self) -> None:
+        from tools.xtask.affected import affected
+        from tools.xtask.graph import build_graph
+
+        graph = build_graph(self.root)
+        self.assertIn("lanlu-platform-wayland", graph.targets)
+        self.assertIn("lplatform-ohos", graph.targets)
+        ids = {target.id for target in affected(graph, ["packages/lplatform-wayland/src/lib.rs"])}
+        self.assertEqual({"lanlu-platform-wayland"}, ids)
+        ids = {
+            target.id
+            for target in affected(graph, ["packages/lplatform-ohos/selftest/run-tests.sh"])
+        }
+        self.assertEqual({"lplatform-ohos"}, ids)
+
+    def test_12_fallback_reason_is_recorded(self) -> None:
+        matrix, _ = self._matrix("--full", "--fallback-reason", "base_unavailable")
+        self.assertEqual("full", matrix["mode"])
+        self.assertEqual("base_unavailable", matrix["fallback"])
 
 
 if __name__ == "__main__":

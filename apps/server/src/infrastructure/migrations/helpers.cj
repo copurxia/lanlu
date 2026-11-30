@@ -17,7 +17,7 @@ public class MigrationHelpers {
      */
     public static func tableExists(db: Database, tableName: String): Bool {
         match (db.rawOne<Bool>(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1)",
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1)",
             [vtext(tableName)],
             { row => row.getOrNullBool(0) ?? false }
         )) {
@@ -31,7 +31,7 @@ public class MigrationHelpers {
      */
     public static func columnExists(db: Database, tableName: String, columnName: String): Bool {
         match (db.rawOne<Bool>(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2)",
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2)",
             [vtext(tableName), vtext(columnName)],
             { row => row.getOrNullBool(0) ?? false }
         )) {
@@ -45,7 +45,7 @@ public class MigrationHelpers {
      */
     public static func indexExists(db: Database, indexName: String): Bool {
         match (db.rawOne<Bool>(
-            "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1)",
+            "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1)",
             [vtext(indexName)],
             { row => row.getOrNullBool(0) ?? false }
         )) {
@@ -75,20 +75,7 @@ public class MigrationHelpers {
      */
     public static func ensureExtensionInstalled(extensionName: String): Bool {
         match (DatabaseConfig.getDatabase()) {
-            case Some(db) =>
-                if (extensionInstalled(db, extensionName)) {
-                    return true
-                }
-                logger.info("Attempting to install database extension ${extensionName}")
-                if (!execUpdate(db, "CREATE EXTENSION IF NOT EXISTS ${extensionName}")) {
-                    logger.warn("Failed to auto-install database extension", ("extension", extensionName))
-                    return false
-                }
-                let installed = extensionInstalled(db, extensionName)
-                if (!installed) {
-                    logger.warn("Extension still unavailable after CREATE EXTENSION", ("extension", extensionName))
-                }
-                installed
+            case Some(db) => ensureExtensionInstalled(db, extensionName)
             case None =>
                 logger.warn("Cannot get DB connection for extension installation", ("extension", extensionName))
                 false
@@ -96,11 +83,31 @@ public class MigrationHelpers {
     }
 
     /**
+     * 尝试在指定 Database 上自动安装数据库扩展。
+     * 测试基座使用独立 schema 时直接传入该句柄，避免依赖单例连接池。
+     */
+    public static func ensureExtensionInstalled(db: Database, extensionName: String): Bool {
+        if (extensionInstalled(db, extensionName)) {
+            return true
+        }
+        logger.info("Attempting to install database extension ${extensionName}")
+        if (!execUpdate(db, "CREATE EXTENSION IF NOT EXISTS ${extensionName}")) {
+            logger.warn("Failed to auto-install database extension", ("extension", extensionName))
+            return false
+        }
+        let installed = extensionInstalled(db, extensionName)
+        if (!installed) {
+            logger.warn("Extension still unavailable after CREATE EXTENSION", ("extension", extensionName))
+        }
+        installed
+    }
+
+    /**
      * 检查视图是否存在
      */
     public static func viewExists(db: Database, viewName: String): Bool {
         match (db.rawOne<Bool>(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.views WHERE table_schema = 'public' AND table_name = $1)",
+            "SELECT EXISTS (SELECT 1 FROM information_schema.views WHERE table_schema = current_schema() AND table_name = $1)",
             [vtext(viewName)],
             { row => row.getOrNullBool(0) ?? false }
         )) {

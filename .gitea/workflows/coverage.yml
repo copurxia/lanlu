@@ -1,0 +1,210 @@
+name: Coverage report (phase 1)
+run-name: Coverage report by ${{ github.actor }}
+# 策略见 docs/testing-roadmap.md §7.1（决策 D-06：覆盖率先基线后门禁）。
+# 第一阶段只采集报告，不阻断任何合并：按包执行 `cjpm test --coverage`
+# （不用 --parallel），cjcov 出 HTML，产物经 Packages API 上传，供人工评审
+# 后用 `python3 -m tools.xtask coverage --write-baseline` 固化基线。
+# 第二阶段（ratchet 阻断、新包必须有覆盖率）在基线可信后再接入。
+# 环境与 server-test 同源：服务端测试需要 PostgreSQL 与原生 FFI 依赖。
+# Forgejo 只扫描默认分支上的 schedule；本文件随首次回流 main 后生效。
+on:
+  schedule:
+    # 每周六 07:00 北京时间，避开周一合并窗口与每日 04:30 的客户端构建
+    - cron: 'CRON_TZ=Asia/Shanghai 0 7 * * 6'
+  workflow_dispatch:
+
+concurrency:
+  group: coverage-report
+  cancel-in-progress: false
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pgtest
+          POSTGRES_DB: lanlutest
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pgtest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_STRING: postgres://pgtest@127.0.0.1:5432/lanlutest?sslmode=disable&pool.max=5
+      # psql(libpq) 不认驱动特有的 pool.* 查询参数，建扩展时用无 pool 的 DSN。
+      PG_DSN: postgres://pgtest@127.0.0.1:5432/lanlutest?sslmode=disable
+      XMAKE_ROOT: "y"
+      WASMEDGE_REPO_DIR: ${{ github.workspace }}/build-script-cache/WasmEdge
+    steps:
+      - name: Check out repository code
+        env:
+          CLONE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          CLONE_SHA: ${{ github.sha }}
+          CLONE_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # 不用 actions/checkout：该 action 每次运行都要从 github.com 拉取 action 本体，
+          # runner 出口网络抖动时会在 job 初始化阶段整体失败（同 build.yaml 的做法）。
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+          cd "${GITHUB_WORKSPACE:-$PWD}"
+          if ! git rev-parse --git-dir >/dev/null 2>&1; then
+            rm -rf .git
+            git init -q
+          fi
+          if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$CLONE_URL"
+          else
+            git remote add origin "$CLONE_URL"
+          fi
+          git clean -ffdxq
+          git_auth() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: token ${CLONE_TOKEN}" git "$@"
+          }
+          fetch_refs() {
+            git_auth fetch -q --prune --force origin \
+              '+refs/heads/*:refs/remotes/origin/*' \
+              '+refs/tags/*:refs/tags/*'
+          }
+          if ! fetch_refs; then
+            echo "::warning::fetch 首次失败，清理引用后重试（最多 2 次）"
+            rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+            fetch_ok=0
+            for attempt in 1 2; do
+              sleep $((attempt * 5 + (attempt - 1) * 10))
+              rm -rf .git/refs/remotes .git/FETCH_HEAD 2>/dev/null || true
+              if fetch_refs; then fetch_ok=1; break; fi
+            done
+            [ "$fetch_ok" -eq 1 ] || {
+              echo "fetch 失败：$CLONE_URL（检查 github.token 是否对该仓库有读权限）" >&2
+              exit 1
+            }
+          fi
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            unshallow_ok=0
+            for att in 1 2 3; do
+              git_auth fetch -q --unshallow --tags origin && { unshallow_ok=1; break; }
+              [ "$att" -lt 3 ] && { echo "::warning::unshallow 第 $att 次失败，退避重试"; sleep $((att * 5)); }
+            done
+            [ "$unshallow_ok" -eq 1 ] || {
+              echo "解除 shallow 失败：$CLONE_URL" >&2; exit 1; }
+          fi
+          if ! git rev-parse --verify -q "${CLONE_SHA}^{commit}" >/dev/null; then
+            git_auth fetch -q --force origin "$CLONE_SHA"
+          fi
+          git checkout -q --force "$CLONE_SHA"
+          echo "checked out $(git rev-parse HEAD)"
+
+      - name: Install Cangjie SDK (domestic)
+        env:
+          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
+          STDx_URL: ${{ vars.STDX_URL }}
+        run: bash scripts/setup-cangjie-toolchain.sh
+
+      - name: Export CANGJIE_STDX_PATH
+        run: echo "CANGJIE_STDX_PATH=${CANGJIE_STDX_PATH_STATIC}/stdx" >> "${GITHUB_ENV}"
+
+      - name: Install build tools
+        run: |
+          set -eux
+          if command -v sudo >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              ca-certificates curl git wget unzip zip xz-utils \
+              build-essential clang ninja-build cmake binutils \
+              xmake \
+              pkg-config \
+              libarchive-dev libavif-dev libbrotli-dev libargon2-dev \
+              libvips-dev libheif-dev librocksdb-dev \
+              libpq-dev postgresql-client libsqlite3-dev libmysqlclient-dev
+          else
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              ca-certificates curl git wget unzip zip xz-utils \
+              build-essential clang ninja-build cmake binutils \
+              xmake \
+              pkg-config \
+              libarchive-dev libavif-dev libbrotli-dev libargon2-dev \
+              libvips-dev libheif-dev librocksdb-dev \
+              libpq-dev postgresql-client libsqlite3-dev libmysqlclient-dev
+          fi
+
+      - name: Prepare test database extensions
+        run: |
+          set -eux
+          PSQL="psql $PG_DSN -v ON_ERROR_STOP=1"
+          $PSQL -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
+          $PSQL -c 'CREATE EXTENSION IF NOT EXISTS unaccent'
+
+      - name: Checkout WasmEdge source (public)
+        run: |
+          set -eux
+          mkdir -p build-script-cache
+          clone_wasmedge() {
+            timeout 300 git clone https://github.com/WasmEdge/WasmEdge build-script-cache/WasmEdge
+          }
+          if ! clone_wasmedge; then
+            echo "::warning::WasmEdge clone 首次失败或超时，清理残留后重试一次"
+            rm -rf build-script-cache/WasmEdge
+            clone_wasmedge
+          fi
+
+      - name: Pre-generate C bridge static libs
+        run: |
+          set -eux
+          g++ -std=c++17 -O2 -fPIC \
+            -c packages/rocksdb_ffi/native/lanlu_rocksdb_bridge.c \
+            -o packages/rocksdb_ffi/native/lanlu_rocksdb_bridge.o
+          ar rcs packages/rocksdb_ffi/native/liblanlu_rocksdb_bridge.a \
+            packages/rocksdb_ffi/native/lanlu_rocksdb_bridge.o
+          cc -O2 -fPIC \
+            -c packages/postgresql-driver/native/lanlu_pg_bridge.c \
+            -o packages/postgresql-driver/native/lanlu_pg_bridge.o \
+            -I/usr/include/postgresql
+          ar rcs packages/postgresql-driver/native/liblanlu_pg_bridge.a \
+            packages/postgresql-driver/native/lanlu_pg_bridge.o
+
+      - name: Resolve dependencies and guard lock
+        run: |
+          set -eux
+          unset GIT_DIR GIT_WORK_TREE
+          cd apps/server
+          cjpm update
+          if ! git diff --exit-code -- cjpm.lock; then
+            git diff -- cjpm.lock || true
+            echo "::error::cjpm.lock changed during dependency resolution; migrate and commit the lock before testing"
+            exit 1
+          fi
+          for f in $(find "$HOME/.cjpm/git/wasmedge_ffi" -type f -name build_native.sh 2>/dev/null); do
+            grep -q "^unset GIT_DIR GIT_WORK_TREE$" "$f" || sed -i "2iunset GIT_DIR GIT_WORK_TREE" "$f"
+            grep -q -- "-Wno-error=stringop-truncation" "$f" || sed -i "s/-Wno-array-bounds/-Wno-array-bounds -Wno-error=stringop-truncation/" "$f"
+          done
+
+      - name: Collect coverage (report only)
+        run: python3 -m tools.xtask coverage --package lanlu --json
+
+      - name: Guard DB skip marker
+        # server-test 同款防线：连不上库时用例静默 [skip] 且 cjpm 返回成功，
+        # 这类“覆盖率”没有意义，必须显式失败。
+        run: |
+          set -eu
+          if grep -Fq '[skip]' target/coverage/logs/*-cjpm.log 2>/dev/null; then
+            echo "::error::Coverage run printed [skip]; PostgreSQL prerequisites are not ready"
+            exit 1
+          fi
+
+      - name: Upload coverage artifacts
+        if: always()
+        env:
+          CLONE_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}
+        run: |
+          bash scripts/upload-artifact.sh \
+            "coverage-$(TZ=Asia/Shanghai date '+%G-W%V')" --soft-fail --allow-empty \
+            target/coverage/

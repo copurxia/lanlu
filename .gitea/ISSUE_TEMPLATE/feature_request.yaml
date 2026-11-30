@@ -1,0 +1,51 @@
+name: "✨ 功能 / 改进"
+about: "新能力、流程改进、工程门禁类需求"
+title: "[feature] "
+labels: ["kind/feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交后将触发自动化流水线：需求分析 → 方案设计 → 测试 → 编码 → 审查 → 合入 nightly，
+        经每周合并窗口进入 main（docs/testing-roadmap.md §5.1.2）。
+
+        **验收标准是必填项**：请写成可逐条勾验的清单。
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与问题
+      description: 现状是什么、为什么现在需要这个（附相关文件行号更佳）
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 大致怎么做；不确定可留空，由流水线出方案
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 每条一个可独立验证的 `- [ ]` 项；无法验证的需求无法验收
+      placeholder: |
+        - [ ] 向 nightly 推送改动后，CI 产出 xxx
+        - [ ] yyy 失败时 job 变红且日志可定位
+    validations:
+      required: true
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: 非目标
+      description: 明确不做什么，防止范围蔓延
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前自查
+      options:
+        - label: 已搜索，确认没有重复 issue
+        - label: 验收标准逐条可独立验证
+        - label: 接受按 issue-pipeline 流水线分阶段处理

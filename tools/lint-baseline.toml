@@ -1,0 +1,37 @@
+# tools/lint-baseline.toml — cjfmt/cjlint 存量基线（issue #31）。
+# Phase 2：新增文件必须干净；存量按包计数冻结，计数只报告（Phase 3 ratchet 未启用）。
+# 由 `python3 tools/check-lint.py --write-baseline` 生成，人工提交。
+# scope: cjfmt=apps/desktop/src + apps/desktop/build.cj; cjlint=apps/desktop/src
+toolchain = "1.2.0"
+
+[packages."apps/desktop"]
+format = 1
+lint = 0
+
+[packages."apps/desktop/src"]
+format = 4
+lint = 47
+
+[packages."apps/desktop/src/app"]
+format = 12
+lint = 478
+
+[packages."apps/desktop/src/i18n"]
+format = 0
+lint = 13
+
+[packages."apps/desktop/src/img"]
+format = 4
+lint = 16
+
+[packages."apps/desktop/src/net"]
+format = 22
+lint = 349
+
+[packages."apps/desktop/src/storage"]
+format = 3
+lint = 31
+
+[packages."apps/desktop/src/ui"]
+format = 21
+lint = 411

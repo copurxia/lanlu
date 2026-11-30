@@ -10,9 +10,17 @@ public class MigrationRegistry {
     private static var migrations = ArrayList<Migration>()
 
     /**
-     * 注册一个迁移
+     * 注册一个迁移。
+     * 按 version 去重：main() 与测试基座都可能调用 registerAll()，
+     * 重复注册同一版本会让 pending 列表出现重复项。
      */
     public static func register(m: Migration): Unit {
+        let version = m.version()
+        for (existing in migrations) {
+            if (existing.version() == version) {
+                return
+            }
+        }
         migrations.add(m)
     }
 

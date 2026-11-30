@@ -218,10 +218,12 @@ jobs:
           set -euo pipefail
           cd apps/server
           mkdir -p target/test-results
+          # issue #25：P0 L2 用例带 @Tag[Integration]，由下一步单独跑。
           cjpm test \
             --no-color \
             --timeout-each 60s \
             --show-all-output \
+            --exclude-tags Integration \
             --report-path "$PWD/target/test-results/server" \
             --report-format xml \
             2>&1 | tee target/test-results/server-test.log
@@ -229,6 +231,32 @@ jobs:
             echo "::error::Database tests printed [skip]; PostgreSQL prerequisites are not ready"
             exit 1
           fi
+
+      - name: Run P0 L2 integration tests (non-blocking)
+        # issue #25：观察期至 2026-12-07；到期后去掉软失败并转 required。
+        run: |
+          set -uo pipefail
+          cd apps/server
+          mkdir -p target/test-results
+          cjpm test \
+            --no-color \
+            --timeout-each 120s \
+            --show-all-output \
+            --include-tags Integration \
+            --report-path "$PWD/target/test-results/server-l2" \
+            --report-format xml \
+            2>&1 | tee target/test-results/server-l2.log
+          l2_status=${PIPESTATUS[0]}
+          if grep -Fq '[skip]' target/test-results/server-l2.log; then
+            echo "::warning::L2 integration tests printed [skip]; PostgreSQL prerequisites are not ready (non-blocking until 2026-12-07)"
+            l2_status=1
+          fi
+          if [ "$l2_status" -ne 0 ]; then
+            echo "::warning::P0 L2 integration tests failed (non-blocking until 2026-12-07); see server-l2.log"
+          else
+            echo "P0 L2 integration tests passed"
+          fi
+          exit 0
 
       - name: Upload root test report
         if: always()

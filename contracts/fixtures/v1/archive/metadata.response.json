@@ -1,0 +1,34 @@
+{
+  "arcid": "a1",
+  "title": "Fixture Archive",
+  "type": 0,
+  "description": "golden fixture",
+  "tags": [
+    "tag1",
+    "ns:tag2"
+  ],
+  "assets": [
+    {
+      "key": "cover",
+      "value": 42
+    }
+  ],
+  "children": [],
+  "filename": "fixture.cbz",
+  "relative_path": "dir/fixture.cbz",
+  "file_size": 987654,
+  "pagecount": 30,
+  "progress": 5,
+  "isnew": true,
+  "isfavorite": false,
+  "lastreadtime": 0,
+  "archivetype": "archive",
+  "release_at": "2026-01-01T00:00:00Z",
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-01-01T00:00:00Z",
+  "thumbnail_hash": "deadbeef",
+  "capabilities": [
+    "read",
+    "download_cover"
+  ]
+}

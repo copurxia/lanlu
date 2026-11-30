@@ -242,6 +242,42 @@ def build_graph(
     if cargo:
         targets["mcp"] = cargo
 
+    # issue #23：lplatform-wayland 此前只有 Cargo.toml，不在包图里，改动它不会
+    # 产生 affected 计划。注册为独立 cargo target，测试入口与 GitHub client-next
+    # guards 一致（cargo test）。
+    wayland = _cargo_target(root, "lanlu-platform-wayland", "packages/lplatform-wayland")
+    if wayland:
+        targets[wayland.id] = dataclasses.replace(
+            wayland,
+            tests=(
+                TestSpec(
+                    argv=("cargo", "test", "--quiet"),
+                    cwd="packages/lplatform-wayland",
+                    timeout_s=900,
+                ),
+            ),
+        )
+
+    # lplatform-ohos 没有 cjpm/Cargo manifest，但 guards 里已有主机侧 selftest。
+    # 注册为静态 target，让 affected 闭包与 plan 能覆盖它。
+    ohos_selftest = "packages/lplatform-ohos/selftest/run-tests.sh"
+    if (root / ohos_selftest).exists():
+        targets["lplatform-ohos"] = Target(
+            id="lplatform-ohos",
+            ecosystem="static",
+            root="packages/lplatform-ohos",
+            package_name="lplatform-ohos",
+            owned_prefixes=("packages/lplatform-ohos",),
+            tests=(
+                TestSpec(
+                    argv=("bash", ohos_selftest),
+                    cwd=".",
+                    timeout_s=120,
+                    layer="L0",
+                ),
+            ),
+        )
+
     xtask_root = root / "tools" / "xtask"
     if xtask_root.exists():
         targets["xtask"] = Target(
