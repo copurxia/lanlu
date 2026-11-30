@@ -1,6 +1,7 @@
 package lanlu
 
 import ignite.*
+import lanlu.bootstrap.contractSwaggerInfo
 import lanlu.routes.Routes
 import std.fs.{File, Path}
 
@@ -34,13 +35,5 @@ public func exportContract(outPath: String): Int64 {
     return 0
 }
 
-/**
- * 运行期 /swagger 与导出 artifact 共用同一份元信息，避免两处漂移。
- */
-public func contractSwaggerInfo(): SwaggerInfo {
-    SwaggerInfo(
-        title: "Lanlu API",
-        description: "Lanlu 漫画归档管理 API（由 ignite RouteOption 生成，v1 只允许追加字段）",
-        version: "1.0.0"
-    )
-}
+// 说明：SwaggerInfo 元信息已移到 `lanlu.bootstrap.contractSwaggerInfo`（issue #53）。
+// 根包（executable）只保留 main 与这个导出壳；子包不得 import 根包符号。

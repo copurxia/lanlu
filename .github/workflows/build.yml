@@ -304,6 +304,7 @@ jobs:
             build-essential clang ninja-build cmake binutils \
             xmake \
             pkg-config \
+            python3 \
             libarchive-dev libavif-dev libbrotli-dev libargon2-dev \
             libvips-dev libheif-dev librocksdb-dev \
             libpq-dev postgresql-client libsqlite3-dev libmysqlclient-dev
@@ -348,6 +349,11 @@ jobs:
           WASMEDGE_REPO_DIR: ${{ github.workspace }}/build-script-cache/WasmEdge
         run: |
           unset GIT_DIR GIT_WORK_TREE
+          # issue #53：子包不得 import 根包 lanlu 的符号。apps/server 根包是
+          # output-type=executable，cjpm build 时子包解析不到根包 .cjo，报
+          # "can not find package 'lanlu'"；cjpm test 以库方式编译根包会掩盖。
+          # 共享代码必须放子包（如 lanlu.bootstrap），依赖方向只能 root → subpackage。
+          python3 tools/check-server-package-layout.py
           # rocksdb_ffi 的 [ffi.c] 校验发生在 cjpm update 阶段，早于 build.cj 的
           # pre-build 钩子；fresh checkout 下 liblanlu_rocksdb_bridge.a 被 gitignore
           # 不存在，update 直接报 "can not find the library"。这里按 build.cj 的

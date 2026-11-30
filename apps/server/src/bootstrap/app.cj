@@ -1,4 +1,4 @@
-package lanlu
+package lanlu.bootstrap
 
 import ignite.*
 import lanlu.routes.Routes
@@ -9,6 +9,12 @@ import lanlu.infrastructure.middleware.*
  *
  * main() 与测试基座（`bootstrapForTest`）共用本函数，保证 L2 测试经过的中间件链
  * 与生产启动一致；测试只传入空 TLS 参数。
+ *
+ * 包布局约束（issue #53）：本包**不得** import 根包 `lanlu` 的任何符号。
+ * `apps/server` 根包是 `output-type = "executable"`，`cjpm build` 时根包被编成
+ * 可执行文件，子包拿不到它的 `.cjo`（`cjpm test` 以库方式编译根包，会掩盖该
+ * 缺陷）。共享代码只能放在子包里，依赖方向固定为 root → subpackage；
+ * `tools/check-server-package-layout.py` 在 CI 中守住这条规则。
  */
 public func buildLanluApp(
     appVersion: String,

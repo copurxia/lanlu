@@ -1,5 +1,6 @@
 package lanlu
 
+import lanlu.bootstrap.buildLanluApp
 import lanlu.routes.*
 import lanlu.shared.config.*
 import lanlu.contexts.task.application.*
