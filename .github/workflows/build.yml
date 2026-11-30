@@ -218,10 +218,12 @@ jobs:
           set -euo pipefail
           cd apps/server
           mkdir -p target/test-results
+          # issue #25：P0 L2 用例带 @Tag[Integration]，由下一步单独跑。
           cjpm test \
             --no-color \
             --timeout-each 60s \
             --show-all-output \
+            --exclude-tags Integration \
             --report-path "$PWD/target/test-results/server" \
             --report-format xml \
             2>&1 | tee target/test-results/server-test.log
@@ -229,6 +231,32 @@ jobs:
             echo "::error::Database tests printed [skip]; PostgreSQL prerequisites are not ready"
             exit 1
           fi
+
+      - name: Run P0 L2 integration tests (non-blocking)
+        # issue #25：观察期至 2026-12-07；到期后去掉软失败并转 required。
+        run: |
+          set -uo pipefail
+          cd apps/server
+          mkdir -p target/test-results
+          cjpm test \
+            --no-color \
+            --timeout-each 120s \
+            --show-all-output \
+            --include-tags Integration \
+            --report-path "$PWD/target/test-results/server-l2" \
+            --report-format xml \
+            2>&1 | tee target/test-results/server-l2.log
+          l2_status=${PIPESTATUS[0]}
+          if grep -Fq '[skip]' target/test-results/server-l2.log; then
+            echo "::warning::L2 integration tests printed [skip]; PostgreSQL prerequisites are not ready (non-blocking until 2026-12-07)"
+            l2_status=1
+          fi
+          if [ "$l2_status" -ne 0 ]; then
+            echo "::warning::P0 L2 integration tests failed (non-blocking until 2026-12-07); see server-l2.log"
+          else
+            echo "P0 L2 integration tests passed"
+          fi
+          exit 0
 
       - name: Upload root test report
         if: always()
@@ -276,6 +304,7 @@ jobs:
             build-essential clang ninja-build cmake binutils \
             xmake \
             pkg-config \
+            python3 \
             libarchive-dev libavif-dev libbrotli-dev libargon2-dev \
             libvips-dev libheif-dev librocksdb-dev \
             libpq-dev postgresql-client libsqlite3-dev libmysqlclient-dev
@@ -320,6 +349,11 @@ jobs:
           WASMEDGE_REPO_DIR: ${{ github.workspace }}/build-script-cache/WasmEdge
         run: |
           unset GIT_DIR GIT_WORK_TREE
+          # issue #53：子包不得 import 根包 lanlu 的符号。apps/server 根包是
+          # output-type=executable，cjpm build 时子包解析不到根包 .cjo，报
+          # "can not find package 'lanlu'"；cjpm test 以库方式编译根包会掩盖。
+          # 共享代码必须放子包（如 lanlu.bootstrap），依赖方向只能 root → subpackage。
+          python3 tools/check-server-package-layout.py
           # rocksdb_ffi 的 [ffi.c] 校验发生在 cjpm update 阶段，早于 build.cj 的
           # pre-build 钩子；fresh checkout 下 liblanlu_rocksdb_bridge.a 被 gitignore
           # 不存在，update 直接报 "can not find the library"。这里按 build.cj 的

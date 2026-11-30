@@ -12,68 +12,74 @@ public class MigrationRunner {
     private static let logger = getLogger("migration_runner")
 
     /**
-     * 运行所有待处理的迁移
+     * 运行所有待处理的迁移（使用单例连接池）。
      * @return true 如果所有迁移成功或无需迁移
      */
     public static func runPendingMigrations(): Bool {
-        let dbOpt = DatabaseConfig.getDatabase()
-        match (dbOpt) {
-            case Some(db) =>
-                try {
-                    // 1. 确保 schema_migrations 表存在
-                    if (!ensureMigrationsTable(db)) {
-                        logger.error("Failed to create schema_migrations table")
-                        return false
-                    }
-
-                    // 2. 获取已执行的版本
-                    let applied = getAppliedVersions(db)
-
-                    // 3. 获取所有注册的迁移
-                    let allMigrations = MigrationRegistry.getAll()
-
-                    // 4. 过滤待执行的迁移
-                    var pending = ArrayList<Migration>()
-                    for (m in allMigrations) {
-                        if (!applied.contains(m.version())) {
-                            pending.add(m)
-                        }
-                    }
-
-                    if (pending.size == 0) {
-                        logger.info("No pending migrations")
-                        return true
-                    }
-
-                    logger.info("Found ${pending.size} pending migrations")
-
-                    // 5. 执行每个待处理的迁移
-                    for (migration in pending) {
-                        logger.info("Running migration ${migration.version()}: ${migration.description()}")
-
-                        let success = migration.up(db)
-                        if (!success) {
-                            logger.error("Migration ${migration.version()} failed")
-                            return false
-                        }
-
-                        // 记录成功的迁移
-                        if (!recordMigration(db, migration.version(), migration.description())) {
-                            logger.error("Failed to record migration ${migration.version()}")
-                            return false
-                        }
-
-                        logger.info("Migration ${migration.version()} completed successfully")
-                    }
-
-                    return true
-                } catch (e: Exception) {
-                    logger.error("Migration error: ${e.message}")
-                    return false
-                }
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) => runPendingMigrationsOn(db)
             case None =>
                 logger.error("Cannot connect to database")
+                false
+        }
+    }
+
+    /**
+     * 在指定 Database 上运行所有待处理的迁移。
+     * 测试基座/迁移测试用独立 schema 的句柄直接调用，不依赖单例连接池。
+     */
+    public static func runPendingMigrationsOn(db: Database): Bool {
+        try {
+            // 1. 确保 schema_migrations 表存在
+            if (!ensureMigrationsTable(db)) {
+                logger.error("Failed to create schema_migrations table")
                 return false
+            }
+
+            // 2. 获取已执行的版本
+            let applied = getAppliedVersions(db)
+
+            // 3. 获取所有注册的迁移
+            let allMigrations = MigrationRegistry.getAll()
+
+            // 4. 过滤待执行的迁移
+            var pending = ArrayList<Migration>()
+            for (m in allMigrations) {
+                if (!applied.contains(m.version())) {
+                    pending.add(m)
+                }
+            }
+
+            if (pending.size == 0) {
+                logger.info("No pending migrations")
+                return true
+            }
+
+            logger.info("Found ${pending.size} pending migrations")
+
+            // 5. 执行每个待处理的迁移
+            for (migration in pending) {
+                logger.info("Running migration ${migration.version()}: ${migration.description()}")
+
+                let success = migration.up(db)
+                if (!success) {
+                    logger.error("Migration ${migration.version()} failed")
+                    return false
+                }
+
+                // 记录成功的迁移
+                if (!recordMigration(db, migration.version(), migration.description())) {
+                    logger.error("Failed to record migration ${migration.version()}")
+                    return false
+                }
+
+                logger.info("Migration ${migration.version()} completed successfully")
+            }
+
+            return true
+        } catch (e: Exception) {
+            logger.error("Migration error: ${e.message}")
+            return false
         }
     }
 

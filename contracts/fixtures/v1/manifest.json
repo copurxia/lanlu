@@ -1,0 +1,39 @@
+{
+  "version": "v1",
+  "fixtures": [
+    {
+      "file": "auth/login.request.json",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "kind": "request"
+    },
+    {
+      "file": "auth/login.response.json",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "kind": "response",
+      "status": 200
+    },
+    {
+      "file": "search/search.response.json",
+      "method": "GET",
+      "path": "/api/search",
+      "kind": "response",
+      "status": 200
+    },
+    {
+      "file": "archive/metadata.response.json",
+      "method": "GET",
+      "path": "/api/archives/{id}/metadata",
+      "kind": "response",
+      "status": 200
+    },
+    {
+      "file": "tankoubons/list.response.json",
+      "method": "GET",
+      "path": "/api/tankoubons",
+      "kind": "response",
+      "status": 200
+    }
+  ]
+}

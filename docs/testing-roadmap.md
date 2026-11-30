@@ -22,7 +22,7 @@
 | 端 | 现有测试资产 | CI 真实执行情况 | 主要缺口 |
 |---|---|---|---|
 | 服务端 | 5 个测试文件、12 个 `@Test`，位于 `apps/server/src/contexts/archive/domain/`、`apps/server/src/infrastructure/kv/`、`apps/server/src/shared/config/` | 根包 `cjpm test` 已由独立 `server-test` job 执行（Gitea `build.yaml` 实测通过，run 1482 `PASSED: 12, SKIPPED: 0`）；子包 csorm / pg-driver 为 `:78`、`:84` | routes/controller/auth/migration/WASM host/DTO 基本零测试；无 HTTP 集成与 E2E |
-| 桌面端 | 29 个测试文件、261 个 `@Test`，集中在 `client-next/src/net/`、`app/`、`ui/`、`storage/`、`img/`、`i18n/` | Linux 执行 `cjpm test --parallel nCores --timeout-each 60s --report-format xml`（`.github/workflows/client-next.yml:372-377`）；Windows 只执行 `rocksdb_ffi`（`:554`） | `model.cj` 状态机、主 API 客户端、离线恢复、UI 关键路径与真实交互 E2E 缺失 |
+| 桌面端 | 35 个测试文件、283 个 `@Test`，集中在 `apps/desktop/src/net/`、`app/`、`ui/`、`storage/`、`img/`、`i18n/` | Linux 执行 `cjpm test --parallel 1 --timeout-each 60s --report-format xml`（Gitea `build.yaml` 的 `client-next-test`；GitHub `client-next.yml` 同参）；Windows 只执行 `rocksdb_ffi`（`:554`） | `model.cj` 状态机、API 重试/超时、离线崩溃恢复已由 #26 补齐；UI 关键路径与真实交互 E2E、Windows GUI 仍缺 |
 | Web | 3 个测试文件、19 个用例 | 已执行 frozen install + typecheck + test:ci（`.github/workflows/build.yml:323`、`:328`、`:333`），随后 build（`:338`） | 19 例已全部迁移到 Vitest 并接入 CI（`frontend/package.json:7` 起有 `typecheck`/`test`/`test:ci`）；仍无组件交互与 E2E 测试 |
 | 移动端 | 13 个测试文件、114 个用例（原 8 文件/32 例 + 新增 5 文件/82 例：`a9fff46a` 46、`36803ef6` 9、`1eb69a58` 19、`19bdd372` 8），Jest | **执行 `npm test -- --runInBand --ci`**（`.github/workflows/client.yml:60`、`.gitea/workflows/client.yml:61`） | Phase 2B 已覆盖 6 个 offline store、进度队列重放、`api/client.ts` 拦截器与服务器地址校验；IPv6/协议相对/无 server 场景已覆盖；`api/lanlu.ts`、`api/admin.ts`、session/storage、25 个 screen 仍缺测试；无 Detox/Maestro E2E |
 | extension | 4 个测试文件、61 例（Vitest：background 19 + logic 18 + protocol 10 + lib 14） | **执行 `pnpm test` + build + typecheck**（`.gitea/workflows/extension.yaml`、`.github/workflows/extension.yml`，issue #27） | 浏览器 API fake、background/SSE/消息协议已覆盖；扩展 E2E 仍缺（Ph4） |
@@ -36,7 +36,7 @@
 - 本轮审计时 `packages/lbase`、`packages/lwindow/src/backend/`、`packages/lwindow/src/displays/` 曾为未跟踪路径；现已由 HEAD `b25f846` 跟踪（分别为 6、1、3 个文件），干净 checkout 不再缺少这些路径。Phase 0 仍需用干净 clone 验证完整性，而不是重新跟踪。
 - `apps/server/cjpm.lock` 不是空文件：`[requires]` 锁了 14 条 git 依赖的 commitId（8 直接 + 6 传递），但整体是 v0 旧格式（`version = 0`）；`apps/desktop/cjpm.lock` 及其余 21 个包 lock 为空属正常态——纯 path 依赖不生成锁条目。服务端 CI 在 `apps/server` 内执行 `cjpm update` 并守卫该 lock（三平台同款），仍不是只读安装。实测（Codex 用 1.2.0 在全新 `HOME` 与空 `~/.cjpm` 的冷缓存下执行）：`cjpm update` 退出码 0，`cjpm.lock` SHA256 不变（`1594a8b6…d8f21417`），`version` 仍为 `0`，14 条 commitId 全部未漂移——1.2.0 既不自动升级 v0→v1，也不刷新已锁 commit。
 - 工具链已统一：服务端与桌面 CI（Linux/Windows）都是 1.2.0（`toolchain/versions.toml`）；`apps/desktop/cjpm.toml:2` 的 `cjc-version = "1.1.0"` 是最低要求，不是 CI 安装版本。
-- 桌面路径白名单（`.github/workflows/client-next.yml:5`、`:30`）已补齐依赖闭包：`push` 与 `pull_request` 两处各 23 条，原漏掉的 10 个包及 `tools/`、`toolchain/`、`justfile` 均已纳入，无重复条目；完整的 affected matrix 仍列 Phase 3。
+- 桌面路径白名单（`.github/workflows/client-next.yml:5`、`:30`）已补齐依赖闭包：`push` 与 `pull_request` 两处各 23 条，原漏掉的 10 个包及 `tools/`、`toolchain/`、`justfile` 均已纳入，无重复条目；完整的 affected matrix 已由 issue #23 接入 Gitea CI（`.gitea/workflows/build.yaml` 的 `plan` / `ci-required`）。
 - `cangjie-repo.toml` 只是中心仓 registry 配置，与工具链版本无关；它不应出现在工具链裁决或测试缓存 key 的核心语义里。
 
 ### 1.3 测试能力不是瓶颈
@@ -99,16 +99,16 @@
 
 | 端/模块 | L0 | L1 | L2 | L3 | L4 | L5 | 阶段 |
 |---|---|---|---|---|---|---|---|
-| 服务端 routes/controller | route 清单/OpenAPI diff｜无 | handler 纯逻辑、DTO 序列化｜`cjpm test`｜无 | `bootstrapForTest` + `handleForTest` + 真 PG｜无 | 响应 golden fixture｜无 | 黑盒 API 冒烟｜无 | 负载/soak｜无 | Ph2 |
-| 服务端 auth/session | 权限矩阵 lint｜无 | token 过期/刷新/撤销｜无 | 401/403 中间件集成｜无 | cookie/header fixture｜无 | 登录链路 E2E｜无 | — | Ph2 |
-| 服务端 migrations | 顺序/lint｜无 | 版本解析｜无 | 空库 up/down + 事务｜无 | schema snapshot｜无 | 空库启动｜无 | 升级 soak｜无 | Ph2 |
-| 服务端 WASM host/plugin | capability manifest｜无 | 沙箱边界单测｜无 | wasm fixture host｜无 | host ABI fixture｜无 | 插件 E2E｜无 | fuzz/soak｜无 | Ph2 |
-| 服务端 DTO/interfaces | OpenAPI diff｜无 | 序列化单测｜无 | 路由响应快照｜无 | golden fixtures｜无 | — | — | Ph2 |
+| 服务端 routes/controller | route 清单/OpenAPI diff｜部分（#24） | handler 纯逻辑、DTO 序列化｜`cjpm test`｜有（#25） | `bootstrapForTest` + `handleForTest` + 真 PG｜有（#25：archive/search/tankoubon/asset/smart_filter） | 响应 golden fixture｜部分（#24） | 黑盒 API 冒烟｜无 | 负载/soak｜无 | Ph2 |
+| 服务端 auth/session | 权限矩阵 lint｜无 | token 过期/刷新/撤销｜无 | 401/403 中间件集成｜有（#25：匿名 401/普通 403/admin 200/login） | cookie/header fixture｜无 | 登录链路 E2E｜无 | — | Ph2 |
+| 服务端 migrations | 顺序/lint｜有（#25 排序/去重） | 版本解析｜有（#25） | 空库 up/down + 事务｜有（#25：全量 up + V009 down/up，schema teardown 兜底） | schema snapshot｜无 | 空库启动｜无 | 升级 soak｜无 | Ph2 |
+| 服务端 WASM host/plugin | capability manifest｜无 | 沙箱边界单测｜无 | wasm fixture host｜有（#25：host-call fixture，无需 WasmEdge） | host ABI fixture｜有（#25 请求/参数逐字节） | 插件 E2E｜无 | fuzz/soak｜无 | Ph2 |
+| 服务端 DTO/interfaces | OpenAPI diff｜部分（#24） | 序列化单测｜有（#25：auth/smart_filter/envelope） | 路由响应快照｜部分（#24 fixture） | golden fixtures｜有（#24） | — | — | Ph2 |
 | `csorm`/`postgresql-driver` | schema lint｜部分 | 24 + 87 例｜CI | PG container｜部分 | — | 启动冒烟｜无 | — | Ph1/Ph2 |
-| 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜`cjpm test`｜14 个测试文件 | fake HTTP server｜无 | 服务端 fixture｜无 | — | 断网 soak｜无 | Ph2 |
-| 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜无 | fake net/storage｜无 | — | headless 场景｜无 | — | Ph2 |
-| 桌面 storage/offline | schema/version｜无 | 临时目录 CRUD｜部分 | 崩溃/重启恢复｜无 | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
-| 桌面 ui reader/library/login | `cjlint`｜仅报告 | helper/logic｜5 个测试文件 | widget 状态｜无 | — | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
+| 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜有（#26：重试策略/分片重试/read timeout/离线回退 6 例，假时钟） | fake HTTP server｜有（#26：`FakeHttpServer` 127.0.0.1 临时端口） | 服务端 fixture｜部分（#24 契约 fixture 4 例） | — | 断网 soak｜无 | Ph2 |
+| 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜有（#26：`model_flow_test.cj` 10 例） | fake net/storage｜有（#26：fake HTTP + 注入临时 OfflineCache） | — | headless 场景｜无 | — | Ph2 |
+| 桌面 storage/offline | schema/version｜有（`db_schema_test`） | 临时目录 CRUD｜有（`offline_cache_test` 等） | 崩溃/重启恢复｜有（#26：运行中 DB 目录快照重开 2 例，含 WAL/progress retry 状态） | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
+| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 | widget 状态｜无 | — | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
 | 桌面 lcodec/lwindow/lgpu | ABI/符号｜部分 | 17/47 等现有例｜部分 | stub FFI/离屏渲染｜部分 | 协议 fixture｜无 | render smoke｜部分 | GPU/真机｜无 | Ph1/Ph4 |
 
 ### 4.3 Web、移动端、extension、MCP 矩阵
@@ -138,7 +138,7 @@
 
 | 流水线 | 触发 | 内容 | 预算 | required |
 |---|---|---|---|---|
-| PR 快速门禁 | 所有 PR；仅 docs/`*.md` 可 `paths-ignore` | L0 全局；L1/L2 受影响包；L3 契约 | p50 10–12 分钟，p95 ≤15 | 单一 `ci-required` 聚合 |
+| PR 快速门禁 | 所有 PR；docs-only 走空计划（不用 paths-ignore，required 才有结论） | L0 全局；L1/L2 受影响包；L3 契约 | p50 10–12 分钟，p95 ≤15 | 单一 `ci-required` 聚合 |
 | Merge queue | `merge_group` | 同 PR，强制受影响 L2 | ≤18 分钟 | 同一聚合检查 |
 | Nightly | 每日定时 + 手动 | 全量 L0–L4、覆盖率、Windows 子集、Web E2E、Android debug、MCP | 45–60 分钟 | 失败通知，不阻塞 PR |
 | Release | tag/手动 | 全量、签名产物、OHOS 人工清单、性能/bench | 90–120 分钟 | release gate |
@@ -166,11 +166,11 @@
 2. **每周合并窗口**：`.gitea/workflows/merge-window.yml` 在**每周一 06:30（北京时间）**触发，窗口持续到**周二 06:30**。窗口内把 `nightly` 合入 `main`；窗口外 `main` 冻结，不做自动合并。
 3. **窗口边界用 merge commit**：即使 `main` 是 `nightly` 的祖先也使用 `--no-ff`，提交信息带 `merge window YYYY-Www` 标记，便于按窗口审计；任何环节**绝不 force push**。
 4. **一个窗口只合一次**：成功后推送 `merge-window/YYYY-Www` 注解 tag 作为窗口完成标记；同一窗口重复触发直接跳过。
-5. **入场门禁**：只有 nightly HEAD 的所有 Actions run 全部 `success` 才合并（等价于 linux-next 先跑绿）；拿不到结论、仍在排队或未全绿一律跳过，不合并半绿状态。
+5. **入场门禁**：只有 nightly HEAD 的所有 Actions run 全部 `success` 才合并（等价于 linux-next 先跑绿）；拿不到结论、仍在排队或未全绿一律跳过，不合并半绿状态。`actions/runs` 拉取按 5s/15s 退避最多重试 3 次（HTTP 554、超时、0 字节响应均视为失败）；重试耗尽仍拿不到结论时**不合并**，且 workflow 以 `::error::` + 非零退出让窗口失败可见（不再静默成功；2026-W49 因 554 静默丢窗口，见 issue #52）。
 6. **基线一致**：`main` 必须是 `nightly` 的祖先。若 `main` 有 nightly 未包含的提交（例如窗口外紧急修复），窗口跳过，先手工把 `main` 合入 `nightly` 并重新跑绿。
 7. **紧急合并**：窗口外只有手动 dispatch 且 `force=true` + `reason` 非空时才执行；其余窗口外触发一律拒绝。
 8. **完成的分支即收尾**：某批改动已随窗口进入 `main` 后，对应 PR 关闭（注明由合并窗口带入）、远端分支删除；合并冲突或推送失败不强行覆盖，跳过并在 issue 与 PR 注明原因。
-9. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 `merge-window.yml` 落到 `main` 后才会定时触发；首次激活需要先把它带入 `main`。
+9. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 `merge-window.yml` 落到 `main` 后才会定时触发；首次激活需要先把它带入 `main`。Clone 阶段的 `git fetch` 对 HTTP 554、`expected 'packfile'`、`RPC failed`（以及不可达等传输失败）最多重试 3 次，退避 5s/15s；每次失败先清理 `.git/refs/remotes` 与 `FETCH_HEAD` 再试，最终失败输出 `::error::` 并非零退出。fetch/错误输出统一走 stdout：Forgejo 会丢 stderr，2026-W49 run 1736 因此只剩无错误文本的 exit 1（issue #52）。
 10. **回流通配**：workflow 推送用 `secrets.NIGHTLY_SYNC_TOKEN`（带 `main` 写权限的 PAT），未配置时退回 Actions 默认 token；若 `main` 设了分支保护，需为该 token 放行。
 
 GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分支在镜像上，含 `nightly`，但比 Gitea 落后数个 merge，非实时）。GitHub Actions 已随 nightly 推送自动触发且通过（`Build` #185/#179、`Build lanlu-mcp` #25 实测绿）。唯一已知红点：`Client CI` 定时构建的发布步骤偶发 `Too many retries.`（GitHub API 瞬时故障，run #16），已在 client.yml 加失败重试。
@@ -185,6 +185,20 @@ GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分�
 4. 守卫：path 依赖目标不存在时，`build_graph` 默认记 `missing_path_dep: <pkg> -> <path>` warning 并跳过该边（`tools/xtask/graph.py:268-274`），`--strict` 下才抛 `ConfigError`（exit 2）；目标目录存在但未被 Git 跟踪时，`doctor` 记 warning（`tools/xtask/doctor.py:144-147`），`--strict` 下提升为 error（`doctor.py:150-152`）。CI guards 不带 `--strict`，干净 checkout 不会因此变红。
 
 至少纳入以下曾被漏掉的依赖：`lbase`、`lcodec`、`lwindow`、`lwp`、`lgpu`、`portcheck`、`lplatform-ohos`、`lplatform-wayland`、`lpack-ohos`、`sdl_stub_ffi`。以后新增包只改 manifest，不改 workflow 清单；依赖图缓存到 job artifact，允许一键回退“全量模式”。
+
+**Phase 3 落地（issue #23）**：`.gitea/workflows/build.yaml` 新增 `plan`、`wayland-test`、
+`ci-required` 三个 job。`plan` 运行 `python3 -m tools.xtask plan --github-matrix --base <sha>`
+并输出 `ci.orm/server/build/desktop/mcp/wayland/...` 布尔，`plan.json` / `matrix.json`
+作为 `ci-plan` artifact 入库；base 不可用、plan 失败或非 docs 的空计划自动回退全量。
+`lplatform-ohos`（无 manifest）与 `lplatform-wayland`（Cargo）已补进包图。
+各测试 job 用 `needs.plan.outputs.<group>` 门控，成功后由 `scripts/ci-summary.sh`
+写 `summary.json` 并上传；`ci-required` **不使用 `needs`**（旧版 needs 聚合 job 曾延迟
+约 19 分钟才调度，形态同 go-gitea#27906 报告），改为自己重算 plan +
+`scripts/ci_wait_statuses.py` 轮询 commit status，再以
+`xtask gate-result --needs --plan` 聚合；
+plan 要求运行却被跳过的 job 也判红。PR 触发新增 `pull_request`（不用 `paths-ignore`：
+docs-only 走空计划，保证 required check 有结论），`package`（镜像）在 PR 跳过；
+普通分支 push 不再触发重型 build。
 
 ### 5.3 缓存、产物与并发
 
@@ -342,6 +356,13 @@ P0 端点（auth/archive/search/tankoubon/asset，约 40 条）先做：**6–8 
 3. Phase 3 按包锁 baseline，启用 ratchet。
 4. Phase 4 对核心包和变更行阻断，外围包保持包级 ratchet。
 
+**2026-11-29 落地（Phase 2 首步：采集+基线，不阻断）**：
+
+- `python3 -m tools.xtask coverage [--package lanlu]`：按包执行 `cjpm test --coverage`（无 `--parallel`）+ `cjcov --html-details`，输出 `target/coverage/merged.json` 与 HTML。百分比从输出解析，**解析不到一律置 null，不编造数字**；cjpm/cjcov 缺失按 runner 惯例记 `config_error`（exit 2）。
+- `.gitea/workflows/coverage.yml`：每周六 07:00（北京时间）+ 手动 dispatch，环境与 server-test 同源（PostgreSQL、原生 FFI 依赖），并复用 server-test 的 `[skip]` 防线——连不上库的"覆盖率"直接失败。产物经 Packages API 上传（`coverage-<ISO周>`）。
+- `--write-baseline`（默认 `coverage/baseline.json`）固化基线，需人工提交入库；`--ratchet` 对比基线只允许上升或持平（exit 1），**暂未接入任何门禁**，等基线跑稳后进入 Phase 3。
+- 单元测试：`tools/xtask/tests/test_coverage.py`（解析/对比/落盘逻辑，不依赖仓颉工具链）。
+
 ### 7.2 采集与合并
 
 - v1 覆盖率作业按包执行，**不使用 `--parallel`**；`cjpm test --coverage` 产生原始数据，`cjcov --root=./ --html-details -o html_output` 生成报告。
@@ -349,6 +370,15 @@ P0 端点（auth/archive/search/tankoubon/asset，约 40 条）先做：**6–8 
 - `--branches` 是实验特性，只进报告，不阻断。
 - 门禁公式：`threshold(pkg) = baseline(pkg) - 0.5pp`。核心包 `net/storage/decode/protocol` 额外要求变更行覆盖；外围包只做包级 ratchet。
 - 新增核心包若无覆盖率数据，直接失败，避免“新包绕过门禁”。
+
+### 7.2.1 新增代码测试守卫（2026-11-29 落地）
+
+覆盖率门禁就位前的兜底：`guards` job 新增 `python3 tools/check-new-tests.py`——以 `merge-base(HEAD, origin/main)` 为基线，凡**新增**产品源码文件（`apps/*`、`packages/*` 的 `.cj`/`.ts`/`.tsx`/`.js`/`.rs` 等）必须伴随同区域测试证据：
+
+- 证据：同区域新增/修改 `*_test.cj` / `*.spec.ts(x)` / `*.test.ts(x)` / `__tests__/`；Rust 亦接受文件内 `#[cfg(test)]`。
+- 豁免：`docs/ .gitea/ .github/ scripts/ tests/ tools/`、web 的 Next.js 约定文件（page/layout/route 等）与 `*.d.ts`。
+- 显式逃生口：提交信息注明 `No-Test-Needed: <理由>`（CI 放行，理由留痕）；基线不可判定时 fail-open（警告 exit 0），不烧 CI。
+- 单元测试：`tests/test_new_tests_guard.py`。
 
 ### 7.3 性能
 
@@ -460,6 +490,20 @@ xtask 子命令至少包括：`doctor`、`setup`、`affected`、`build <target>`
 | Phase 3 | 按包 ratchet；触碰的包若恶化则失败 |
 | Phase 4 | 核心包全量 blocking；例外必须 CODEOWNERS 审批并有到期日 |
 
+**现状（issue #31，2026-11-30）**：Phase 1 + Phase 2 已接入 Gitea 桌面侧。
+
+- `tools/check-lint.py` 按 GitHub quality job 同款命令跑 cjfmt/cjlint，产出
+  `lint-report.json` / `cjfmt.diff` / `cjlint.json` / `summary.md`；
+  `client-next-test`（已有 1.2.0 SDK）负责执行并上传 `lint-report` artifact。
+- 存量按 `tools/lint-baseline.toml` 的包计数冻结：计数与 baseline 的差异只报告，
+  **新增 `.cj` 文件违规才判红**（Phase 2）。Phase 3 的按包 ratchet 暂缓——实测
+  cjlint 1.2.0 的跨文件规则输出顺序相关（G.FUN.03 会在孪生测试文件间移动），
+  计数不可稳定复现，待输出归一化后再启用。
+- 覆盖范围与 GitHub 桌面 quality job 一致（`apps/desktop/src` + `build.cj`）；
+  服务端/`packages/**` 的同类门禁是后续项。
+- 工具链升级（如 1.2.0 → 新版本）必须重跑 `--write-baseline` 并提交，
+  否则脚本 exit 2（禁止跨版本比较计数）。
+
 ### 9.4 自动化治理
 
 - flaky：同一用例 24 小时内最多自动复跑一次；连续 2 次同结果才隔离。隔离必须带 owner、到期日、关联 issue。
@@ -497,7 +541,7 @@ Phase 0 退出标准只保留仍待办项：干净 clone 可构建；无嵌套 `
 | lcodec 17 例 | **Gitea 侧已实测通过（17/17）** | `294bb31c` 在 `.gitea/workflows/build.yaml:326` 的 `build` job 构建完成后加 `Run lcodec tests`：`source cangjie/envsetup.sh` 后 `cd packages/lcodec && cjpm test --no-color --timeout-each 60s`；实测 run 1482（`129b470b`）`build` #6298：`PASSED: 17, SKIPPED: 0, ERROR: 0`。GitHub `client-next.yml:362-363` 保留同一命令 | 保留 GitHub 侧作为桌面链路的一环 |
 | 移动端 Jest | **已接线（`--ci` 硬化）** | `.github/workflows/client.yml:60`、`.gitea/workflows/client.yml:61`；本地 13 suites / 114 tests 通过（Phase 2B 起新增 5 套件 / 82 例：`a9fff46a` 46、`36803ef6` 9、`1eb69a58` 19、`19bdd372` 8） |
 | 桌面路径过滤闭包 | **Gitea 侧已实测生效** | `.github/workflows/client-next.yml:5`、`:30` 各 23 条，无重复；Gitea `client.yml` 实测：run 2472 的改动只涉及 `scripts/` 与 `.gitea/workflows/client.yml`，`quality` 仍触发（工作流自身在过滤内），`android-release` 被 `if` 跳过。GitHub 侧触发行为待镜像修复后观察 |
-| affected matrix | **仍列 Phase 3** | xtask 已能按包图产出计划，尚未替换静态白名单 |
+| affected matrix | **已接线（issue #23），待 CI 实测** | `.gitea/workflows/build.yaml` 的 `plan` 产出 `ci` 分组与 `plan.json`/`matrix.json` artifact；各测试 job 按 `needs.plan.outputs.*` 门控，`ci-required` 聚合 needs + summary + plan。10 个曾漏包的闭包由 `tools/xtask/tests/test_real_repo_closure.py` 锁定；PR p50 与全绿结论仍需实际 run 记录 |
 
 ### 10.1.2 移动端测试现状与已知问题（Phase 2B 测试审计）
 
@@ -575,6 +619,68 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 
 **同 run 其余 job**：`orm-test` success 1m43s、`build` success 11m01s、`mcp` success 2m39s、`server-test` failure（gitcode reset）、`package` 1s 与 `guards` 3s failure（04:33 断线窗口，见 §5.1.1）。
 
+### 10.1.8 服务端 L2 测试基座（Phase 2B，issue #25）
+
+- 测试基座在 `apps/server/src/shared/testing/test_server_base.cj`（package
+  `lanlu.shared.testing`）：`bootstrapForTest()` 为每次测试创建独立 schema
+  （DSN `options=-csearch_path=<schema>,public`），跑完全部迁移并种入 admin/普通
+  用户 token；`TestServer.close()` 关池、`DROP SCHEMA ... CASCADE`、恢复 DSN。
+  `TestDbGate` 串行化所有 DB 测试（`DatabaseConfig`/`ConnectionPool` 是进程单例）。
+- L2 用例集中在 `apps/server/src/integration/`（package `lanlu.integration`），位于
+  生产依赖图之外，避免 `routes → contexts → testing` 形成编译环。
+- 应用构造在 `apps/server/src/bootstrap/app.cj::buildLanluApp`（package
+  `lanlu.bootstrap`），`main()` 与测试共用；`handleForTest` 走真实 TCP + 完整中间件。
+  **包布局约束（issue #53）**：`apps/server` 根包是 `output-type = "executable"`，
+  `cjpm build` 时子包拿不到根包 `.cjo`，因此任何子包不得 import 根包符号。
+  原 `test_server_base.cj` 的 `import lanlu.buildLanluApp` 只在 `cjpm build`
+  暴露（`cjpm test` 以库方式编译根包，长期全绿掩盖）；共享代码统一放子包，
+  依赖方向只能 root → subpackage。静态守卫：
+  `tools/check-server-package-layout.py`（GitHub `Build backend` 直接执行，
+  Gitea guards 经 `tests/test_server_package_layout.py` 覆盖）。
+- 覆盖：archive/search/tankoubon/asset/smart_filter 路由、auth 401/403/200 +
+  login、迁移空库 up + V009 down/up、WASM host-call fixture、auth/smart_filter/
+  envelope DTO。既有 `search_doc` / `tankoubon_list` DB 测试迁入同一基座。
+- 迁移 helper 的 table/column/index/view 探测改用 `current_schema()`（search_path=
+  public 时等价），使独立 schema 可用。
+- CI：`server-test` 主 step `--exclude-tags Integration` 保持 blocking；新增
+  `Run P0 L2 integration tests (non-blocking)` step（`--include-tags Integration`），
+  观察期至 **2026-12-07**，到期转 required。详见 `docs/issues/25/tests.md`。
+
+### 10.1.9 桌面 P0 补测与并行前置（2026-11-30，issue #26）
+
+- **新增 18 例**：`app/model_flow_test.cj` 10 例（登录成功/失败、TOTP、切服成功/401/
+  幂等、上传成功/fileExists/失败、taskpool SSE 快照与换筛选）；`net/retry_timeout_test.cj`
+  6 例（退避纯函数、408/429/5xx 重试、4xx 不重试、假时钟分片重试、read timeout、超时后
+  离线回退）；`net/offline_cache_crash_test.cj` 2 例（运行中 DB 目录快照重开，响应/进度
+  重试状态/搜索对象恢复）。桌面现为 **283 例**（net 126 / app 101 / ui 29 / img 15 /
+  storage 10 / i18n 2）。
+- **修复**：`OfflineCache.markProgressFailed` 原实现重写进度记录时丢掉
+  `page/queued_at`，补报失败一次后页码变 0；崩溃恢复用例复现并已修复。
+- **共享工作目录写者清零**：`img/image_cache_test.cj` 9 处、`img/vips_decode_test.cj`
+  5 处 `Directory.createTemp(Path("."))` 改为 `testTempDir()`（TMPDIR/TEMP/TMP/HOME，
+  全部不可用即失败，不回退 cwd）；`net/perf_bench_test.cj` 固定
+  `/tmp/lanlu-bench-<n>.txt` 改为独立临时目录。桌面范围内 `createTemp(Path("."))`
+  与固定 `/tmp` 输出均为 0。
+- **串行/并行对比**（本机 14 核、Cangjie 1.2.0、SDL3 桩库；同一测试二进制，仅执行阶段）：
+
+  | 模式 | 耗时 | 结果 |
+  | --- | ---: | --- |
+  | `--parallel 1` | 13.03s | 283/283 PASSED |
+  | `--parallel 4` | 7.63s | 283/283 PASSED |
+  | `--parallel nCores` ×3 | 6.58–6.76s | 283/283 PASSED（3/3 稳定） |
+
+- **决定：暂不恢复 CI 的 `nCores`，保留 `--parallel 1`。** 理由：并行在本机确实快约
+  6.3 秒，但 CI 的 `client-next-test` 是 13 分钟级的编译+准备 job，6 秒相对收益可忽略；
+  run 1509 的 48 分钟零输出挂起根因始终未取到（日志被 runner 截断），共享写者只是
+  已证实存在的竞争面，不能证明并行安全。共享写者清零后，恢复 nCores 已不再有已知
+  阻断项，建议作为独立 CI 实验（先观察 1–2 次 nightly/PR run）再改。
+- **剩余同类写者（不在本 issue 范围）**：`packages/lcodec/src/decode.cj` 在
+  TMPDIR/HOME 都缺失时回退 `Path(".")`（生产降级路径）；
+  `packages/lcodec-rehearsal` 仍有 10 处 `createTemp(Path("."))`（不在桌面 CI 测试链）。
+- 本机验证环境：Ubuntu 24.04 + 系统 libvips/rocksdb/ffmpeg/libass/vlc + SDL3 桩库；
+  CI 仍是 Ubuntu 26.04 + 真实 SDL3。本 issue 新增用例不依赖 SDL 绘制。
+  详见 `docs/issues/26/{requirements,design,tests,review}.md`。
+
 ### 10.2 五阶段路线图
 
 | 阶段 | 范围 | 角色 | 人日 | 退出标准 | 指标 | 回滚 |
@@ -582,7 +688,7 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 | Phase 0 可复现性前置 | 验证 b25f846 已跟踪完整性；处理嵌套仓；工具链单一事实源；lock 守卫三侧生效（不要求迁移 v1）；移除无效 submodule；desktop 1.2.0 验证构建 | 平台/构建 + 桌面 owner | 2–3 | 干净 clone 可构建；无嵌套 `.git`；lock 守卫生效且实测无漂移；doctor 通过；CI 不 clone 分支头；无效 submodule 移除 | 依赖完整性 100%；工具链版本唯一 | 每项独立 PR；工具链/lock 可单独 revert |
 | Phase 1 统一入口 + 已有测试真跑 | `justfile` + Python xtask；服务端根测试、MCP `cargo test`、Web test runner、移动维持 Jest、`packages/lcodec` 17 例、XML + summary | 平台 + 各端 owner | 3–5 | 服务端 12、桌面 261、移动 114（原 32 + Phase 2B 起新增 82）、MCP 30、lcodec 17 执行；Web 至少 4 例；summary 上传。若 lcodec 原生依赖阻断，必须在 issue 与 summary 中记录原因并显式延后 | 新增执行用例数；XML 上传率 100% | 可临时回落旧 workflow，但 required 保持旧命令 |
 | Phase 2A 契约 | OpenAPI 3.0 导出、P0 约 40 条路由元数据、关键 request/response fixture | 契约 owner + 服务端 owner | 6–8 | 契约导出可运行；P0 端点 fixture 入库；3.1 有独立 issue | 契约 diff 接入；P0 fixture 覆盖率 | 导出器 non-blocking；3.1 不反向阻塞 3.0 |
-| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例），extension 已覆盖 61 例（issue #27：background 事件/SSE/badge/auto-close + 消息协议 fixture）；其余端未开始 | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周 |
+| Phase 2B 其余四端 P0 | 服务端 HTTP/auth/migration/WASM/DTO；桌面 model/offline/net；移动 offline/api/拦截器；extension | 各端 owner | 14–20（并行） | 每个 P0 模块至少 1 个确定性测试；服务端已完成（#25：bootstrapForTest + handleForTest + 真 PG，覆盖 archive/search/tankoubon/asset/smart_filter/auth 401/403/migrations/WASM host/DTO）；移动 offline/拦截器已覆盖（`a9fff46a` 3 套件 46 例，`36803ef6`、`1eb69a58` 补同源解析器与地址校验，`19bdd372` 收敛全部凭据出口，移动合计 114 例）；桌面 P0 已覆盖（#26：model 状态机 10 例、net 重试/超时 6 例、离线崩溃恢复 2 例，桌面 283 例）；extension 已覆盖 61 例（issue #27：background 事件/SSE/badge/auto-close + 消息协议 fixture） | P0 空白清零；新增测试数 | 新测试先 non-blocking 一周（服务端 L2 观察期至 2026-12-07） |
 | Phase 3 分层门禁 + nightly | affected 闭包；PR L0–L3；merge queue；nightly Windows 子集、覆盖率基线、桌面 headless | 平台 owner + CI reviewer | 5–8 | 10 个漏包可正确触发；PR p50 ≤12 分钟；nightly ≤60 分钟；单一 required | 误触发/漏触发；PR p50/p95 | plan 支持全量兜底；新 required 观察一周 |
 | Phase 4 E2E/设备/性能/ratchet | Web Playwright、桌面视觉/交互、移动 Detox、MCP stdio、bench、覆盖率阻断、OHOS 清单 | 各端 owner + QA | 10–15 | 关键路径 nightly 稳定；bench 有基线；核心包 ratchet；OHOS release 清单自动收集 | nightly 成功率、flaky 率、覆盖率增量 | E2E/ratchet 默认不阻塞 PR |
 

@@ -1,0 +1,2 @@
+# 不强制使用模板：保留「空白 issue」入口，给不适合三类模板的长尾场景
+blank_issues_enabled: true

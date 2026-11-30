@@ -52,6 +52,9 @@ public class LanluApi {
     private var accountScope: String
     // 离线回退命中时的一次性通知回调（model 用 toast 提示）。
     private let onOfflineFallback: ?(() -> Unit)
+    // 测试可注入的睡眠函数（默认真实 sleep）：上传重试/任务轮询用假时钟驱动，
+    // 生产路径行为不变。详见 net/retry.cj 与 issue #26。
+    private let sleepFn: (Duration) -> Unit
 
     public init(
         baseUrl: String,
@@ -59,8 +62,13 @@ public class LanluApi {
         offlineCache!: ?OfflineCache = None,
         serverHash!: String = "",
         accountScope!: String = "",
-        onOfflineFallback!: ?(() -> Unit) = None
+        onOfflineFallback!: ?(() -> Unit) = None,
+        // API 读超时默认 30s（原硬编码）；上传客户端默认 600s（大文件分片）。
+        readTimeout!: Duration = Duration.second * 30,
+        uploadReadTimeout!: Duration = Duration.second * 600,
+        sleepFn!: (Duration) -> Unit = {d => sleep(d)}
     ) {
+        this.sleepFn = sleepFn
         this.offlineCache = offlineCache
         this.serverHash = serverHash
         this.accountScope = accountScope
@@ -74,7 +82,7 @@ public class LanluApi {
         let s = store
         var cb = ClientBuilder()
             .baseUrl(base)
-            .readTimeout(Duration.second * 30)
+            .readTimeout(readTimeout)
             .writeTimeout(Duration.second * 30)
             .poolMaxIdlePerHost(8)
             .interceptor(
@@ -92,7 +100,7 @@ public class LanluApi {
         client = cb.build()
         var ub = ClientBuilder()
             .baseUrl(base)
-            .readTimeout(Duration.second * 600)
+            .readTimeout(uploadReadTimeout)
             .writeTimeout(Duration.second * 600)
             .poolMaxIdlePerHost(4)
             .interceptor(
@@ -927,13 +935,13 @@ public class LanluApi {
                 case _ => ()
             }
             attempts += 1
-            sleep(Duration.second)
+            sleepFn(Duration.second)
         }
         throw ApiException(0, "等待上传任务调度超时")
     }
 
     private func uploadArchiveChunk(taskId: Int64, chunkIndex: Int64, totalChunks: Int64, chunk: Array<UInt8>): Unit {
-        var attempt: Int64 = 0
+        var retriesDone: Int64 = 0
         while (true) {
             let response = uploadClient
                 .request(Method.PUT,
@@ -947,15 +955,15 @@ public class LanluApi {
             }
             let status = response.status
             let detail = response.text()
-            if (status == 400 || status == 404 || attempt >= 3) {
+            if (!UPLOAD_CHUNK_RETRY_POLICY.shouldRetry(status, retriesDone)) {
                 throw ApiException(status, if (detail.size > 0) {
                     detail
                 } else {
                     "分片 ${chunkIndex} 上传失败"
                 })
             }
-            attempt += 1
-            sleep(Duration.second * attempt)
+            retriesDone += 1
+            sleepFn(Duration.millisecond * UPLOAD_CHUNK_RETRY_POLICY.delayMs(retriesDone))
         }
     }
 
@@ -970,7 +978,7 @@ public class LanluApi {
                 case _ => ()
             }
             attempts += 1
-            sleep(Duration.second)
+            sleepFn(Duration.second)
         }
         throw ApiException(0, "等待服务器处理${what}超时")
     }
