@@ -306,6 +306,35 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 - **验证**：`python3 -m unittest tests.test_lint_gate -v`；真实基线与新增文件探针
   的复现命令见 `docs/issues/31/tests.md`。
 
+## 合并窗口重试与失败可见性（2026-11-30，issue #52）
+
+```text
+.gitea/workflows/merge-window.yml   # Clone fetch / actions/runs 重试与失败退出
+tests/test_merge_window.py          # 11 既有 + 9 新增（6 静态 + 3 行为）
+docs/issues/52/{requirements,design,tests,review}.md
+```
+
+- **背景**：2026-W49 窗口连续 3 次失败（runs 1736–1738）。fetch 无重试
+  （HTTP 554 / `expected 'packfile'`）；Forgejo 丢 stderr（run 1736 只剩
+  无文本 exit 1）；门禁 `curl actions/runs` 554 时旧逻辑 `exit 0`，job
+  显示成功，窗口静默丢失。
+- **Clone fetch**：最多 3 次尝试；失败后 `rm -rf .git/refs/remotes` +
+  `rm -f .git/FETCH_HEAD`；退避 5s/15s；`2>&1` 把 git 错误并入 stdout；
+  最终 `::error::`（写 stdout）+ `exit 1`。
+- **门禁 API**：`curl -sfS --connect-timeout 10 --max-time 60` 最多 3 次
+  （5s/15s）；HTTP 554、超时、0 字节响应都算失败；耗尽后**不合并**，
+  `::error::` + `exit 1`。`total == 0` 的"无 run 跳过"语义保留（仅加日志）。
+- **测试模式**：`extract_workflow_step()` 提取真实 `run: |` 块执行；fake
+  `sleep` 记录 `[5, 15]`、fake `curl` 注入 554；临时 bare origin 断言 API
+  失败时 main 不动/无 tag，成功路径仍产生 `--no-ff` merge commit 与窗口
+  tag。最后一个 step 没有后续 `- name:`，提取 helper 必须以 EOF 收尾。
+- **坑**：`.gitea/**` 变更会让 `xtask test --changed` 全局 fan-out；本机缺
+  cjc/cjpm 时表现为大量 `config_error`（不是代码回归）。Wayland mock
+  compositor 用例需要合成器/`WAYLAND_DISPLAY`，沙箱里必然失败。
+- **激活约束**：`schedule` 只从默认分支加载 workflow。修复先进 nightly；
+  若窗口触发时 main 仍是旧版，新逻辑要到修复进入 main 后的下一个窗口才
+  生效；W50 若因 554 失败，需维护者从 nightly 手动 dispatch 或走紧急流程。
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -336,6 +365,7 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 | lint 门禁把新增文件判红 | 本地 `python3 tools/check-lint.py --base origin/main --report-dir /tmp/lint` 复现；格式按 `cjfmt.diff` 修，lint 按 `cjlint.json` 修 |
 | `cjlint 未生成报告` / `cjfmt 执行失败` | 看 `target/lint/*.log`；工具缺失/非零退出按 config_error（exit 2），不要当成通过 |
 | baseline 出现 `embedded_logo.cj` 的计数 | 该文件是 gitignore 生成物；用 `git archive HEAD` 的干净树重生成 baseline |
+| merge-window Clone fetch / actions/runs 报 554 | 已内建 3 次 5s/15s 重试；耗尽会 `::error::` + 非零退出（issue #52）。仍失败时看日志中的尝试次数与 curl/git 错误文本 |
 
 ## 已知坑
 
@@ -367,6 +397,9 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 - `tools/xtask/contract.py`、`tests/test_contract_artifact.py`
 - `tools/check-lint.py`、`tools/lint-baseline.toml`、`tests/test_lint_gate.py`
   （桌面 cjfmt/cjlint 报告与存量基线，issue #31）
+- `.gitea/workflows/merge-window.yml`、`tests/test_merge_window.py`
+  （每周合并窗口与 fetch/API 重试，issue #52）
+- `docs/issues/52/{requirements,design,tests,review}.md`（合并窗口重试记录）
 - `docs/issues/31/{requirements,design,tests,review}.md`（lint Phase 1/2 记录）
 - `docs/issues/24/{requirements,design,tests,review}.md`（契约 Phase 2A 记录）
 - `docs/issues/23/{requirements,design,tests,review}.md`（affected 门禁设计与实测记录）
