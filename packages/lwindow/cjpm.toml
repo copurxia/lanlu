@@ -17,5 +17,9 @@ lgpu = { path = "../lgpu" }
 # 宿主单测链接：静态依赖包的 link-option 不向上传递（同 lgui/cjpm.toml 的做法）。
 # LWP_LIB_DIR 指向 liblwp_native.so；LGUI_SDL_LIB_DIR 指向宿主 SDL3（CI 用
 # packages/cangjie-gui/sdl/.sdl3，本机可用 stub 目录）。
+# rpath：liblwp_native.so / liblgpu_native.so 是包内构建产物，不在 loader 默认路径里。
+# 只靠 -L 只能满足链接期；运行时必须靠 rpath（与 packages/lwp/cjpm.toml 同款），
+# 否则 cjpm test 的 unittest_bin 会以 exit 127 报 "cannot open shared object file"
+# （GitHub run 46370469996 实测：CI 的 LD_LIBRARY_PATH 指向容器外路径而失效）。
 [target.x86_64-unknown-linux-gnu]
-link-option = "-L ${LWP_LIB_DIR} -L ${LGUI_SDL_LIB_DIR} -L ${LGPU_LIB_DIR} -llwp_native -lSDL3 -lSDL3_ttf -llgpu_native -lvlc -lrocksdb -lstdc++ -lfontconfig -lfreetype -ldl -lpthread"
+link-option = "-L ${LWP_LIB_DIR} -L ${LGUI_SDL_LIB_DIR} -L ${LGPU_LIB_DIR} -llwp_native -lSDL3 -lSDL3_ttf -llgpu_native -lvlc -lrocksdb -lstdc++ -lfontconfig -lfreetype -ldl -lpthread -rpath ${LWP_LIB_DIR} -rpath ${LGPU_LIB_DIR}"
