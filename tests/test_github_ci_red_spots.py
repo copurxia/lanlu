@@ -1,6 +1,6 @@
-"""GitHub Actions 长期红点的静态回归测试（2026-12-04 逐条核验 job 日志后修复）。
+"""GitHub Actions / Gitea Actions 长期红点的静态回归测试（2026-12-04、12-05 逐条核验 job 日志后修复）。
 
-四条契约：
+七条契约：
 1. Client CI 的 nightly 发布重试必须能翻案：首次发布 ``continue-on-error`` + ``id``，
    重试按 ``steps.<id>.outcome`` 触发。否则重试成功 job 仍因首次失败而红
    （2026-12-01/02 定时 run 实测：首次 "Too many retries."、重试成功、job failure）。
@@ -12,6 +12,15 @@
    liblgpu_native.so 是包内构建产物，只靠 ``-L`` 只能满足链接期。
 4. ``apps/desktop/build.cj`` 的 ``buildLwpNative`` 必须同时有 Windows 与非 Windows
    变体：``main()`` 无条件调用它，缺一个就在 Windows 上报 undeclared identifier。
+5. ``apps/desktop/build.cj`` 的 Windows 版 ``buildSubtitleNative`` 编译 ass 桥时必须带
+   freetype 的 ``-I``：MSYS2 UCRT64 把头装在 ``<prefix>/include/freetype2``，不带 ``-I``
+   会报 "ft2build.h: No such file or directory"（GitHub run 47385264269 第 12 步实测）。
+6. ``packages/lwindow`` 的录制/回放用例不得写死开发者本机路径 ``/workspace/lanlu/tmp/lwpt``：
+   CI 里该目录不存在，native ``fopen`` 失败会让 ``traceOpen`` 返回 false，两个用例被误判为红
+   （GitHub run 47385264269 第 18 步实测）。
+7. ``scripts/setup-cangjie-toolchain.sh`` 必须同时导出 ``<sdk>/bin`` 与 ``<sdk>/tools/bin``：
+   ``cjpm`` 在 ``tools/bin``，只导出 ``bin`` 会让 Gitea 的 orm-test / server-test 报
+   "cjpm: command not found"（exit 127，Gitea run 3167/3169 实测）。
 
 运行：python3 -m unittest tests.test_github_ci_red_spots -v
 只用标准库，可在沙箱与 CI 直接运行。
@@ -25,7 +34,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = ROOT / ".github" / "workflows" / "client.yml"
 CLIENT_NEXT = ROOT / ".github" / "workflows" / "client-next.yml"
 LWINDOW = ROOT / "packages" / "lwindow" / "cjpm.toml"
+LWINDOW_SRC = ROOT / "packages" / "lwindow" / "src"
 DESKTOP_BUILD = ROOT / "apps" / "desktop" / "build.cj"
+TOOLCHAIN_SCRIPT = ROOT / "scripts" / "setup-cangjie-toolchain.sh"
 
 
 def step_block(text: str, step_name: str) -> str:
@@ -36,6 +47,16 @@ def step_block(text: str, step_name: str) -> str:
     following = re.search(r"^      - name: ", text[match.end() :], re.M)
     end = match.end() + following.start() if following else len(text)
     return text[match.start() : end]
+
+
+def when_block(text: str, operator: str, func: str) -> str:
+    """返回带指定 ``@When`` 平台注解的函数原文块。"""
+    marker = f'@When[os {operator} "Windows"]\nprivate func {func}('
+    start = text.find(marker)
+    if start < 0:
+        raise AssertionError(f'缺少 @When[os {operator} "Windows"] 的 {func}')
+    end = text.find("\n@When[", start)
+    return text[start : end if end > 0 else len(text)]
 
 
 class ClientNightlyReleaseRetryTests(unittest.TestCase):
@@ -137,6 +158,75 @@ class DesktopBuildScriptPlatformVariantTests(unittest.TestCase):
 
     def test_main_calls_lwp_native_builder_unconditionally(self):
         self.assertRegex(self.text, r"let lwpExitCode = buildLwpNative\(\)")
+
+
+class WindowsFreetypeIncludeTests(unittest.TestCase):
+    """`apps/desktop/build.cj`：Windows 版 ass 桥编译必须带 freetype 的 -I。"""
+
+    def setUp(self):
+        self.assertTrue(DESKTOP_BUILD.is_file(), f"缺少 {DESKTOP_BUILD}")
+        self.text = DESKTOP_BUILD.read_text(encoding="utf-8")
+
+    def test_windows_variant_of_freetype_cflags_exists(self):
+        block = when_block(self.text, "==", "freetypeCflags")
+        self.assertIn("Array<String>", block)
+
+    def test_windows_variant_derives_include_dir_from_msys2_prefix(self):
+        block = when_block(self.text, "==", "freetypeCflags")
+        self.assertIn("MINGW_FREETYPE_INCLUDE_DIR", block)
+        self.assertIn("MINGW_LIBRARY_PATH", block)
+        self.assertIn("/include/freetype2", block)
+
+    def test_windows_subtitle_builder_passes_freetype_cflags_to_ass_bridge(self):
+        block = when_block(self.text, "==", "buildSubtitleNative")
+        self.assertIn("freetypeCflags()", block)
+        self.assertIn("lanlu_ass_bridge.c", block)
+
+    def test_non_windows_variant_still_uses_pkg_config(self):
+        block = when_block(self.text, "!=", "freetypeCflags")
+        self.assertIn("pkg-config", block)
+
+
+class LwindowTracePathTests(unittest.TestCase):
+    """`packages/lwindow`：录制/回放用例的落盘路径必须与本机布局无关。"""
+
+    def test_no_hardcoded_developer_tmp_path_in_lwindow_sources(self):
+        sources = sorted(LWINDOW_SRC.glob("*.cj"))
+        self.assertTrue(sources, f"缺少 {LWINDOW_SRC} 下的源码")
+        for path in sources:
+            text = path.read_text(encoding="utf-8")
+            for line in text.splitlines():
+                if line.strip().startswith("//"):
+                    continue  # 注释里可以解释历史路径
+                self.assertNotIn(
+                    "/workspace/lanlu/tmp",
+                    line,
+                    f"{path.name} 仍写死开发者本机路径：{line.strip()}",
+                )
+
+    def test_trace_helper_creates_its_directory(self):
+        text = (LWINDOW_SRC / "backend_test.cj").read_text(encoding="utf-8")
+        self.assertIn('LWP_TRACE_DIR = "target/lwpt"', text)
+        self.assertIn("func lwpTracePath(", text)
+        self.assertIn("Directory.create(dir, recursive: true)", text)
+
+    def test_record_and_replay_cases_use_the_helper(self):
+        backend = (LWINDOW_SRC / "backend_test.cj").read_text(encoding="utf-8")
+        client = (LWINDOW_SRC / "window_client_test.cj").read_text(encoding="utf-8")
+        self.assertIn('lwpTracePath("lwindow-replay.lwtrace")', backend)
+        self.assertIn('lwpTracePath("replay-test.lwtrace")', client)
+
+
+class CangjieToolchainPathTests(unittest.TestCase):
+    """`scripts/setup-cangjie-toolchain.sh`：cjpm 在 tools/bin，不能只导出 bin。"""
+
+    def setUp(self):
+        self.assertTrue(TOOLCHAIN_SCRIPT.is_file(), f"缺少 {TOOLCHAIN_SCRIPT}")
+        self.text = TOOLCHAIN_SCRIPT.read_text(encoding="utf-8")
+
+    def test_exports_bin_and_tools_bin_to_github_path(self):
+        self.assertIn('echo "$PREFIX/cangjie/bin" >> "$GITHUB_PATH"', self.text)
+        self.assertIn('echo "$PREFIX/cangjie/tools/bin" >> "$GITHUB_PATH"', self.text)
 
 
 if __name__ == "__main__":

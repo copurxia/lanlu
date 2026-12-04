@@ -1,3 +1,4 @@
+import std.env.getVariable
 import std.fs.{copy, Directory, exists, File, Path}
 import std.collection.ArrayList
 import std.process.{execute, executeWithOutput, ProcessRedirect}
@@ -111,6 +112,27 @@ private func freetypeCflags(): Array<String> {
     }
 }
 
+// Windows（MSYS2 UCRT64）：freetype 头装在 <prefix>/include/freetype2，桥里的
+// `#include <ft2build.h>` 同样需要显式 -I（UCRT64 gcc 默认只搜 <prefix>/include）。
+// <prefix> 由 MINGW_LIBRARY_PATH（<prefix>/lib）反推；也可用 MINGW_FREETYPE_INCLUDE_DIR
+// 直接指定。取不到时返回空数组，让编译以原始的 "ft2build.h: No such file" 失败，
+// 而不是掩盖成别的问题（与 Linux 侧 pkg-config 版同样的取舍）。
+// 实测：GitHub run 47385264269「Build on Windows」第 12 步即
+// "../../packages/libass_ffi/native/lanlu_ass_bridge.c:19:10: fatal error:
+// ft2build.h: No such file or directory"。
+@When[os == "Windows"]
+private func freetypeCflags(): Array<String> {
+    var dir = getVariable("MINGW_FREETYPE_INCLUDE_DIR") ?? ""
+    if (dir.size == 0) {
+        let libDir = getVariable("MINGW_LIBRARY_PATH") ?? ""
+        if (libDir.size == 0 || !libDir.endsWith("/lib")) {
+            return Array<String>()
+        }
+        dir = libDir[0..libDir.size - 4] + "/include/freetype2"
+    }
+    return ["-I" + dir]
+}
+
 @When[os == "Windows"]
 private func buildSubtitleNative(): Int64 {
     let avStatus = execute("x86_64-w64-mingw32-gcc",
@@ -128,9 +150,11 @@ private func buildSubtitleNative(): Int64 {
     if (avArchive != 0) {
         return avArchive
     }
-    let assStatus = execute("x86_64-w64-mingw32-gcc",
-        ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-c", "../../packages/libass_ffi/native/lanlu_ass_bridge.c",
-            "-o", "../../packages/libass_ffi/native/lanlu_ass_bridge.o"], stdOut: ProcessRedirect.Inherit,
+    let assArgs = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
+        .concat(freetypeCflags())
+        .concat(["-c", "../../packages/libass_ffi/native/lanlu_ass_bridge.c",
+            "-o", "../../packages/libass_ffi/native/lanlu_ass_bridge.o"])
+    let assStatus = execute("x86_64-w64-mingw32-gcc", assArgs, stdOut: ProcessRedirect.Inherit,
         stdErr: ProcessRedirect.Inherit)
     if (assStatus != 0) {
         return assStatus
