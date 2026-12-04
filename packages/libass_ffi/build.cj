@@ -1,3 +1,4 @@
+import std.env.getVariable
 import std.collection.ArrayList
 import std.process.{execute, executeWithOutput, ProcessRedirect}
 
@@ -27,16 +28,36 @@ private func freetypeCflags(): Array<String> {
     }
 }
 
+// Windows（MSYS2 UCRT64）：freetype 头装在 <prefix>/include/freetype2，桥里的
+// `#include <ft2build.h>` 需要显式 -I。<prefix> 由 MINGW_LIBRARY_PATH（<prefix>/lib）
+// 反推；也可用 MINGW_FREETYPE_INCLUDE_DIR 直接指定。取不到时返回空数组，让编译以
+// 原始的 "ft2build.h: No such file" 失败，而不是掩盖成别的问题。
+// 实测：GitHub run 47446736252「Build on Windows」第 12 步——apps/desktop 的同类
+// 问题修掉后，本包级 pre-build 以同样的 ft2build.h 报错接棒。
+@When[os == "Windows"]
+private func freetypeCflags(): Array<String> {
+    var dir = getVariable("MINGW_FREETYPE_INCLUDE_DIR") ?? ""
+    if (dir.size == 0) {
+        let libDir = getVariable("MINGW_LIBRARY_PATH") ?? ""
+        if (libDir.size == 0 || !libDir.endsWith("/lib")) {
+            return Array<String>()
+        }
+        dir = libDir[0..libDir.size - 4] + "/include/freetype2"
+    }
+    return ["-I" + dir]
+}
+
 @When[os == "Windows"]
 private func compileBridge(): Int64 {
-    let compileStatus = execute("x86_64-w64-mingw32-gcc",
-        ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-c", SOURCE, "-o", OBJECT], stdOut: ProcessRedirect.Inherit,
+    let args = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
+        .concat(freetypeCflags())
+        .concat(["-c", SOURCE, "-o", OBJECT])
+    let compileStatus = execute("x86_64-w64-mingw32-gcc", args, stdOut: ProcessRedirect.Inherit,
         stdErr: ProcessRedirect.Inherit)
     if (compileStatus != 0) {
         return compileStatus
     }
-    execute("ar", ["rcs", LIBRARY, OBJECT], stdOut: ProcessRedirect.Inherit,
-        stdErr: ProcessRedirect.Inherit)
+    execute("ar", ["rcs", LIBRARY, OBJECT], stdOut: ProcessRedirect.Inherit, stdErr: ProcessRedirect.Inherit)
 }
 
 @When[os != "Windows"]

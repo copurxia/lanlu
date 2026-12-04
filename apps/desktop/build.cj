@@ -77,7 +77,8 @@ private func buildFontkitNative(): Int64 {
 private func buildWebviewNative(): Int64 {
     let exitCode = execute("cargo",
         ["build", "--release", "--target", "x86_64-pc-windows-gnu", "--manifest-path",
-            "../../packages/webview/native/Cargo.toml"], stdOut: ProcessRedirect.Inherit, stdErr: ProcessRedirect.Inherit)
+            "../../packages/webview/native/Cargo.toml"], stdOut: ProcessRedirect.Inherit,
+        stdErr: ProcessRedirect.Inherit)
     if (exitCode != 0) {
         return exitCode
     }
@@ -152,8 +153,9 @@ private func buildSubtitleNative(): Int64 {
     }
     let assArgs = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
         .concat(freetypeCflags())
-        .concat(["-c", "../../packages/libass_ffi/native/lanlu_ass_bridge.c",
-            "-o", "../../packages/libass_ffi/native/lanlu_ass_bridge.o"])
+        .concat(
+            ["-c", "../../packages/libass_ffi/native/lanlu_ass_bridge.c", "-o",
+                "../../packages/libass_ffi/native/lanlu_ass_bridge.o"])
     let assStatus = execute("x86_64-w64-mingw32-gcc", assArgs, stdOut: ProcessRedirect.Inherit,
         stdErr: ProcessRedirect.Inherit)
     if (assStatus != 0) {
@@ -184,10 +186,10 @@ private func buildSubtitleNative(): Int64 {
     }
     let assArgs = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-fPIC"]
         .concat(freetypeCflags())
-        .concat(["-c", "../../packages/libass_ffi/native/lanlu_ass_bridge.c",
-            "-o", "../../packages/libass_ffi/native/lanlu_ass_bridge.o"])
-    let assStatus = execute("cc", assArgs, stdOut: ProcessRedirect.Inherit,
-        stdErr: ProcessRedirect.Inherit)
+        .concat(
+            ["-c", "../../packages/libass_ffi/native/lanlu_ass_bridge.c", "-o",
+                "../../packages/libass_ffi/native/lanlu_ass_bridge.o"])
+    let assStatus = execute("cc", assArgs, stdOut: ProcessRedirect.Inherit, stdErr: ProcessRedirect.Inherit)
     if (assStatus != 0) {
         return assStatus
     }
@@ -207,8 +209,8 @@ private func buildWebviewNative(): Int64 {
 private func buildLwpNative(): Int64 {
     // 引擎最终可执行文件引用 lwp_*（lwp_trace_open/replay 等由 C 侧提供）；
     // liblwp_native.so 必须先于链接产出（CI 的测试步骤原本才构建它，顺序太晚）。
-    execute("bash", ["../../packages/lwp/native/build.sh"],
-        stdOut: ProcessRedirect.Inherit, stdErr: ProcessRedirect.Inherit)
+    execute("bash", ["../../packages/lwp/native/build.sh"], stdOut: ProcessRedirect.Inherit,
+        stdErr: ProcessRedirect.Inherit)
 }
 
 @When[os == "Windows"]
