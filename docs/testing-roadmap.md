@@ -178,6 +178,14 @@ GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分�
 - `Client CI` 定时构建的发布步骤偶发 `Too many retries.`（GitHub API 瞬时故障）。原「重试一次」在 12-01/02 实测**重试成功但 job 仍因首次失败而红**；已改为首次发布 `continue-on-error` + 按 `steps.publish-nightly.outcome` 触发重试（重试成功即绿，两次都失败仍红）。
 - `Client Next CI` 的 `Build client-next on Windows`：`apps/desktop/build.cj` 只有非 Windows 的 `buildLwpNative()`，`main()` 却无条件调用 → Windows 编译 build 脚本报 `undeclared identifier 'buildLwpNative'`；已补 Windows no-op 变体（mingw 目标不链接 lwp 原生库）。
 - `Client Next CI` 的 `Run lwindow backend.lwp tests`：`packages/lwindow/cjpm.toml` 缺 `-rpath`，且 job 级 `LD_LIBRARY_PATH` 用 `${{ github.workspace }}`（容器内工作目录其实是 `/__w/...`）→ `liblwp_native.so` 加载失败 exit 127；已补 `-rpath`（同 `packages/lwp`）并改为 checkout 后按 `$PWD` 写入 `GITHUB_ENV`。
+- `Client Next CI` 的 `Build client-next on Windows`（镜像同步后实测 run 47385264269，第 12 步）：补上 `buildLwpNative` 的 Windows 变体后越过编译，下一环暴露——MSYS2 UCRT64 把 freetype 头装在 `<prefix>/include/freetype2`，而 Windows 版 `buildSubtitleNative()` 编译 ass 桥时没带 `-I` → `lanlu_ass_bridge.c:19: fatal error: ft2build.h: No such file or directory`；已补 Windows 版 `freetypeCflags()`（`<prefix>` 由 `MINGW_LIBRARY_PATH` 反推，也可用 `MINGW_FREETYPE_INCLUDE_DIR` 直接指定；取不到时保持空数组，让编译以原始报错失败）。
+- `Client Next CI` 的 `Run lwindow backend.lwp tests`（同 run，第 18 步）：`-rpath` 修好后测试真的跑起来了，但录制/回放两个用例仍红——用例把录制文件写死到开发者本机路径 `/workspace/lanlu/tmp/lwpt`，CI 里该目录不存在 → native `fopen` 失败 → `traceOpen` 返回 false（`[ FAILED ] CASE: replayEventDecodesAndReplays`）；已改为包内 `target/lwpt`（按需创建目录，`target/` 已 gitignore），本机与 CI 行为一致。
+- Gitea 侧 `build.yaml` 的 `orm-test` / `server-test`：`scripts/setup-cangjie-toolchain.sh` 只把 `<sdk>/bin` 写进 `GITHUB_PATH`，而 `cjpm` 在 `<sdk>/tools/bin` → `cjpm: command not found`（exit 127）；已补导出 `tools/bin`。
+
+已知但尚未修复（2026-12-05 核验 Gitea run 3161/3163/3167/3169 的 job 日志后记录）：
+
+- Gitea `build.yaml` 的 `ci-required` 不用 `needs`，会先抢到唯一的 runner，再轮询其他 job 的 commit status（`scripts/ci_wait_statuses.py --timeout 2100`，约 35 分钟）；单 runner 下它等的那些 job 排在它后面，永远起不来 → 每个新提交白等 35 分钟后失败（run 3161/3163 与本次改动无关，`a67dcf3c` 同样是 35m13s）。要根治得加 runner 或改门禁结构（如把 `ci-required` 改成 `needs` 聚合），后者在本实例上有过「Blocked by required conditions」的历史问题，未贸然改。
+- Gitea `build.yaml` 的 `build` job 在编译 WasmEdge 时被 OOM 杀掉（`c++: fatal error: Killed signal terminated program cc1plus`），属 runner 内存上限问题，与代码无关。
 
 ### 5.2 affected 依赖闭包
 
