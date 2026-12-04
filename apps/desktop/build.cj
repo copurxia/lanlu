@@ -187,6 +187,16 @@ private func buildLwpNative(): Int64 {
         stdOut: ProcessRedirect.Inherit, stdErr: ProcessRedirect.Inherit)
 }
 
+@When[os == "Windows"]
+private func buildLwpNative(): Int64 {
+    // Windows 目标不链接 lwp 原生库：apps/desktop 的 x86_64-w64-mingw32 link-option
+    // 没有 -llwp_native，packages/lwp 的 [ffi.c] 也是空的（cjpm 不会校验该库存在）。
+    // 此前只有非 Windows 变体，而 main() 无条件调用，Windows 上编译 build.cj 直接报
+    // "undeclared identifier 'buildLwpNative'"（GitHub windows-build 长期红，
+    // run 46370469996 / 46447230540 实测）。这里补一个 no-op 变体让脚本可编译。
+    0
+}
+
 main(args: Array<String>): Int64 {
     if (args.size == 0) {
         return 0

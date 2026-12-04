@@ -156,6 +156,12 @@ jobs:
 
       - name: Publish to nightly release
         # 仅定时/手动发布；push 构建止步于 artifact。
+        # continue-on-error：GitHub API 偶发 5xx / secondary rate limit 时不让这一步
+        # 直接判死整个 job，交给下面的重试步骤兜底；重试也失败才让 job 变红。
+        # 2026-12-01/02 实测：首次 "Too many retries."、重试成功，job 却仍因首次
+        # 失败而红——step 失败即 job failure，后面的重试翻不了案。
+        id: publish-nightly
+        continue-on-error: true
         if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         uses: softprops/action-gh-release@v2
         with:
@@ -172,7 +178,9 @@ jobs:
         # GitHub API 偶发 5xx/secondary rate limit 会让发布重试耗尽
         # （run #16 "Too many retries."，APK 构建本身已成功）。action-gh-release
         # 幂等（同名 asset 覆盖、release 已存在则复用），失败后再试一次安全。
-        if: ${{ failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        # 条件必须用 steps.publish-nightly.outcome：上一步 continue-on-error 后
+        # job 状态不再变红，failure() 不会触发，只有 outcome 如实反映首次失败。
+        if: ${{ steps.publish-nightly.outcome == 'failure' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: nightly
