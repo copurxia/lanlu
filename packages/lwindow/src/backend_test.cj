@@ -7,6 +7,26 @@ package lwindow
 import lwp.*
 import std.env.setVariable
 import std.collection.ArrayList
+import std.fs.{Directory, Path, exists}
+
+// 录制/回放用例的落盘目录：放在包内 target/lwpt 下，而不是硬编码的开发者本机
+// 路径 /workspace/lanlu/tmp/lwpt。CI 里仓库位于 /__w/lanlu/lanlu，那个目录根本
+// 不存在，fopen 失败 → lwp_trace_open 报错 → traceOpen 返回 false，录制与回放
+// 两个用例被误判为红（GitHub run 47385264269「Run lwindow backend.lwp tests」
+// 实测：[ FAILED ] CASE: replayEventDecodesAndReplays）。target/ 已在 .gitignore
+// 中，产物不会进版本库。
+private let LWP_TRACE_DIR = "target/lwpt"
+
+/**
+ * 返回录制文件路径，并确保其所在目录存在（目录缺失时 native 侧 fopen 会失败）。
+ */
+func lwpTracePath(name: String): String {
+    let dir = Path(LWP_TRACE_DIR)
+    if (!exists(dir)) {
+        Directory.create(dir, recursive: true)
+    }
+    return LWP_TRACE_DIR + "/" + name
+}
 
 @Test
 func pointerButtonRoundTrip(): Unit {
@@ -74,7 +94,7 @@ func trailingHelloOnlyYieldsNoEvents(): Unit {
 // （计划 §16.3 回放、M0-6 输入回放基线的载体）。
 @Test
 func recordThenReplayYieldsSameEvents(): Unit {
-    let tracePath = "/workspace/lanlu/tmp/lwpt/lwindow-replay.lwtrace"
+    let tracePath = lwpTracePath("lwindow-replay.lwtrace")
     let rec = HeadlessShell(name: "lwin-rec")
     @Expect(rec.channel().traceOpen(tracePath), true)
     rec.handshake()

@@ -89,5 +89,10 @@ if [ -n "${GITHUB_ENV:-}" ]; then
 fi
 if [ -n "${GITHUB_PATH:-}" ]; then
   echo "$PREFIX/cangjie/bin" >> "$GITHUB_PATH"
+  # cjpm/cjdb/cjfmt 在 <sdk>/tools/bin，不在 <sdk>/bin：只导出 bin 会让后续步骤
+  # 报 "cjpm: command not found"（exit 127）。实测 Gitea run 3167/3169 的
+  # orm-test「Run csorm tests」与 server-test「Resolve dependencies and guard lock」
+  # 都是这句。
+  echo "$PREFIX/cangjie/tools/bin" >> "$GITHUB_PATH"
 fi
 "$PREFIX/cangjie/bin/cjc" --version

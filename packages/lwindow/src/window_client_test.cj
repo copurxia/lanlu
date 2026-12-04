@@ -572,7 +572,7 @@ func replayEventDecodesAndReplays(): Unit {
     @Expect(initLwpInput(), true)
 
     // 先录一段：把 3 条输入事件与一次回放请求写进同一通道
-    let tracePath = "/workspace/lanlu/tmp/lwpt/replay-test.lwtrace"
+    let tracePath = lwpTracePath("replay-test.lwtrace")
     let rec = HeadlessShell(name: "lanlu")
     @Expect(rec.channel().traceOpen(tracePath), true)
     rec.pointerButton(1.0f32, 2.0f32, 0, true)
