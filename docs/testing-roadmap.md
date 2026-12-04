@@ -173,7 +173,11 @@
 9. **工具注意**：本实例（Forgejo，gitea-1.22 兼容层）没有 `POST /repos/{owner}/{repo}/merges` 端点（实测 404 page not found）；自动合并改用 `POST /repos/{owner}/{repo}/pulls/{index}/merge`，或本地 `git merge` + push 兜底。Forgejo Actions 的 `schedule` 只扫描**默认分支**上的 workflow，因此 `merge-window.yml` 落到 `main` 后才会定时触发；首次激活需要先把它带入 `main`。Clone 阶段的 `git fetch` 对 HTTP 554、`expected 'packfile'`、`RPC failed`（以及不可达等传输失败）最多重试 3 次，退避 5s/15s；每次失败先清理 `.git/refs/remotes` 与 `FETCH_HEAD` 再试，最终失败输出 `::error::` 并非零退出。fetch/错误输出统一走 stdout：Forgejo 会丢 stderr，2026-W49 run 1736 因此只剩无错误文本的 exit 1（issue #52）。
 10. **回流通配**：workflow 推送用 `secrets.NIGHTLY_SYNC_TOKEN`（带 `main` 写权限的 PAT），未配置时退回 Actions 默认 token；若 `main` 设了分支保护，需为该 token 放行。
 
-GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分支在镜像上，含 `nightly`，但比 Gitea 落后数个 merge，非实时）。GitHub Actions 已随 nightly 推送自动触发且通过（`Build` #185/#179、`Build lanlu-mcp` #25 实测绿）。唯一已知红点：`Client CI` 定时构建的发布步骤偶发 `Too many retries.`（GitHub API 瞬时故障，run #16），已在 client.yml 加失败重试。
+GitHub 镜像 `copurxia/lanlu` 已恢复同步（2026-11-29 实测：全部分支在镜像上，含 `nightly`，但比 Gitea 落后数个 merge，非实时）。GitHub Actions 已随 nightly 推送自动触发且通过（`Build` #185/#179、`Build lanlu-mcp` #25 实测绿）。已知红点（2026-12-04 逐条核验日志并修复）：
+
+- `Client CI` 定时构建的发布步骤偶发 `Too many retries.`（GitHub API 瞬时故障）。原「重试一次」在 12-01/02 实测**重试成功但 job 仍因首次失败而红**；已改为首次发布 `continue-on-error` + 按 `steps.publish-nightly.outcome` 触发重试（重试成功即绿，两次都失败仍红）。
+- `Client Next CI` 的 `Build client-next on Windows`：`apps/desktop/build.cj` 只有非 Windows 的 `buildLwpNative()`，`main()` 却无条件调用 → Windows 编译 build 脚本报 `undeclared identifier 'buildLwpNative'`；已补 Windows no-op 变体（mingw 目标不链接 lwp 原生库）。
+- `Client Next CI` 的 `Run lwindow backend.lwp tests`：`packages/lwindow/cjpm.toml` 缺 `-rpath`，且 job 级 `LD_LIBRARY_PATH` 用 `${{ github.workspace }}`（容器内工作目录其实是 `/__w/...`）→ `liblwp_native.so` 加载失败 exit 127；已补 `-rpath`（同 `packages/lwp`）并改为 checkout 后按 `$PWD` 写入 `GITHUB_ENV`。
 
 ### 5.2 affected 依赖闭包
 

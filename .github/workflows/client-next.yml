@@ -264,8 +264,11 @@ jobs:
       image: ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
     env:
       LGUI_SDL_LIB_DIR: /usr/lib/x86_64-linux-gnu
-      LWP_LIB_DIR: ${{ github.workspace }}/packages/lwp/lib
-      LD_LIBRARY_PATH: /usr/lib/x86_64-linux-gnu:${{ github.workspace }}/packages/lwp/lib
+      # LWP_LIB_DIR / LGPU_LIB_DIR / LD_LIBRARY_PATH 不能在这里用 ${{ github.workspace }}：
+      # 容器内工作目录是 /__w/<owner>/<repo>，而该表达式仍是宿主路径 /home/runner/work/...，
+      # 运行时 loader 会因路径不存在而找不到 liblwp_native.so / liblgpu_native.so
+      # （run 46370469996 实测）。改由 checkout 后的 "Export native library paths" 步骤
+      # 按 $PWD 写入 GITHUB_ENV。
       SDL_VIDEODRIVER: dummy
       SDL_AUDIODRIVER: dummy
     steps:
@@ -281,6 +284,18 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Export native library paths (in-container)
+        # 容器内工作目录是 /__w/<owner>/<repo>，而 ${{ github.workspace }} 仍是宿主路径
+        # /home/runner/work/...，用它算出的 LD_LIBRARY_PATH 在容器内不存在，运行时
+        # loader 找不到 liblwp_native.so / liblgpu_native.so（run 46370469996 实测：
+        # lwindow 的 cjpm test 以 exit 127 报 "cannot open shared object file"）。
+        # 这里按 $PWD 重算并写入 GITHUB_ENV；后续 Cangjie setup 会把工具链路径追加在前面。
+        run: |
+          set -eux
+          echo "LWP_LIB_DIR=$PWD/packages/lwp/lib" >> "$GITHUB_ENV"
+          echo "LGPU_LIB_DIR=$PWD/packages/lgpu/native/target/release" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:$PWD/packages/lwp/lib:$PWD/packages/lgpu/native/target/release" >> "$GITHUB_ENV"
 
       - name: Verify in-repository dependencies
         run: |
