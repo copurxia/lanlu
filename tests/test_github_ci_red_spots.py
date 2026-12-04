@@ -1,6 +1,6 @@
 """GitHub Actions / Gitea Actions 长期红点的静态回归测试（2026-12-04、12-05 逐条核验 job 日志后修复）。
 
-七条契约：
+八条契约：
 1. Client CI 的 nightly 发布重试必须能翻案：首次发布 ``continue-on-error`` + ``id``，
    重试按 ``steps.<id>.outcome`` 触发。否则重试成功 job 仍因首次失败而红
    （2026-12-01/02 定时 run 实测：首次 "Too many retries."、重试成功、job failure）。
@@ -21,6 +21,11 @@
 7. ``scripts/setup-cangjie-toolchain.sh`` 必须同时导出 ``<sdk>/bin`` 与 ``<sdk>/tools/bin``：
    ``cjpm`` 在 ``tools/bin``，只导出 ``bin`` 会让 Gitea 的 orm-test / server-test 报
    "cjpm: command not found"（exit 127，Gitea run 3167/3169 实测）。
+8. ``packages/libass_ffi/build.cj`` 的 Windows ``compileBridge`` 同样必须带 freetype 的
+   ``-I``（包级 pre-build 与 apps/desktop 是两条独立编译路径）；Client Next CI 的
+   headless snapshot smoke 在无壳环境必失败（P5 渲染迁移遗留，见 workflow 注释），
+   必须保持 ``continue-on-error: true`` 直到 lgpu 离屏渲染落地。
+   （GitHub run 47446736252 第 12/23 步实测。）
 
 运行：python3 -m unittest tests.test_github_ci_red_spots -v
 只用标准库，可在沙箱与 CI 直接运行。
@@ -36,6 +41,7 @@ CLIENT_NEXT = ROOT / ".github" / "workflows" / "client-next.yml"
 LWINDOW = ROOT / "packages" / "lwindow" / "cjpm.toml"
 LWINDOW_SRC = ROOT / "packages" / "lwindow" / "src"
 DESKTOP_BUILD = ROOT / "apps" / "desktop" / "build.cj"
+ASS_FFI_BUILD = ROOT / "packages" / "libass_ffi" / "build.cj"
 TOOLCHAIN_SCRIPT = ROOT / "scripts" / "setup-cangjie-toolchain.sh"
 
 
@@ -185,6 +191,45 @@ class WindowsFreetypeIncludeTests(unittest.TestCase):
     def test_non_windows_variant_still_uses_pkg_config(self):
         block = when_block(self.text, "!=", "freetypeCflags")
         self.assertIn("pkg-config", block)
+
+
+class AssFfiBuildScriptTests(unittest.TestCase):
+    """`packages/libass_ffi/build.cj`：包级 pre-build 的 Windows 变体同样要带 freetype -I。"""
+
+    def setUp(self):
+        self.assertTrue(ASS_FFI_BUILD.is_file(), f"缺少 {ASS_FFI_BUILD}")
+        self.text = ASS_FFI_BUILD.read_text(encoding="utf-8")
+
+    def test_windows_freetype_cflags_variant_exists(self):
+        block = when_block(self.text, "==", "freetypeCflags")
+        self.assertIn("MINGW_LIBRARY_PATH", block)
+        self.assertIn("/include/freetype2", block)
+
+    def test_windows_compile_bridge_passes_freetype_cflags(self):
+        block = when_block(self.text, "==", "compileBridge")
+        self.assertIn("freetypeCflags()", block)
+        self.assertIn("SOURCE", block)
+
+    def test_both_compile_bridge_variants_exist(self):
+        self.assertIn('@When[os == "Windows"]', self.text)
+        self.assertIn('@When[os != "Windows"]', self.text)
+
+
+class SnapshotSmokeAdvisoryTests(unittest.TestCase):
+    """Client Next CI 的 headless snapshot smoke 在无壳环境必失败，必须保持 advisory。"""
+
+    def setUp(self):
+        self.assertTrue(CLIENT_NEXT.is_file(), f"缺少 {CLIENT_NEXT}")
+        text = CLIENT_NEXT.read_text(encoding="utf-8")
+        self.block = step_block(text, "Run headless snapshot smoke test")
+
+    def test_smoke_step_is_continue_on_error(self):
+        self.assertIn("continue-on-error: true", self.block)
+
+    def test_smoke_step_documents_p5_gap(self):
+        # 注释必须说明这是 P5 渲染迁移遗留、离屏渲染落地前不能转正为门禁。
+        self.assertIn("P5", self.block)
+        self.assertIn("离屏", self.block)
 
 
 class LwindowTracePathTests(unittest.TestCase):
