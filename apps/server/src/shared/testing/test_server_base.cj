@@ -6,7 +6,7 @@ import std.time.DateTime
 import ignite.*
 import csorm.*
 import postgresql_driver.PgConn
-import lanlu.buildLanluApp
+import lanlu.bootstrap.buildLanluApp
 import lanlu.shared.config.*
 import lanlu.shared.utils.*
 import lanlu.infrastructure.migrations.*

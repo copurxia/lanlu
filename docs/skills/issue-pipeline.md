@@ -195,7 +195,9 @@ apt-get install -y libpq-dev libarchive-dev libavif-dev libbrotli-dev \
 ```text
 apps/server/src/shared/testing/test_server_base.cj    # bootstrapForTest / withTestServer / TestSchema / TestDbGate
 apps/server/src/integration/                          # 生产依赖图之外的 L2 测试包（package lanlu.integration）
-apps/server/src/app.cj                                # buildLanluApp：main() 与测试共用
+apps/server/src/bootstrap/app.cj                      # buildLanluApp：main() 与测试共用（package lanlu.bootstrap）
+apps/server/src/bootstrap/contract.cj                 # contractSwaggerInfo（运行期 Swagger 与导出共用）
+apps/server/src/contract_export.cj                    # 根包导出壳 exportContract
 apps/server/src/infrastructure/migrations/bootstrap/   # MigrationBootstrap.registerAll()
 apps/server/fixtures/                                 # WASM host-call fixture
 ```
@@ -205,9 +207,18 @@ apps/server/fixtures/                                 # WASM host-call fixture
   `close()` 关池 + `DROP SCHEMA ... CASCADE` + 恢复 `DB_STRING`。
 - **必须串行**：`DatabaseConfig`/`ConnectionPool` 是进程单例，所有 DB 测试经
   `TestDbGate` 互斥；不要并发 bootstrap。
-- **包布局**：测试基座 import 根包 `buildLanluApp`，只能被 `lanlu.integration`
-  这类生产依赖图之外的包引用；放进 contexts/migrations 的测试会触发
-  `routes → … → testing → lanlu → routes` 编译环（首轮实测）。
+- **包布局（issue #53 修正）**：根包 `lanlu` 是 `output-type = "executable"`，
+  `cjpm build` 把根包编成可执行文件，**.cjo 只在 `target/release/bin/`，子包
+  拿不到**——任何子包都不得 `import lanlu.<符号>` / `import lanlu.*`，否则
+  `cjpm build` 报 `error: can not find package 'lanlu'`。`cjpm test` 以库方式
+  编译根包，长期掩盖了该缺陷（GitHub Build 2026-11-30 连红就是它）。
+  共享代码放子包（如 `lanlu.bootstrap`），依赖方向只能 root → subpackage。
+  静态守卫：`python3 tools/check-server-package-layout.py`（GitHub
+  `Build backend` 直接执行；Gitea 由 guards 的
+  `python3 -m unittest discover -s tests` 覆盖）。
+- `lanlu.shared.testing` 仍只能被 `lanlu.integration` 这类生产依赖图之外的包
+  引用；放进 contexts/migrations 会触发 `routes → … → testing → routes`
+  编译环（首轮实测）。
 - **CI**：`server-test` 主 step `--exclude-tags Integration` 保持 blocking；
   新 L2 step `--include-tags Integration` 先 non-blocking（观察期至 2026-12-07）。
 - **本机跑**：
@@ -306,6 +317,35 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 - **验证**：`python3 -m unittest tests.test_lint_gate -v`；真实基线与新增文件探针
   的复现命令见 `docs/issues/31/tests.md`。
 
+## 合并窗口重试与失败可见性（2026-11-30，issue #52）
+
+```text
+.gitea/workflows/merge-window.yml   # Clone fetch / actions/runs 重试与失败退出
+tests/test_merge_window.py          # 11 既有 + 9 新增（6 静态 + 3 行为）
+docs/issues/52/{requirements,design,tests,review}.md
+```
+
+- **背景**：2026-W49 窗口连续 3 次失败（runs 1736–1738）。fetch 无重试
+  （HTTP 554 / `expected 'packfile'`）；Forgejo 丢 stderr（run 1736 只剩
+  无文本 exit 1）；门禁 `curl actions/runs` 554 时旧逻辑 `exit 0`，job
+  显示成功，窗口静默丢失。
+- **Clone fetch**：最多 3 次尝试；失败后 `rm -rf .git/refs/remotes` +
+  `rm -f .git/FETCH_HEAD`；退避 5s/15s；`2>&1` 把 git 错误并入 stdout；
+  最终 `::error::`（写 stdout）+ `exit 1`。
+- **门禁 API**：`curl -sfS --connect-timeout 10 --max-time 60` 最多 3 次
+  （5s/15s）；HTTP 554、超时、0 字节响应都算失败；耗尽后**不合并**，
+  `::error::` + `exit 1`。`total == 0` 的"无 run 跳过"语义保留（仅加日志）。
+- **测试模式**：`extract_workflow_step()` 提取真实 `run: |` 块执行；fake
+  `sleep` 记录 `[5, 15]`、fake `curl` 注入 554；临时 bare origin 断言 API
+  失败时 main 不动/无 tag，成功路径仍产生 `--no-ff` merge commit 与窗口
+  tag。最后一个 step 没有后续 `- name:`，提取 helper 必须以 EOF 收尾。
+- **坑**：`.gitea/**` 变更会让 `xtask test --changed` 全局 fan-out；本机缺
+  cjc/cjpm 时表现为大量 `config_error`（不是代码回归）。Wayland mock
+  compositor 用例需要合成器/`WAYLAND_DISPLAY`，沙箱里必然失败。
+- **激活约束**：`schedule` 只从默认分支加载 workflow。修复先进 nightly；
+  若窗口触发时 main 仍是旧版，新逻辑要到修复进入 main 后的下一个窗口才
+  生效；W50 若因 554 失败，需维护者从 nightly 手动 dispatch 或走紧急流程。
+
 ## 失败处理
 
 | 现象 | 处理 |
@@ -326,6 +366,7 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 | oasdiff 下载/执行失败 | 内置 v1 append-only 检查兜底；`try_oasdiff` 对 OSError 返回 warning 而非 traceback |
 | `cjpm test` 依赖扫描阶段零输出挂住 | 本机 1.3.0-alpha 实测 cjc 阻塞在 `anon_pipe_write`、cjpm futex 等待；用 `-j 1 --parallel 1` 复跑（CI 1.2.0 未复现） |
 | `cjpm update` 报 `can not find the library 'lanlu_pg_bridge'` / `lanlu_rocksdb_bridge` | 先按 CI 的 `Pre-generate C bridge static libs` 构建 `packages/*/native/*.a` |
+| `cjpm build` 报 `can not find package 'lanlu'`（子包 import 根包符号） | 根包是 executable，子包拿不到 `.cjo`；把共享代码移到子包（如 `lanlu.bootstrap`），用 `python3 tools/check-server-package-layout.py` 定位违规；`cjpm test` 全绿不代表 build 能过 |
 | 测试基座 import 根包后出现 `cyclic dependency: routes → … → testing → lanlu → routes` | `lanlu.shared.testing` 只能被生产依赖图之外的 `lanlu.integration` 引用；不要在 contexts/migrations 包内 import 它 |
 | L2 用例打印 `[skip]` | 数据库不可达/扩展缺失；CI 的 `[skip]` 守卫会判红。本地起 PG + 预装 `pg_trgm`/`unaccent` |
 | `parse the 'cjpm.lock' file failed` / lock 变成 `version = 1` | 1.3.0-alpha 构建会重写 lock（桌面 `apps/desktop/cjpm.lock` 同样）；用 1.2.0 前 `git checkout --` 对应 lock |
@@ -336,6 +377,7 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 | lint 门禁把新增文件判红 | 本地 `python3 tools/check-lint.py --base origin/main --report-dir /tmp/lint` 复现；格式按 `cjfmt.diff` 修，lint 按 `cjlint.json` 修 |
 | `cjlint 未生成报告` / `cjfmt 执行失败` | 看 `target/lint/*.log`；工具缺失/非零退出按 config_error（exit 2），不要当成通过 |
 | baseline 出现 `embedded_logo.cj` 的计数 | 该文件是 gitignore 生成物；用 `git archive HEAD` 的干净树重生成 baseline |
+| merge-window Clone fetch / actions/runs 报 554 | 已内建 3 次 5s/15s 重试；耗尽会 `::error::` + 非零退出（issue #52）。仍失败时看日志中的尝试次数与 curl/git 错误文本 |
 
 ## 已知坑
 
@@ -365,8 +407,13 @@ tests/test_lint_gate.py               # 28 例：逻辑 / baseline / git / fake 
 - `tests/test_ci_plan.py`、`tools/xtask/tests/test_real_repo_closure.py`
 - `contracts/`（`openapi/lanlu.v1.json` 生成物、`fixtures/v1/`、README）
 - `tools/xtask/contract.py`、`tests/test_contract_artifact.py`
+- `tools/check-server-package-layout.py`、`tests/test_server_package_layout.py`
+  （服务端子包不得 import 根包的静态守卫，issue #53）
 - `tools/check-lint.py`、`tools/lint-baseline.toml`、`tests/test_lint_gate.py`
   （桌面 cjfmt/cjlint 报告与存量基线，issue #31）
+- `.gitea/workflows/merge-window.yml`、`tests/test_merge_window.py`
+  （每周合并窗口与 fetch/API 重试，issue #52）
+- `docs/issues/52/{requirements,design,tests,review}.md`（合并窗口重试记录）
 - `docs/issues/31/{requirements,design,tests,review}.md`（lint Phase 1/2 记录）
 - `docs/issues/24/{requirements,design,tests,review}.md`（契约 Phase 2A 记录）
 - `docs/issues/23/{requirements,design,tests,review}.md`（affected 门禁设计与实测记录）
