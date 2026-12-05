@@ -185,7 +185,7 @@ async function readStatusCache() {
 function pickLatestEntryByUrl(entries, url) {
   const hits = entries.filter((e) => e && typeof e.url === "string" && e.url === url);
   if (hits.length === 0) return null;
-  hits.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || b.createdAt || 0));
+  hits.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   return hits[0] || null;
 }
 
