@@ -298,6 +298,7 @@ private func decodeTempBase(): Path {
 private func vipsPipelineToRgba(inImg: VipsImagePtr, maxDimension: Int32, formatName: String): NativeDecodedImage {
     var resizedImg: VipsImagePtr = CPointer<VipsImage>()
     var rotImg: VipsImagePtr = CPointer<VipsImage>()
+    var iccImg: VipsImagePtr = CPointer<VipsImage>()
     var srgbImg: VipsImagePtr = CPointer<VipsImage>()
     var u8Img: VipsImagePtr = CPointer<VipsImage>()
     var normImg: VipsImagePtr = CPointer<VipsImage>()
@@ -323,7 +324,22 @@ private func vipsPipelineToRgba(inImg: VipsImagePtr, maxDimension: Int32, format
         let rotRc = VipsApi.autorot(src, CPointer<VipsImagePtr>(inout rotImg))
         if (rotRc != 0 || rotImg.isNull()) { throw Exception("vips autorot 失败: ${VipsApi.takeErrorString()}") }
 
-        let csRc = VipsApi.colourspaceSRgb(rotImg, CPointer<VipsImagePtr>(inout srgbImg))
+        // 内嵌 ICC profile 必须显式应用：解码器把带 profile 的图也标成 sRGB，
+        // 下面的 colourspace 对它是空操作，XYB/AdobeRGB 之类会原样漏成 sRGB（发绿）。
+        var base = rotImg
+        if (VipsApi.hasIccProfile(rotImg)) {
+            let iccRc = VipsApi.iccTransformToSrgb(rotImg, CPointer<VipsImagePtr>(inout iccImg))
+            if (iccRc == 0 && !iccImg.isNull()) {
+                base = iccImg
+            } else {
+                // profile 损坏不该让整页解码失败：丢弃错误，退回未变换像素。
+                let _ = VipsApi.takeErrorString()
+                VipsApi.unref(iccImg)
+                iccImg = CPointer<VipsImage>()
+            }
+        }
+
+        let csRc = VipsApi.colourspaceSRgb(base, CPointer<VipsImagePtr>(inout srgbImg))
         if (csRc != 0 || srgbImg.isNull()) { throw Exception("vips colourspace 失败: ${VipsApi.takeErrorString()}") }
 
         let castRc = VipsApi.castUChar(srgbImg, CPointer<VipsImagePtr>(inout u8Img))
@@ -365,6 +381,7 @@ private func vipsPipelineToRgba(inImg: VipsImagePtr, maxDimension: Int32, format
     } finally {
         VipsApi.unref(resizedImg)
         VipsApi.unref(rotImg)
+        VipsApi.unref(iccImg)
         VipsApi.unref(srgbImg)
         VipsApi.unref(u8Img)
         VipsApi.unref(normImg)
@@ -454,6 +471,7 @@ public func decodeBackdrop(path: String, targetWidth: Int32, blurSigma!: Float64
     var resizedImg: VipsImagePtr = CPointer<VipsImage>()
     var blurImg: VipsImagePtr = CPointer<VipsImage>()
     var rotImg: VipsImagePtr = CPointer<VipsImage>()
+    var iccImg: VipsImagePtr = CPointer<VipsImage>()
     var srgbImg: VipsImagePtr = CPointer<VipsImage>()
     var u8Img: VipsImagePtr = CPointer<VipsImage>()
     var normImg: VipsImagePtr = CPointer<VipsImage>()
@@ -494,7 +512,20 @@ public func decodeBackdrop(path: String, targetWidth: Int32, blurSigma!: Float64
         let rotRc = VipsApi.autorot(src, CPointer<VipsImagePtr>(inout rotImg))
         if (rotRc != 0 || rotImg.isNull()) { throw Exception("vips autorot 失败: ${VipsApi.takeErrorString()}") }
 
-        let csRc = VipsApi.colourspaceSRgb(rotImg, CPointer<VipsImagePtr>(inout srgbImg))
+        // 内嵌 ICC profile 必须显式应用（与 vipsPipelineToRgba 同理）。
+        var base = rotImg
+        if (VipsApi.hasIccProfile(rotImg)) {
+            let iccRc = VipsApi.iccTransformToSrgb(rotImg, CPointer<VipsImagePtr>(inout iccImg))
+            if (iccRc == 0 && !iccImg.isNull()) {
+                base = iccImg
+            } else {
+                let _ = VipsApi.takeErrorString()
+                VipsApi.unref(iccImg)
+                iccImg = CPointer<VipsImage>()
+            }
+        }
+
+        let csRc = VipsApi.colourspaceSRgb(base, CPointer<VipsImagePtr>(inout srgbImg))
         if (csRc != 0 || srgbImg.isNull()) { throw Exception("vips colourspace 失败: ${VipsApi.takeErrorString()}") }
 
         let castRc = VipsApi.castUChar(srgbImg, CPointer<VipsImagePtr>(inout u8Img))
@@ -545,6 +576,7 @@ public func decodeBackdrop(path: String, targetWidth: Int32, blurSigma!: Float64
         VipsApi.unref(resizedImg)
         VipsApi.unref(blurImg)
         VipsApi.unref(rotImg)
+        VipsApi.unref(iccImg)
         VipsApi.unref(srgbImg)
         VipsApi.unref(u8Img)
         VipsApi.unref(normImg)

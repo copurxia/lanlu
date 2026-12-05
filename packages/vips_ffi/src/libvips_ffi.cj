@@ -59,6 +59,13 @@ public const VIPS_FORMAT_UCHAR: Int32 = 0
 
 foreign func vips_colourspace(_in: VipsImagePtr, out: CPointer<VipsImagePtr>, space: Int32, ...): Int32
 
+// Embedded ICC profile -> output profile (we always target sRGB).
+// Signature: int vips_icc_transform(VipsImage *in, VipsImage **out, const char *output_profile, ...)
+foreign func vips_icc_transform(_in: VipsImagePtr, out: CPointer<VipsImagePtr>, outputProfile: CString, ...): Int32
+
+// Whether the image carries a metadata field (used to detect icc-profile-data).
+foreign func vips_image_get_typeof(image: VipsImagePtr, name: CString): UInt64
+
 // Cast to 8-bit unsigned.
 foreign func vips_cast_uchar(_in: VipsImagePtr, out: CPointer<VipsImagePtr>, ...): Int32
 
@@ -161,6 +168,11 @@ public class VipsApi {
         return unsafe { vips_extract_band(_in, out, band, CPointer<Unit>()) }
     }
 
+    // VipsIntent: PERCEPTUAL=0, RELATIVE=1, SATURATION=2, ABSOLUTE=3.
+    // Profiles derived from non-XYZ encodings (e.g. JPEG XL's XYB_Per) only
+    // implement perceptual tables; other intents silently return the input.
+    private static let ICC_INTENT_PERCEPTUAL: Int32 = 0
+
     // Wrap values (best-effort, matches libvips enum order).
     private static let TEXT_WRAP_WORD: Int32 = 0
     private static let TEXT_WRAP_CHAR: Int32 = 1
@@ -232,6 +244,44 @@ public class VipsApi {
 
     public static func colourspaceSRgb(_in: VipsImagePtr, out: CPointer<VipsImagePtr>): Int32 {
         return unsafe { vips_colourspace(_in, out, VIPS_INTERPRETATION_sRGB, CPointer<Unit>()) }
+    }
+
+    /**
+     * True when the image carries an embedded ICC profile.
+     *
+     * Decoders (libjpeg via libvips) tag such images as sRGB anyway, so
+     * `colourspaceSRgb` cannot tell them apart from plain sRGB and would be a
+     * no-op. Callers must consult this before deciding whether an explicit ICC
+     * transform is required.
+     */
+    public static func hasIccProfile(image: VipsImagePtr): Bool {
+        let kIcc = unsafe { LibC.mallocCString("icc-profile-data") }
+        try {
+            return unsafe { vips_image_get_typeof(image, kIcc) } != 0u64
+        } finally {
+            unsafe { LibC.free(kIcc) }
+        }
+    }
+
+    /**
+     * Transform pixels from the embedded ICC profile into sRGB.
+     *
+     * Always uses the perceptual intent: embedded profiles produced from
+     * non-XYZ based encodings (e.g. JPEG XL's `XYB_Per`) only implement
+     * perceptual tables, and every other intent silently falls back to the
+     * untransformed pixels.
+     */
+    public static func iccTransformToSrgb(_in: VipsImagePtr, out: CPointer<VipsImagePtr>): Int32 {
+        let kOut = unsafe { LibC.mallocCString("srgb") }
+        let kIntent = unsafe { LibC.mallocCString("intent") }
+        try {
+            return unsafe { vips_icc_transform(_in, out, kOut, kIntent, ICC_INTENT_PERCEPTUAL, CPointer<Unit>()) }
+        } finally {
+            unsafe {
+                LibC.free(kIntent)
+                LibC.free(kOut)
+            }
+        }
     }
 
     public static func castUChar(_in: VipsImagePtr, out: CPointer<VipsImagePtr>): Int32 {

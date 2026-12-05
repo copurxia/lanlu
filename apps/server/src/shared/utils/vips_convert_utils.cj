@@ -78,15 +78,39 @@ public class VipsConvertUtils {
 
     private static func normalizeToRgbaU8(img: VipsImagePtr): ImageConvertResult<VipsImagePtr> {
         // Best-effort normalize for hashing:
+        // - embedded ICC profile -> sRGB (only when a profile actually exists)
         // - colourspace -> sRGB
         // - cast -> UCHAR (8-bit)
         // - ensure 4 bands (RGBA)
+        var iccImg: VipsImagePtr = CPointer<VipsImage>()
         var srgb: VipsImagePtr = CPointer<VipsImage>()
         var u8: VipsImagePtr = CPointer<VipsImage>()
         var rgb: VipsImagePtr = CPointer<VipsImage>()
         var rgba: VipsImagePtr = CPointer<VipsImage>()
 
-        let csRc = VipsApi.colourspaceSRgb(img, CPointer<VipsImagePtr>(inout srgb))
+        // JPEG decoders (libjpeg through libvips) tag every image as sRGB even when
+        // an embedded profile describes something else, so `colourspaceSRgb` is a
+        // no-op there and the raw XYB/Adobe-RGB numbers leak through as if they were
+        // sRGB (green-shifted thumbnails). Apply the embedded profile explicitly.
+        var base = img
+        if (VipsApi.hasIccProfile(img)) {
+            let iccRc = VipsApi.iccTransformToSrgb(img, CPointer<VipsImagePtr>(inout iccImg))
+            if (iccRc == 0 && !iccImg.isNull()) {
+                base = iccImg
+            } else {
+                // Soft fallback: a broken profile must not fail thumbnail generation.
+                let _ = takeVipsError()
+                if (!iccImg.isNull()) {
+                    unref(iccImg)
+                    iccImg = CPointer<VipsImage>()
+                }
+            }
+        }
+
+        let csRc = VipsApi.colourspaceSRgb(base, CPointer<VipsImagePtr>(inout srgb))
+        if (!iccImg.isNull()) {
+            unref(iccImg)
+        }
         if (csRc != 0 || srgb.isNull()) {
             let err = takeVipsError()
             return ImageConvertResult<VipsImagePtr>.Err("libvips colourspace failed: ${err}")

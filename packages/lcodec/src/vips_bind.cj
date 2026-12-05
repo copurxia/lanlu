@@ -91,6 +91,11 @@ private type FnOutOnly = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, CPoint
 private type FnResize = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Float64, CPointer<Unit>) -> Int32>
 private type FnExtractBand = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Int32, CPointer<Unit>) -> Int32>
 private type FnColourspace = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Int32, CPointer<Unit>) -> Int32>
+// vips_icc_transform(VipsImage *in, VipsImage **out, const char *output_profile,
+//                    const char *intent_name, int intent, ... NULL)
+private type FnIccTransform = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, CString, CString, Int32, CPointer<Unit>) -> Int32>
+// vips_image_get_typeof(const VipsImage *image, const char *name) -> guint64
+private type FnGetTypeof = CFunc<(CPointer<Unit>, CString) -> UInt64>
 private type FnBandjoinConst = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Float64, CPointer<Unit>) -> Int32>
 private type FnBandjoin = CFunc<(CPointer<CPointer<Unit>>, CPointer<CPointer<Unit>>, Int32, CPointer<Unit>) -> Int32>
 private type FnExtractArea = CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Int32, Int32, Int32, Int32, CPointer<Unit>) -> Int32>
@@ -127,6 +132,10 @@ private var fnGaussblur: ?FnResize = None
 private var fnExtractArea: ?FnExtractArea = None
 private var fnExtractBand: ?FnExtractBand = None
 private var fnColourspace: ?FnColourspace = None
+// ICC：按可选能力装载。老版本 libvips 缺符号时退回"忽略内嵌 profile"的旧行为，
+// 不阻断其它解码能力。
+private var fnIccTransform: ?FnIccTransform = None
+private var fnGetTypeof: ?FnGetTypeof = None
 private var fnCastUchar: ?FnOutOnly = None
 private var fnBandjoinConst: ?FnBandjoinConst = None
 private var fnBandjoin: ?FnBandjoin = None
@@ -185,6 +194,9 @@ private func ensureBackend(): Bool {
         let sArea = need("vips_extract_area")
         let sBand = need("vips_extract_band")
         let sCs = need("vips_colourspace")
+        // 可选：内嵌 ICC profile → sRGB。缺符号时保持旧行为（忽略 profile）。
+        let sIcc = symOf(handle, "vips_icc_transform")
+        let sTypeof = symOf(handle, "vips_image_get_typeof")
         let sCast = need("vips_cast_uchar")
         let sJoinConst = need("vips_bandjoin_const1")
         let sJoin = need("vips_bandjoin")
@@ -217,6 +229,16 @@ private func ensureBackend(): Bool {
         fnExtractArea = Some(CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Int32, Int32, Int32, Int32, CPointer<Unit>) -> Int32>(sArea))
         fnExtractBand = Some(CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Int32, CPointer<Unit>) -> Int32>(sBand))
         fnColourspace = Some(CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Int32, CPointer<Unit>) -> Int32>(sCs))
+        fnIccTransform = if (sIcc.isNull()) {
+            None
+        } else {
+            Some(CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, CString, CString, Int32, CPointer<Unit>) -> Int32>(sIcc))
+        }
+        fnGetTypeof = if (sTypeof.isNull()) {
+            None
+        } else {
+            Some(CFunc<(CPointer<Unit>, CString) -> UInt64>(sTypeof))
+        }
         fnCastUchar = Some(CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, CPointer<Unit>) -> Int32>(sCast))
         fnBandjoinConst = Some(CFunc<(CPointer<Unit>, CPointer<CPointer<Unit>>, Float64, CPointer<Unit>) -> Int32>(sJoinConst))
         fnBandjoin = Some(CFunc<(CPointer<CPointer<Unit>>, CPointer<CPointer<Unit>>, Int32, CPointer<Unit>) -> Int32>(sJoin))
@@ -231,6 +253,9 @@ private func ensureBackend(): Bool {
 }
 
 public class VipsApi {
+    // VipsIntent: PERCEPTUAL=0, RELATIVE=1, SATURATION=2, ABSOLUTE=3。
+    private static let ICC_INTENT_PERCEPTUAL: Int32 = 0
+
     public static func available(): Bool {
         ensureBackend()
     }
@@ -411,6 +436,50 @@ public class VipsApi {
             }
             case None => -1
         }
+    }
+
+    /**
+     * 图片是否带内嵌 ICC profile。
+     *
+     * 解码器（libvips 里的 libjpeg）不管 profile 内容如何都会把图标记成 sRGB，
+     * 所以 `colourspaceSRgb` 无法区分"真 sRGB"和"profile 描述了别的色彩空间"，
+     * 对后者是空操作。调用方必须先问这里。后端缺符号时返回 false（旧行为）。
+     */
+    public static func hasIccProfile(image: VipsImagePtr): Bool {
+        var has = false
+        match (fnGetTypeof) {
+            case Some(f) =>
+                let kIcc = unsafe { LibC.mallocCString("icc-profile-data") }
+                has = unsafe { f(CPointer<Unit>(image), kIcc) } != 0u64
+                unsafe { LibC.free(kIcc) }
+            case None => ()
+        }
+        return has
+    }
+
+    /**
+     * 用内嵌 ICC profile 把像素变换到 sRGB。
+     *
+     * 固定用 perceptual 意图：由非 XYZ 编码派生的 profile（如 JPEG XL 的 `XYB_Per`）
+     * 只实现 perceptual 表，其它意图会被 libvips 静默降级成"原样返回"。
+     */
+    public static func iccTransformToSrgb(_in: VipsImagePtr, out: CPointer<VipsImagePtr>): Int32 {
+        var rc = -1i32
+        match (fnIccTransform) {
+            case Some(f) =>
+                let kOut = unsafe { LibC.mallocCString("srgb") }
+                let kIntent = unsafe { LibC.mallocCString("intent") }
+                rc = unsafe {
+                    f(CPointer<Unit>(_in), CPointer<CPointer<Unit>>(out), kOut,
+                        kIntent, ICC_INTENT_PERCEPTUAL, CPointer<Unit>())
+                }
+                unsafe {
+                    LibC.free(kIntent)
+                    LibC.free(kOut)
+                }
+            case None => ()
+        }
+        return rc
     }
 
     public static func castUChar(_in: VipsImagePtr, out: CPointer<VipsImagePtr>): Int32 {
