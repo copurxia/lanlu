@@ -280,6 +280,20 @@ public class ScheduledTaskModel {
     }
 
     /**
+     * 获取到期任务 ID 集合（到期判断完全交给数据库，避免应用侧时间解析歧义）。
+     */
+    public static func getDueTaskIds(): HashSet<Int64> {
+        return ScheduledTaskDao.getDueTaskIds()
+    }
+
+    /**
+     * 获取最近一次到期还有多少秒（由数据库计算，无启用任务返回 None）。
+     */
+    public static func getSecondsUntilNextRun(): Option<Int64> {
+        return ScheduledTaskDao.getSecondsUntilNextRun()
+    }
+
+    /**
      * 分页获取定时任务列表
      */
     public static func getWithPagination(page: Int32, pageSize: Int32): ScheduledTaskPageResult {

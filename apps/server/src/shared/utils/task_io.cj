@@ -25,6 +25,15 @@ public class TaskIO {
         }
     }
 
+    /**
+     * 任务日志目录（供清理任务等使用）。
+     * 与 getLogPath/getOutputPath 同源，避免调用方各自写死相对路径导致路径漂移。
+     * 只返回路径字符串，不会因日志目录尚未创建而触发建目录。
+     */
+    public static func logRootDir(): String {
+        return rootDir.toString()
+    }
+
     public static func getLogPath(taskId: Int64): Path {
         ensureReady()
         return Path("${rootDir.toString()}/task_${taskId}.log")

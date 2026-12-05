@@ -3,6 +3,7 @@ package lanlu.contexts.task.infrastructure.persistence
 import csorm.*
 import lanlu.shared.config.*
 import lanlu.shared.utils.*
+import std.collection.*
 import stdx.log.*
 
 /**
@@ -41,14 +42,22 @@ public class ScheduledTaskData {
  */
 public class ScheduledTaskDao {
 
+    // 时间列统一输出为"本地墙钟时间"（YYYY-MM-DDTHH:MM:SS，不带时区偏移）。
+    //
+    // 旧实现用 TZH:TZM 追加偏移，但 scheduled_tasks 的时间列是 timestamp WITHOUT time zone：
+    // 这类列没有真实时区信息，to_char 只会恒输出 "+00"，前端 new Date("...T04:00:00+00:00")
+    // 会按 UTC 解析并加 8 小时，"下次执行 04:00" 就显示成 12:00。
+    //
+    // 现在不输出偏移：字符串语义即"库里存的本地墙钟时间"，与写入侧的 DateTime.toString()
+    // 采用的本地时刻保持一致，前端按本地时间渲染不会产生偏移。
     private static let SELECT_COLUMNS = """
         SELECT id, name, cron_expression, task_type, task_parameters, enabled,
                priority, timeout_seconds,
-               to_char(last_run_at, 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM'), last_run_status, last_error,
-               to_char(next_run_at, 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM'),
+               to_char(last_run_at, 'YYYY-MM-DD"T"HH24:MI:SS'), last_run_status, last_error,
+               to_char(next_run_at, 'YYYY-MM-DD"T"HH24:MI:SS'),
                run_count, success_count, failure_count,
-               to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM'),
-               to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM'),
+               to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS'),
+               to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SS'),
                created_by, updated_by
         FROM scheduled_tasks
     """
@@ -264,6 +273,10 @@ public class ScheduledTaskDao {
 
     /**
      * 获取到期的定时任务（next_run_at <= NOW()）
+     *
+     * 到期判断交给数据库完成：无论列是 timestamp 还是 timestamptz，
+     * PG 的 `next_run_at <= NOW()` 都按同一语义比较，不依赖应用侧把
+     * 文本解析成 DateTime（旧实现读写格式不对称，会因会话时区产生偏移）。
      */
     public static func getDueTasks(): Array<ScheduledTaskData> {
         let logger = getLogger("scheduled_task_dao")
@@ -286,6 +299,70 @@ public class ScheduledTaskDao {
             case None =>
                 logger.error("无法创建数据库连接")
                 return Array<ScheduledTaskData>()
+        }
+    }
+
+    /**
+     * 查询已到期任务 ID 集合（含 next_run_at 为空的启用任务为空，只返回明确到期的）。
+     *
+     * 供调度器按 ID 判断"是否到期"，把时间比较完全交给数据库，避免应用侧
+     * 解析 next_run_at 文本时的时区/格式歧义。
+     */
+    public static func getDueTaskIds(): HashSet<Int64> {
+        let logger = getLogger("scheduled_task_dao")
+        let due = HashSet<Int64>()
+        let sql = """
+            SELECT id FROM scheduled_tasks
+            WHERE enabled = TRUE
+              AND next_run_at IS NOT NULL
+              AND next_run_at <= NOW()
+        """
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let rows = db.raw<Int64>(sql, [], { row => row.getOrNullInt64(0) ?? 0 })
+                    for (id in rows) {
+                        if (id > 0) {
+                            due.add(id)
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.error("查询到期定时任务ID失败", ("error", e.message))
+                }
+            case None =>
+                logger.error("无法创建数据库连接")
+        }
+        return due
+    }
+
+    /**
+     * 查询距离最近一次到期还有多少秒（无启用任务时返回 None）。
+     *
+     * 由数据库直接做 `MIN(next_run_at) - NOW()`，应用侧完全不解析时间文本，
+     * 从而彻底避开 timestamp/timestamptz 与文本格式之间的时区歧义。
+     * 返回值可能 <= 0，表示已到期。
+     */
+    public static func getSecondsUntilNextRun(): Option<Int64> {
+        let logger = getLogger("scheduled_task_dao")
+        // HAVING 过滤掉"无启用任务"的情况，让查询返回 0 行而不是一行 NULL，
+        // 从而把 None 与"恰好 0 秒后到期"区分开（后者应立即检查）。
+        let sql = """
+            SELECT EXTRACT(EPOCH FROM (MIN(next_run_at) - NOW()))::BIGINT AS secs
+            FROM scheduled_tasks
+            WHERE enabled = TRUE AND next_run_at IS NOT NULL
+            HAVING MIN(next_run_at) IS NOT NULL
+        """
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    return db.rawOne<Int64>(sql, [], { row => row.getOrNullInt64(0) ?? 0 })
+                } catch (e: Exception) {
+                    logger.error("查询最近到期时间失败", ("error", e.message))
+                    return None
+                }
+            case None =>
+                logger.error("无法创建数据库连接")
+                return None
         }
     }
 

@@ -37,9 +37,6 @@ public class CronService {
     private var cacheLastRefreshTime: String = ""
     // 缓存刷新间隔（5分钟）
     private let cacheRefreshIntervalMs: Int64 = 300000
-    // 最近任务执行时间（用于动态调整等待间隔）
-    private var nearestTaskRunAt: String = ""
-
     // 周期性维护任务间隔（毫秒）
     private let maintenanceIntervalMs: Int64 = 60000  // 1分钟
     private var lastMaintenanceTime: Int64 = 0
@@ -135,7 +132,7 @@ public class CronService {
      */
     private func runScheduleLoop(): Unit {
         let logger = getLogger("cron_service")
-        logger.debug("Schedule loop started with dynamic interval optimization")
+        logger.info("Schedule loop started")
 
         // 初始加载任务缓存
         refreshTaskCache()
@@ -167,7 +164,7 @@ public class CronService {
             }
         }
 
-        logger.debug("Schedule loop stopped")
+        logger.info("Schedule loop stopped")
     }
 
     /**
@@ -228,97 +225,45 @@ public class CronService {
         try {
             taskCache = ScheduledTaskModel.getEnabledTasks()
             cacheLastRefreshTime = DateTime.now().toString()
-            
-            // 计算最近任务执行时间
-            nearestTaskRunAt = calculateNearestTaskRunAt()
-            
+
             let logger = getLogger("cron_service")
-            logger.debug("Task cache refreshed", ("task_count", taskCache.size.toString()))
+            logger.info("Task cache refreshed", ("task_count", taskCache.size.toString()))
         } finally {
             cacheMutex.unlock()
         }
     }
 
     /**
-     * 计算最近的任务执行时间（使用 DateTime 精确计算）
-     */
-    private func calculateNearestTaskRunAt(): String {
-        let now = DateTime.now()
-        var nearest: String = ""
-
-        for (task in taskCache) {
-            if (task.nextRunAt.size > 0) {
-                // 尝试解析任务时间，如果解析失败则跳过
-                match (DateTime.tryParse(task.nextRunAt)) {
-                    case Some(taskTime) =>
-                        // 如果任务时间在当前时间之后，且比当前最近时间更近，则更新
-                        if (taskTime > now) {
-                            if (nearest.size == 0) {
-                                nearest = task.nextRunAt
-                            } else {
-                                match (DateTime.tryParse(nearest)) {
-                                    case Some(nearestTime) =>
-                                        if (taskTime < nearestTime) {
-                                            nearest = task.nextRunAt
-                                        }
-                                    case None => ()
-                                }
-                            }
-                        }
-                    case None =>
-                        // 时间解析失败，跳过该任务
-                        ()
-                }
-            }
-        }
-        return nearest
-    }
-
-    /**
-     * 计算下一次等待时间（使用 DateTime 精确计算）
+     * 计算下一次等待时间。
+     *
+     * 到期时间由数据库算成"还剩多少秒"（MIN(next_run_at) - NOW()），
+     * 应用侧不再解析时间文本，这样 timestamp / timestamptz 两种列类型、
+     * 以及带偏移的文本格式都不会造成时区错位。
      */
     private func calculateNextWaitTime(): Int64 {
-        let now = DateTime.now()
-
-        cacheMutex.lock()
-        try {
-            // 如果没有任务，等待较长时间
-            if (nearestTaskRunAt.size == 0) {
-                return cacheRefreshIntervalMs / 2  // 等待2.5分钟
-            }
-
-            // 解析最近任务时间
-            match (DateTime.tryParse(nearestTaskRunAt)) {
-                case Some(taskTime) =>
-                    // 如果最近任务已到期，立即检查
-                    if (taskTime <= now) {
-                        return baseCheckIntervalMs  // 1秒
-                    }
-
-                    // 计算到任务执行的时间差
-                    let timeDiff = taskTime - now
-                    // 转换为毫秒
-                    let waitMillis = timeDiff.toMilliseconds()
-
-                    // 根据时间差动态调整等待间隔
-                    let minWait: Int64 = baseCheckIntervalMs  // 最少1秒
-                    let maxWait: Int64 = 60000  // 最多等1分钟
-
-                    // 如果任务很快就要执行（< 30秒），使用短间隔
-                    // 否则根据实际时间差计算，但不超过maxWait
-                    if (waitMillis <= 30000) {
-                        return minWait
-                    } else if (waitMillis >= maxWait) {
-                        return maxWait
-                    } else {
-                        return waitMillis
-                    }
-                case None =>
-                    // 时间解析失败，返回默认间隔
+        match (ScheduledTaskModel.getSecondsUntilNextRun()) {
+            case None =>
+                // 没有启用的定时任务：等半个缓存刷新周期再检查
+                return cacheRefreshIntervalMs / 2
+            case Some(secondsLeft) =>
+                if (secondsLeft <= 0) {
+                    // 已到期，立即检查
                     return baseCheckIntervalMs
-            }
-        } finally {
-            cacheMutex.unlock()
+                }
+
+                let waitMillis = secondsLeft * 1000
+
+                // 根据剩余时间动态调整等待间隔
+                let minWait: Int64 = baseCheckIntervalMs  // 最少1秒
+                let maxWait: Int64 = 60000  // 最多等1分钟
+
+                if (waitMillis <= 30000) {
+                    return minWait
+                } else if (waitMillis >= maxWait) {
+                    return maxWait
+                } else {
+                    return waitMillis
+                }
         }
     }
 
@@ -348,29 +293,34 @@ public class CronService {
     }
 
     /**
-     * 从缓存检查并触发到期任务（使用 DateTime 精确计算）
+     * 检查并触发到期任务。
+     *
+     * "是否到期"由数据库判定（next_run_at <= NOW()），应用侧只按 ID 匹配缓存，
+     * 不再解析 next_run_at 文本。
      */
     private func checkAndTriggerDueTasksFromCache(): Unit {
         let logger = getLogger("cron_service")
-        let now = DateTime.now()
+
+        // 数据库给出当前到期的任务 ID 集合
+        let dueIds = ScheduledTaskModel.getDueTaskIds()
+        if (dueIds.size == 0) {
+            return
+        }
 
         cacheMutex.lock()
         let tasksToTrigger = ArrayList<ScheduledTask>()
 
         try {
-            // 找出所有到期的任务
             for (task in taskCache) {
-                if (task.nextRunAt.size > 0) {
-                    // 使用 DateTime 精确比较任务时间
-                    match (DateTime.tryParse(task.nextRunAt)) {
-                        case Some(taskTime) =>
-                            if (taskTime <= now) {
-                                tasksToTrigger.add(task)
-                            }
-                        case None =>
-                            // 时间解析失败，跳过该任务
-                            logger.debug("Failed to parse task time", ("task_id", task.id.toString()), ("time", task.nextRunAt))
+                if (dueIds.contains(task.id)) {
+                    if (task.nextRunAt.size == 0) {
+                        // 到期但缺少 next_run_at 文本，说明写入侧有问题，记录便于排查
+                        logger.warn("Due task has empty next_run_at",
+                            ("task_id", task.id.toString()),
+                            ("name", task.name),
+                            ("cron", task.cronExpression))
                     }
+                    tasksToTrigger.add(task)
                 }
             }
         } finally {
@@ -384,7 +334,7 @@ public class CronService {
                 break
             }
 
-            logger.debug("Triggering scheduled task from cache", ("id", task.id.toString()), ("name", task.name), ("type", task.taskType))
+            logger.info("Triggering scheduled task", ("id", task.id.toString()), ("name", task.name), ("type", task.taskType))
 
             // 触发任务执行
             let success = triggerTask(task)
@@ -397,18 +347,15 @@ public class CronService {
             }
 
             // 计算并更新下次执行时间
-            ScheduledTaskModel.updateNextRunTime(task.id)
+            if (!ScheduledTaskModel.updateNextRunTime(task.id)) {
+                logger.error("Failed to update next_run_at, task may retrigger repeatedly",
+                    ("task_id", task.id.toString()),
+                    ("name", task.name),
+                    ("cron", task.cronExpression))
+            }
 
             // 更新缓存中的下次执行时间
             updateTaskInCache(task.id)
-        }
-
-        // 更新最近任务时间
-        cacheMutex.lock()
-        try {
-            nearestTaskRunAt = calculateNearestTaskRunAt()
-        } finally {
-            cacheMutex.unlock()
         }
     }
 
@@ -445,7 +392,6 @@ public class CronService {
         try {
             taskCache = Array<ScheduledTask>()
             cacheLastRefreshTime = ""
-            nearestTaskRunAt = ""
         } finally {
             cacheMutex.unlock()
         }
@@ -482,7 +428,7 @@ public class CronService {
         // 通知TaskPool有新任务
         TaskPoolService.getInstance().notifyTaskAvailable()
 
-        logger.debug("Created task for scheduled task",
+        logger.info("Created task for scheduled task",
             ("task_id", task.id.toString()),
             ("scheduled_task_id", scheduledTask.id.toString()),
             ("type", taskType))
@@ -722,7 +668,7 @@ public class CronService {
             "定时清理日志",
             "0 4 * * *",
             "clear_log",
-            "{\"maxAgeDays\":7}",  // 清理7天前的任务日志
+            "{\"maxAgeDays\":7,\"cleanSystemLog\":true}",  // 清理7天前的任务日志与系统日志归档
             true,  // 默认启用，日志清理是安全的维护操作
             40
         )
