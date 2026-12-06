@@ -968,8 +968,6 @@
       "description": "管理系统的核心配置参数",
       "storage": "存储设置",
       "webui": "WebUI 设置",
-      "webuiNotice": "备用 WebUI 允许你用自定义目录中的前端静态文件替代内置界面（类似 qBittorrent 的「使用备用 WebUI」）。",
-      "webuiHint": "目录需包含 index.html；保存后刷新页面即可生效，无需重启服务。目录无效时自动回退到内置界面。",
       "task": "任务设置",
       "performance": "性能设置",
       "server": "服务器设置",

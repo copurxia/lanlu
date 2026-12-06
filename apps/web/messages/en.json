@@ -968,8 +968,6 @@
       "description": "Manage system core configuration parameters",
       "storage": "Storage Settings",
       "webui": "WebUI Settings",
-      "webuiNotice": "The alternative WebUI lets you replace the built-in interface with static frontend files from a custom directory (similar to qBittorrent’s \"Use alternative WebUI\").",
-      "webuiHint": "The directory must contain index.html. Refresh the page after saving; no restart is required. If the directory is invalid, the built-in interface is used automatically.",
       "task": "Task Settings",
       "performance": "Performance Settings",
       "server": "Server Settings",

@@ -345,13 +345,6 @@ export default function SystemSettingsPage() {
                   </div>
                 )}
 
-                {category.id === 'webui' && (
-                  <div className="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
-                    <p>{t('settings.system.webuiNotice')}</p>
-                    <p className="mt-2">{t('settings.system.webuiHint')}</p>
-                  </div>
-                )}
-
                 {settings[category.id]?.map((setting) => (
                   <div key={setting.key}>
                     {renderSettingInput(setting)}
