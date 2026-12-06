@@ -4,7 +4,7 @@
     "title": "Lanlu API",
     "version": "1.0.0"
   },
-  "openapi": "3.0.0",
+  "openapi": "3.1.0",
   "paths": {
     "/api/admin/categories": {
       "get": {
@@ -1636,7 +1636,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -1716,8 +1716,10 @@
                                 "type": "integer"
                               },
                               "createdAt": {
-                                "nullable": true,
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "id": {
                                 "format": "int64",
@@ -1789,8 +1791,10 @@
                               "type": "integer"
                             },
                             "createdAt": {
-                              "nullable": true,
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "id": {
                               "format": "int64",
@@ -1861,7 +1865,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -1908,7 +1912,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -1955,7 +1959,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2110,8 +2114,10 @@
                               "type": "integer"
                             },
                             "createdAt": {
-                              "nullable": true,
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "id": {
                               "format": "int64",
@@ -2194,7 +2200,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2285,8 +2291,10 @@
                               "type": "integer"
                             },
                             "createdAt": {
-                              "nullable": true,
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "id": {
                               "format": "int64",
@@ -2346,7 +2354,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2392,8 +2400,10 @@
                               "type": "integer"
                             },
                             "createdAt": {
-                              "nullable": true,
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "id": {
                               "format": "int64",
@@ -2452,7 +2462,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2578,7 +2588,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2625,7 +2635,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2709,7 +2719,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2745,7 +2755,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -2818,7 +2828,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -3040,7 +3050,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -3076,7 +3086,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -3334,8 +3344,10 @@
                               "type": "integer"
                             },
                             "createdAt": {
-                              "nullable": true,
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "id": {
                               "format": "int64",
@@ -3486,8 +3498,10 @@
                               "type": "integer"
                             },
                             "createdAt": {
-                              "nullable": true,
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "id": {
                               "format": "int64",
@@ -3607,7 +3621,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"
@@ -3680,7 +3694,7 @@
                       "type": "integer"
                     },
                     "data": {
-                      "nullable": true
+                      "type": "null"
                     },
                     "message": {
                       "type": "string"

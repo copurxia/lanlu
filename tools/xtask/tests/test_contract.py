@@ -67,7 +67,11 @@ class WriteContractTests(unittest.TestCase):
             code, payload = c.write_contract(raw, spec, check=False)
             self.assertEqual(code, 0)
             self.assertTrue(spec.is_file())
-            self.assertEqual(spec.read_text(encoding="utf-8"), c.canonical_json_text(c.load_json(raw)))
+            # issue #43：写入时统一升级到 3.1.0（raw 是 3.0.0）
+            self.assertEqual(
+                spec.read_text(encoding="utf-8"),
+                c.canonical_json_text(c.upgrade_spec_31(c.load_json(raw))),
+            )
             code, payload = c.write_contract(raw, spec, check=True)
             self.assertEqual(code, 0)
             self.assertFalse(payload["changed"])
@@ -344,3 +348,88 @@ class AffectedClosureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpgradeSpec31Tests(unittest.TestCase):
+    """issue #43：OpenAPI 3.0 → 3.1 后处理（方案 B，不 fork ignite）。"""
+
+    def test_version_bumped(self) -> None:
+        self.assertEqual(c.upgrade_spec_31({"openapi": "3.0.0"})["openapi"], "3.1.0")
+
+    def test_nullable_with_type_becomes_type_array(self) -> None:
+        schema = {"type": "string", "nullable": True}
+        self.assertEqual(c.upgrade_spec_31(schema), {"type": ["string", "null"]})
+
+    def test_nullable_without_type_becomes_null_type(self) -> None:
+        # SCHEMA_NULL（envelope data=null）语义
+        self.assertEqual(c.upgrade_spec_31({"nullable": True}), {"type": "null"})
+
+    def test_nullable_false_is_dropped(self) -> None:
+        self.assertEqual(
+            c.upgrade_spec_31({"type": "string", "nullable": False}), {"type": "string"}
+        )
+
+    def test_recurses_into_nested_structures(self) -> None:
+        spec = {
+            "openapi": "3.0.0",
+            "paths": {
+                "/x": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "createdAt": {
+                                                    "type": "string",
+                                                    "nullable": True,
+                                                }
+                                            },
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        upgraded = c.upgrade_spec_31(spec)
+        prop = upgraded["paths"]["/x"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]["properties"]["createdAt"]
+        self.assertEqual(prop, {"type": ["string", "null"]})
+        self.assertEqual(upgraded["openapi"], "3.1.0")
+
+    def test_validate_accepts_type_array_null(self) -> None:
+        errors: list[str] = []
+        c.validate_value(
+            {"type": ["string", "null"]}, None, "/p", fixture="f", errors=errors
+        )
+        c.validate_value(
+            {"type": ["string", "null"]}, "abc", "/p", fixture="f", errors=errors
+        )
+        self.assertEqual(errors, [])
+
+    def test_validate_null_type_rejects_non_null(self) -> None:
+        errors: list[str] = []
+        c.validate_value({"type": "null"}, "x", "/p", fixture="f", errors=errors)
+        self.assertEqual(len(errors), 1)
+
+    def test_write_contract_upgrades_raw_to_31(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw.json"
+            spec = Path(tmp) / "spec.json"
+            raw.write_text(
+                '{"openapi":"3.0.0","paths":{}}',
+                encoding="utf-8",
+            )
+            code, payload = c.write_contract(raw, spec, check=False)
+            self.assertEqual(code, 0)
+            on_disk = json.loads(spec.read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["openapi"], "3.1.0")

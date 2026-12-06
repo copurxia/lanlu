@@ -80,7 +80,7 @@
 | D-05 | 工具链单一事实源放 `toolchain/` | 允许按 target 声明例外：server 1.2.0，desktop 暂留 1.1.x。`xtask doctor` 校验 workflow、manifest、lock 与事实源一致。Phase 0 做一次 desktop 升 1.2.0 的验证性构建，成功则消除例外 |
 | D-06 | 覆盖率先测基线，再 ratchet | 禁止现在拍 70%。先出报告，再按包锁 baseline，最后对增量/核心包阻断。`--branches` 只报告 |
 | D-07 | Windows/OHOS 分档承诺 | Windows 承诺编译 + FFI 子集 + 无 GUI 冒烟；OHOS 主机逻辑自动化，设备侧 TestClass 粒度 + `ability_delegator`（SA 65866）就绪性前置检查 + release 人工清单。后者仅单例社区报告，未证实为普遍约束 |
-| D-08 | 契约复用 ignite，而不是另写一套描述 | 用 `app.interfaceSpecs()` + `SwaggerGenerator` 导出；先接受 OpenAPI 3.0.0，3.1 升级单独立项 |
+| D-08 | 契约复用 ignite，而不是另写一套描述 | 用 `app.interfaceSpecs()` + `SwaggerGenerator` 导出；**3.1 已升级（issue #43，2026-12-06，方案 B）**：生成器仍出 3.0.0，`contract write` 的 canonical 流水线统一 `upgrade_spec_31` 后处理（nullable→类型数组），入库 artifact 为 3.1.0；breaking 两侧归一后比较，跨版本基线不误报 |
 | D-09 | 服务端 L2 用同进程真实 HTTP + 真 Postgres | 抽出 `bootstrapForTest()`，调用 `handleForTest`。controller 当前直接依赖静态 DAO，不能假装已有 fake repository 缝隙 |
 | D-10 | 统一报告消费层 | `summary.json` 是 CI、PR 评论和 AI 自诊断的机器接口；cjpm XML 非 JUnit 同构，必须自建适配器 |
 | D-11 | pnpm 版本先统一到 10.33.0 | `frontend/package.json:6` 与 `apps/extension/package.json:6` 已声明 10.33.0，`extension.yml:19` 已在工作树改为 10.33.0；workspace 迁移另开 PR |

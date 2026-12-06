@@ -35,13 +35,17 @@ python3 -m tools.xtask contract check --base origin/nightly   # v1 breaking
 
 ## 版本规则
 
-- 文件名为 `lanlu.v1.json`，`info.version = 1.0.0`，OpenAPI **3.0.0**。
+- 文件名为 `lanlu.v1.json`，`info.version = 1.0.0`，OpenAPI **3.1.0**。
 - **v1 只允许追加**：新增 path/method/字段/可选字段可以；删除字段/路由/响应、
   改类型、把可选字段变 required、收紧 enum 都是 breaking，必须升 v2 并双版本并存。
 - breaking 检查默认用内置 append-only 规则（`tools/xtask/contract.py`）；配置
   `OASDIFF_BIN` 或 `vars.OASDIFF_URL` 后可委托 oasdiff。CI 不无条件从 GitHub 拉二进制
   （国内 runner 出口不可靠）。
-- OpenAPI 3.1 升级单独立项（ignite 生成器写死 3.0.0）。
+- OpenAPI **3.1 已落地（issue #43，方案 B）**：ignite 生成器仍输出 3.0.0，
+  `contract write` 在 canonical 流水线中统一升级（`upgrade_spec_31`）：
+  `nullable: true` + `type` → `type: [X, "null"]`；裸 `{"nullable": true}`
+  （SCHEMA_NULL，data=null 语义）→ `{"type": "null"}`；`nullable: false` 删除。
+  breaking 比较两侧均先归一到 3.1 形态，跨版本基线不误报。
 
 ## fixture 约定
 

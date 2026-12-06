@@ -49,3 +49,8 @@ packages/cangjie-gui-p0/
 
 # 本地性能审计/压测工作区（基准库、日志、脚本产物），禁止入库。
 .rocksdb-audit/
+
+# 覆盖率插桩产物（cjcov/coverage 运行时生成，勿入库）
+cov_output/
+*.gcda
+*.gcno

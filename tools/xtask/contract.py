@@ -66,9 +66,44 @@ def canonical_json_text(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
+def upgrade_spec_31(payload: Any) -> Any:
+    """OpenAPI 3.0 → 3.1 后处理（issue #43 方案 B：不 fork ignite 生成器）。
+
+    ignite 的 SwaggerGenerator 写死 ``"openapi": "3.0.0"``，这里在 canonical
+    流水线里统一升级，使入库 artifact 为 3.1.0：
+
+    - ``"openapi": "3.0.0"`` → ``"3.1.0"``；
+    - ``{"type": "X", "nullable": true}`` → ``{"type": ["X", "null"]}``（3.1 的
+      类型数组方言，JSON Schema 2020-12）；
+    - 无 ``type`` 的 ``{"nullable": true}``（SCHEMA_NULL 语义：值为 null）
+      → ``{"type": "null"}``；
+    - ``nullable: false`` 直接删除（3.1 默认不可空）。
+
+    其余键原样保留；递归处理 dict 与 list。
+    """
+    if isinstance(payload, dict):
+        result = {key: upgrade_spec_31(value) for key, value in payload.items()}
+        if result.get("openapi") == "3.0.0":
+            result["openapi"] = "3.1.0"
+        nullable = result.pop("nullable", None)
+        if nullable is True:
+            declared_type = result.get("type")
+            if isinstance(declared_type, str):
+                result["type"] = [declared_type, "null"]
+            elif declared_type is None:
+                # SCHEMA_NULL（{"nullable": true}）在 envelope 里语义就是 data=null
+                result["type"] = "null"
+        elif nullable is False:
+            pass  # 已被 pop，无需保留
+        return result
+    if isinstance(payload, list):
+        return [upgrade_spec_31(item) for item in payload]
+    return payload
+
+
 def write_contract(raw_path: Path, spec_path: Path, *, check: bool) -> tuple[int, dict]:
-    """规范化 raw_path 的生成物并与 spec_path 比对/写入。"""
-    generated = canonical_json_text(load_json(raw_path))
+    """规范化 raw_path 的生成物（含 3.0→3.1 升级）并与 spec_path 比对/写入。"""
+    generated = canonical_json_text(upgrade_spec_31(load_json(raw_path)))
     current = ""
     if spec_path.exists():
         current = spec_path.read_text(encoding="utf-8")
@@ -167,8 +202,10 @@ def check_spec(spec: dict, fixtures_dir: Path | None = None) -> list[str]:
     """返回错误列表；空列表 = 通过。"""
     errors: list[str] = []
 
-    if spec.get("openapi") != "3.0.0":
-        errors.append(f"pointer=/openapi expected=3.0.0 actual={spec.get('openapi')!r}")
+    if spec.get("openapi") not in ("3.0.0", "3.1.0"):
+        errors.append(
+            f"pointer=/openapi expected=3.0.0|3.1.0 actual={spec.get('openapi')!r}"
+        )
     info = spec.get("info")
     if not isinstance(info, dict) or not str(info.get("version", "")).strip():
         errors.append("pointer=/info/version expected=non-empty actual=<missing>")
@@ -240,6 +277,10 @@ def validate_value(
         return
     if value is None and schema.get("nullable") is True:
         return
+    declared_types = schema.get("type")
+    if isinstance(declared_types, list) and value is None and "null" in declared_types:
+        # 3.1 类型数组方言：["string", "null"]
+        return
     if "allOf" in schema and isinstance(schema["allOf"], list):
         for index, part in enumerate(schema["allOf"]):
             validate_value(part, value, f"{pointer}/allOf/{index}", fixture=fixture, errors=errors)
@@ -249,6 +290,28 @@ def validate_value(
         )
         return
     expected = schema.get("type")
+    if isinstance(expected, list):
+        # 3.1 类型数组：任一非 null 类型命中即通过（null 已在上方提前返回）
+        candidates = [t for t in expected if t != "null"]
+        if not candidates:
+            if value is not None:
+                errors.append(
+                    f"pointer={pointer} expected=null actual={_type_name(value)} fixture={fixture}"
+                )
+            return
+        if _type_name(value) in candidates:
+            expected = _type_name(value)
+        else:
+            errors.append(
+                f"pointer={pointer} expected={'|'.join(expected)} actual={_type_name(value)} fixture={fixture}"
+            )
+            return
+    if expected == "null":
+        if value is not None:
+            errors.append(
+                f"pointer={pointer} expected=null actual={_type_name(value)} fixture={fixture}"
+            )
+        return
     if expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
         errors.append(
             f"pointer={pointer} expected=integer actual={_type_name(value)} fixture={fixture}"
@@ -606,7 +669,9 @@ def contract_check(
             else:
                 oasdiff_usable = False
                 if oasdiff:
-                    base_file = write_json_for_breaking(root, previous_text, root / "target" / "contract" / "base.json")
+                    # 与内置路径同理：base 归一到 3.1 形态，避免跨版本误报
+                    normalized_base = canonical_json_text(upgrade_spec_31(previous))
+                    base_file = write_json_for_breaking(root, normalized_base, root / "target" / "contract" / "base.json")
                     code, report = try_oasdiff(oasdiff, base_file, spec_path)
                     if code is None:
                         payload["warnings"].append(report)
@@ -621,7 +686,11 @@ def contract_check(
                         if code != 0:
                             payload["errors"].append(f"oasdiff breaking failed (exit {code})")
                 if not oasdiff_usable:
-                    breaking = breaking_changes(previous, spec)
+                    # 3.0→3.1 迁移（issue #43）：base 可能仍是 3.0 形态（nullable 字段），
+                    # 两侧统一升级到 3.1 类型数组方言后再比较，避免形态差异误报 breaking
+                    breaking = breaking_changes(
+                        upgrade_spec_31(previous), upgrade_spec_31(spec)
+                    )
                     payload["breaking"] = {
                         "checked": True,
                         "tool": "builtin-v1-append-only",
@@ -640,8 +709,8 @@ def contract_breaking(
     head_path: Path,
     oasdiff: str | None = None,
 ) -> tuple[int, dict]:
-    base = load_json(base_path)
-    head = load_json(head_path)
+    base = upgrade_spec_31(load_json(base_path))
+    head = upgrade_spec_31(load_json(head_path))
     if oasdiff:
         code, report = try_oasdiff(oasdiff, base_path, head_path)
         if code is not None:
