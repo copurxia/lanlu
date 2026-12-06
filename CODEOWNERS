@@ -1,0 +1,27 @@
+# CODEOWNERS（issue #30 / testing-roadmap §9.4）
+#
+# 目的：保护 CI 工作流、测试基建、契约与工具链配置，防止 AI/常规提交绕过门禁。
+#
+# 说明：
+# - Gitea 侧 owner 是 @copur；GitHub 镜像侧是 @copurxia。两家平台都会忽略
+#   匹配不到的用户，因此两个 handle 并列写出，各自生效各自的。
+# - 分支保护规则需要 owner 在平台侧配置（Gitea: 分支设置 → 受保护分支；
+#   GitHub: Settings → Branches）。在保护规则开启前，本文件仅作为
+#   「改动需 owner 确认」的清单记录，见 AGENTS.md。
+
+# CI 工作流
+/.github/workflows/        @copur @copurxia
+/.gitea/workflows/         @copur @copurxia
+
+# 测试基建与统一入口
+/tools/xtask/              @copur @copurxia
+/justfile                  @copur @copurxia
+
+# API 契约
+/contracts/                @copur @copurxia
+
+# 工具链单一事实源
+/toolchain/                @copur @copurxia
+
+# 依赖白名单规则
+/tools/deps-rules.toml     @copur @copurxia
