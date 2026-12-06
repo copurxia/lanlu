@@ -13,8 +13,15 @@ import std.sync.*
  * 语句名：SQL 文本经 FNV-1a 64 哈希 + 参数个数编码成 "llpg_<hash>_<n>"，
  * 保证不同 SQL/参数形状不冲突；PG 语句名在连接内唯一即可。
  *
- * LRU：访问即移到队尾；超过 capacity 淘汰队首并 DEALLOCATE（忽略失败——
- * 连接已断时 DEALLOCATE 也会失败，语句随连接销毁）。capacity<=0 关闭缓存。
+ * LRU：访问即移到队尾；超过 capacity 淘汰队首，并把被淘汰的语句名【返回给调用方】，
+ * 由调用方在连接空闲时执行 DEALLOCATE。
+ *
+ * 关键不变量（修复 42P05 的根据）：缓存里没有的语句名，服务端也一定没有。
+ * 因此淘汰时绝不能只从缓存里删名而不 DEALLOCATE——否则服务端残留同名语句，
+ * 下次 PQprepare 同名会返回 42P05；若此时正处于显式事务块内，该错误会把事务
+ * 置为中止（后续语句全部 25P02），整个事务回滚。
+ * 若连接正处于事务块内、无法安全 DEALLOCATE，调用方应放弃淘汰（走 PQexecParams），
+ * 见 connection.cj 的 canRegisterNewStmt。
  *
  * 并发：单个 PGconn 非线程安全，同一时刻只会有一条仓颉线程在使用某条连接
  * （池的借还语义 + 事务 ThreadLocal 钉连接），因此缓存本身不需要独立锁；
@@ -46,6 +53,9 @@ public class StmtCache {
         "llpg_" + fnv1a64(sql).toString() + "_" + nParams.toString()
     }
 
+    /** 是否还有空位：无需淘汰即可登记。 */
+    public func hasRoom(): Bool { order.size < capacity }
+
     /** 命中则返回语句名并刷新 LRU；未命中返回 None（调用方负责 PQprepare）。 */
     public func lookup(name: String): ?String {
         if (!enabled() || name.isEmpty()) {
@@ -60,44 +70,30 @@ public class StmtCache {
         return None
     }
 
-    /** PQprepare 成功后登记。超出容量淘汰最旧。 */
-    public func register(name: String, sql: String): Unit {
+    /**
+     * PQprepare 成功后登记；返回本次因容量淘汰的语句名。
+     * 调用方必须对这些名字执行 DEALLOCATE（仅在连接空闲时），否则会破坏
+     * "缓存无此名 ⇒ 服务端无此名" 的不变量，进而触发 42P05。
+     */
+    public func register(name: String, sql: String): Array<String> {
         if (!enabled() || name.isEmpty()) {
-            return
+            return Array<String>()
         }
         if (names.contains(name)) {
             touch(name)
-            return
+            return Array<String>()
         }
+        let evicted = ArrayList<String>()
         while (order.size >= capacity) {
             let oldest = order[0]
             order.remove(at: 0)
             names.remove(oldest)
             evictions += 1
-            // 注意：DEALLOCATE 由调用方（连接持有者）执行，这里只记淘汰名。
+            evicted.add(oldest)
         }
         order.add(name)
         names[name] = sql
-    }
-
-    /** 取被淘汰（应 DEALLOCATE）的语句名（register 内部淘汰时无法通知调用方，改为显式两段式）。 */
-    public func registerCollectingEvictions(name: String, sql: String, evicted: (String) -> Unit): Unit {
-        if (!enabled() || name.isEmpty()) {
-            return
-        }
-        if (names.contains(name)) {
-            touch(name)
-            return
-        }
-        while (order.size >= capacity) {
-            let oldest = order[0]
-            order.remove(at: 0)
-            names.remove(oldest)
-            evictions += 1
-            evicted(oldest)
-        }
-        order.add(name)
-        names[name] = sql
+        return evicted.toArray()
     }
 
     /** 语句执行失败（如 42P05/0A000）后从缓存移除并计入回退。 */

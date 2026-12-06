@@ -296,92 +296,96 @@ public class TagDao {
      * @return 是否更新成功
      */
     public static func updateArchiveTags(archiveId: String, tagsString: String): Bool {
-        match (DatabaseConfig.getDatabase()) {
-            case None => false
-            case Some(db) =>
-                try {
-                    // Ensure archive root metadata exists and resolve metadata id.
-                    var metadataId: Int64 = 0
-                    let getMetadataSql = """
-                        SELECT id
-                        FROM metadata_objects
-                        WHERE entity_type = 'archive' AND entity_id = $1
-                        LIMIT 1
+        // DELETE + 逐条 INSERT 必须原子：否则中途失败会留下"删了一半/插了一半"的残缺标签，
+        // 且调用方拿到 false 时数据库已经处于不一致状态。
+        // 缓存版本递增放在事务之外：事务回滚时不应留下已推进的版本号。
+        var ok = false
+        try {
+            ok = DatabaseConfig.withTransaction({ db =>
+                // Ensure archive root metadata exists and resolve metadata id.
+                var metadataId: Int64 = 0
+                let getMetadataSql = """
+                    SELECT id
+                    FROM metadata_objects
+                    WHERE entity_type = 'archive' AND entity_id = $1
+                    LIMIT 1
+                """
+                match (db.rawOne<Int64>(getMetadataSql, [vtext(archiveId)], { row => row.getInt64(0) })) {
+                    case Some(id) => metadataId = id
+                    case None => ()
+                }
+
+                if (metadataId <= 0) {
+                    let createMetadataSql = """
+                        INSERT INTO metadata_objects (
+                            entity_type, entity_id, title, description, created_at, updated_at
+                        )
+                        SELECT
+                            'archive',
+                            a.arcid,
+                            '',
+                            '',
+                            CURRENT_TIMESTAMP,
+                            CURRENT_TIMESTAMP
+                        FROM archives a
+                        WHERE a.arcid = $1
+                        RETURNING id
                     """
-                    match (db.rawOne<Int64>(getMetadataSql, [vtext(archiveId)], { row => row.getInt64(0) })) {
+                    match (db.rawOne<Int64>(createMetadataSql, [vtext(archiveId)], { r => r.getInt64(0) })) {
                         case Some(id) => metadataId = id
                         case None => ()
                     }
-
-                    if (metadataId <= 0) {
-                        let createMetadataSql = """
-                            INSERT INTO metadata_objects (
-                                entity_type, entity_id, title, description, created_at, updated_at
-                            )
-                            SELECT
-                                'archive',
-                                a.arcid,
-                                '',
-                                '',
-                                CURRENT_TIMESTAMP,
-                                CURRENT_TIMESTAMP
-                            FROM archives a
-                            WHERE a.arcid = $1
-                            RETURNING id
-                        """
-                        match (db.rawOne<Int64>(createMetadataSql, [vtext(archiveId)], { r => r.getInt64(0) })) {
-                            case Some(id) => metadataId = id
-                            case None => ()
-                        }
-                    }
-                    if (metadataId <= 0) {
-                        return false
-                    }
-
-                    // Delete existing tags for this archive metadata object.
-                    db.execRaw("DELETE FROM metadata_tags WHERE metadata_id = $1", [vint(metadataId)])
-
-                    // 如果标签字符串为空，直接返回
-                    if (tagsString.size == 0 || tagsString == "") {
-                        db.execRaw("UPDATE metadata_objects SET updated_at = CURRENT_TIMESTAMP WHERE id = $1", [vint(metadataId)])
-                        let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("updateArchiveTags:${archiveId}")
-                        return true
-                    }
-
-                    // 解析标签字符串
-                    let tags = normalizeTags(parseTagsString(tagsString).toArray())
-
-                    if (!ensureTagDictionaryEntriesWithConnection(db, tags)) {
-                        return false
-                    }
-
-                    // 为每个标签创建或获取标签ID，并建立关联
-                    for (tag in tags) {
-                        let (namespace, name) = parseTagName(tag)
-                        let normalizedTag = if (namespace.size > 0) { "${namespace}:${name}" } else { name }
-                        if (normalizedTag.trimAscii().size == 0) {
-                            continue
-                        }
-
-                        // Write unified relation into metadata_tags.
-                        let insertRelationSql = """
-                            INSERT INTO metadata_tags (metadata_id, tag)
-                            SELECT $1, $2
-                            WHERE NOT EXISTS (
-                                SELECT 1 FROM metadata_tags WHERE metadata_id = $3 AND tag = $4
-                            )
-                        """
-                        db.execRaw(insertRelationSql, [vint(metadataId), vtext(normalizedTag), vint(metadataId), vtext(normalizedTag)])
-                    }
-
-                    db.execRaw("UPDATE metadata_objects SET updated_at = CURRENT_TIMESTAMP WHERE id = $1", [vint(metadataId)])
-                    let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("updateArchiveTags:${archiveId}")
-                    true
-                } catch (e: Exception) {
-                    getLogger("tag_dao").error("Error updating archive tags", ("error", e.message))
-                    false
                 }
+                if (metadataId <= 0) {
+                    return false
+                }
+
+                // Delete existing tags for this archive metadata object.
+                db.execRaw("DELETE FROM metadata_tags WHERE metadata_id = $1", [vint(metadataId)])
+
+                // 如果标签字符串为空，直接返回
+                if (tagsString.size == 0 || tagsString == "") {
+                    db.execRaw("UPDATE metadata_objects SET updated_at = CURRENT_TIMESTAMP WHERE id = $1", [vint(metadataId)])
+                    return true
+                }
+
+                // 解析标签字符串
+                let tags = normalizeTags(parseTagsString(tagsString).toArray())
+
+                if (!ensureTagDictionaryEntriesWithConnection(db, tags)) {
+                    return false
+                }
+
+                // 为每个标签创建或获取标签ID，并建立关联
+                for (tag in tags) {
+                    let (namespace, name) = parseTagName(tag)
+                    let normalizedTag = if (namespace.size > 0) { "${namespace}:${name}" } else { name }
+                    if (normalizedTag.trimAscii().size == 0) {
+                        continue
+                    }
+
+                    // Write unified relation into metadata_tags.
+                    let insertRelationSql = """
+                        INSERT INTO metadata_tags (metadata_id, tag)
+                        SELECT $1, $2
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM metadata_tags WHERE metadata_id = $3 AND tag = $4
+                        )
+                    """
+                    db.execRaw(insertRelationSql, [vint(metadataId), vtext(normalizedTag), vint(metadataId), vtext(normalizedTag)])
+                }
+
+                db.execRaw("UPDATE metadata_objects SET updated_at = CURRENT_TIMESTAMP WHERE id = $1", [vint(metadataId)])
+                return true
+            })
+        } catch (e: Exception) {
+            getLogger("tag_dao").error("Error updating archive tags", ("error", e.message))
+            return false
         }
+        if (ok) {
+            let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("updateArchiveTags:${archiveId}")
+        }
+        return ok
     }
 
     /**

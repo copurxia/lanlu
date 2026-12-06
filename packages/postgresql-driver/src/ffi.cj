@@ -7,6 +7,9 @@ package postgresql_driver
 // 连接管理
 foreign func PQconnectdb(conninfo: CString): CPointer<Unit>
 foreign func PQstatus(conn: CPointer<Unit>): Int32
+// 连接的事务状态(PQTRANS_*)：用于判定"当前语句是否位于显式事务块内"。
+// 语句缓存必须在事务块内保持保守——见 connection.cj 的 prepareStmt/execCached。
+foreign func PQtransactionStatus(conn: CPointer<Unit>): Int32
 foreign func PQerrorMessage(conn: CPointer<Unit>): CString
 foreign func PQfinish(conn: CPointer<Unit>): Unit
 
@@ -66,6 +69,13 @@ const PGRES_COMMAND_OK: Int32 = 1
 const PGRES_TUPLES_OK: Int32 = 2
 const PGRES_BAD_RESPONSE: Int32 = 4
 const PGRES_FATAL_ERROR: Int32 = 7
+
+// ===== PQtransactionStatus 返回值(libpq-fe.h)=====
+const PQTRANS_IDLE: Int32 = 0      // 空闲：不在事务块内，可安全 DEALLOCATE 语句
+const PQTRANS_ACTIVE: Int32 = 1    // 命令执行中
+const PQTRANS_INTRANS: Int32 = 2   // 显式事务块内，状态正常
+const PQTRANS_INERROR: Int32 = 3   // 事务块内且已中止：后续语句只会得到 25P02
+const PQTRANS_UNKNOWN: Int32 = 4   // 连接已坏
 
 // ===== PQresultErrorField 字段码(libpq-fe.h，ASCII 字符)=====
 let PG_DIAG_SEVERITY: Int32 = 83            // 'S'

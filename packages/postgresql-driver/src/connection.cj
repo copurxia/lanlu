@@ -186,8 +186,11 @@ public class PGDatabase {
      * 语句缓存语义：
      * - 可缓存（stmtCache 启用、参数形状固定、SQL 非多语句）时：
      *   未命中 -> PQprepare(stmtName) -> 校验 -> PQexecPrepared；命中 -> 直接 PQexecPrepared。
-     * - PQprepare/PQexecPrepared 返回 42P05/0A000 或任何致命错误时：
-     *   invalidate 缓存项并回退一次 PQexecParams（保证语义不丢）。
+     * - 淘汰必须 DEALLOCATE（缓存无此名 ⇒ 服务端无此名），缓存已满且连接处于事务块内时
+     *   不淘汰、直接走 PQexecParams，避免在事务里制造 42P05。
+     * - PQprepare 返回 42P05：仅在连接未处于中止事务时视为"已 prepare"复用；
+     *   若事务已被这次 Parse 置为中止，立即抛错让调用方回滚（不能继续执行）。
+     * - PQexecPrepared 返回 42P05/0A000/26000/08P01：invalidate 缓存项并回退一次 PQexecParams。
      */
     static func run(c: CPointer<Unit>, sql: String, params: Array<PGValue>): PGResult {
         runOn(c, sql, params, None)
@@ -216,98 +219,117 @@ public class PGDatabase {
 
     /** 文本协议执行（PQexecParams 或 prepared 路径）。 */
     static func runPlain(c: CPointer<Unit>, sql: String, params: Array<PGValue>, stOpt: ?PGConnState): PGResult {
-        let n = Int32(params.size)
-        // 语句缓存路径
-        var cacheable = false
-        var name = ""
         match (stOpt) {
             case Some(st) =>
                 if (st.stmtCache.enabled() && sqlIsCacheable(sql)) {
-                    cacheable = true
-                    name = st.stmtCache.stmtName(sql, params.size)
+                    return execCached(c, sql, params, st, 0)
                 }
-            case None => ()
+                return execParamsFmt(c, sql, params, st, 0)
+            case None =>
+                // 无连接状态（std.Database Statement 等调用方）：不走语句缓存
+                return execParamsText(c, sql, params)
         }
-        if (cacheable) {
-            let st = stOpt.getOrThrow()
-            match (st.stmtCache.lookup(name)) {
-                case Some(_) =>
-                    // 命中：PQexecPrepared
-                    let res = execPreparedText(c, name, params, st)
-                    match (res) {
-                        case Some(r) => return r
-                        case None =>
-                            // 失败已 invalidate；回退 PQexecParams
-                            return execParamsText(c, sql, params, st)
-                    }
-                case None =>
-                    // 未命中：PQprepare -> PQexecPrepared
-                    let ok = prepareStmt(c, name, sql, n, st)
-                    if (ok) {
-                        st.stmtCache.register(name, sql)
-                        let res = execPreparedText(c, name, params, st)
-                        match (res) {
-                            case Some(r) => return r
-                            case None => return execParamsText(c, sql, params, st)
-                        }
-                    }
-                    // prepare 失败（如含不可缓存特征）：直接 PQexecParams
-                    return execParamsText(c, sql, params, st)
-            }
-        }
-        return execParamsText(c, sql, params, stOpt)
     }
 
-    /** PQexecParams（文本协议）。stOpt 提供时用 arena 装配参数。 */
-    static func execParamsText(c: CPointer<Unit>, sql: String, params: Array<PGValue>, stOpt: ?PGConnState): PGResult {
-        let n = params.size
-        let csql = unsafe { LibC.mallocCString(sql) }
-        let rawRes = match (stOpt) {
-            case Some(st) =>
-                arenaAddParams(st.arena, params)
-                if (n == 0) {
-                    unsafe {
-                        PQexecParams(c, csql, 0, CPointer<UInt32>(), CPointer<CString>(),
-                            CPointer<Int32>(), CPointer<Int32>(), 0)
-                    }
-                } else {
-                    let arr = st.arena.buildParams()
-                    let handle = unsafe { acquireArrayRawData(arr) }
-                    let r = unsafe {
-                        PQexecParams(c, csql, Int32(n), CPointer<UInt32>(), handle.pointer,
-                            CPointer<Int32>(), CPointer<Int32>(), 0)
-                    }
-                    unsafe { releaseArrayRawData(handle) }
-                    r
+    /**
+     * 语句缓存执行路径（文本/二进制共用）。
+     *
+     * 不变量：缓存里没有的语句名，服务端也一定没有（淘汰必 DEALLOCATE）。
+     * 因此未命中时 PQprepare 不会撞名；只有在外部因素（如 pgbouncer 事务池复用
+     * 服务端会话）下才可能拿到 42P05，此时由 prepareStmt 判定是否可安全复用。
+     */
+    static func execCached(c: CPointer<Unit>, sql: String, params: Array<PGValue>, st: PGConnState,
+        resultFormat: Int32): PGResult {
+        let name = st.stmtCache.stmtName(sql, params.size)
+        match (st.stmtCache.lookup(name)) {
+            case Some(_) =>
+                match (execPreparedFmt(c, name, params, st, resultFormat)) {
+                    case Some(r) => return r
+                    case None => return execParamsFmt(c, sql, params, st, resultFormat)
                 }
             case None =>
-                // 无状态（兼容旧调用方）：逐参数 mallocCString
-                let cstrs = Array<CString>(n, { i =>
-                    match (params[i]) {
-                        case PGNull => CString(CPointer())
-                        case _ => unsafe { LibC.mallocCString(pgValueToText(params[i])) }
-                    }
-                })
-                if (n == 0) {
-                    unsafe {
-                        PQexecParams(c, csql, 0, CPointer<UInt32>(), CPointer<CString>(),
-                            CPointer<Int32>(), CPointer<Int32>(), 0)
-                    }
-                } else {
-                    let handle = unsafe { acquireArrayRawData(cstrs) }
-                    let r = unsafe {
-                        PQexecParams(c, csql, Int32(n), CPointer<UInt32>(), handle.pointer,
-                            CPointer<Int32>(), CPointer<Int32>(), 0)
-                    }
-                    unsafe { releaseArrayRawData(handle) }
-                    r
+                // 缓存已满且连接在事务块内：不能淘汰（DEALLOCATE 失败会中止事务），
+                // 直接走 PQexecParams —— 不留下服务端语句名，也就不可能触发 42P05。
+                if (!canRegisterNewStmt(c, st)) {
+                    return execParamsFmt(c, sql, params, st, resultFormat)
                 }
+                if (prepareStmt(c, name, sql, Int32(params.size), st)) {
+                    for (evictedName in st.stmtCache.register(name, sql)) {
+                        deallocateQuiet(c, evictedName)
+                    }
+                    match (execPreparedFmt(c, name, params, st, resultFormat)) {
+                        case Some(r) => return r
+                        case None => return execParamsFmt(c, sql, params, st, resultFormat)
+                    }
+                }
+                // prepare 失败（含事务已中止的 42P05）：走 PQexecParams，让真实错误上抛
+                return execParamsFmt(c, sql, params, st, resultFormat)
+        }
+    }
+
+    /** 连接的事务状态（PQTRANS_*）。 */
+    static func txStatus(c: CPointer<Unit>): Int32 {
+        unsafe { PQtransactionStatus(c) }
+    }
+
+    /**
+     * 本次执行能否登记新语句名。
+     * 有空位 -> 可以；已满 -> 仅当连接空闲（可安全 DEALLOCATE 淘汰项）时才可以。
+     */
+    static func canRegisterNewStmt(c: CPointer<Unit>, st: PGConnState): Bool {
+        if (st.stmtCache.hasRoom()) {
+            return true
+        }
+        return txStatus(c) == PQTRANS_IDLE
+    }
+
+    /** 尽力释放服务端语句名；失败不影响调用方（连接可能已重置）。 */
+    static func deallocateQuiet(c: CPointer<Unit>, name: String): Unit {
+        if (name.isEmpty()) {
+            return
+        }
+        try {
+            execRaw(c, "DEALLOCATE " + name)
+        } catch (_: Exception) {
+            // 语句已被服务端清理（DISCARD ALL / 连接重建）：忽略
+        }
+    }
+
+    /**
+     * PQexecParams（文本协议，无连接状态路径：std.Database Statement 等调用方）。
+     * 参数逐条 mallocCString，执行后必须释放——否则每次调用泄漏 n 个字符串。
+     */
+    static func execParamsText(c: CPointer<Unit>, sql: String, params: Array<PGValue>): PGResult {
+        let n = params.size
+        let csql = unsafe { LibC.mallocCString(sql) }
+        let cstrs = Array<CString>(n, { i =>
+            match (params[i]) {
+                case PGNull => CString(CPointer())
+                case _ => unsafe { LibC.mallocCString(pgValueToText(params[i])) }
+            }
+        })
+        let rawRes = if (n == 0) {
+            unsafe {
+                PQexecParams(c, csql, 0, CPointer<UInt32>(), CPointer<CString>(),
+                    CPointer<Int32>(), CPointer<Int32>(), 0)
+            }
+        } else {
+            let handle = unsafe { acquireArrayRawData(cstrs) }
+            let r = unsafe {
+                PQexecParams(c, csql, Int32(n), CPointer<UInt32>(), handle.pointer,
+                    CPointer<Int32>(), CPointer<Int32>(), 0)
+            }
+            unsafe { releaseArrayRawData(handle) }
+            r
+        }
+        // 释放本函数自己分配的参数串（NULL 参数未分配，跳过）
+        for (i in 0..n) {
+            match (params[i]) {
+                case PGNull => ()
+                case _ => unsafe { LibC.free(cstrs[i]) }
+            }
         }
         unsafe { LibC.free(csql) }
-        match (stOpt) {
-            case Some(st) => ()
-            case None => ()
-        }
         let res = PGResult(rawRes)
         if (!res.isCommandOk() && !res.isTuplesOk()) {
             let err = res.buildError(sql)
@@ -327,11 +349,19 @@ public class PGDatabase {
         let res = PGResult(rawRes)
         let ok = res.isCommandOk()
         if (!ok) {
-            // 42P05 = duplicate prepared statement（语句名冲突/连接复用残留）：可安全忽略，
-            // 该名字已存在且 SQL 相同（名字由 SQL 哈希决定），视为已 prepare。
             let sqlstate = res.sqlstate()
             res.close()
             if (sqlstate == "42P05") {
+                // 42P05 = duplicate_prepared_statement。语句名由 SQL 哈希 + 参数个数决定，
+                // 同名即同 SQL，可以复用——但仅在"本次 Parse 没有破坏事务"时才成立。
+                // 若连接已在显式事务块内，这条 Parse 错误已经把事务标记为中止，
+                // 后续任何语句都只会返回 25P02；此时必须立即失败让调用方回滚，
+                // 绝不能当作"已 prepare"继续执行（这正是批量刮削丢标签的根因）。
+                if (txStatus(c) == PQTRANS_INERROR) {
+                    throw PGError(
+                        "prepared statement name collision inside an aborted transaction: " + name,
+                        sqlstate: "42P05")
+                }
                 return true
             }
             // 其余错误（0A000 等）：不可缓存，调用方走 PQexecParams
@@ -339,44 +369,6 @@ public class PGDatabase {
         }
         res.close()
         return true
-    }
-
-    /** PQexecPrepared（文本参数）。成功返回 Some(PGResult)；失败（已 invalidate）返回 None。 */
-    static func execPreparedText(c: CPointer<Unit>, name: String, params: Array<PGValue>, st: PGConnState): ?PGResult {
-        let n = params.size
-        let cname = unsafe { LibC.mallocCString(name) }
-        arenaAddParams(st.arena, params)
-        let rawRes = if (n == 0) {
-            unsafe {
-                PQexecPrepared(c, cname, 0, CPointer<CString>(),
-                    CPointer<Int32>(), CPointer<Int32>(), 0)
-            }
-        } else {
-            let arr = st.arena.buildParams()
-            let handle = unsafe { acquireArrayRawData(arr) }
-            let r = unsafe {
-                PQexecPrepared(c, cname, Int32(n), handle.pointer,
-                    CPointer<Int32>(), CPointer<Int32>(), 0)
-            }
-            unsafe { releaseArrayRawData(handle) }
-            r
-        }
-        unsafe { LibC.free(cname) }
-        let res = PGResult(rawRes)
-        if (!res.isCommandOk() && !res.isTuplesOk()) {
-            let sqlstate = res.sqlstate()
-            let err = res.buildError(name)
-            res.close()
-            // 缓存语句已不可用（连接被重置/语句被逐出/特性不支持）：失效并让调用方回退
-            st.stmtCache.invalidate(name)
-            if (sqlstate == "42P05" || sqlstate == "0A000" || sqlstate == "26000" /* invalid_sql_statement_name */ ||
-                sqlstate == "08P01" /* protocol_violation */) {
-                return None
-            }
-            // 其他错误是业务错误（约束冲突等），照常抛出
-            throw err
-        }
-        return Some(res)
     }
 
     /**
@@ -533,25 +525,7 @@ public class PGDatabase {
     static func runPreparedOrParams(c: CPointer<Unit>, sql: String, params: Array<PGValue>, st: PGConnState,
         resultFormat: Int32): PGResult {
         if (st.stmtCache.enabled() && sqlIsCacheable(sql)) {
-            let name = st.stmtCache.stmtName(sql, params.size)
-            match (st.stmtCache.lookup(name)) {
-                case Some(_) =>
-                    let res = execPreparedFmt(c, name, params, st, resultFormat)
-                    match (res) {
-                        case Some(r) => return r
-                        case None => return execParamsFmt(c, sql, params, st, resultFormat)
-                    }
-                case None =>
-                    if (prepareStmt(c, name, sql, Int32(params.size), st)) {
-                        st.stmtCache.register(name, sql)
-                        let res = execPreparedFmt(c, name, params, st, resultFormat)
-                        match (res) {
-                            case Some(r) => return r
-                            case None => return execParamsFmt(c, sql, params, st, resultFormat)
-                        }
-                    }
-                    return execParamsFmt(c, sql, params, st, resultFormat)
-            }
+            return execCached(c, sql, params, st, resultFormat)
         }
         return execParamsFmt(c, sql, params, st, resultFormat)
     }

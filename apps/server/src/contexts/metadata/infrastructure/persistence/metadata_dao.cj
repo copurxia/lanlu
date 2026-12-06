@@ -275,48 +275,67 @@ public class MetadataDao {
         createdAt!: String = "",
         updatedAt!: String = ""
     ): Bool {
+        match (DatabaseConfig.getDatabase()) {
+            case None => return false
+            case Some(db) =>
+                return upsertRootMetadataObjectWithConnection(db, entityType, entityId, title, description,
+                    releaseAt, sourceNamespace, createdAt, updatedAt)
+        }
+    }
+
+    /**
+     * upsertRootMetadataObject 的连接版本（单条语句，不自行开事务），
+     * 供 applyRootMetadataAndTags 在同一事务内复用同一份 SQL。
+     */
+    private static func upsertRootMetadataObjectWithConnection(
+        db: Database,
+        entityType: String,
+        entityId: String,
+        title: String,
+        description: String,
+        releaseAt: String,
+        sourceNamespace: String,
+        createdAt: String,
+        updatedAt: String
+    ): Bool {
         let normalizedType = entityType.trimAscii().toAsciiLower()
         let normalizedId = entityId.trimAscii()
         if (normalizedId.size == 0 || (normalizedType != "archive" && normalizedType != "tankoubon")) {
             return false
         }
 
-        match (DatabaseConfig.getDatabase()) {
-            case None => return false
-            case Some(db) =>
-                try {
-                    let existingId = getMetadataIdForRoot(db, normalizedType, normalizedId)
-                    if (existingId > 0) {
-                        db.execRaw("""
-                            UPDATE metadata_objects
-                            SET title = $1,
-                                description = $2,
-                                release_at = COALESCE(CAST(NULLIF(TRIM(CAST($3 AS TEXT)), '') AS TIMESTAMP), release_at),
-                                source_namespace = $4,
-                                updated_at = COALESCE(CAST(NULLIF(TRIM(CAST($5 AS TEXT)), '') AS TIMESTAMP), CURRENT_TIMESTAMP)
-                            WHERE id = $6
-                        """, [vtext(title), vtext(description), vtext(releaseAt), vtext(sourceNamespace), vtext(updatedAt), vint(existingId)])
-                        return true
-                    }
+        try {
+            let existingId = getMetadataIdForRoot(db, normalizedType, normalizedId)
+            if (existingId > 0) {
+                db.execRaw("""
+                    UPDATE metadata_objects
+                    SET title = $1,
+                        description = $2,
+                        release_at = COALESCE(CAST(NULLIF(TRIM(CAST($3 AS TEXT)), '') AS TIMESTAMP), release_at),
+                        source_namespace = $4,
+                        updated_at = COALESCE(CAST(NULLIF(TRIM(CAST($5 AS TEXT)), '') AS TIMESTAMP), CURRENT_TIMESTAMP)
+                    WHERE id = $6
+                """, [vtext(title), vtext(description), vtext(releaseAt), vtext(sourceNamespace), vtext(updatedAt), vint(existingId)])
+                return true
+            }
 
-                    db.execRaw("""
-                        INSERT INTO metadata_objects (
-                            entity_type, entity_id, parent_entity_type, parent_entity_id,
-                            title, description, volume_no, order_index, page_number, entry_path,
-                            extra_data, source_namespace, release_at, created_at, updated_at
-                        ) VALUES (
-                            $1, $2, '', '', $3, $4, 0, 0, 0, '',
-                            '{}'::jsonb, $5,
-                            CAST(NULLIF(TRIM(CAST($6 AS TEXT)), '') AS TIMESTAMP),
-                            COALESCE(CAST(NULLIF(TRIM(CAST($7 AS TEXT)), '') AS TIMESTAMP), CURRENT_TIMESTAMP),
-                            COALESCE(CAST(NULLIF(TRIM(CAST($8 AS TEXT)), '') AS TIMESTAMP), CURRENT_TIMESTAMP)
-                        )
-                    """, [vtext(normalizedType), vtext(normalizedId), vtext(title), vtext(description), vtext(sourceNamespace), vtext(releaseAt), vtext(createdAt), vtext(updatedAt)])
-                    return true
-                } catch (e: Exception) {
-                    logger.error("upsertRootMetadataObject failed", ("entityType", normalizedType), ("entityId", normalizedId), ("error", e.message))
-                    return false
-                }
+            db.execRaw("""
+                INSERT INTO metadata_objects (
+                    entity_type, entity_id, parent_entity_type, parent_entity_id,
+                    title, description, volume_no, order_index, page_number, entry_path,
+                    extra_data, source_namespace, release_at, created_at, updated_at
+                ) VALUES (
+                    $1, $2, '', '', $3, $4, 0, 0, 0, '',
+                    '{}'::jsonb, $5,
+                    CAST(NULLIF(TRIM(CAST($6 AS TEXT)), '') AS TIMESTAMP),
+                    COALESCE(CAST(NULLIF(TRIM(CAST($7 AS TEXT)), '') AS TIMESTAMP), CURRENT_TIMESTAMP),
+                    COALESCE(CAST(NULLIF(TRIM(CAST($8 AS TEXT)), '') AS TIMESTAMP), CURRENT_TIMESTAMP)
+                )
+            """, [vtext(normalizedType), vtext(normalizedId), vtext(title), vtext(description), vtext(sourceNamespace), vtext(releaseAt), vtext(createdAt), vtext(updatedAt)])
+            return true
+        } catch (e: Exception) {
+            logger.error("upsertRootMetadataObject failed", ("entityType", normalizedType), ("entityId", normalizedId), ("error", e.message))
+            return false
         }
     }
 
@@ -345,6 +364,16 @@ public class MetadataDao {
     }
 
     public static func replaceMetadataTags(entityType: String, entityId: String, tags: Array<String>): Bool {
+        return DatabaseConfig.withTransaction({ db =>
+            replaceMetadataTagsWithConnection(db, entityType, entityId, tags)
+        })
+    }
+
+    /**
+     * replaceMetadataTags 的连接版本（不自行开事务），供事务内组合调用复用同一份 SQL。
+     * 语义：整表替换该 metadata 对象的标签；任一步失败返回 false（调用方负责回滚）。
+     */
+    private static func replaceMetadataTagsWithConnection(db: Database, entityType: String, entityId: String, tags: Array<String>): Bool {
         let normalizedType = entityType.trimAscii().toAsciiLower()
         let normalizedId = entityId.trimAscii()
         if (normalizedId.size == 0) {
@@ -352,30 +381,63 @@ public class MetadataDao {
         }
         let normalizedTags = TagDao.normalizeTags(tags)
 
-        return DatabaseConfig.withTransaction({ db =>
-            let metadataId = getMetadataIdForRoot(db, normalizedType, normalizedId)
-            if (metadataId <= 0) {
-                return false
+        let metadataId = getMetadataIdForRoot(db, normalizedType, normalizedId)
+        if (metadataId <= 0) {
+            return false
+        }
+
+        if (!TagDao.ensureTagDictionaryEntriesWithConnection(db, normalizedTags)) {
+            return false
+        }
+
+        db.execRaw("DELETE FROM metadata_tags WHERE metadata_id = $1", [vint(metadataId)])
+
+        let seen = HashSet<String>()
+        for (rawTag in normalizedTags) {
+            let tag = rawTag.trimAscii()
+            if (tag.size == 0 || seen.contains(tag)) {
+                continue
             }
-
-            if (!TagDao.ensureTagDictionaryEntriesWithConnection(db, normalizedTags)) {
-                return false
-            }
-
-            db.execRaw("DELETE FROM metadata_tags WHERE metadata_id = $1", [vint(metadataId)])
-
-            let seen = HashSet<String>()
-            for (rawTag in normalizedTags) {
-                    let tag = rawTag.trimAscii()
-                    if (tag.size == 0 || seen.contains(tag)) {
-                        continue
-                    }
-                    seen.add(tag)
-                    db.execRaw("""
+            seen.add(tag)
+            db.execRaw("""
 INSERT INTO metadata_tags (metadata_id, tag) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM metadata_tags WHERE metadata_id = $3 AND tag = $4)
 """, [vint(metadataId), vtext(tag), vint(metadataId), vtext(tag)])
-                }
-                return true
+        }
+        return true
+    }
+
+    /**
+     * 在一个事务里写根元数据（title/description/release_at/source_namespace）与标签。
+     *
+     * 为什么必须原子：此前根元数据是独立自动提交语句、标签另开事务，标签失败时
+     * 会出现"metadata_objects 已更新、metadata_tags 回滚为空"的半写状态，而调用方
+     * 只把标签失败记成 WARN，任务仍显示 completed —— 表现为标签静默丢失。
+     *
+     * tags 为 None 表示本次不提供标签（不动 metadata_tags）；Some 表示整表替换。
+     */
+    public static func applyRootMetadataAndTags(
+        entityType: String,
+        entityId: String,
+        title: String,
+        description: String,
+        releaseAt!: String = "",
+        sourceNamespace!: String = "",
+        updatedAt!: String = "",
+        tags!: Option<Array<String>> = None
+    ): Bool {
+        return DatabaseConfig.withTransaction({ db =>
+            if (!upsertRootMetadataObjectWithConnection(db, entityType, entityId, title, description,
+                    releaseAt, sourceNamespace, "", updatedAt)) {
+                return false
+            }
+            match (tags) {
+                case Some(list) =>
+                    if (!replaceMetadataTagsWithConnection(db, entityType, entityId, list)) {
+                        return false
+                    }
+                case None => ()
+            }
+            return true
         })
     }
 

@@ -29,10 +29,14 @@ func test_fnv1a64_stability() {
 @Test
 func test_stmt_cache_lru() {
     let cache = StmtCache(capacity: 2)
-    cache.register("s1", "SELECT 1")
+    let evicted0 = cache.register("s1", "SELECT 1")
+    @Assert(evicted0.size, 0)
     cache.register("s2", "SELECT 2")
     @Assert(cache.lookup("s1").isSome(), true)   // s1 变为最近使用
-    cache.register("s3", "SELECT 3")             // 淘汰 s2
+    // 淘汰 s2：必须把被淘汰的名字交回调用方，否则服务端残留同名语句 -> 42P05
+    let evicted = cache.register("s3", "SELECT 3")
+    @Expect(evicted.size, 1)
+    @Expect(evicted[0], "s2")
     @Assert(cache.lookup("s2").isNone(), true)
     @Assert(cache.lookup("s1").isSome(), true)
     @Assert(cache.lookup("s3").isSome(), true)
@@ -41,6 +45,20 @@ func test_stmt_cache_lru() {
     cache.invalidate("s1")
     @Assert(cache.lookup("s1").isNone(), true)
     @Assert(cache.fallbackCount(), 1)
+}
+
+@Test
+func test_stmt_cache_has_room() {
+    let cache = StmtCache(capacity: 2)
+    @Assert(cache.hasRoom(), true)
+    cache.register("s1", "SELECT 1")
+    @Assert(cache.hasRoom(), true)
+    cache.register("s2", "SELECT 2")
+    // 满了：调用方必须据此判断"能否在不淘汰的前提下登记"
+    @Assert(cache.hasRoom(), false)
+    // 已存在同名不算占位
+    @Assert(cache.register("s1", "SELECT 1").size, 0)
+    @Assert(cache.size(), 2)
 }
 
 @Test
@@ -379,3 +397,37 @@ func test_statement_timeout_apply() {
     db2.close()
 }
 
+
+// ---------- 42P05 事务回归（有 DB 才跑） ----------
+//
+// 缺陷背景：语句名 = llpg_<fnv1a64(sql)>_<n>。若服务端已存在同名语句（LRU 淘汰未
+// DEALLOCATE、或 pgbouncer 事务池复用会话），事务块内再次 PQprepare 会返回 42P05。
+// 旧实现把 42P05 一律当作"已 prepare"，但该错误已把事务置为中止，后续语句只会得到
+// 25P02，整个事务回滚 —— 表现为"任务 completed，但标签等写入静默丢失"。
+// 本用例断言：事务块内的 42P05 必须立刻抛错（而不是被吞掉继续执行）。
+@Test
+func test_txn_42p05_must_not_be_silently_ignored() {
+    match (openOrSkip()) {
+        case None => return
+        case Some(db) =>
+            let sql = "SELECT $1::int8 AS v"
+            let stmtName = "llpg_" + fnv1a64(sql).toString() + "_1"
+            var threw = false
+            try {
+                db.transaction({ =>
+                    // 在事务块内手工制造同名语句，模拟服务端残留/事务池复用
+                    db.execSql("PREPARE " + stmtName + " AS " + sql)
+                    // 同名再 PQprepare -> 42P05；必须抛错，不能继续跑
+                    let _ = db.exec(sql, [PGInt64(1)])
+                })
+            } catch (_: Exception) {
+                threw = true
+            }
+            @Expect(threw, true)
+            // 事务已回滚，连接仍可用
+            let rows = db.query("SELECT 1::int8 AS v", [])
+            @Expect(rows.size, 1)
+            db.close()
+            println("[t-42p05] aborted-transaction prepare collision surfaced as error")
+    }
+}

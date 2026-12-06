@@ -1584,25 +1584,25 @@ public class MetadataPatchService {
             archive.updated_at
         }
 
-        let rootOk = MetadataDao.upsertRootMetadataObject(
+        // 根元数据与标签在同一个事务里写：不允许出现"元数据已更新、标签丢失"的半写状态。
+        let nextTags: Option<Array<String>> = if (patch.tagsProvided) {
+            Some(splitTagTokens(patch.tags))
+        } else {
+            None
+        }
+        let writeOk = MetadataDao.applyRootMetadataAndTags(
             "archive",
             archiveId,
             nextTitle,
             nextDescription,
             releaseAt: nextReleaseAt,
             sourceNamespace: pluginNamespace,
-            updatedAt: nextUpdatedAt
+            updatedAt: nextUpdatedAt,
+            tags: nextTags
         )
-        if (!rootOk) {
-            logWarn(taskId, "archive metadata update failed while applying metadata patch: ${archiveId}")
+        if (!writeOk) {
+            logWarn(taskId, "archive metadata write failed (root+tags are atomic, nothing applied): ${archiveId}")
             return false
-        }
-
-        if (patch.tagsProvided) {
-            let tagOk = MetadataDao.replaceMetadataTags("archive", archiveId, splitTagTokens(patch.tags))
-            if (!tagOk) {
-                logWarn(taskId, "archive tag update failed: ${archiveId}")
-            }
         }
 
         if (patch.coverProvided) {
@@ -1654,25 +1654,25 @@ public class MetadataPatchService {
             tankoubon.updated_at
         }
 
-        let rootOk = MetadataDao.upsertRootMetadataObject(
+        // 同 archive：根元数据与标签原子写入。
+        let nextTags: Option<Array<String>> = if (patch.tagsProvided) {
+            Some(splitTagTokens(patch.tags))
+        } else {
+            None
+        }
+        let writeOk = MetadataDao.applyRootMetadataAndTags(
             "tankoubon",
             tankoubonId,
             nextTitle,
             nextDescription,
             releaseAt: nextReleaseAt,
             sourceNamespace: pluginNamespace,
-            updatedAt: nextUpdatedAt
+            updatedAt: nextUpdatedAt,
+            tags: nextTags
         )
-        if (!rootOk) {
-            logWarn(taskId, "tankoubon metadata update failed while applying metadata patch: ${tankoubonId}")
+        if (!writeOk) {
+            logWarn(taskId, "tankoubon metadata write failed (root+tags are atomic, nothing applied): ${tankoubonId}")
             return false
-        }
-
-        if (patch.tagsProvided) {
-            let tagOk = MetadataDao.replaceMetadataTags("tankoubon", tankoubonId, splitTagTokens(patch.tags))
-            if (!tagOk) {
-                logWarn(taskId, "tankoubon tag update failed: ${tankoubonId}")
-            }
         }
 
         if (patch.coverProvided) {
