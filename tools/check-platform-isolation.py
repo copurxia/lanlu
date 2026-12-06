@@ -37,6 +37,17 @@ SCAN_SUFFIXES = {".cj", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp", ".ets",
 # 允许出现平台代码的目录（相对仓库根）；新平台 = 新增两个包，不改这里
 PLATFORM_PKG_PREFIXES = ("packages/lplatform-", "packages/lpack-")
 
+# 框架本体目录级豁免（issue #35 / testing-roadmap §10.1.5）：
+# 这些目录的职责就是平台实现本身——"框架本来就该用 SDL"，逐文件计入基线把
+# 职责当成了债务。豁免后基线只对豁免范围之外的新增违规计债；新增越界文件
+# （豁免目录之外）仍会被拦下。
+FRAMEWORK_EXEMPT_PREFIXES = (
+    # cui 框架本体：SDL 渲染/窗口/事件实现层
+    "packages/cangjie-gui/src/",
+    # SDL 桩 FFI 包：为无 SDL 环境提供符号桩，全包即 SDL
+    "packages/sdl_stub_ffi/src/",
+)
+
 RULES: dict[str, re.Pattern[str]] = {
     # 鸿蒙
     "ohos": re.compile(
@@ -200,7 +211,12 @@ def scan() -> list[tuple[str, str, int]]:
             if path.suffix not in SCAN_SUFFIXES:
                 continue
             rel = (rel_dir / name).as_posix()
-            if rel in self_files or rel.startswith(SKIP_REL_PREFIXES) or is_platform_pkg(rel):
+            if (
+                rel in self_files
+                or rel.startswith(SKIP_REL_PREFIXES)
+                or is_platform_pkg(rel)
+                or rel.startswith(FRAMEWORK_EXEMPT_PREFIXES)
+            ):
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
