@@ -527,7 +527,7 @@ CACHE_PATH=/data/cache tools/find-orphan-rocksdb.sh --root /data --root /srv
 | 命名空间 | 用途 | 写入方 | 失效方式 |
 | :-- | :-- | :-- | :-- |
 | `user_favorite` | 收藏状态版本号（`__version__`） | 6 个收藏写路径（`user_favorite_dao` 的 add/remove/deleteByUserId/deleteByArchiveId、`user_tankoubon_favorite_dao` 的 add/remove） | 收藏变更即 bump；全局版本（`deleteByArchiveId` 无法按用户区分） |
-| `tankoubon_list_result` | 全量合集列表的整段 `result` 数组 JSON + `current:u{userId}` 指针 | `TankoubonModel.getAllTankoubonResultJson` | key 内含内容/用户/成员/收藏四个版本 + 行数 + 有序 id 哈希；写入前按指针删除上一版条目，TTL 24 小时兜底 |
+| `tankoubon_list_result` | 全量合集列表的**完整响应体** JSON + `current:u{userId}` 指针 | `TankoubonModel.getAllTankoubonResponseJson` | key 内含内容/用户/成员/收藏四个版本 + 行数 + 有序 id 哈希 + 数据指纹 + `:r2` 格式版本；写入前按指针删除上一版条目，TTL 24 小时兜底 |
 
 维护约定：
 
@@ -558,6 +558,39 @@ CACHE_PATH=/data/cache tools/find-orphan-rocksdb.sh --root /data --root /srv
 6. 新增任何改变合集列表响应的写路径时，仍应补 bump——指纹是兜底，不是许可。
 
 验证：端到端探针在修复前二进制（`4d28ee7d`）上 A-1/D-1 **FAIL**（陈旧）、修复后全 PASS；新增集成测试断言四条写路径后指纹必须变化；`apps/server` 全量 `cjpm test` 51/51 通过；性能复测单线程 warm 32.8ms → 37.3ms，并发吞吐与 p50/p99 未退化。
+
+## 十七、KV 字节通道与二进制 TTL 记录（2026-12-06）
+
+第十五节的列表缓存把 1.16MB 级 value 存进 RocksDB，但 TTL 包装用的是 JSON：`{"ttl_seconds":…,"value":"<转义后的 JSON>"}`。转义让 record 膨胀 108%，读一次要 `fromUtf8` + JSON decode（实测分配 7.9MB / 16.1ms），写一次 encode（6.6MB / 7.0ms）。本轮加了字节通道与二进制 TTL 头把它们换掉，**不涉及任何表迁移**。
+
+### 17.1 新增的读写路径
+
+| 层 | 新增 | 说明 |
+| :-- | :-- | :-- |
+| `packages/rocksdb_ffi/src/main.cj` | `OptimisticRocksDb.putBytesResult(key, Array<UInt8>)` | 与 `putResult` 等价，省掉 `value.toArray()` 的整份拷贝；`getBytesResult` 早已存在 |
+| `apps/server/.../kv/local_kv_store.cj` | `LocalKVStore.getBytes` / `putBytes`（`RocksDbLocalKVStore` 实现） | 字节通道点查/写入，不做 UTF-8 校验与转换 |
+| `apps/server/.../kv/persistent_cache_service.cj` | `PersistentCacheService.getBytes` / `setBytes` | 二进制头优先；读到历史 JSON 记录时回退字符串解码 |
+| `apps/server/.../kv/ttl_record.cj` | `KvTtlBytesRecord` / `KvTtlBytesCodec` | 布局：magic `"CJT1"`(4B) + createdAt(Int64 小端) + ttlSeconds(Int64 小端) + payload，头 20 字节 |
+
+### 17.2 维护约定
+
+1. **二进制记录与 JSON 记录靠 magic 区分，读路径必须保留 JSON 回退**：`KvTtlBytesCodec.isBinary()` 只认前 4 字节；非 magic 一律按 `KvTtlRecordCodec` 解码。存量 4,649 条逐条缓存仍是 JSON 记录，实测回退路径正常；
+2. **改了缓存 value 的语义就必须换 key 版本**：本轮把列表缓存从「裸 result 数组」改成「完整响应体」，key 追加 `:r2`。因为 bytes 通道的 JSON 兼容回退会把旧条目当完整响应体直接返回，不换 key 就会返回错数据；
+3. **不要用 `ctx.send(bytes)` 直出大响应**：ignite 的 `Ctx.send(Array<UInt8>)` 不设置 `_responseBody`，而 brotli/gzip 中间件只对 `ctx.responseBody`（String）生效（`/root/.cjpm/git/brotli_middleware/1c4d0eeb…/src/main.cj:66`）。走字节直出会让响应不再压缩，属业务行为变化；
+4. **逐条缓存暂未改 bytes 通道**（4,638 条 aggregated/children），只去掉了 `decode` 里 `trimAscii()` + `rawData()` 两次多余拷贝；
+5. **探针口径**：`apps/server` 与 `packages/rocksdb_ffi` 的 x86_64 目标都带 `-O2`，但 `.rocksdb-audit/allocprobe` 的独立探针是 `cjc` 默认 `-O0`。实测同一段 1.16MB 拷贝循环 `-O0` 23.1ms / `-O2` 0.53ms（约 43×），所以探针数字只用于比较拷贝次数的相对差异，生产结论以 `-O2` 端到端 A/B 为准。顺带确认 `KvTtlBytesCodec.encode` 的逐元素循环在 `-O2` 下与切片赋值耗时（0.53 vs 0.50ms）、分配（1136 vs 1136KB）均无差异，无需改写。
+
+### 17.3 效果（`-O2` 生产二进制，串行、每轮清空缓存、交替顺序）
+
+未压缩（wrk 默认不发 `Accept-Encoding`）：c=1 服务端 avg 40.03 → 28.36ms（**−29%**）、吞吐 24.4 → 34.1 rps（**+40%**）；c=4 81.85 → 68.93ms（**−16%**）、47.98 → 56.78 rps（**+18%**）；c=16 吞吐 54.2 → 63.5 rps（**+17%**）、延迟 148.7 → 222.6ms（饱和区，见下）。
+
+带 brotli（真实客户端，响应 45,241B）：c=4 99.54 → 77.18ms（**−23%**）、39.4 → 50.5 rps（**+28%**）；c=16 156.24 → 136.34ms（**−13%**）、52.2 → 69.8 rps（**+34%**）。
+
+未改动路径 `?limit=20`（c=16）两版持平（6.68–7.46ms vs 6.55–6.88ms），说明差异来自本轮改动而非进程级因素。
+
+> 未压缩 c=16 的延迟上升是**饱和区假象**，不是退化：该档位 c=4 已达 56.8 rps、c=16 仅 63.5 rps（4 倍并发只换来 +12% 吞吐），in-handler 并发 = rps × handler 时长（新 14.1 vs 旧 8.1）——新版把省下的 CPU 换成更高吞吐，更多请求同时进入 handler，单请求延迟自然上升。反向顺序复测与压缩口径复测均一致，详见 `docs/api-loadtest-report.md` 第十一节。
+
+验证：4 条路径响应体与 HEAD `8cb37acc` 对照二进制逐字节 IDENTICAL（1,160,068B / 10,047B / 9,766B / 251,650B）；压缩头一致（`content-encoding: br` / `content-length: 45241`）；失效探针全 PASS；`apps/server` 全量 `cjpm test` 53/53 通过。
 
 ## 附：复现方式
 

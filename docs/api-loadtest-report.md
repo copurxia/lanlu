@@ -13,6 +13,7 @@
 2. **`/api/tankoubons` 是唯一显著瓶颈**：无分页时一次返回 2,319 个合集 / 1.16MB，单请求 111~156ms、并发 16 下 avg 445~771ms、仅 11~18 rps。它**不是 SQL 问题**（每请求仅 4 条 SQL、DB 耗时 3ms），是**进程内 CPU 问题**。
 3. **本轮发现并修复了一个真实根因**：`packages/rocksdb_ffi` 在 release 构建里**没有开启 `-O2`**（其它包都有），导致所有 KV 读走未优化的逐元素闭包。修复后 KV 点查 4.8~16× 加速，`/api/search` 吞吐约翻倍、`/api/tankoubons` 并发延迟降 42%。详见第五节。
 4. **剩余瓶颈已处理**：`/api/tankoubons` 修复后仍需 119ms CPU / 请求（其中 KV 读约 21ms，其余约 98ms 是 1.16MB 响应的对象构造与 JSON 序列化）。本轮已把「整段 result 数组 JSON」做成缓存（**无表迁移、响应逐字节不变**），并发 avg 510ms → 121ms、吞吐 16.4 → 56.3 rps，详见第九节。
+5. **命中路径的拷贝放大已处理**：第九节的缓存命中时仍有 5 份 1.16MB 整份拷贝，且 TTL 的 JSON 包装让存储膨胀 108%。本轮改为缓存**完整响应体** + KV 字节通道 + 二进制 TTL 头（**仍无表迁移、响应逐字节不变**）：单线程 40.0 → 28.4ms（−29%）、吞吐 +40%；带 brotli 的真实客户端口径下 c=4 −23% / +28%、c=16 −13% / +34%。详见第十一节。
 
 ## 二、基线压测结果（调优默认，未开 `-O2`）
 
@@ -288,3 +289,120 @@ cd .rocksdb-audit/apibench && ./run-server.sh          # 调优默认
 | 单线程 warm5 | 32.8ms | 37.3ms |
 
 结论：单线程热路径 +4.5ms（与指纹 3.2ms 的实测开销吻合，仍比无缓存的 81.8ms 快 54%）；并发下指纹开销被连接池并行摊薄，吞吐与 p50/p99 均在同一量级，未见退化。日志：`logs/bench-fix-fingerprint.log`、`logs/bench-fix-fingerprint-30s.log`。
+
+## 十一、已实施：缓存完整响应体 + KV 字节通道（2026-12-06）
+
+### 11.1 为什么命中路径还有 5 份整份拷贝
+
+第九节的整段缓存命中时并不是「1 次 KV 读 + 写出」。当时的控制器是这样写的：
+
+```cangjie
+let (resultJson, count) = TankoubonModel.getAllTankoubonResultJson(userId)
+w.startObject()
+w.writeName("filtered").writeValue(count)
+w.writeName("result").jsonValue(resultJson)   // ← 这里
+w.writeName("total").writeValue(count)
+w.writeName("next_cursor").writeValue("")
+w.endObject()
+w.flush()
+ctx.json(String.fromUtf8(readToEnd(out)))
+```
+
+先澄清一个容易误读的点：**`jsonValue` 并没有「走 json value 解析」**，它是 `JsonWriter`（json stream）上的**原样字节拼接**方法。探针实测（`.rocksdb-audit/allocprobe/src/jsonvalue_probe.cj`）：
+
+| 调用 | 输出 |
+| :-- | :-- |
+| `writeName("result").jsonValue("{\"a\":1,\"b\":\"x\"}")` | `{"result":{"a":1,"b":"x"}}` |
+| `writeName("result").writeValue("{\"a\":1,\"b\":\"x\"}")` | `{"result":"{\"a\":1,\"b\":\"x\"}"}` |
+| `writeName("result").jsonValue("这不是JSON")` | `{"result":这不是JSON}`（不校验、不抛异常） |
+
+即：命中缓存时手里已经有一整段 result 数组 JSON，外层只需再包 `filtered`/`total`/`next_cursor`。用 `writeValue(String)` 会把它当字符串转义（膨胀 108% + 整份拷贝），`jsonValue` 是零解析拼接——所以当时选它是对的。
+
+但「零解析」不等于「零拷贝」。命中路径实测（探针，`std.runtime.getAllocatedHeapSize()`，1.16MB value）仍然是 5 段整份拷贝：
+
+| 段 | 位置 | 分配 | 耗时 |
+| :-- | :-- | --: | --: |
+| A | 缓存读 bytes→String | +1188KB | 1.6ms |
+| B | `jsonValue` 写 ByteBuffer | +1192KB | 1.3ms |
+| C | `readToEnd` | +1188KB | 0.6ms |
+| D | `fromUtf8` | +1188KB | 1.7ms |
+| E | `toArray` | +1188KB | 0.6ms |
+| 合计 | | ≈5.9MB | ≈16ms |
+
+更大的放大源是 **TTL 的 JSON 包装**：1.16MB value 存进 RocksDB 时被转义成 `{"ttl_seconds":…,"value":"…"}`，record 膨胀 108%。实测读一次（`fromUtf8` + decode）分配 7.9MB / 16.1ms，写一次 encode 分配 6.6MB / 7.0ms。
+
+### 11.2 方案
+
+1. **缓存粒度从「result 数组」改为完整响应体**（含 `filtered`/`result`/`total`/`next_cursor`），命中时控制器直接 `ctx.json(response)`——B/C/D/E 四段全部消失，全量路径**不再有 `JsonWriter`**；
+2. **KV 字节通道**：`OptimisticRocksDb.putBytesResult` / `getBytesResult` → `LocalKVStore.getBytes` / `putBytes` → `PersistentCacheService.getBytes` / `setBytes`；
+3. **二进制 TTL 记录** `KvTtlBytesCodec`：magic `"CJT1"`(4B) + createdAt(Int64 小端) + ttlSeconds(Int64 小端) + payload，头 20 字节，替代 JSON 转义包装；读到非 magic 的历史 JSON 记录时回退字符串解码（**无需迁移**）；
+4. **缓存 key 追加 `:r2`**：旧条目存的是裸 result 数组，bytes 通道的 JSON 兼容回退会把它当完整响应体返回，必须靠 key 版本隔离；
+5. 逐条缓存（aggregated/children，4,638 条）的 codec `decode` 去掉 `trimAscii()` + `rawData()` 两次多余拷贝。
+
+**被否决的方案**：`ctx.send(bytes)` 直接写字节。ignite 的 `Ctx.send(Array<UInt8>)` 不设置 `_responseBody`，而 brotli/gzip 中间件只对 `ctx.responseBody`（String）生效（`/root/.cjpm/git/brotli_middleware/1c4d0eeb…/src/main.cj:66`），走字节直出会让列表响应不再压缩——属业务行为变化，放弃。
+
+### 11.3 效果（`-O2` 生产二进制；串行、每轮清空缓存、交替顺序；服务端 `http_access` 口径）
+
+未压缩（wrk 默认不发 `Accept-Encoding`，响应 1.16MB 裸体）：
+
+| 档位 | 旧（HEAD `8cb37acc`） | 本轮 | 变化 |
+| :-- | --: | --: | --: |
+| c=1 服务端 avg（2 轮） | 40.29 / 39.76ms | 28.52 / 28.19ms | **−29%** |
+| c=1 吞吐 | 24.2 / 24.5 rps | 33.9 / 34.3 rps | **+40%** |
+| c=4 服务端 avg（4 轮） | 80.01 / 79.63 / 81.41 / 86.35ms | 68.68 / 69.19 / 68.56 / 69.29ms | **−16%** |
+| c=4 吞吐 | 49.2 / 49.2 / 48.2 / 45.3 rps | 57.2 / 56.3 / 57.0 / 56.6 rps | **+18%** |
+| c=16 服务端 avg（4 轮） | 174.64 / 141.18 / 124.22 / 154.73ms | 168.83 / 227.47 / 239.29 / 254.98ms | **+50%** |
+| c=16 吞吐 | 50.4 / 57.2 / 56.4 / 52.8 rps | 66.9 / 61.1 / 65.0 / 60.8 rps | **+17%** |
+| 对照 `?limit=20` c=16（未改动路径） | 6.68 / 6.40 / 6.54 / 7.46ms | 6.88 / 6.88 / 6.83 / 6.55ms | 持平 |
+
+带 brotli（`Accept-Encoding: br`，响应 45,241B，真实客户端）：
+
+| 档位 | 旧 | 本轮 | 变化 |
+| :-- | --: | --: | --: |
+| c=4 服务端 avg（2 轮） | 96.31 / 102.77ms | 77.41 / 76.95ms | **−23%** |
+| c=4 吞吐 | 40.7 / 38.0 rps | 50.3 / 50.7 rps | **+28%** |
+| c=16 服务端 avg（2 轮） | 146.87 / 165.60ms | 148.59 / 124.09ms | **−13%** |
+| c=16 吞吐 | 50.5 / 53.9 rps | 68.2 / 71.3 rps | **+34%** |
+
+### 11.4 关于「并发延迟变差」的结论：测量假象，不是退化
+
+首轮复测曾出现「c=16 改动后延迟 +70%」的反常数据。严格复测后确认是**测量假象**：
+
+1. **饱和**：未压缩场景下 c=4 已达 56.8 rps，c=16 只有 63.5 rps——4 倍并发只换来 +12% 吞吐，机器已饱和（1.16MB × 60rps ≈ 70MB/s 环回，4 个 wrk 线程还抢同一批 CPU）。饱和区里延迟由负载发生器与本机共同决定；
+2. **顺序偏置**：首轮每对都是「新→旧」，已用反向顺序（旧→新）复测，模式一致（c=4：新 69.29ms/566 req，旧 86.35ms/453 req）；
+3. **压缩口径**：真实客户端走 brotli（45KB），压缩后 c=16 新版延迟与吞吐**双双更好**，反常消失。
+
+饱和区的量化解释：in-handler 并发 = rps × handler 时长。未压缩 c=16 下新 63.5 × 0.2226 ≈ 14.1、旧 54.2 × 0.1487 ≈ 8.1——新版把省下的 CPU 换成更高吞吐，于是更多请求同时进入 handler，单请求延迟自然上升，但**容量（rps）提升 17%**。
+
+错误/断连不是原因：两版 `Socket is closed` 均约 35 次，`Broken pipe` 新 18–19 次 vs 旧 10–21 次。
+
+### 11.5 正确性验证
+
+- **逐字节对比**（改动后 vs HEAD `8cb37acc` 编出的对照二进制）：`/api/tankoubons` 1,160,068B、`?limit=20` 10,047B、`?limit=20&order=desc` 9,766B、`?limit=500` 251,650B —— 全部 IDENTICAL；冷/热响应 IDENTICAL；
+- **压缩行为一致**：两者均 `vary: Accept-Encoding` / `content-encoding: br` / `content-length: 45241`；
+- **失效探针** `verify_invalidation.py` 全 PASS（A-1 / D-1 / F / 恢复），日志 `logs/verify-invalidation-bytes.log`；
+- **bytes 通道确认生效**：`cache/rocksdb/000004.log` 中有 `CJT1`；逐条缓存仍有 4,649 条 `"ttl_seconds"` JSON 记录（未改，验证兼容回退）；
+- `apps/server` 全量 `cjpm test` **53/53 通过**。
+
+### 11.6 口径提醒：探针是 `-O0`，端到端是 `-O2`
+
+`apps/server` 与 `packages/rocksdb_ffi` 的 x86_64 目标都带 `-O2`，但 `.rocksdb-audit/allocprobe` 下的独立探针用 `cjc` 默认选项编译（`-O0`）。同一段 1.16MB 拷贝循环的实测对比：
+
+| | `-O0` | `-O2` |
+| :-- | --: | --: |
+| 逐元素循环拷贝耗时 | 23.1ms | 0.53ms |
+| 切片赋值拷贝耗时 | 相对基线为负（噪声内） | 0.50ms |
+| 逐元素循环分配 | 1325KB/次 | 1136KB/次 |
+| 切片赋值分配 | — | 1136KB/次 |
+
+即 **`-O0` 探针的绝对耗时会被放大几十倍**（上例约 43×），分配口径也不稳定。因此：
+
+- 11.1 的分配/耗时表只用于比较**拷贝次数的相对差异**，不要当成生产耗时；
+- 生产结论一律以 11.3 的 `-O2` 端到端 A/B 为准；
+- 顺带确认：`KvTtlBytesCodec.encode` 的逐元素循环在 `-O2` 下与切片赋值**耗时（0.53 vs 0.50ms）与分配（1136 vs 1136KB）均无差异**，无需改写——不要被 `-O0` 探针的 55ms 误导去「优化」它。
+
+### 11.7 未做的项
+
+- 逐条缓存（aggregated/children，4,638 条）**没有**改成 bytes 通道，只去掉了 decode 的两次多余拷贝；
+- 未命中路径的 4,638 次逐条 KV 读仍是待优化项（可考虑 `multiGet` 批量）；
+- RSS 未作为验收指标：GC 水线导致同配置两次静置测量差 316MB / 245MB，不可靠。
