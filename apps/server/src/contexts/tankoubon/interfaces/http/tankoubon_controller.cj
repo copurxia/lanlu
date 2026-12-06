@@ -34,11 +34,11 @@ public class TankoubonController {
         let orderParam = (ctx.query("order") ?? "asc").trimAscii().toAsciiLower()
         let limit = try { Int32.parse(limitStr) } catch (_: Exception) { 0i32 }
 
-        let out = ByteBuffer()
-        let w = JsonWriter(out)
         if (limit > 0) {
             let cursorId = try { Int64.parse(cursorStr) } catch (_: Exception) { 0i64 }
             let (tankoubons, total, nextCursorId) = TankoubonModel.getTankoubonsKeysetWithUser(userId, limit, cursorId, orderParam != "desc")
+            let out = ByteBuffer()
+            let w = JsonWriter(out)
             w.startObject()
             w.writeName("filtered").writeValue(total)
             w.writeName("result")
@@ -55,16 +55,12 @@ public class TankoubonController {
             return
         }
 
-        // 全量路径：result 数组整段缓存，命中时跳过对象装配与序列化（响应内容与逐条 writeJson 一致）。
-        let (resultJson, count) = TankoubonModel.getAllTankoubonResultJson(userId)
-        w.startObject()
-        w.writeName("filtered").writeValue(count)
-        w.writeName("result").jsonValue(resultJson)
-        w.writeName("total").writeValue(count)
-        w.writeName("next_cursor").writeValue("")
-        w.endObject()
-        w.flush()
-        ctx.json(String.fromUtf8(readToEnd(out)))
+        // 全量路径：缓存的是完整响应体（含 filtered/result/total/next_cursor），命中时
+        // 直接 ctx.json(response)，省掉外层 JsonWriter 包装的三次整份拷贝。
+        // 注意不能用 ctx.send(bytes)：brotli/gzip 中间件只对 ctx.responseBody（String）生效，
+        // 走字节直出会让响应不再压缩，属于业务行为变化。
+        let (responseJson, _count) = TankoubonModel.getAllTankoubonResponseJson(userId)
+        ctx.json(responseJson)
     }
     
     

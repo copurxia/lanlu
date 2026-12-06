@@ -77,49 +77,61 @@ private class TankoubonAggregatedDataCacheCodec {
     }
 
     public static func decode(payload: String): Option<TankoubonAggregatedData> {
-        let trimmed = payload.trimAscii()
-        if (trimmed.size == 0) {
+        if (payload.size == 0) {
             return None
         }
 
+        // 直接用原字节构造 reader：省掉 trimAscii 与 rawData 两次整份拷贝
+        // （未命中路径上每个合集都要解码一次，2,319 条 × 2 份）。
         try {
-            var buf = ByteBuffer()
-            unsafe { buf.write(trimmed.rawData()) }
-            let reader = JsonReader(buf)
-            if (reader.peek() != Some(BeginObject)) {
+            return decodeFrom(payload.toArray())
+        } catch (_: Exception) {
+            let trimmed = payload.trimAscii()
+            if (trimmed.size == 0) {
                 return None
             }
+            try {
+                return decodeFrom(trimmed.toArray())
+            } catch (_: Exception) {
+                return None
+            }
+        }
+    }
 
-            let data = TankoubonAggregatedData()
-            reader.startObject()
-            while (reader.peek() != EndObject) {
-                let name = reader.readName()
-                match (name) {
-                    case "tankoubon_id" => data.tankoubon_id = reader.readValue<String>()
-                    case "name" => data.name = reader.readValue<String>()
-                    case "summary" => data.summary = reader.readValue<String>()
-                    case "release_at" => data.release_at = reader.readValue<String>()
-                    case "created_at" => data.created_at = reader.readValue<String>()
-                    case "updated_at" => data.updated_at = reader.readValue<String>()
-                    case "cover_asset_id" => data.cover_asset_id = reader.readValue<Int64>()
-                    case "assets_raw" => data.assets_raw = reader.readValue<String>()
-                    case "tags" => data.tags = reader.readValue<String>()
-                    case "pagecount" => data.pagecount = reader.readValue<Int32>()
-                    case "progress" => data.progress = reader.readValue<Int32>()
-                    case "last_read_time" => data.last_read_time = reader.readValue<Int64>()
-                    case "isnew" => data.isnew = reader.readValue<Bool>()
-                    case "archive_count" => data.archive_count = reader.readValue<Int32>()
-                    case _ => reader.skip()
-                }
-            }
-            reader.endObject()
-            if (data.assets_raw.trimAscii().size == 0) {
-                data.assets_raw = "{}"
-            }
-            return Some(data)
-        } catch (_: Exception) {
+    private static func decodeFrom(bytes: Array<UInt8>): Option<TankoubonAggregatedData> {
+        let buf = ByteBuffer(bytes)
+        let reader = JsonReader(buf)
+        if (reader.peek() != Some(BeginObject)) {
             return None
         }
+
+        let data = TankoubonAggregatedData()
+        reader.startObject()
+        while (reader.peek() != EndObject) {
+            let name = reader.readName()
+            match (name) {
+                case "tankoubon_id" => data.tankoubon_id = reader.readValue<String>()
+                case "name" => data.name = reader.readValue<String>()
+                case "summary" => data.summary = reader.readValue<String>()
+                case "release_at" => data.release_at = reader.readValue<String>()
+                case "created_at" => data.created_at = reader.readValue<String>()
+                case "updated_at" => data.updated_at = reader.readValue<String>()
+                case "cover_asset_id" => data.cover_asset_id = reader.readValue<Int64>()
+                case "assets_raw" => data.assets_raw = reader.readValue<String>()
+                case "tags" => data.tags = reader.readValue<String>()
+                case "pagecount" => data.pagecount = reader.readValue<Int32>()
+                case "progress" => data.progress = reader.readValue<Int32>()
+                case "last_read_time" => data.last_read_time = reader.readValue<Int64>()
+                case "isnew" => data.isnew = reader.readValue<Bool>()
+                case "archive_count" => data.archive_count = reader.readValue<Int32>()
+                case _ => reader.skip()
+            }
+        }
+        reader.endObject()
+        if (data.assets_raw.trimAscii().size == 0) {
+            data.assets_raw = "{}"
+        }
+        return Some(data)
     }
 }
 
@@ -137,29 +149,39 @@ private class StringArrayCacheCodec {
     }
 
     public static func decode(payload: String): Option<Array<String>> {
-        let trimmed = payload.trimAscii()
-        if (trimmed.size == 0) {
+        if (payload.size == 0) {
             return None
         }
 
         try {
-            var buf = ByteBuffer()
-            unsafe { buf.write(trimmed.rawData()) }
-            let reader = JsonReader(buf)
-            if (reader.peek() != Some(BeginArray)) {
+            return decodeFrom(payload.toArray())
+        } catch (_: Exception) {
+            let trimmed = payload.trimAscii()
+            if (trimmed.size == 0) {
                 return None
             }
-
-            let items = ArrayList<String>()
-            reader.startArray()
-            while (reader.peek() != EndArray) {
-                items.add(reader.readValue<String>())
+            try {
+                return decodeFrom(trimmed.toArray())
+            } catch (_: Exception) {
+                return None
             }
-            reader.endArray()
-            return Some(items.toArray())
-        } catch (_: Exception) {
+        }
+    }
+
+    private static func decodeFrom(bytes: Array<UInt8>): Option<Array<String>> {
+        let buf = ByteBuffer(bytes)
+        let reader = JsonReader(buf)
+        if (reader.peek() != Some(BeginArray)) {
             return None
         }
+
+        let items = ArrayList<String>()
+        reader.startArray()
+        while (reader.peek() != EndArray) {
+            items.add(reader.readValue<String>())
+        }
+        reader.endArray()
+        return Some(items.toArray())
     }
 }
 

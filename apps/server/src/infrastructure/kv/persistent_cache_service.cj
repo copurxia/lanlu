@@ -51,11 +51,88 @@ public class PersistentCacheService {
         if (normalizedNamespace.size == 0 || normalizedKey.size == 0) {
             return false
         }
-
         let storeOpt = LocalKVService.getStore()
         match (storeOpt) {
             case Some(store) => return store.put(normalizedNamespace, normalizedKey,
                 KvTtlRecords.encode(value, ttlSeconds))
+            case None => return false
+        }
+    }
+
+    /**
+     * 字节通道读取（带 TTL）。
+     *
+     * 与 get 的区别：value 全程保持字节，不做 UTF-8 校验/转换，也不经过 JSON 包装的
+     * 转义与反转义。实测 1.16MB 列表响应体下，字符串通道读一次要分配 7.9MB / 16ms，
+     * 字节通道只需一次整份拷贝。
+     *
+     * 兼容：读到历史 JSON 记录（非二进制头）时回退到字符串解码，读完即按 TTL 判定。
+     */
+    public static func getBytes(namespace: String, key: String): Option<Array<UInt8>> {
+        let normalizedNamespace = normalizeNamespace(namespace)
+        let normalizedKey = normalizeKey(key)
+        if (normalizedNamespace.size == 0 || normalizedKey.size == 0) {
+            return None
+        }
+
+        let storeOpt = LocalKVService.getStore()
+        match (storeOpt) {
+            case Some(store) => match (store.getBytes(normalizedNamespace, normalizedKey)) {
+                case Some(payload) =>
+                    if (KvTtlBytesCodec.isBinary(payload)) {
+                        match (KvTtlBytesCodec.decode(payload)) {
+                            case Some(record) =>
+                                if (KvTtlBytesCodec.isExpired(record)) {
+                                    let _ = store.delete(normalizedNamespace, normalizedKey)
+                                    return None
+                                }
+                                return Some(record.value)
+                            case None =>
+                                let _ = store.delete(normalizedNamespace, normalizedKey)
+                                logger.warn("persistent cache bytes record decode failed; evicted key",
+                                    ("namespace", normalizedNamespace), ("key", normalizedKey))
+                                return None
+                        }
+                    }
+
+                    // 历史 JSON 记录：转字符串解码一次（仅兼容路径）。
+                    try {
+                        let text = String.fromUtf8(payload)
+                        match (KvTtlRecordCodec.decode(text)) {
+                            case Some(record) =>
+                                if (isExpired(record)) {
+                                    let _ = store.delete(normalizedNamespace, normalizedKey)
+                                    return None
+                                }
+                                return Some(record.value.toArray())
+                            case None =>
+                                let _ = store.delete(normalizedNamespace, normalizedKey)
+                                logger.warn("persistent cache legacy record decode failed; evicted key",
+                                    ("namespace", normalizedNamespace), ("key", normalizedKey))
+                                return None
+                        }
+                    } catch (_: Exception) {
+                        let _ = store.delete(normalizedNamespace, normalizedKey)
+                        return None
+                    }
+                case None => return None
+            }
+            case None => return None
+        }
+    }
+
+    /** 字节通道写入（二进制 TTL 头，无 JSON 转义）。 */
+    public static func setBytes(namespace: String, key: String, value: Array<UInt8>, ttlSeconds: Int64): Bool {
+        let normalizedNamespace = normalizeNamespace(namespace)
+        let normalizedKey = normalizeKey(key)
+        if (normalizedNamespace.size == 0 || normalizedKey.size == 0) {
+            return false
+        }
+
+        let storeOpt = LocalKVService.getStore()
+        match (storeOpt) {
+            case Some(store) => return store.putBytes(normalizedNamespace, normalizedKey,
+                KvTtlBytesCodec.encodeNow(value, ttlSeconds))
             case None => return false
         }
     }

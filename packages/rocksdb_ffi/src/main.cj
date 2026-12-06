@@ -3004,6 +3004,45 @@ public class OptimisticRocksDb {
         return RocksDbOperationResult<Unit>.Err(RocksDbError(classifyRocksDbError(err), err))
     }
 
+    /**
+     * 与 putResult 相同的写入，但直接接收字节数组，省掉 value.toArray() 的整份拷贝。
+     *
+     * 用途：调用方已经持有字节（例如整段 JSON 响应体、已序列化的缓存 payload）时，
+     * 避免为 1MB 级 value 再分配一份字节数组。
+     */
+    public func putBytesResult(key: String, value: Array<UInt8>): RocksDbOperationResult<Unit> {
+        if (closed) {
+            return RocksDbOperationResult<Unit>.Err(
+                RocksDbError(RocksDbErrorKind.Closed, "rocksdb optimistic db is closed"))
+        }
+
+        unsafe {
+            let keyBytes = key.toArray()
+            let keyHandle = acquireArrayRawData(keyBytes)
+            let valueHandle = acquireArrayRawData(value)
+            var errPtr = CPointer<UInt8>()
+            try {
+                rocksdb_put(
+                    baseDb,
+                    writeOptions,
+                    CString(keyHandle.pointer),
+                    UIntNative(keyBytes.size),
+                    CString(valueHandle.pointer),
+                    UIntNative(value.size),
+                    inout errPtr
+                )
+            } finally {
+                releaseArrayRawData(valueHandle)
+                releaseArrayRawData(keyHandle)
+            }
+            if (!errPtr.isNull()) {
+                let error = takeOwnedCString(errPtr)
+                return RocksDbOperationResult<Unit>.Err(RocksDbError(classifyRocksDbError(error), error))
+            }
+        }
+        return RocksDbOperationResult<Unit>.Ok(())
+    }
+
     private func deleteTuple(key: String): (Bool, String) {
         if (closed) {
             return (false, "rocksdb optimistic db is closed")

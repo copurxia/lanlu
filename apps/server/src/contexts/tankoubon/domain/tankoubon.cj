@@ -130,12 +130,17 @@ public class TankoubonModel {
     }
 
     /**
-     * 列表接口专用的「整段 result 数组 JSON」版本：命中缓存时跳过对象装配与 JSON 序列化。
+     * 列表接口专用的「完整响应体 JSON」版本：命中缓存时跳过对象装配与 JSON 序列化。
      *
      * 背景（本地压测）：GET /api/tankoubons 在 2,319 个合集下每请求约 119ms CPU，其中
-     * 4,638 次 KV 点查只占约 21ms，其余是对象装配 + 1.16MB 响应的序列化。这里把整段
-     * result 数组（已序列化）缓存成一个键：命中时只剩 1 次 KV 读 + 响应拷贝；未命中时
-     * 序列化次数与旧路径相同（一次），只是多一次 KV 写，因此冷路径不会比旧路径慢。
+     * 4,638 次 KV 点查只占约 21ms，其余是对象装配 + 1.16MB 响应的序列化。
+     *
+     * 缓存粒度是**完整响应体**（含 filtered/result/total/next_cursor 外层），而不是
+     * 单纯的 result 数组：命中时外层包装也省掉，控制器直接 ctx.json(response) 即可。
+     *
+     * value 走字节通道（PersistentCacheService.getBytes/setBytes）：JSON TTL 包装会把
+     * 1.16MB value 转义存储，实测读一次分配 7.9MB / 16ms、写一次 6.6MB / 7ms；二进制
+     * TTL 头只需一次整份拷贝。
      *
      * 失效维度（与既有缓存同源，不新增表结构）：
      * - contentVersion：合集/子归档元数据变化；
@@ -148,10 +153,10 @@ public class TankoubonModel {
      *
      * 存储上界：每个用户只保留一个条目（写入前按指针删除旧键），避免版本频繁 bump 时堆积。
      */
-    public static func getAllTankoubonResultJson(userId: Int64): (String, Int64) {
+    public static func getAllTankoubonResponseJson(userId: Int64): (String, Int64) {
         let daoData = TankoubonDao.getAllTankoubons(includeArchives: false)
         if (daoData.size == 0) {
-            return ("[]", 0)
+            return (buildEmptyResponseJson(), 0)
         }
 
         let dataFingerprint = TankoubonDao.getListCacheFingerprint()
@@ -164,10 +169,14 @@ public class TankoubonModel {
         }
 
         if (cacheKey.size > 0) {
-            match (PersistentCacheService.get(cacheNamespace, cacheKey)) {
+            match (PersistentCacheService.getBytes(cacheNamespace, cacheKey)) {
                 case Some(payload) =>
                     if (payload.size > 0) {
-                        return (payload, daoData.size)
+                        try {
+                            return (String.fromUtf8(payload), daoData.size)
+                        } catch (_: Exception) {
+                            // 缓存字节不是合法 UTF-8：当作未命中，走重建。
+                        }
                     }
                 case None => ()
             }
@@ -176,13 +185,19 @@ public class TankoubonModel {
         let tankoubons = assembleTankoubonList(daoData, userId)
         let out = ByteBuffer()
         let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("filtered").writeValue(daoData.size)
+        w.writeName("result")
         w.startArray()
         for (i in 0..tankoubons.size) {
             tankoubons[i].writeJson(w)
         }
         w.endArray()
+        w.writeName("total").writeValue(daoData.size)
+        w.writeName("next_cursor").writeValue("")
+        w.endObject()
         w.flush()
-        let json = String.fromUtf8(readToEnd(out))
+        let bytes = readToEnd(out)
 
         if (cacheKey.size > 0) {
             // 先回收该用户上一版条目，再写入新条目：每个用户最多保留一个 1.16MB 级条目。
@@ -193,11 +208,27 @@ public class TankoubonModel {
                     }
                 case None => ()
             }
-            let _ = PersistentCacheService.set(cacheNamespace, cacheKey, json, listResultCacheTtlSeconds)
+            let _ = PersistentCacheService.setBytes(cacheNamespace, cacheKey, bytes, listResultCacheTtlSeconds)
             let _ = PersistentCacheService.set(cacheNamespace, pointerKey, cacheKey, listResultCacheTtlSeconds)
         }
 
-        return (json, daoData.size)
+        return (String.fromUtf8(bytes), daoData.size)
+    }
+
+    /** 空列表响应体：与控制器原有的 JsonWriter 输出逐字节一致。 */
+    private static func buildEmptyResponseJson(): String {
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("filtered").writeValue(0)
+        w.writeName("result")
+        w.startArray()
+        w.endArray()
+        w.writeName("total").writeValue(0)
+        w.writeName("next_cursor").writeValue("")
+        w.endObject()
+        w.flush()
+        return String.fromUtf8(readToEnd(out))
     }
 
     private static func buildListResultCacheKey(userId: Int64, daoData: Array<TankoubonData>,
@@ -207,12 +238,13 @@ public class TankoubonModel {
             fingerprint.append(daoData[i].tankoubon_id)
             fingerprint.append(",")
         }
+        // :r2 标识「缓存的是完整响应体」。旧条目存的是裸 result 数组，必须避免被读到。
         return "cv${DerivedCacheUtils.getTankoubonAggregatedContentVersion().toString()}" +
             ":uv${DerivedCacheUtils.getTankoubonAggregatedUserVersion(userId).toString()}" +
             ":chv${DerivedCacheUtils.getTankoubonChildrenVersion().toString()}" +
             ":fv${DerivedCacheUtils.getUserFavoriteVersion().toString()}" +
             ":u${userId.toString()}:n${daoData.size.toString()}:h${fingerprint.toString().hashCode().toString()}" +
-            ":d${dataFingerprint.hashCode().toString()}"
+            ":d${dataFingerprint.hashCode().toString()}:r2"
     }
 
     /**

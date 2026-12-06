@@ -52,6 +52,10 @@ public interface LocalKVStore {
     func multiGetResult(namespace: String, keys: Array<String>): LocalKVResult<Array<Option<String>>>
     func put(namespace: String, key: String, value: String): Bool
     func putResult(namespace: String, key: String, value: String): LocalKVResult<Unit>
+    /** 字节通道点查：不做 UTF-8 校验与转换，直接返回原始字节。 */
+    func getBytes(namespace: String, key: String): Option<Array<UInt8>>
+    /** 字节通道写入：省掉 value.toArray() 的整份拷贝。 */
+    func putBytes(namespace: String, key: String, value: Array<UInt8>): Bool
     func putMany(namespace: String, entries: Array<(String, String)>): Bool
     func putManyResult(namespace: String, entries: Array<(String, String)>): LocalKVResult<Unit>
     func delete(namespace: String, key: String): Bool
@@ -218,6 +222,43 @@ public class RocksDbLocalKVStore <: LocalKVStore {
             case RocksDbOperationResult<Unit>.Ok(_) => return LocalKVResult<Unit>.Ok(())
             case RocksDbOperationResult<Unit>.NotFound => return LocalKVResult<Unit>.NotFound
             case RocksDbOperationResult<Unit>.Err(error) => return LocalKVResult<Unit>.Err(error.message)
+        }
+    }
+
+    /**
+     * 字节通道点查：不做 UTF-8 校验与转换，直接返回 RocksDB 里的原始字节。
+     *
+     * 用途：value 本身就是字节消费者（整段 JSON 响应体直接写出）时，省掉
+     * String.fromUtf8 的整份拷贝（1.16MB 级）。
+     */
+    public func getBytes(namespace: String, key: String): Option<Array<UInt8>> {
+        match (db.getBytesResult(LocalKVKeys.compose(namespace, key))) {
+            case RocksDbOperationResult<Array<UInt8>>.Ok(value) => return Some(value)
+            case RocksDbOperationResult<Array<UInt8>>.NotFound => return None
+            case RocksDbOperationResult<Array<UInt8>>.Err(error) =>
+                logger.warn(
+                    "RocksDB getBytes failed",
+                    ("namespace", namespace),
+                    ("key", key),
+                    ("error", error.message)
+                )
+                return None
+        }
+    }
+
+    /** 字节通道写入：省掉 value.toArray() 的整份拷贝。 */
+    public func putBytes(namespace: String, key: String, value: Array<UInt8>): Bool {
+        match (db.putBytesResult(LocalKVKeys.compose(namespace, key), value)) {
+            case RocksDbOperationResult<Unit>.Ok(_) => return true
+            case RocksDbOperationResult<Unit>.NotFound => return false
+            case RocksDbOperationResult<Unit>.Err(error) =>
+                logger.warn(
+                    "RocksDB putBytes failed",
+                    ("namespace", namespace),
+                    ("key", key),
+                    ("error", error.message)
+                )
+                return false
         }
     }
 
