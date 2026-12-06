@@ -300,6 +300,7 @@ public class UserArchiveStatusDao {
             case Some(db) =>
                 try {
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpTankoubonAggregatedUserVersion(userId, "deleteArchiveStatusByUser:${userId.toString()}")
                     return true
                 } catch (e: Exception) {
                     logger.error("删除用户归档状态失败", ("error", e.message))
@@ -319,7 +320,18 @@ public class UserArchiveStatusDao {
         match (DatabaseConfig.getDatabase()) {
             case Some(db) =>
                 try {
+                    // 先取受影响用户，删除后逐个 bump 各自的聚合用户版本（progress/isnew/lastreadtime）。
+                    let affectedUsers = db.raw<Int64>(
+                        "SELECT DISTINCT user_id FROM user_archive_status WHERE archive_id = $1",
+                        params,
+                        { r => r.getOrNullInt64(0) ?? 0 }
+                    )
                     db.execRaw(sql, params)
+                    for (uid in affectedUsers) {
+                        if (uid > 0) {
+                            let _ = DerivedCacheUtils.bumpTankoubonAggregatedUserVersion(uid, "deleteArchiveStatusByArchive:${archiveId.toString()}")
+                        }
+                    }
                     return true
                 } catch (e: Exception) {
                     logger.error("删除归档状态失败", ("error", e.message))

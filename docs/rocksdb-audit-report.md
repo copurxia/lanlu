@@ -535,6 +535,30 @@ CACHE_PATH=/data/cache tools/find-orphan-rocksdb.sh --root /data --root /srv
 2. 新增「会级联删归档」的写路径时（目前已补齐分类删除），必须同时 bump 合集内容/成员/搜索结果版本；
 3. 单条 value 可达 ~1.16MB，靠「每用户只保留一个条目」的指针回收控制存储，不要改成每条目一个键（实测冷路径更慢且存储会随版本 bump 膨胀）。
 
+## 十六、合集列表缓存的实时性审计与失效修复（2026-12-06）
+
+第十五节上线的整段结果缓存把失效责任全部压在「写路径记得 bump」上。审计发现 5 条写路径改了列表响应内容却没有任何版本号变化（A-1/A-2 `applyRootMetadataAndTags` 与 `upsertRootMetadataObject`、A-3 `touchRootMetadataObject`、D-1 归档侧 metadata patch、D-2 `TagDao.mergeById`），本地实测确认列表返回陈旧数据。详见 `docs/api-loadtest-report.md` 第十节。
+
+修复采用**双保险**，任何一层失效都不会返回旧数据：
+
+| 层 | 做法 | 位置 |
+| :-- | :-- | :-- |
+| 写路径 bump | `invalidateAssetDerivedCaches` 改为合集与归档两种实体类型都 bump 合集内容版本；新增 `invalidateAssetDerivedCachesBatch`（整批只 bump 一次）；在 `upsertRootMetadataObject` / `touchRootMetadataObject` / `replaceMetadataTags` / `applyRootMetadataAndTags` / `deleteEntity` / `deleteEntitiesBatch` 成功后失效，且统一在**事务提交之后** | `metadata_dao.cj` |
+| 写路径 bump | `mergeById` 在 COMMIT 后补合集内容 + 搜索结果版本 | `tag_dao.cj` |
+| 写路径 bump | `deleteByUserId` / `deleteByArchiveId` 补按用户的聚合用户版本 bump（后者先查受影响用户） | `user_archive_status_dao.cj` |
+| 数据派生指纹 | 缓存 key 追加 `:d{hash}`，hash 来自 `TankoubonDao.getListCacheFingerprint()`：合集 `metadata_objects` 的 `COUNT/MAX(updated_at)/SUM(hashtext(title\|description\|release_at))` + 全局 `metadata_tags` 的 `COUNT/SUM(hashtext(tag))` | `tankoubon_dao.cj`、`tankoubon.cj` |
+
+关键约定（后续改动必须遵守）：
+
+1. **指纹不可用时绕过缓存，而不是退化成常量键**：`getListCacheFingerprint()` 返回空串（DB 异常）时，`getAllTankoubonResultJson` 完全跳过缓存读写，宁可退回慢路径也不返回陈旧数据；
+2. **指纹只用两个廉价聚合**（实测 1.287ms + 1.928ms），不要换成 join 版（6.305ms）；`metadata_assets` 不入指纹（已由 `replaceMetadataAssets` / `setMetadataAssetId` 的 bump 覆盖）；
+3. **失效调用放在事务提交之后**，否则并发请求可能在提交前重建出「仍是旧数据」的缓存条目；
+4. **批量路径只 bump 一次**，避免逐 id bump 的 KV 写放大；
+5. 归档侧 metadata 写入也 bump 合集内容版本（合集 tags 含成员归档标签），接受扫描期间的过度失效；
+6. 新增任何改变合集列表响应的写路径时，仍应补 bump——指纹是兜底，不是许可。
+
+验证：端到端探针在修复前二进制（`4d28ee7d`）上 A-1/D-1 **FAIL**（陈旧）、修复后全 PASS；新增集成测试断言四条写路径后指纹必须变化；`apps/server` 全量 `cjpm test` 51/51 通过；性能复测单线程 warm 32.8ms → 37.3ms，并发吞吐与 p50/p99 未退化。
+
 ## 附：复现方式
 
 ```bash

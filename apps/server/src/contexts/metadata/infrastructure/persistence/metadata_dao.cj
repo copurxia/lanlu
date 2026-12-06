@@ -96,9 +96,20 @@ public class MetadataDao {
             let _ = DerivedCacheUtils.bumpArchiveAssetsRawVersion("${reason}:${normalizedId}")
             // 归档元数据（标题/标签/时间）变化影响搜索结果，一并失效。
             let _ = DerivedCacheUtils.bumpSearchResultVersion("${reason}:${normalizedId}")
-        } else if (normalizedType == "tankoubon") {
-            let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("${reason}:${normalizedId}")
         }
+        // 合集列表的聚合元数据与「整段 result 缓存」同时依赖合集侧与归档侧的 metadata/tags
+        // （合集 tags = 自身标签 + 成员归档标签），因此两种实体类型都必须 bump 合集内容版本。
+        let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("${reason}:${normalizedType}:${normalizedId}")
+    }
+
+    /** 批量写/删的失效：整批只 bump 一次，避免逐 id bump 带来的 KV 写放大。 */
+    private static func invalidateAssetDerivedCachesBatch(entityType: String, reason: String): Unit {
+        let normalizedType = entityType.trimAscii().toAsciiLower()
+        if (normalizedType == "archive") {
+            let _ = DerivedCacheUtils.bumpArchiveAssetsRawVersion(reason)
+            let _ = DerivedCacheUtils.bumpSearchResultVersion(reason)
+        }
+        let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("${reason}:${normalizedType}")
     }
 
     private static func normalizePageEntryPath(entryPath: String, pageNumber: Int32): String {
@@ -275,12 +286,15 @@ public class MetadataDao {
         createdAt!: String = "",
         updatedAt!: String = ""
     ): Bool {
-        match (DatabaseConfig.getDatabase()) {
-            case None => return false
-            case Some(db) =>
-                return upsertRootMetadataObjectWithConnection(db, entityType, entityId, title, description,
-                    releaseAt, sourceNamespace, createdAt, updatedAt)
+        let ok = match (DatabaseConfig.getDatabase()) {
+            case None => false
+            case Some(db) => upsertRootMetadataObjectWithConnection(db, entityType, entityId, title, description,
+                releaseAt, sourceNamespace, createdAt, updatedAt)
         }
+        if (ok) {
+            invalidateAssetDerivedCaches(entityType, entityId, "upsertRootMetadataObject")
+        }
+        return ok
     }
 
     /**
@@ -355,7 +369,12 @@ public class MetadataDao {
                         SET updated_at = CURRENT_TIMESTAMP
                         WHERE entity_type = $1 AND entity_id = $2
                     """, [vtext(normalizedType), vtext(normalizedId)])
-                    return aff > 0
+                    if (aff > 0) {
+                        // updated_at 会进入合集列表响应，必须失效派生缓存。
+                        invalidateAssetDerivedCaches(normalizedType, normalizedId, "touchRootMetadataObject")
+                        return true
+                    }
+                    return false
                 } catch (e: Exception) {
                     logger.error("touchRootMetadataObject failed", ("entityType", normalizedType), ("entityId", normalizedId), ("error", e.message))
                     return false
@@ -364,9 +383,13 @@ public class MetadataDao {
     }
 
     public static func replaceMetadataTags(entityType: String, entityId: String, tags: Array<String>): Bool {
-        return DatabaseConfig.withTransaction({ db =>
+        let ok = DatabaseConfig.withTransaction({ db =>
             replaceMetadataTagsWithConnection(db, entityType, entityId, tags)
         })
+        if (ok) {
+            invalidateAssetDerivedCaches(entityType, entityId, "replaceMetadataTags")
+        }
+        return ok
     }
 
     /**
@@ -425,7 +448,8 @@ INSERT INTO metadata_tags (metadata_id, tag) SELECT $1, $2 WHERE NOT EXISTS (SEL
         updatedAt!: String = "",
         tags!: Option<Array<String>> = None
     ): Bool {
-        return DatabaseConfig.withTransaction({ db =>
+        // 事务提交后再失效：避免并发请求在提交前重建出「仍是旧数据」的缓存条目。
+        let ok = DatabaseConfig.withTransaction({ db =>
             if (!upsertRootMetadataObjectWithConnection(db, entityType, entityId, title, description,
                     releaseAt, sourceNamespace, "", updatedAt)) {
                 return false
@@ -439,6 +463,10 @@ INSERT INTO metadata_tags (metadata_id, tag) SELECT $1, $2 WHERE NOT EXISTS (SEL
             }
             return true
         })
+        if (ok) {
+            invalidateAssetDerivedCaches(entityType, entityId, "applyRootMetadataAndTags")
+        }
+        return ok
     }
 
     public static func replaceMetadataAssets(entityType: String, entityId: String, assets: Array<MetadataAssetData>): Bool {
@@ -837,12 +865,16 @@ public static func setMetadataAssetId(entityType: String, entityId: String, slot
         if (normalizedType.size == 0 || normalizedId.size == 0) {
             return false
         }
-        return DatabaseConfig.withTransaction({ db =>
+        let ok = DatabaseConfig.withTransaction({ db =>
             db.execRaw("DELETE FROM metadata_assets WHERE metadata_id IN (SELECT id FROM metadata_objects WHERE entity_type = $1 AND entity_id = $2)", [vtext(normalizedType), vtext(normalizedId)])
             db.execRaw("DELETE FROM metadata_tags WHERE metadata_id IN (SELECT id FROM metadata_objects WHERE entity_type = $1 AND entity_id = $2)", [vtext(normalizedType), vtext(normalizedId)])
             db.execRaw("DELETE FROM metadata_objects WHERE entity_type = $1 AND entity_id = $2", [vtext(normalizedType), vtext(normalizedId)])
             return true
         })
+        if (ok) {
+            invalidateAssetDerivedCaches(normalizedType, normalizedId, "deleteEntity")
+        }
+        return ok
     }
 
     /**
@@ -884,6 +916,9 @@ public static func setMetadataAssetId(entityType: String, entityId: String, slot
             }
             deleted += deleteEntitiesChunk(normalizedType, chunk.toArray())
             offset = end
+        }
+        if (deleted > 0) {
+            invalidateAssetDerivedCachesBatch(normalizedType, "deleteEntitiesBatch")
         }
         return deleted
     }

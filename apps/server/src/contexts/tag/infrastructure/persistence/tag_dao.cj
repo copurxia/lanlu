@@ -1917,6 +1917,10 @@ public class TagDao {
                     } catch (_: Exception) {}
 
                     invalidateTranslationSearchCache()
+                    // 标签合并/改名会改写 metadata_tags（归档与合集两侧），合集列表的 tags
+                    // 与搜索结果都必须失效。
+                    let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("mergeById:${sourceId.toString()}:${targetId.toString()}")
+                    let _ = DerivedCacheUtils.bumpSearchResultVersion("mergeById:${sourceId.toString()}:${targetId.toString()}")
                     return true
                 } catch (e: Exception) {
                     try {

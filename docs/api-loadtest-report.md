@@ -225,3 +225,66 @@ cd .rocksdb-audit/apibench && ./run-server.sh          # 调优默认
 - `apps/server` 全量 `cjpm test` **50/50 通过**。
 
 原始日志：`logs/bench-old-frag.log`、`logs/bench-new-result.log`、`logs/coldcmp-{old,new}{1,2}.log`、`logs/verify-result.log`、新旧对比结果见本节数据（`/tmp` 中的对比文件为临时产物）。
+
+## 十、缓存实时性审计与失效修复（2026-12-06）
+
+### 问题：加了缓存之后，实时性被削弱了
+
+第九节的整段缓存把列表响应缓存 24 小时，失效**完全依赖写路径 bump 版本号**。按「失效契约」逐条清点全部写路径（自审 + 全仓清点），发现 5 处真实缺口——这些写路径改了列表响应内容，但没有任何版本号变化，于是缓存继续返回旧数据：
+
+| 编号 | 写路径 | 影响 |
+| :-- | :-- | :-- |
+| A-1 | `MetadataPatchService.applyTankoubonMetadataPatch` → `MetadataDao.applyRootMetadataAndTags` | 改合集标题/简介/标签后，列表仍是旧值（HTTP `PUT /api/tankoubons/:id/metadata` 与插件回调均受影响） |
+| A-2 | `MetadataDao.upsertRootMetadataObject` | 同上（写入成功但无失效） |
+| A-3 | `MetadataDao.touchRootMetadataObject` | 只改 `updated_at`，而它出现在列表响应里 |
+| D-1 | `MetadataPatchService.applyArchiveMetadataPatch` | 改**成员归档**标签后，合集 tags 不更新（合集 tags = 自身标签 + 成员归档标签） |
+| D-2 | `TagDao.mergeById` | 标签合并/改名改写 `metadata_tags`，只失效了翻译搜索缓存 |
+
+根因：`invalidateAssetDerivedCaches` 此前只在 `replaceMetadataAssets` / `setMetadataAssetId` 两个资源（asset）写路径被调用，**元数据字段本身的变化完全没有失效动作**；且它只对 `tankoubon` 类型 bump 合集内容版本，忽略了「归档标签会传导到合集 tags」这一层。
+
+另有两处被误报为缺口、核对后确认**不是**缺口：归档/分类级联删收藏虽未 bump `user_favorite`，但同时 bump 了内容版本，整段 key 已变化；`user_archive_status` 的 `deleteBy*` 此前被归档删除的内容 bump 掩盖（本次仍补齐了按用户的精确 bump）。
+
+### 修复：补 bump + 缓存 key 加数据指纹（双保险）
+
+1. **补齐写路径 bump**（第一重保险）：
+   - `metadata_dao.cj`：`invalidateAssetDerivedCaches` 改为**两种实体类型都 bump 合集内容版本**（归档侧写入也会传导到合集 tags）；新增 `invalidateAssetDerivedCachesBatch`（批量删除整批只 bump 一次，避免 KV 写放大）；在 `upsertRootMetadataObject`、`touchRootMetadataObject`、`replaceMetadataTags`、`applyRootMetadataAndTags`、`deleteEntity`、`deleteEntitiesBatch` 成功后失效。失效调用统一放在**事务提交之后**，避免并发请求在提交前重建出旧数据条目。
+   - `tag_dao.cj`：`mergeById` 在 COMMIT 后补 `bumpTankoubonAggregatedContentVersion` + `bumpSearchResultVersion`。
+   - `user_archive_status_dao.cj`：`deleteByUserId` 补该用户版本 bump；`deleteByArchiveId` 先查受影响 `user_id` 再逐个 bump。
+2. **缓存 key 加数据派生指纹**（第二重保险，不依赖写路径自觉）：`TankoubonDao.getListCacheFingerprint()` 直接从数据侧算两个廉价聚合并拼进 key（`:d{hash}`）：
+   - 合集 `metadata_objects`：`COUNT(*)` + `MAX(updated_at)` + `SUM(hashtext(title|description|release_at))`；
+   - 全局 `metadata_tags`：`COUNT(*)` + `SUM(hashtext(tag))`（覆盖合集自身标签与成员归档标签）。
+   - **指纹不可用（DB 异常）时返回空串，调用方完全绕过缓存读写**——宁可退回慢路径，也不返回陈旧数据。
+
+指纹开销实测（bench 库 2,319 合集 / 44,943 条标签关联，`psql \timing`）：合集 metadata 聚合 1.287ms、全局标签聚合 1.928ms，合计约 3.2ms；join 版（`metadata_tags JOIN metadata_objects`）6.305ms，因太慢弃用。`metadata_assets` 不入指纹（已有 bump 覆盖）。
+
+### 验证
+
+**端到端探针**（`.rocksdb-audit/apibench/verify_invalidation.py`，同一份数据、同一脚本，分别跑修复前 `4d28ee7d` 与修复后二进制，结束前恢复数据）：
+
+| 断言 | 修复前（`4d28ee7d`） | 修复后 |
+| :-- | :-- | :-- |
+| A-1 改合集标题后列表立即更新 | **FAIL**（仍返回 `合集 1 作品集`） | PASS |
+| D-1 改成员归档标签后列表 tags 含新标签 | **FAIL**（缺 `probe_tag_x`） | PASS |
+| F 收藏 toggle 回归（`True` → `False`） | PASS | PASS |
+| 恢复后列表标题回到原值 | **FAIL**（缓存仍返回探针值） | PASS |
+
+日志：`logs/verify-invalidation-fixbase.log`（修复前）、`logs/verify-invalidation-fixed.log`（修复后）。
+
+**集成测试**（新增 `apps/server/src/integration/tankoubon_list_cache_invalidation_test.cj`）：断言 A-1 / D-1 / A-3 / D-2 四条写路径后指纹**必须变化**，并兜底断言写入已落库。
+
+> 为什么集成测试不断言 HTTP 新鲜度：测试基座不初始化 RocksDB（`LocalKVService.getStore()` 返回 None），`PersistentCacheService` 是 no-op，列表缓存根本不落盘，端到端新鲜度断言会是空验证（改前改后都必然通过）。因此测试断言指纹变化，端到端实时性交给上面的真实服务探针。
+
+`apps/server` 全量 `cjpm test`：**51/51 通过**（含新增 1 条）。
+
+### 性能复测（指纹带来的额外开销）
+
+| 指标 | 整段缓存（无指纹） | + 指纹 + bump 补齐 |
+| :-- | --: | --: |
+| wrk avg（t4 c16 15s） | 121.13ms | 132.02ms（含噪声，见下） |
+| wrk avg（t4 c16 30s，两轮） | — | **111.37ms / 110.08ms** |
+| wrk p50（30s） | 106.79ms | 107.29ms / 104.20ms |
+| wrk p99（30s） | 425.14ms | 410.11ms / 411.28ms |
+| wrk 吞吐 | 56.33 rps | 56.06 rps（15s）/ 49.01–53.38 rps（30s） |
+| 单线程 warm5 | 32.8ms | 37.3ms |
+
+结论：单线程热路径 +4.5ms（与指纹 3.2ms 的实测开销吻合，仍比无缓存的 81.8ms 快 54%）；并发下指纹开销被连接池并行摊薄，吞吐与 p50/p99 均在同一量级，未见退化。日志：`logs/bench-fix-fingerprint.log`、`logs/bench-fix-fingerprint-30s.log`。

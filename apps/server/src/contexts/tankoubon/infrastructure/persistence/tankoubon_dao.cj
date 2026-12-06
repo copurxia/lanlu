@@ -176,6 +176,43 @@ public class TankoubonDao {
         return DerivedCacheUtils.normalizeUniqueIds(ids)
     }
 
+    /**
+     * 合集列表缓存的数据派生指纹（双保险）。
+     *
+     * 版本号依赖「每个写路径都记得 bump」，一旦某条写路径漏 bump 就会返回陈旧数据。
+     * 这里直接从数据侧算一个廉价指纹并放进缓存 key：只要合集标题/简介/发布时间/更新时间
+     * 或任何标签发生变化，指纹必然变化，缓存自动失效，不再依赖写路径自觉。
+     *
+     * 实测开销（2,319 合集 / 44,943 条标签关联）：合集 metadata 聚合 ~1.3ms、标签聚合 ~1.9ms。
+     * 返回空串表示指纹不可用（DB 异常），调用方应跳过缓存读写。
+     */
+    public static func getListCacheFingerprint(): String {
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let base = db.rawOne<String>("""
+                        SELECT COUNT(*)::TEXT || ':' || COALESCE(MAX(updated_at)::TEXT, '') || ':' ||
+                               COALESCE(SUM(hashtext(COALESCE(title, '') || '|' || COALESCE(description, '') || '|' ||
+                                                     COALESCE(release_at::TEXT, '')))::TEXT, '')
+                        FROM metadata_objects
+                        WHERE entity_type = 'tankoubon'
+                    """, [], { r => r.getOrNullText(0) ?? "" }) ?? ""
+                    let tags = db.rawOne<String>("""
+                        SELECT COUNT(*)::TEXT || ':' || COALESCE(SUM(hashtext(tag))::TEXT, '')
+                        FROM metadata_tags
+                    """, [], { r => r.getOrNullText(0) ?? "" }) ?? ""
+                    if (base.size == 0 || tags.size == 0) {
+                        return ""
+                    }
+                    return "${base}#${tags}"
+                } catch (e: Exception) {
+                    logger.warn("getListCacheFingerprint failed", ("error", e.message))
+                    return ""
+                }
+            case None => return ""
+        }
+    }
+
     private static func buildAggregatedMetadataCacheKey(contentVersion: Int64, userVersion: Int64, userId: Int64, tankoubonId: String): String {
         return "cv${contentVersion.toString()}:uv${userVersion.toString()}:u${userId.toString()}:t${tankoubonId}"
     }

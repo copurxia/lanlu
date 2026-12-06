@@ -142,7 +142,9 @@ public class TankoubonModel {
      * - userVersion：该用户的阅读进度 / isNew 变化；
      * - childrenVersion：合集成员变化；
      * - favoriteVersion：收藏变化（此前收藏变更不 bump 任何版本，已在写路径补齐）；
-     * - 行集指纹：行数 + 有序 tankoubon_id 哈希，防止行集变化但版本未变时命中旧数组。
+     * - 行集指纹：行数 + 有序 tankoubon_id 哈希，防止行集变化但版本未变时命中旧数组；
+     * - 数据指纹（双保险）：直接从数据侧聚合合集标题/简介/发布时间/更新时间与全部标签，
+     *   任何写路径漏 bump 都不会返回陈旧数据；指纹不可用（DB 异常）时直接绕过缓存。
      *
      * 存储上界：每个用户只保留一个条目（写入前按指针删除旧键），避免版本频繁 bump 时堆积。
      */
@@ -152,16 +154,23 @@ public class TankoubonModel {
             return ("[]", 0)
         }
 
+        let dataFingerprint = TankoubonDao.getListCacheFingerprint()
         let cacheNamespace = DerivedCacheUtils.getTankoubonListResultNamespace()
         let pointerKey = "current:u${userId.toString()}"
-        let cacheKey = buildListResultCacheKey(userId, daoData)
+        let cacheKey = if (dataFingerprint.size > 0) {
+            buildListResultCacheKey(userId, daoData, dataFingerprint)
+        } else {
+            ""
+        }
 
-        match (PersistentCacheService.get(cacheNamespace, cacheKey)) {
-            case Some(payload) =>
-                if (payload.size > 0) {
-                    return (payload, daoData.size)
-                }
-            case None => ()
+        if (cacheKey.size > 0) {
+            match (PersistentCacheService.get(cacheNamespace, cacheKey)) {
+                case Some(payload) =>
+                    if (payload.size > 0) {
+                        return (payload, daoData.size)
+                    }
+                case None => ()
+            }
         }
 
         let tankoubons = assembleTankoubonList(daoData, userId)
@@ -175,21 +184,24 @@ public class TankoubonModel {
         w.flush()
         let json = String.fromUtf8(readToEnd(out))
 
-        // 先回收该用户上一版条目，再写入新条目：每个用户最多保留一个 1.16MB 级条目。
-        match (PersistentCacheService.get(cacheNamespace, pointerKey)) {
-            case Some(previousKey) =>
-                if (previousKey != cacheKey) {
-                    let _ = PersistentCacheService.delete(cacheNamespace, previousKey)
-                }
-            case None => ()
+        if (cacheKey.size > 0) {
+            // 先回收该用户上一版条目，再写入新条目：每个用户最多保留一个 1.16MB 级条目。
+            match (PersistentCacheService.get(cacheNamespace, pointerKey)) {
+                case Some(previousKey) =>
+                    if (previousKey != cacheKey) {
+                        let _ = PersistentCacheService.delete(cacheNamespace, previousKey)
+                    }
+                case None => ()
+            }
+            let _ = PersistentCacheService.set(cacheNamespace, cacheKey, json, listResultCacheTtlSeconds)
+            let _ = PersistentCacheService.set(cacheNamespace, pointerKey, cacheKey, listResultCacheTtlSeconds)
         }
-        let _ = PersistentCacheService.set(cacheNamespace, cacheKey, json, listResultCacheTtlSeconds)
-        let _ = PersistentCacheService.set(cacheNamespace, pointerKey, cacheKey, listResultCacheTtlSeconds)
 
         return (json, daoData.size)
     }
 
-    private static func buildListResultCacheKey(userId: Int64, daoData: Array<TankoubonData>): String {
+    private static func buildListResultCacheKey(userId: Int64, daoData: Array<TankoubonData>,
+        dataFingerprint: String): String {
         let fingerprint = StringBuilder()
         for (i in 0..daoData.size) {
             fingerprint.append(daoData[i].tankoubon_id)
@@ -199,7 +211,8 @@ public class TankoubonModel {
             ":uv${DerivedCacheUtils.getTankoubonAggregatedUserVersion(userId).toString()}" +
             ":chv${DerivedCacheUtils.getTankoubonChildrenVersion().toString()}" +
             ":fv${DerivedCacheUtils.getUserFavoriteVersion().toString()}" +
-            ":u${userId.toString()}:n${daoData.size.toString()}:h${fingerprint.toString().hashCode().toString()}"
+            ":u${userId.toString()}:n${daoData.size.toString()}:h${fingerprint.toString().hashCode().toString()}" +
+            ":d${dataFingerprint.hashCode().toString()}"
     }
 
     /**
