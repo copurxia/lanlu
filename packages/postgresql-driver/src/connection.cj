@@ -418,11 +418,115 @@ public class PGDatabase {
         return res
     }
 
-    /** 写语句判定（INSERT/UPDATE/DELETE/MERGE/REPLACE 开头）：二进制尝试禁止重发。 */
+    /**
+     * 写语句判定：SQL 中出现 INSERT/UPDATE/DELETE/MERGE/REPLACE 关键字即视为写语句。
+     *
+     * 【不能只看语句开头】数据修改 CTE（`WITH claimed AS (...) UPDATE tasks ...`）以 WITH 开头，
+     * 却是写语句。漏判会让 runBinaryAware 把它当只读 SELECT 走「二进制尝试 → 结果列 OID 不在
+     * 白名单则文本重发」，写副作用因此被【执行两次】：
+     * 实测 CTE 领取语句第一次领取 N 行并置为 running，重发时这些行已不是 pending，返回 0 行，
+     * 调用方拿不到任何任务，被领取的任务永久卡在 running 且无人执行。
+     *
+     * 保守方向：把只读语句误判为写语句只会退回文本协议，语义不变；
+     * 把写语句误判为只读则会重复执行副作用，因此这里宁可多判。
+     */
     static func sqlIsWriteStatement(sql: String): Bool {
-        let head = asciiUpper(sql.trimAscii())
-        return head.startsWith("INSERT") || head.startsWith("UPDATE") ||
-            head.startsWith("DELETE") || head.startsWith("MERGE") || head.startsWith("REPLACE")
+        let bytes = sql.toArray()
+        let n = bytes.size
+        var inSingle = false
+        var inDouble = false
+        var inLineComment = false
+        var blockDepth = 0
+        var word = ArrayList<UInt8>()
+        var i = 0
+        while (i < n) {
+            let b = bytes[i]
+            if (inLineComment) {
+                if (b == 10u8) {
+                    inLineComment = false
+                }
+                i += 1
+                continue
+            }
+            if (blockDepth > 0) {
+                if (b == 42u8 && i + 1 < n && bytes[i + 1] == 47u8) {
+                    blockDepth -= 1
+                    i += 2
+                    continue
+                }
+                if (b == 47u8 && i + 1 < n && bytes[i + 1] == 42u8) {
+                    blockDepth += 1
+                    i += 2
+                    continue
+                }
+                i += 1
+                continue
+            }
+            if (inSingle) {
+                if (b == 39u8) {
+                    if (i + 1 < n && bytes[i + 1] == 39u8) {
+                        i += 2
+                        continue
+                    }
+                    inSingle = false
+                }
+                i += 1
+                continue
+            }
+            if (inDouble) {
+                if (b == 34u8) {
+                    inDouble = false
+                }
+                i += 1
+                continue
+            }
+            if (b == 39u8) {
+                inSingle = true
+                word.clear()
+                i += 1
+                continue
+            }
+            if (b == 34u8) {
+                inDouble = true
+                word.clear()
+                i += 1
+                continue
+            }
+            if (b == 45u8 && i + 1 < n && bytes[i + 1] == 45u8) {
+                inLineComment = true
+                word.clear()
+                i += 2
+                continue
+            }
+            if (b == 47u8 && i + 1 < n && bytes[i + 1] == 42u8) {
+                blockDepth += 1
+                word.clear()
+                i += 2
+                continue
+            }
+
+            let isWordByte = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) ||
+                (b >= 48u8 && b <= 57u8) || b == 95u8
+            if (isWordByte) {
+                // 标识符整体比较：updated_at / xupdate 不会被误判成 UPDATE
+                word.add(if (b >= 97u8 && b <= 122u8) { b - 32u8 } else { b })
+            } else {
+                if (word.size > 0 && isWriteKeyword(word.toArray())) {
+                    return true
+                }
+                word.clear()
+            }
+            i += 1
+        }
+        if (word.size > 0 && isWriteKeyword(word.toArray())) {
+            return true
+        }
+        return false
+    }
+
+    static func isWriteKeyword(word: Array<UInt8>): Bool {
+        let s = String.fromUtf8(word)
+        return s == "INSERT" || s == "UPDATE" || s == "DELETE" || s == "MERGE" || s == "REPLACE"
     }
 
     /** 按格式执行（prepared 优先，失败回退 PQexecParams），不检查白名单。 */
