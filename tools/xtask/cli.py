@@ -27,6 +27,16 @@ from .doctor import run_doctor
 from .errors import ConfigError, XtaskError
 from .gate import evaluate_gate
 from .graph import build_graph
+from .orchestrate import (
+    NIGHTLY_SHARDS,
+    VALID_LAYERS,
+    run_bench,
+    run_build,
+    run_fmt_check,
+    run_lint,
+    run_nightly,
+    run_setup,
+)
 from .report import build_summary, read_summary, summary_exit_code, write_json_atomic
 from .runner import execute_plan
 from .schemas import TARGET_STATUSES
@@ -66,10 +76,41 @@ def _parser() -> argparse.ArgumentParser:
     test.add_argument("--changed", action="store_true")
     test.add_argument("--base", default="HEAD")
     test.add_argument("--package", action="append", default=[])
+    test.add_argument(
+        "--layer",
+        action="append",
+        default=[],
+        help="按测试层过滤（L0-L5，可多次传入）；缺省不过滤（issue #32）",
+    )
     test.add_argument("--dry-run", action="store_true")
     test.add_argument("--timeout-each", default=None)
     test.add_argument("--summary-out", type=Path, default=Path("target/test-results/summary.json"))
     test.add_argument("--json", action="store_true")
+
+    setup = subparsers.add_parser("setup", help="doctor + 各端依赖安装 + 工具链提示（issue #32）")
+    setup.add_argument("--skip-install", action="store_true", help="只跑 doctor 与提示，不安装")
+    setup.add_argument("--json", action="store_true")
+
+    build = subparsers.add_parser("build", help="按 target 调原生构建命令（issue #32）")
+    build.add_argument("targets", nargs="+", metavar="TARGET")
+    build.add_argument("--json", action="store_true")
+
+    lint = subparsers.add_parser("lint", help="仓库守卫 + 桌面 cjlint/cjfmt + node eslint（issue #32）")
+    lint.add_argument("--json", action="store_true")
+
+    fmt = subparsers.add_parser("fmt", help="cjfmt 格式检查（issue #32）")
+    fmt.add_argument("--check", action="store_true", help="格式漂移即 exit 1（缺省即此语义）")
+    fmt.add_argument("--json", action="store_true")
+
+    bench = subparsers.add_parser("bench", help="cjpm bench 基线包装（退化只报告不阻断，issue #32）")
+    bench.add_argument("--baseline", type=Path, default=None, help="基线路径（透传 cjpm bench --baseline-path）")
+    bench.add_argument("--strict", action="store_true", help="bench 失败时以非零码退出（默认只报告）")
+    bench.add_argument("--json", action="store_true")
+
+    nightly = subparsers.add_parser("nightly", help="按 shard 跑全量测试（issue #32）")
+    nightly.add_argument("--shard", default="full", help=f"shard 名称：{', '.join(sorted(NIGHTLY_SHARDS))}")
+    nightly.add_argument("--timeout-each", default=None)
+    nightly.add_argument("--json", action="store_true")
 
     gate = subparsers.add_parser("gate-result")
     gate.add_argument("--summary", action="append", required=True)
@@ -139,6 +180,19 @@ def _rooted(root: Path, path: Path) -> Path:
     return path if path.is_absolute() else root / path
 
 
+def _git_head_or_unknown(root: Path) -> str:
+    """git_head 的降级版：非 git 环境（干净副本/临时目录）时回退 "unknown"。
+
+    plan 的 head 只用于审计展示；dry-run 与本地排查不应因缺 git 而失败（issue #32）。
+    """
+    from .affected import git_head
+
+    try:
+        return git_head(root)
+    except ConfigError:
+        return "unknown"
+
+
 def _summary_paths(values: list[str], root: Path, *, allow_empty: bool = False) -> list[Path]:
     paths: list[Path] = []
     for value in values:
@@ -205,7 +259,7 @@ def _run(args: argparse.Namespace, root: Path) -> int:
         graph = build_graph(root)
         changed = collect_changed(root, args.base, args.include_worktree)
         selected = affected(graph, changed)
-        plan = build_plan(graph, selected, changed=changed, base=args.base, head=git_head(root))
+        plan = build_plan(graph, selected, changed=changed, base=args.base, head=_git_head_or_unknown(root))
         if args.json:
             _json(plan)
         else:
@@ -234,7 +288,7 @@ def _run(args: argparse.Namespace, root: Path) -> int:
             selected,
             changed=changed,
             base=args.base,
-            head=git_head(root),
+            head=_git_head_or_unknown(root),
             full=full,
             fallback=fallback,
         )
@@ -272,7 +326,23 @@ def _run(args: argparse.Namespace, root: Path) -> int:
                 selected = [target for target in selected if target.id in allowed]
             else:
                 selected = [graph.targets[name] for name in sorted(allowed)]
-        plan = build_plan(graph, selected, changed=changed, base=args.base, head=git_head(root))
+        plan = build_plan(graph, selected, changed=changed, base=args.base, head=_git_head_or_unknown(root))
+        if args.layer:
+            invalid = [layer for layer in args.layer if layer not in VALID_LAYERS]
+            if invalid:
+                raise ConfigError(
+                    f"unknown layer(s): {', '.join(invalid)}; known: {', '.join(VALID_LAYERS)}"
+                )
+            # 按层过滤用例：无剩余用例的 target 记为 dropped，不进入执行
+            layer_set = tuple(dict.fromkeys(args.layer))
+            filtered = []
+            for target in plan["targets"]:
+                kept = [spec for spec in target.get("tests", []) if spec["layer"] in layer_set]
+                if kept:
+                    target = dict(target, tests=kept)
+                    filtered.append(target)
+            plan["targets"] = filtered
+            plan["layer_filter"] = list(layer_set)
         if args.dry_run:
             _json(plan)
             return 0
@@ -421,6 +491,72 @@ def _run(args: argparse.Namespace, root: Path) -> int:
         else:
             print(f"{args.target}\t{args.status}")
         return summary_exit_code(summary)
+
+    if args.command == "setup":
+        payload = run_setup(root, skip_install=args.skip_install)
+        if args.json:
+            _json(payload)
+        else:
+            print(f"setup: {payload['status']} (doctor={payload['doctor']})")
+            if payload["installed"]:
+                print("installed: " + ", ".join(payload["installed"]))
+            for warning in payload["warnings"]:
+                print(f"WARN  {warning}")
+        return 0 if payload["status"] == "ok" else 1
+
+    if args.command == "build":
+        payload = run_build(root, args.targets)
+        if args.json:
+            _json(payload)
+        else:
+            print(f"build: {payload['status']}")
+            for item in payload["results"]:
+                print(f"{item['id']}\t{item['status']}")
+        return 0 if payload["status"] == "ok" else 1
+
+    if args.command == "lint":
+        payload = run_lint(root)
+        if args.json:
+            _json(payload)
+        else:
+            print(f"lint: {payload['status']}")
+            for item in payload["results"]:
+                print(f"{item['id']}\t{item['status']}")
+        return 0 if payload["status"] == "ok" else 1
+
+    if args.command == "fmt":
+        payload = run_fmt_check(root)
+        if args.json:
+            _json(payload)
+        else:
+            print(f"fmt: {payload['status']}")
+            if payload.get("diff"):
+                print(payload["diff"])
+        return 0 if payload["status"] == "ok" else 1
+
+    if args.command == "bench":
+        baseline = _rooted(root, args.baseline) if args.baseline else None
+        payload = run_bench(root, baseline=baseline, strict=args.strict)
+        if args.json:
+            _json(payload)
+        else:
+            print(f"bench: {payload['status']}")
+            for item in payload["results"]:
+                print(f"{item['id']}\t{item['status']}")
+            for warning in payload["warnings"]:
+                print(f"WARN  {warning}")
+        return 0 if payload["status"] == "ok" else 1
+
+    if args.command == "nightly":
+        result = run_nightly(root, shard=args.shard, timeout_each=args.timeout_each)
+        summary = result["summary"]
+        if args.json:
+            _json({"summary": summary, "nightly": result["plan"].get("nightly")})
+        else:
+            print(f"nightly: {summary['status']} (shard={args.shard})")
+            for target in summary["targets"]:
+                print(f"{target['id']}\t{target['status']}\t{target['passed']}/{target['total']}")
+        return result["exit_code"]
 
     raise ConfigError(f"unsupported command: {args.command}")
 
