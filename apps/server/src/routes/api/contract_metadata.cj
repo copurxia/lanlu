@@ -130,8 +130,9 @@ func loginOption(): RouteOption {
 func buildContractOptions(): HashMap<String, RouteOption> {
     let table = HashMap<String, RouteOption>()
 
-    // ---- auth（33）----
+    // ---- auth（34）----
     table.add("POST /api/auth/login", loginOption())
+    table.add("GET /api/auth/avatar/:username", binaryOption("获取用户头像（免登录，按用户名寻址）", "auth", "image/*"))
     table.add("POST /api/auth/login/totp/verify", apiOption("完成 TOTP 登录验证", "auth", SCHEMA_USER_TOKEN_PAIR))
     table.add("POST /api/auth/logout", apiOption("退出登录", "auth", SCHEMA_NULL))
     table.add("POST /api/auth/webauthn/authenticate/options", apiOption("获取 WebAuthn 登录挑战", "auth", SCHEMA_FREE_OBJECT))

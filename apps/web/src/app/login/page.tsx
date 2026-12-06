@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent } from '@/components/ui/card';
 import { LogIn, ShieldCheck, Key } from 'lucide-react';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useServerInfo } from '@/contexts/ServerInfoContext';
@@ -49,6 +50,9 @@ function LoginForm() {
   const [passkeySupported, setPasskeySupported] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // 登录头像预取：输完用户名（防抖 400ms）后从免登录接口加载头像，
+  // 用户不存在/未设头像时接口 404，radix Avatar 自动回退到首字母占位。
+  const [avatarName, setAvatarName] = useState('');
 
   // 如果已登录，重定向到首页或指定页面
   useEffect(() => {
@@ -56,6 +60,20 @@ function LoginForm() {
       router.push(redirectTo);
     }
   }, [isAuthenticated, router, redirectTo]);
+
+  // 用户名防抖 → 头像预取（含刷新后恢复的上次登录用户名）
+  useEffect(() => {
+    const trimmed = username.trim();
+    if (!trimmed) {
+      setAvatarName('');
+      return;
+    }
+    const timer = window.setTimeout(() => setAvatarName(trimmed), 400);
+    return () => window.clearTimeout(timer);
+  }, [username]);
+
+  const avatarSrc = avatarName ? `/api/auth/avatar/${encodeURIComponent(avatarName)}` : '';
+  const avatarInitial = avatarName.charAt(0).toUpperCase();
 
   // If login fails and the user refreshes, restore the last attempted username.
   useEffect(() => {
@@ -298,6 +316,14 @@ function LoginForm() {
                     </>
                   ) : (
                     <>
+                      <div className="flex justify-center pb-2">
+                        <Avatar className="h-16 w-16">
+                          <AvatarImage src={avatarSrc} alt={avatarName} />
+                          <AvatarFallback className="text-lg">
+                            {avatarInitial || <Key className="h-6 w-6 text-muted-foreground" />}
+                          </AvatarFallback>
+                        </Avatar>
+                      </div>
                       <div className="space-y-2">
                         <Label htmlFor="username">{t('auth.username')}</Label>
                         <Input

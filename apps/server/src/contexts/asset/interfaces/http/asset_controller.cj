@@ -33,6 +33,20 @@ public class AssetController {
             return
         }
 
+        serveAssetById(ctx, id)
+    }
+
+    /**
+     * 按资源 ID 读取并流式返回资产文件。
+     *
+     * 供 /api/assets/{id} 与免登录的用户头像路由（/api/auth/avatar/{username}）
+     * 共用；调用方负责自身的鉴权决策。
+     *
+     * @param immutableCache true 时按资源 ID 寻址的不可变内容发长缓存头；
+     *                       false 时按 ETag 协商缓存（URL 不含内容指纹的场景，
+     *                       如按用户名寻址的头像，替换头像后浏览器要能跟着更新）。
+     */
+    public static func serveAssetById(ctx: Ctx, id: Int64, immutableCache!: Bool = true): Unit {
         let asset = AssetDao.getById(id)
         if (asset.id <= 0) {
             ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
@@ -59,11 +73,19 @@ public class AssetController {
             let fileSize = Int64(fileInfo.size)
             let etag = CacheUtils.generateETag("${filePath}:${fileSize}:${fileInfo.lastModificationTime}")
             if (CacheUtils.checkIfNoneMatch(ctx, etag)) {
-                CacheUtils.sendNotModified(ctx, etag)
+                if (immutableCache) {
+                    CacheUtils.sendNotModified(ctx, etag)
+                } else {
+                    CacheUtils.sendNotModifiedRevalidate(ctx, etag)
+                }
                 return
             }
 
-            CacheUtils.setStaticCacheHeaders(ctx, etag)
+            if (immutableCache) {
+                CacheUtils.setStaticCacheHeaders(ctx, etag)
+            } else {
+                CacheUtils.setRevalidateCacheHeaders(ctx, etag)
+            }
             let ct = if (asset.contentType.size > 0) {
                 asset.contentType
             } else {

@@ -1,10 +1,13 @@
 package lanlu.routes.api
 
 import ignite.*
+import lanlu.contexts.asset.interfaces.http.AssetController
 import lanlu.contexts.user.interfaces.http.AuthController
 import lanlu.contexts.user.interfaces.http.WebauthnController
 import lanlu.contexts.user.interfaces.http.TotpController
+import lanlu.contexts.user.infrastructure.persistence.UserDao
 import lanlu.infrastructure.middleware.*
+import lanlu.shared.views.*
 
 private func withUser(action: (Ctx, Int64) -> Unit): Handler {
     { ctx =>
@@ -50,6 +53,25 @@ public func registerAuthRoutes(router: App) {
     router.post("/api/auth/webauthn/authenticate/verify", audited("auth.webauthn.authenticate.verify", { ctx =>
         WebauthnController.authenticateVerify(ctx)
     }, riskLevel: 3))
+
+    // 用户名 → 头像（免登录）：登录页输入完用户名即可预显头像。
+    // 用户不存在或未设置头像时返回 404，前端回退到首字母占位头像。
+    router.get("/api/auth/avatar/:username", { ctx =>
+        let username = (ctx.paramsOpt("username") ?? "").trimAscii()
+        if (username.size == 0) {
+            ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
+            ResponseView.json(ctx, ApiResponse<String>(404, "user not found", None))
+            return
+        }
+        let row = UserDao.getByUsername(username)
+        if (row.id <= 0 || row.avatarAssetId <= 0) {
+            ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
+            ResponseView.json(ctx, ApiResponse<String>(404, "user not found", None))
+            return
+        }
+        // URL 按用户名寻址而非内容指纹，头像更换后要能更新，用 ETag 协商缓存
+        AssetController.serveAssetById(ctx, row.avatarAssetId, immutableCache: false)
+    })
 
     router.get("/api/auth/me", withUser({ ctx, userId => AuthController.me(ctx, userId) }))
     router.get("/api/auth/step-up/options", withUser({ ctx, userId => AuthController.stepUpOptions(ctx, userId) }))

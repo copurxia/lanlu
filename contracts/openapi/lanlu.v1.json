@@ -1969,6 +1969,39 @@
         ]
       }
     },
+    "/api/auth/avatar/{username}": {
+      "get": {
+        "operationId": "get_api_auth_avatar_by_username",
+        "parameters": [
+          {
+            "description": "路径参数",
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "二进制内容"
+          }
+        },
+        "summary": "获取用户头像（免登录，按用户名寻址）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "operationId": "post_api_auth_login",
