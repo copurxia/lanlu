@@ -292,21 +292,35 @@ public class GenerateThumbnailTaskRunner {
                     return ProcessResultData(false, "", errorMsg)
                 }
                 TaskIO.appendLog(taskId, "Thumbnail moved to asset location successfully")
-                // 观测：此处原先是 `let _ = ...`，封面关联失败被完全静默——
-                // thumbhash 仍会写入，重扫时会跳过该归档，最终永久无封面。
-                // 只加计数与日志，不改变成功/失败判定与返回路径。
+                // 封面关联是本任务的唯一目的：关联失败必须让任务失败。
+                // 旧实现用 `let _ = ...` 静默吞掉失败，随后仍然写入 thumbhash，
+                // 而扫描侧「有 thumbhash 即跳过」——结果该归档永久没有封面，重扫也救不回来。
+                // 现在：关联失败 → 清理刚创建的孤儿 asset 行与文件 → 任务失败并交给调度重试。
                 let coverLinked = ArchiveDao.updateCoverAssetId(archiveId, assetId)
-                let linkResult = if (coverLinked) { "ok" } else { "failed" }
-                TaskMetrics.incCounter("cover_association_total{result=${linkResult}}")
-                TaskMetrics.incCounter("cover_association_step_total{step=set_metadata_asset_id,result=${linkResult}}")
                 if (!coverLinked) {
-                    TaskIO.appendLog(taskId, "WARN: failed to associate cover asset ${assetId} with archive ${archiveId}")
-                    logger.warn(
-                        "封面关联失败（任务仍会成功，thumbhash 已写入，重扫将跳过该归档）",
+                    TaskMetrics.incCounter("cover_association_total{result=failed}")
+                    TaskMetrics.incCounter("cover_association_step_total{step=set_metadata_asset_id,result=failed}")
+                    TaskIO.appendLog(taskId, "ERROR: failed to associate cover asset ${assetId} with archive ${archiveId}")
+                    logger.error(
+                        "封面关联失败，已清理孤儿 asset 并让任务失败（可重试）",
                         ("archive_id", archiveId),
                         ("asset_id", assetId.toString())
                     )
+                    try {
+                        let _ = AssetDao.deleteById(assetId)
+                    } catch (e: Exception) {
+                        TaskIO.appendLog(taskId, "WARN: failed to delete orphan asset row ${assetId}: ${e.message}")
+                    }
+                    try {
+                        remove(Path(finalAssetPath))
+                    } catch (e: Exception) {
+                        TaskIO.appendLog(taskId, "WARN: failed to delete orphan asset file ${finalAssetPath}: ${e.message}")
+                    }
+                    return ProcessResultData(false, "",
+                        "Failed to associate cover asset ${assetId} with archive ${archiveId}")
                 }
+                TaskMetrics.incCounter("cover_association_total{result=ok}")
+                TaskMetrics.incCounter("cover_association_step_total{step=set_metadata_asset_id,result=ok}")
                 // Move completed; continue.
                 // Return the asset path for callers/logs.
                 // (ProcessResultData.archiveId is reused as an "output path" here.)

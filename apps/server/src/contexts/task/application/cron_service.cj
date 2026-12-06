@@ -750,12 +750,10 @@ public class CronService {
     private func triggerStartupTasks(): Unit {
         let logger = getLogger("cron_service")
 
-        // 在创建启动任务之前，先清理孤儿任务
-        logger.debug("Cleaning up orphaned tasks before creating startup tasks")
-        let recoveredCount = TaskDao.recoverOrphanedTasks()
-        if (recoveredCount > 0) {
-            logger.debug("Recovered orphaned tasks", ("count", recoveredCount.toString()))
-        }
+        // 不再在启动时把非终态任务整队判死（旧行为会让一次重启清空整个队列）。
+        // 现在由租约机制接管：上一进程遗留的 running 任务在 lease_expires_at 到期后
+        // 被调度器的回收器重新排队（attempts 已自增，耗尽才进死信），pending 任务原样保留。
+        logger.debug("Startup recovery delegated to task lease reconciler")
 
         // 检查是否启用初始插件扫描
         let enableInitialPluginScan = SystemSettingsService.getBoolean("ENABLE_INITIAL_PLUGIN_SCAN")

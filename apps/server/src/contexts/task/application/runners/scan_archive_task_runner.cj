@@ -292,10 +292,29 @@ public class ScanArchiveTaskRunner {
                         try { tankoubonId = TankoubonAutocreateService.ensureAndSync(categoryInternalId, relativePath, dirFullPath) } catch (_: Exception) {}
                         return ProcessResultData(true, archive.id, "", tankoubonId: tankoubonId)
                     } else {
-                        // Archive存在且已生成thumbhash - 跳过所有处理，直接返回成功
-                        logger.debug("Archive already processed with thumbnail: ${filePath}")
-                        // 观测：与 scan_single_category 同一口径，量化因 thumbhash 存在而被跳过的归档
-                        TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash}")
+                        // thumbhash 已有，但封面关联可能缺失（历史上关联失败被静默吞掉）。
+                        // 只有两者都在才算处理完成，否则补一个缩略图任务让重扫能自愈。
+                        if (archive.cover_asset_id > 0) {
+                            logger.debug("Archive already processed with thumbnail and cover link: ${filePath}")
+                            TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash_and_cover}")
+                            try { tankoubonId = TankoubonAutocreateService.ensureAndSync(categoryInternalId, relativePath, dirFullPath) } catch (_: Exception) {}
+                            return ProcessResultData(true, archive.id, "", tankoubonId: tankoubonId)
+                        }
+
+                        TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash_without_cover}")
+                        logger.warn(
+                            "Archive has thumbhash but no cover link; resubmitting thumbnail task",
+                            ("archive_id", archive.id.toString()),
+                            ("path", filePath)
+                        )
+                        if (shouldSubmitThumbnailTask(archiveType, resolvedCoverEntry, existingCoverAssetId: archive.cover_asset_id)) {
+                            let taskSubmitted = submitThumbnailTask(filePath, archive.id, archiveType, resolvedCoverEntry, notifier)
+                            if (!taskSubmitted) {
+                                logger.error("Failed to submit thumbnail generation task for archive: ${archive.id}")
+                            }
+                        } else {
+                            submitArchiveMetadataTasks(archive.id, categoryInternalId, relativePath, dirFullPath, pluginNamespaces, notifier)
+                        }
                         try { tankoubonId = TankoubonAutocreateService.ensureAndSync(categoryInternalId, relativePath, dirFullPath) } catch (_: Exception) {}
                         return ProcessResultData(true, archive.id, "", tankoubonId: tankoubonId)
                     }

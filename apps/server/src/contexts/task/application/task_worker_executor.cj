@@ -1,5 +1,6 @@
 package lanlu.contexts.task.application
 
+import lanlu.contexts.task.*
 import lanlu.contexts.task.domain.*
 import lanlu.contexts.task.infrastructure.persistence.*
 import lanlu.contexts.system.application.*
@@ -46,6 +47,10 @@ public class TaskWorkerExecutor {
             kvStore.acquireGroup(groupId)
         }
 
+        // 绑定本次领取到的租约：终态写入靠它做 fencing，心跳线程靠它知道要续哪些租约。
+        // 令牌按 taskId 绑定，回调型 runner 去写「别的任务」时不会误用。
+        TaskLeaseRegistry.bindCurrentThread(task.id, task.leaseToken)
+
         logger.debug(
             "TaskPool worker executing",
             ("worker", workerId.toString()),
@@ -61,8 +66,14 @@ public class TaskWorkerExecutor {
             } catch (e: Exception) {
                 TaskIO.appendLog(task.id, "ERROR: task worker crashed before runner completed: ${e.message}")
                 TaskMetrics.incCounter("taskpool_worker_total{result=crashed,type=${taskType}}")
-                if (TaskModel.failTask(task.id, "Task worker crashed: ${e.message}")) {
+                // 失败可能只是被重排回 pending（可重试），此时不能激活依赖任务。
+                let _ = TaskModel.failTask(task.id, "Task worker crashed: ${e.message}")
+                let latest = TaskDao.getTaskDataById(task.id)
+                if (TaskStatus.fromDb(latest.status).isTerminal()) {
                     triggerDependentTasks(task.id)
+                } else {
+                    logger.warn("任务崩溃后已重新排队，暂不激活依赖任务", ("task_id", task.id.toString()),
+                        ("status", latest.status))
                 }
             }
         } finally {
@@ -71,6 +82,7 @@ public class TaskWorkerExecutor {
             if (groupId.size > 0) {
                 kvStore.releaseGroup(groupId)
             }
+            TaskLeaseRegistry.clearCurrentThread(task.id)
             onComplete(TaskWorkerResult(task.id, workerId))
         }
     }

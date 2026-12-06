@@ -463,6 +463,10 @@ public class TaskModel {
 
     /**
      * 完成任务并保留显式阶段，用于两阶段任务协议的阶段终态。
+     *
+     * 写入走 fenced DAO：只有仍持有该行租约的 worker 能落终态。
+     * 租约被回收后（进程重启、租约过期重新排队、别的实例接手）写入影响 0 行，
+     * 调用方据此放弃后续副作用，避免「旧 worker 覆盖新 worker 的结果」。
      */
     public static func completeTaskWithPhase(id: Int64, result: String, phase: String): Bool {
         let logger = getLogger("task_model")
@@ -474,20 +478,14 @@ public class TaskModel {
         }
 
         let previousStatus = data.status
-        data.status = TaskStatus.Completed.toDb()
-        data.progress = 100
-        data.message = "任务完成"
-        data.result = result
-        data.completedAt = getCurrentTimeString()
-        if (phase.trimAscii().size > 0) {
-            data.phase = phase
-        }
-
-        let success = TaskDao.updateTaskData(data)
+        let effectivePhase = if (phase.trimAscii().size > 0) { phase } else { data.phase }
+        let token = TaskLeaseRegistry.tokenFor(id)
+        let success = TaskDao.completeTaskFenced(id, result, effectivePhase, token)
         if (success) {
-            logger.debug("完成任务成功", ("id", id), ("phase", data.phase))
+            logger.debug("完成任务成功", ("id", id), ("phase", effectivePhase))
         } else {
-            logger.error("完成任务失败", ("id", id), ("phase", data.phase))
+            logger.warn("完成任务写入未生效（租约已失效或任务已不在运行态）", ("id", id.toString()),
+                ("phase", effectivePhase))
         }
         observeTerminal(data, previousStatus, "completed", "", success)
         return success
@@ -495,6 +493,12 @@ public class TaskModel {
 
     /**
      * 任务失败
+     *
+     * 不再一律判死：失败先分类，再按重试策略决定去向。
+     * - 持租约的 worker + 可重试原因 + 未耗尽次数 → 回到 pending 并按指数退避重排；
+     * - 持租约的 worker + 可重试原因 + 次数耗尽 → 死信（status=failed + phase=dead）；
+     * - 不可重试原因（无封面、参数非法、用户取消、未知任务类型……）→ 直接失败；
+     * - 无租约令牌的调用方（HTTP / 回调线程写别的任务）→ 保持既有语义，直接失败。
      */
     public static func failTask(id: Int64, errorMessage: String): Bool {
         let logger = getLogger("task_model")
@@ -506,18 +510,47 @@ public class TaskModel {
         }
 
         let previousStatus = data.status
-        data.status = TaskStatus.Failed.toDb()
-        data.message = errorMessage
-        data.completedAt = getCurrentTimeString()
+        let token = TaskLeaseRegistry.tokenFor(id)
+        let reason = TaskFailureClassifier.classify(errorMessage)
+        let maxAttempts = if (data.maxAttempts > 0) { data.maxAttempts } else { TaskRetryPolicy.defaultMaxAttempts() }
+        let attempts = if (data.attempts > 0) { data.attempts } else { 1 }
 
-        let success = TaskDao.updateTaskData(data)
-        if (success) {
-            logger.debug("任务失败标记成功", ("id", id.toString()), ("error", errorMessage))
+        var writeOk = false
+        var outcome = "failed"
+        if (token.size > 0 && TaskRetryPolicy.isRetryable(reason)) {
+            if (attempts < maxAttempts) {
+                let delay = TaskRetryPolicy.backoffSeconds(attempts)
+                let message = TaskRetryPolicy.retryMessage(reason, attempts, maxAttempts, delay)
+                writeOk = TaskDao.requeueForRetryFenced(id, message, reason, delay, errorMessage, token)
+                outcome = "requeued"
+                if (writeOk) {
+                    logger.warn("任务失败，已重新排队等待重试", ("id", id.toString()), ("reason", reason),
+                        ("attempts", attempts.toString()), ("max_attempts", maxAttempts.toString()),
+                        ("delay_seconds", delay.toString()), ("error", errorMessage))
+                }
+            } else {
+                let message = "${TaskRetryPolicy.deadMessage(reason, attempts, maxAttempts)}：${errorMessage}"
+                writeOk = TaskDao.failTaskFenced(id, message, reason, token, true)
+                outcome = "dead"
+                if (writeOk) {
+                    logger.error("任务重试次数耗尽，转入死信", ("id", id.toString()), ("reason", reason),
+                        ("attempts", attempts.toString()), ("max_attempts", maxAttempts.toString()),
+                        ("error", errorMessage))
+                }
+            }
         } else {
-            logger.error("任务失败标记失败", ("id", id))
+            writeOk = TaskDao.failTaskFenced(id, errorMessage, reason, token, false)
+            if (writeOk) {
+                logger.debug("任务失败标记成功", ("id", id.toString()), ("error", errorMessage))
+            }
         }
-        observeTerminal(data, previousStatus, "failed", errorMessage, success)
-        return success
+
+        if (!writeOk) {
+            logger.warn("任务失败写入未生效（租约已失效或任务已不在运行态）", ("id", id.toString()),
+                ("outcome", outcome))
+        }
+        observeTerminal(data, previousStatus, outcome, errorMessage, writeOk)
+        return writeOk
     }
 
     /**

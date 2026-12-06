@@ -261,12 +261,21 @@ public class ScanSingleCategoryTaskRunner {
         match (existingArchive) {
             case Some(archive) =>
                 // 档案已存在
-                if (archive.thumbhash.size > 0) {
-                    getLogger("scan_single_category").debug("Archive already exists with thumbnail, skipping: ${archivePath}")
-                    // 观测：thumbhash 存在即跳过。若此前某次封面生成只写了 thumbhash、没写封面关联，
-                    // 这里会永久跳过——该计数用于量化「重扫也救不回来」的归档规模。
-                    TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash}")
+                // 跳过条件必须是「thumbhash 与封面关联都在」：只有 thumbhash 而没有封面关联
+                // 是历史上封面关联静默失败留下的半成品状态，重扫必须能把它救回来。
+                if (archive.thumbhash.size > 0 && archive.cover_asset_id > 0) {
+                    getLogger("scan_single_category").debug("Archive already exists with thumbnail and cover link, skipping: ${archivePath}")
+                    TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash_and_cover}")
                     return false
+                }
+                if (archive.thumbhash.size > 0) {
+                    // 观测：thumbhash 有但封面关联缺失——正是需要自愈的半成品
+                    TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash_without_cover}")
+                    getLogger("scan_single_category").warn(
+                        "Archive has thumbhash but no cover link; resubmitting thumbnail task",
+                        ("archive_id", archive.id.toString()),
+                        ("archive_path", archivePath)
+                    )
                 }
 
                 let resolvedCoverEntry = resolveThumbnailCoverEntry(archivePath, archiveType, coverEntry)
