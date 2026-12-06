@@ -5,7 +5,6 @@ import std.sync.*
 import std.fs.*
 import std.convert.*
 import std.time.*
-import std.env.getVariable
 import lanlu.contexts.system.infrastructure.persistence.*
 import lanlu.shared.utils.*
 import rocksdb_ffi.OptimisticRocksDb
@@ -460,7 +459,9 @@ public class LocalKVService {
     private static let logger = getLogger("local_kv_service")
     private static let mutex = Mutex()
     private static let defaultCachePath = "./data/cache"
-    private static let defaultKvMemoryMb: Int32 = 64
+    // 以下 default* 仅在 SystemSettingsDefaults 不托管该键时作为最后兜底；
+    // 真实默认值以 SystemSettingsDefaults.rawDefault 为准（未修改过的设置会跟随它更新）。
+    private static let defaultKvMemoryMb: Int32 = 16
     private static let minKvMemoryMb: Int32 = 4
     private static let defaultBlockCacheMb: Int32 = 64
     private static let minBlockCacheMb: Int32 = 4
@@ -470,8 +471,8 @@ public class LocalKVService {
     private static let minMaxOpenFiles: Int32 = -1
     private static let defaultMaxBackgroundJobs: Int32 = 2
     private static let minMaxBackgroundJobs: Int32 = 1
-    private static let defaultAllowMmapReads: Bool = true
-    private static let defaultCompression = "none"
+    private static let defaultAllowMmapReads: Bool = false
+    private static let defaultCompression = "lz4"
     private static var initialized = false
     private static var store: Option<LocalKVStore> = Option<LocalKVStore>.None
     private static var transactionalStore: Option<LocalKVTransactionalStore> = Option<LocalKVTransactionalStore>.None
@@ -551,8 +552,7 @@ public class LocalKVService {
     }
 
     private static func resolveBootstrapConfig(): LocalKvBootstrapConfig {
-        let fallbackCachePath = normalizeCachePath(getVariable("CACHE_PATH") ?? defaultCachePath)
-        let cachePath = resolveBootstrapCachePath(fallbackCachePath)
+        let cachePath = normalizeCachePath(resolveBootstrapString("CACHE_PATH", defaultCachePath))
         let kvMemoryMb = clampKvMemoryMb(resolveBootstrapInt32("ROCKSDB_KV_MEMORY_MB", defaultKvMemoryMb))
         let blockCacheMb = clampBlockCacheMb(resolveBootstrapInt32("ROCKSDB_BLOCK_CACHE_MB", defaultBlockCacheMb))
         let maxWriteBufferNumber = clampMaxWriteBufferNumber(
@@ -574,45 +574,31 @@ public class LocalKVService {
         )
     }
 
-    private static func resolveBootstrapCachePath(fallback: String): String {
-        match (SystemSettingsDao.getBootstrapValue("CACHE_PATH")) {
-            case Some(value) =>
-                let normalized = normalizeCachePath(value)
-                if (normalized.size > 0) {
-                    return normalized
-                }
-            case None => ()
-        }
-        return normalizeCachePath(fallback)
-    }
-
+    /**
+     * 启动阶段取值：与 SystemSettingsService 的 seed 逻辑共用
+     * `SystemSettingsDefaults.resolveValue`，保证 RocksDB（main.cj 中先于设置初始化运行）
+     * 与随后写进 DB 的值一致，不再出现同进程两个缓存根。
+     *
+     * env 优先、DB 兜底、「用户没改过就跟随后续默认值更新」全部在 registry 内统一处理；
+     * `fallback` 只在 registry 不托管该键（返回空串）时生效。
+     */
     private static func resolveBootstrapString(key: String, fallback: String): String {
-        let envValue = getVariable(key) ?? fallback
-        match (SystemSettingsDao.getBootstrapValue(key)) {
-            case Some(value) =>
-                let trimmed = value.trimAscii()
-                if (trimmed.size > 0) {
-                    return trimmed
-                }
-            case None => ()
+        let stored = (SystemSettingsDao.getBootstrapValue(key) ?? "").trimAscii()
+        let baseline = (SystemSettingsDao.getBootstrapDefaultValue(key) ?? "").trimAscii()
+        let resolved = SystemSettingsDefaults.resolveValue(key, stored, baseline).trimAscii()
+        return if (resolved.size > 0) {
+            resolved
+        } else {
+            fallback.trimAscii()
         }
-        return envValue.trimAscii()
     }
 
     private static func resolveBootstrapInt32(key: String, fallback: Int32): Int32 {
-        let envValue = parseInt32OrDefault(getVariable(key) ?? "", fallback)
-        match (SystemSettingsDao.getBootstrapValue(key)) {
-            case Some(value) => return parseInt32OrDefault(value, envValue)
-            case None => return envValue
-        }
+        return parseInt32OrDefault(resolveBootstrapString(key, fallback.toString()), fallback)
     }
 
     private static func resolveBootstrapBoolean(key: String, fallback: Bool): Bool {
-        let envValue = parseBooleanOrDefault(getVariable(key) ?? "", fallback)
-        match (SystemSettingsDao.getBootstrapValue(key)) {
-            case Some(value) => return parseBooleanOrDefault(value, envValue)
-            case None => return envValue
-        }
+        return parseBooleanOrDefault(resolveBootstrapString(key, fallback.toString()), fallback)
     }
 
     private static func normalizeCachePath(path: String): String {

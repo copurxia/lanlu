@@ -2,6 +2,9 @@ package rocksdb_ffi
 
 import std.collection.*
 
+// libc 批量拷贝：读路径用它替代逐字节闭包（1MB：1.9ms → 0.33ms，实测见 .rocksdb-audit/cjcopy）。
+foreign func memcpy(dest: CPointer<Unit>, src: CPointer<Unit>, n: UIntNative): CPointer<Unit>
+
 public enum RocksDbCompression {
     | NoCompression
     | Snappy
@@ -135,7 +138,25 @@ private func copyNativeBytes(ptr: CPointer<UInt8>, length: UIntNative): Option<A
     if (ptr.isNull()) {
         return None
     }
-    return Some(Array<UInt8>(Int64(length), {i => unsafe { (ptr + i).read() }}))
+    // 批量拷贝：逐字节闭包（Array<UInt8>(n, {i => (ptr+i).read()})）在 1MB 上约 1.9ms，
+    // memcpy 约 0.33ms（实测，见 .rocksdb-audit/cjcopy）。读路径是 API 热点，必须走 memcpy。
+    let size = Int64(length)
+    let out = Array<UInt8>(size, {_ => 0u8})
+    let handle = unsafe { acquireArrayRawData(out) }
+    try {
+        unsafe { memcpy(CPointer<Unit>(handle.pointer), CPointer<Unit>(ptr), UIntNative(size)) }
+    } finally {
+        unsafe { releaseArrayRawData(handle) }
+    }
+    return Some(out)
+}
+
+// 读取 native 缓冲为 String：批量拷贝 + String.fromUtf8（非法 UTF-8 仍抛异常，语义不变）。
+private func copyNativeString(ptr: CPointer<UInt8>, length: UIntNative): String {
+    match (copyNativeBytes(ptr, length)) {
+        case Some(bytes) => return String.fromUtf8(bytes)
+        case None => return ""
+    }
 }
 
 private func copyBytesToNative(bytes: Array<UInt8>): CPointer<UInt8> {
@@ -350,8 +371,12 @@ public class RocksDb {
             rocksdb_options_set_max_background_jobs(options, 2)
             rocksdb_options_set_keep_log_file_num(options, 2)
             rocksdb_options_set_use_fsync(options, 0u8)
-            rocksdb_options_set_allow_mmap_reads(options, 1u8)
+            // 关闭 mmap 读：开启时整张 SST 被 mmap，block cache 实测恒为 0.0MB（完全空转），
+            // 且映射页计入 RSS 不主动归还；实测读后 RSS 1026MB → 617MB。
+            // 桌面端调用方传入的 blockCacheMb（8/24MB）此前因此不生效。
+            rocksdb_options_set_allow_mmap_reads(options, 0u8)
             rocksdb_options_set_bytes_per_sync(options, 0u64)
+            rocksdb_options_set_max_total_wal_size(options, writeBufferSizeBytes * 2)
 
             // Keep block cache fixed and let the memtable size be configured
             // from system settings.
@@ -361,6 +386,12 @@ public class RocksDb {
             rocksdb_block_based_options_set_cache_index_and_filter_blocks_with_high_priority(tableOptions, 1u8)
             rocksdb_block_based_options_set_pin_l0_filter_and_index_blocks_in_cache(tableOptions, 1u8)
             rocksdb_block_based_options_set_pin_top_level_index_and_filter(tableOptions, 1u8)
+            // Bloom filter（10 bits/key）。所有权交给 tableOptions，之后不得再 destroy。
+            // 压缩保持 NO_COMPRESSION：桌面端跨 OHOS/Windows，无法假定各自 librocksdb 都带 LZ4。
+            let filterPolicy = rocksdb_filterpolicy_create_bloom(10.0)
+            if (!filterPolicy.isNull()) {
+                rocksdb_block_based_options_set_filter_policy(tableOptions, filterPolicy)
+            }
             rocksdb_options_set_block_based_table_factory(options, tableOptions)
         }
 
@@ -2224,9 +2255,9 @@ public class RocksDbTxn <: Resource {
             return RocksDbOperationResult<String>.NotFound
         }
 
-        let out = Array<UInt8>(Int64(valueLen), {i => unsafe { (valuePtr + i).read() }})
+        let text = copyNativeString(valuePtr, valueLen)
         unsafe { rocksdb_free(CPointer<Unit>(valuePtr)) }
-        return RocksDbOperationResult<String>.Ok(String.fromUtf8(out))
+        return RocksDbOperationResult<String>.Ok(text)
     }
 
     // ---- column family 变体 ----
@@ -2271,9 +2302,9 @@ public class RocksDbTxn <: Resource {
         if (valuePtr.isNull()) {
             return RocksDbOperationResult<String>.NotFound
         }
-        let out = Array<UInt8>(Int64(valueLen), {i => unsafe { (valuePtr + i).read() }})
+        let text = copyNativeString(valuePtr, valueLen)
         unsafe { rocksdb_free(CPointer<Unit>(valuePtr)) }
-        return RocksDbOperationResult<String>.Ok(String.fromUtf8(out))
+        return RocksDbOperationResult<String>.Ok(text)
     }
 
     public func putResultCf(cf: RocksDbColumnFamily, key: String, value: String): RocksDbOperationResult<Unit> {
@@ -2578,8 +2609,7 @@ public class RocksDbTxn <: Resource {
         if (length > UIntNative(Int64.Max)) {
             return ""
         }
-        let out = Array<UInt8>(Int64(length), {i => unsafe { (ptr + i).read() }})
-        return String.fromUtf8(out)
+        return copyNativeString(ptr, length)
     }
 }
 
@@ -2662,12 +2692,23 @@ public class OptimisticRocksDb {
                 0u8
             })
             rocksdb_options_set_bytes_per_sync(options, 0u64)
+            // WAL 上限：默认 0（不限制），WAL 只在 memtable flush 时回收，
+            // 64MB write buffer × 4 可让 WAL 涨到数百 MB。取 2×write_buffer 让
+            // flush 更早发生，同时压低待机时残留的 memtable 内存。
+            rocksdb_options_set_max_total_wal_size(options, writeBufferSizeBytes * 2)
             rocksdb_block_based_options_set_no_block_cache(tableOptions, 0u8)
             rocksdb_block_based_options_set_block_cache(tableOptions, blockCache)
             rocksdb_block_based_options_set_cache_index_and_filter_blocks(tableOptions, 1u8)
             rocksdb_block_based_options_set_cache_index_and_filter_blocks_with_high_priority(tableOptions, 1u8)
             rocksdb_block_based_options_set_pin_l0_filter_and_index_blocks_in_cache(tableOptions, 1u8)
             rocksdb_block_based_options_set_pin_top_level_index_and_filter(tableOptions, 1u8)
+            // Bloom filter（10 bits/key）。此前 filter_policy=nullptr，未命中读要逐个 SST
+            // 查索引块；实测未命中 avg 0.059ms → 0.006ms（≈10×）。所有权交给 tableOptions，
+            // 交接后不得再调 rocksdb_filterpolicy_destroy。
+            let filterPolicy = rocksdb_filterpolicy_create_bloom(10.0)
+            if (!filterPolicy.isNull()) {
+                rocksdb_block_based_options_set_filter_policy(tableOptions, filterPolicy)
+            }
             rocksdb_options_set_block_based_table_factory(options, tableOptions)
         }
 
@@ -2790,9 +2831,56 @@ public class OptimisticRocksDb {
             return RocksDbOperationResult<String>.NotFound
         }
 
-        let out = Array<UInt8>(Int64(valueLen), {i => unsafe { (valuePtr + i).read() }})
+        let text = copyNativeString(valuePtr, valueLen)
         unsafe { rocksdb_free(CPointer<Unit>(valuePtr)) }
-        return RocksDbOperationResult<String>.Ok(String.fromUtf8(out))
+        return RocksDbOperationResult<String>.Ok(text)
+    }
+
+    /**
+     * 与 getResult 相同的点查，但不做 UTF-8 转换，直接返回原始字节。
+     *
+     * 用途：调用方自己就是字节消费者（直接写 JSON 响应、做哈希等）时可省掉
+     * String.fromUtf8 的校验开销。返回值不保证是合法 UTF-8。
+     */
+    public func getBytesResult(key: String): RocksDbOperationResult<Array<UInt8>> {
+        if (closed) {
+            return RocksDbOperationResult<Array<UInt8>>.Err(
+                RocksDbError(RocksDbErrorKind.Closed, "rocksdb optimistic db is closed"))
+        }
+
+        var valueLen: UIntNative = 0
+        var errPtr = CPointer<UInt8>()
+        let valuePtr = unsafe {
+            let keyBytes = key.toArray()
+            let keyHandle = acquireArrayRawData(keyBytes)
+            try {
+                rocksdb_get(
+                    baseDb,
+                    readOptions,
+                    CString(keyHandle.pointer),
+                    UIntNative(keyBytes.size),
+                    inout valueLen,
+                    inout errPtr
+                )
+            } finally {
+                releaseArrayRawData(keyHandle)
+            }
+        }
+
+        if (!errPtr.isNull()) {
+            let error = takeOwnedCString(errPtr)
+            return RocksDbOperationResult<Array<UInt8>>.Err(RocksDbError(classifyRocksDbError(error), error))
+        }
+        if (valuePtr.isNull()) {
+            return RocksDbOperationResult<Array<UInt8>>.NotFound
+        }
+
+        let bytes = match (copyNativeBytes(valuePtr, valueLen)) {
+            case Some(out) => out
+            case None => Array<UInt8>()
+        }
+        unsafe { rocksdb_free(CPointer<Unit>(valuePtr)) }
+        return RocksDbOperationResult<Array<UInt8>>.Ok(bytes)
     }
 
     private func multiGetTuple(keys: Array<String>): (Bool, Array<Option<String>>, String) {
@@ -3281,8 +3369,7 @@ public class OptimisticRocksDb {
         if (length > UIntNative(Int64.Max)) {
             return ""
         }
-        let out = Array<UInt8>(Int64(length), {i => unsafe { (ptr + i).read() }})
-        return String.fromUtf8(out)
+        return copyNativeString(ptr, length)
     }
 
     private static func readIteratorBytes(iter: CPointer<rocksdb_iterator_t>, readKey: Bool): String {
@@ -3295,8 +3382,7 @@ public class OptimisticRocksDb {
         if (ptr.isNull() || length == 0) {
             return ""
         }
-        let out = Array<UInt8>(Int64(length), {i => unsafe { (ptr + i).read() }})
-        return String.fromUtf8(out)
+        return copyNativeString(ptr, length)
     }
 
     private static func nextPrefixUpperBound(prefix: String): Option<String> {
@@ -3316,7 +3402,14 @@ public class OptimisticRocksDb {
                         bytes[i]
                     }
                 })
-                return Some(String.fromUtf8(out))
+                // 末字节 +1 可能破坏 UTF-8（例如 0xBF → 0xC0，不是合法 continuation byte），
+                // String.fromUtf8 会抛异常且调用链上没有 catch。无法构造合法上界时返回
+                // None，调用方退回「全量 scan」分支：结果仍正确，只是更慢。
+                try {
+                    return Some(String.fromUtf8(out))
+                } catch (_: Exception) {
+                    return None
+                }
             }
             pos -= 1
         }

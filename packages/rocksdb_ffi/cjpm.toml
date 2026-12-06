@@ -11,7 +11,9 @@
 lanlu_rocksdb_bridge = { path = "./native" }
 
 [target.x86_64-unknown-linux-gnu]
+compile-option = "-O2"
 link-option = "-L ./native -llanlu_rocksdb_bridge -lrocksdb"
 
 [target.x86_64-w64-mingw32]
+compile-option = "-O2"
 link-option = "-L ./native -llanlu_rocksdb_bridge -lrocksdb"

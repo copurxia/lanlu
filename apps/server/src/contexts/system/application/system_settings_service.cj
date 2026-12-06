@@ -33,6 +33,20 @@ public class SystemSettingsService {
         let defaultSettings = getDefaultSettingsList()
         let existingSettings = SystemSettingsDao.getAllSettings()
 
+        // 安全闸：getAllSettings 出错时会返回空数组。若把它当成「全部缺失」，下面就会用
+        // 代码默认值覆盖用户改过的每一个设置（含自定义 CACHE_PATH）。因此先用 COUNT 核对：
+        // 计数失败 → 直接放弃本次初始化；计数非零但读出来是空 → 同样放弃。
+        match (SystemSettingsDao.tryGetSettingCount()) {
+            case Some(count) =>
+                if (count > 0 && existingSettings.size == 0) {
+                    logger.error("读取系统设置失败（计数 ${count.toString()} 条但结果为空），放弃初始化以避免覆盖用户设置")
+                    return false
+                }
+            case None =>
+                logger.error("无法确认系统设置表状态，放弃初始化以避免覆盖用户设置")
+                return false
+        }
+
         // 创建现有设置的映射（key -> SettingData）
         var existingSettingsMap = HashMap<String, SystemSettingData>()
         for (setting in existingSettings) {
@@ -44,20 +58,31 @@ public class SystemSettingsService {
         var updateSettings = ArrayList<SystemSettingData>()
         for (setting in defaultSettings) {
             if (!existingSettingsMap.contains(setting.key)) {
+                // 缺失：按代码默认值插入，并把基线记为同一个值
+                setting.defaultValue = setting.value
                 missingSettings.add(setting)
                 logger.debug("发现缺失的设置项", ("key", setting.key), ("default_value", setting.value))
             } else {
                 let existingSetting = existingSettingsMap[setting.key]
+
+                // 「用户没改过就跟随新的代码默认值」：
+                // value == default_value（基线）判定为未改过；老库没有基线时退回历史默认值启发式。
+                let resolvedValue = SystemSettingsDefaults.resolveValue(setting.key, existingSetting.value,
+                    existingSetting.defaultValue)
+                let needsValueUpdate = resolvedValue != existingSetting.value
+                let needsBaselineUpdate = existingSetting.defaultValue != setting.value
+
                 let needsDescriptionUpdate = !isDescriptionFormatValid(existingSetting.description)
                 let needsCategoryUpdate = existingSetting.category != setting.category
                 let needsValueTypeUpdate = existingSetting.valueType != setting.valueType
                 let needsEncryptionUpdate = existingSetting.isEncrypted != setting.isEncrypted
-                let needsUpdate = needsDescriptionUpdate || needsCategoryUpdate || needsValueTypeUpdate || needsEncryptionUpdate
+                let needsUpdate = needsValueUpdate || needsBaselineUpdate || needsDescriptionUpdate ||
+                    needsCategoryUpdate || needsValueTypeUpdate || needsEncryptionUpdate
                 if (needsUpdate) {
                     let updatedSetting = SystemSettingData()
                     updatedSetting.id = existingSetting.id
                     updatedSetting.key = existingSetting.key
-                    updatedSetting.value = existingSetting.value
+                    updatedSetting.value = resolvedValue
                     updatedSetting.valueType = setting.valueType
                     updatedSetting.category = setting.category
                     updatedSetting.description = if (needsDescriptionUpdate || needsCategoryUpdate || needsValueTypeUpdate) {
@@ -66,8 +91,16 @@ public class SystemSettingsService {
                         existingSetting.description
                     }
                     updatedSetting.isEncrypted = setting.isEncrypted
+                    updatedSetting.defaultValue = setting.value
                     updateSettings.add(updatedSetting)
-                    logger.debug("发现需要同步元数据的设置项", ("key", setting.key))
+                    if (needsValueUpdate) {
+                        logger.info("设置跟随新的代码默认值",
+                            ("key", setting.key),
+                            ("old", existingSetting.value),
+                            ("new", resolvedValue))
+                    } else {
+                        logger.debug("同步设置项", ("key", setting.key))
+                    }
                 }
             }
         }
@@ -119,7 +152,24 @@ public class SystemSettingsService {
     }
 
     /**
-     * 获取默认设置列表（不依赖.env）
+     * 路径类设置的兜底默认值（getPath 在 DB 值为空时使用）。
+     * 没有它时 getString 返回空串，joinPath("", "task/1") 会落到进程工作目录，
+     * 形成又一个「虚假路径」。
+     *
+     * 取值统一走 SystemSettingsDefaults，避免与 LocalKVService / getDefaultSettingsList
+     * 各写一份默认值（那正是多路径分叉的成因）。
+     */
+    private static func defaultPathFor(key: String): String {
+        match (key) {
+            case "ASSET_PATH" => return SystemSettingsDefaults.codeDefault("ASSET_PATH")
+            case "CACHE_PATH" => return SystemSettingsDefaults.codeDefault("CACHE_PATH")
+            case "PLUGIN_PATH" => return SystemSettingsDefaults.codeDefault("PLUGIN_PATH")
+            case _ => return ""
+        }
+    }
+
+    /**
+     * 获取默认设置列表（受管键的取值统一来自 SystemSettingsDefaults，env 优先）
      */
     private static func getDefaultSettingsList(): Array<SystemSettingData> {
         let logger = getLogger("system_settings_service")
@@ -127,20 +177,20 @@ public class SystemSettingsService {
         var settings = ArrayList<SystemSettingData>()
 
         // 存储设置 - 默认值
-        settings.add(createSetting("ASSET_PATH", "./data/assets", "path", "storage", "资源文件目录路径"))
-        settings.add(createSetting("CACHE_PATH", "./data/cache", "path", "storage", "缓存目录路径"))
-        settings.add(createSetting("PLUGIN_PATH", "./data/plugins", "path", "storage", "插件目录路径"))
+        settings.add(createSetting("ASSET_PATH", SystemSettingsDefaults.codeDefault("ASSET_PATH"), "path", "storage", "资源文件目录路径"))
+        settings.add(createSetting("CACHE_PATH", SystemSettingsDefaults.codeDefault("CACHE_PATH"), "path", "storage", "缓存目录路径"))
+        settings.add(createSetting("PLUGIN_PATH", SystemSettingsDefaults.codeDefault("PLUGIN_PATH"), "path", "storage", "插件目录路径"))
         settings.add(createSetting("PLUGIN_SOURCE_URL", "https://github.com/copurxia/lanlup/releases/download/nightly", "text", "plugins", "插件源地址（每行一个，nightly release 的下载基址）"))
 
-        // 性能设置 - 默认值
+        // 性能设置 - 默认值（与 LocalKVService.resolveBootstrap* 同一真相源）
         settings.add(createSetting("MAX_CONCURRENT_JOBS", "8", "integer", "performance", "最大并发任务数"))
-        settings.add(createSetting("ROCKSDB_KV_MEMORY_MB", "64", "integer", "performance", "KV内存占用(MB)"))
-        settings.add(createSetting("ROCKSDB_BLOCK_CACHE_MB", "64", "integer", "performance", "RocksDB Block Cache 大小(MB)"))
-        settings.add(createSetting("ROCKSDB_MAX_WRITE_BUFFER_NUMBER", "4", "integer", "performance", "RocksDB 最大 Write Buffer 数"))
-        settings.add(createSetting("ROCKSDB_MAX_OPEN_FILES", "256", "integer", "performance", "RocksDB 最大打开文件数"))
-        settings.add(createSetting("ROCKSDB_MAX_BACKGROUND_JOBS", "2", "integer", "performance", "RocksDB 最大后台任务数"))
-        settings.add(createSetting("ROCKSDB_ALLOW_MMAP_READS", "true", "boolean", "performance", "RocksDB 允许 mmap 读取"))
-        settings.add(createSetting("ROCKSDB_COMPRESSION", "none", "string", "performance", "RocksDB 压缩算法（none/snappy/zlib/bz2/lz4/lz4hc/xpress/zstd）"))
+        settings.add(createSetting("ROCKSDB_KV_MEMORY_MB", SystemSettingsDefaults.codeDefault("ROCKSDB_KV_MEMORY_MB"), "integer", "performance", "KV内存占用(MB)"))
+        settings.add(createSetting("ROCKSDB_BLOCK_CACHE_MB", SystemSettingsDefaults.codeDefault("ROCKSDB_BLOCK_CACHE_MB"), "integer", "performance", "RocksDB Block Cache 大小(MB)"))
+        settings.add(createSetting("ROCKSDB_MAX_WRITE_BUFFER_NUMBER", SystemSettingsDefaults.codeDefault("ROCKSDB_MAX_WRITE_BUFFER_NUMBER"), "integer", "performance", "RocksDB 最大 Write Buffer 数"))
+        settings.add(createSetting("ROCKSDB_MAX_OPEN_FILES", SystemSettingsDefaults.codeDefault("ROCKSDB_MAX_OPEN_FILES"), "integer", "performance", "RocksDB 最大打开文件数"))
+        settings.add(createSetting("ROCKSDB_MAX_BACKGROUND_JOBS", SystemSettingsDefaults.codeDefault("ROCKSDB_MAX_BACKGROUND_JOBS"), "integer", "performance", "RocksDB 最大后台任务数"))
+        settings.add(createSetting("ROCKSDB_ALLOW_MMAP_READS", SystemSettingsDefaults.codeDefault("ROCKSDB_ALLOW_MMAP_READS"), "boolean", "performance", "RocksDB 允许 mmap 读取"))
+        settings.add(createSetting("ROCKSDB_COMPRESSION", SystemSettingsDefaults.codeDefault("ROCKSDB_COMPRESSION"), "string", "performance", "RocksDB 压缩算法（none/snappy/zlib/bz2/lz4/lz4hc/xpress/zstd）"))
         // TaskPool safety tick interval (seconds). Default 10 minutes.
         settings.add(createSetting("TASKPOOL_TICK_SECONDS", "600", "integer", "performance", "TaskPool 调度回退间隔（秒）"))
         settings.add(createSetting("SCAN_FALLBACK_INTERVAL_MS", "300000", "long", "performance", "扫描回退间隔（毫秒）"))
@@ -313,10 +363,27 @@ public class SystemSettingsService {
     }
 
     /**
-     * 获取路径值
+     * 获取路径值。
+     *
+     * DB 值为空时回退到 defaultPathFor：否则调用方 joinPath("", "task/1") 会把
+     * 文件写到进程工作目录，形成又一个「虚假路径」（与 RocksDB 实际使用的根目录
+     * 分叉）。非路径类 key 行为不变（仍返回空串）。
      */
     public static func getPath(key: String): String {
-        return getString(key)
+        let value = getString(key).trimAscii()
+        if (value.size > 0) {
+            return value
+        }
+
+        let fallback = defaultPathFor(key)
+        if (fallback.size > 0) {
+            getLogger("system_settings_service").warn(
+                "路径设置为空，回退到默认值",
+                ("key", key),
+                ("fallback", fallback)
+            )
+        }
+        return fallback
     }
 
     /**

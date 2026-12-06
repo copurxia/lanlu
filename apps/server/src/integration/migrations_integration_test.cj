@@ -36,7 +36,8 @@ func migrationRegistrySortedAndDeduplicatedTest(): Unit {
         i += 1
     }
     @Expect(all[0].version(), "V001")
-    @Expect(all[all.size - 1].version(), "V030")
+    // 维护约定：新增迁移版本时同步更新这里的期望值（否则本用例会因陈旧而失败）。
+    @Expect(all[all.size - 1].version(), "V031")
 }
 
 /**

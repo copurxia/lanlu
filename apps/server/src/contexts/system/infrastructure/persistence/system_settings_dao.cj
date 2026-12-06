@@ -16,6 +16,9 @@ public class SystemSettingData {
     public var category: String = ""
     public var description: String = ""
     public var isEncrypted: Bool = false
+    // 该键上次由代码 seed 的默认值；空串表示未知（老库或尚未回填）。
+    // value == defaultValue ⇔ 用户从未改过 → 可以跟随新的代码默认值。
+    public var defaultValue: String = ""
     public var createdAt: String = ""
     public var updatedAt: String = ""
 
@@ -31,7 +34,7 @@ public class SystemSettingsDao {
 
     private static let SETTINGS_SELECT = """
         SELECT id, key, value, value_type, category, description,
-               is_encrypted, created_at, updated_at
+               is_encrypted, default_value, created_at, updated_at
         FROM system_settings
     """
 
@@ -44,8 +47,9 @@ public class SystemSettingsDao {
         data.category = row.getOrNullText(4) ?? ""
         data.description = row.getOrNullJson(5) ?? ""
         data.isEncrypted = row.getOrNullBool(6) ?? false
-        data.createdAt = row.getOrNullText(7) ?? ""
-        data.updatedAt = row.getOrNullText(8) ?? ""
+        data.defaultValue = row.getOrNullText(7) ?? ""
+        data.createdAt = row.getOrNullText(8) ?? ""
+        data.updatedAt = row.getOrNullText(9) ?? ""
         return data
     }
 
@@ -80,6 +84,7 @@ public class SystemSettingsDao {
                                 category VARCHAR(100) NOT NULL,
                                 description JSONB DEFAULT '{}',
                                 is_encrypted BOOLEAN DEFAULT false,
+                                default_value TEXT,
                                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                             )
@@ -99,6 +104,15 @@ public class SystemSettingsDao {
                             }
                         }
                         logger.debug("system_settings表创建成功")
+                    }
+
+                    // 存量库补列（幂等）：default_value 记录上次由代码 seed 的默认值，
+                    // 用来判断「用户是否改过」，从而决定能否跟随新的代码默认值。
+                    try {
+                        db.execRawSql("ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS default_value TEXT")
+                    } catch (e: Exception) {
+                        logger.warn("补 default_value 列失败（不影响启动，将退回历史默认值启发式）",
+                            ("error", e.message))
                     }
                     return true
                 } catch (e: Exception) {
@@ -176,6 +190,31 @@ public class SystemSettingsDao {
     }
 
     /**
+     * 启动阶段读取该键上次由代码 seed 的默认值（用于判断用户是否改过）。
+     * - 不依赖 SystemSettingsService
+     * - 表或 default_value 列不存在时静默回退 None（调用方退回历史默认值启发式）
+     */
+    public static func getBootstrapDefaultValue(key: String): Option<String> {
+        let sql = """
+            SELECT default_value
+            FROM system_settings
+            WHERE key = $1
+            LIMIT 1
+        """
+        let params: Array<Value> = [vtext(key)]
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    return db.rawOne<String>(sql, params, { r => r.getOrNullText(0) ?? "" })
+                } catch (e: Exception) {
+                    logger.debug("启动阶段读取默认设置失败，按未知处理", ("key", key), ("error", e.message))
+                    return None
+                }
+            case None => return None
+        }
+    }
+
+    /**
      * 根据分类获取设置
      */
     public static func getSettingsByCategory(category: String): Array<SystemSettingData> {
@@ -201,8 +240,9 @@ public class SystemSettingsDao {
     public static func upsertSetting(data: SystemSettingData): Bool {
         let updateSql = """
             UPDATE system_settings
-            SET value = $1, value_type = $2, category = $3, description = $4::jsonb, is_encrypted = $5, updated_at = CURRENT_TIMESTAMP
-            WHERE key = $6
+            SET value = $1, value_type = $2, category = $3, description = $4::jsonb, is_encrypted = $5,
+                default_value = $6, updated_at = CURRENT_TIMESTAMP
+            WHERE key = $7
         """
         let updateParams: Array<Value> = [
             vtext(data.value),
@@ -210,13 +250,14 @@ public class SystemSettingsDao {
             vtext(data.category),
             vjson(data.description),
             vbool(data.isEncrypted),
+            vtext(data.defaultValue),
             vtext(data.key)
         ]
         let insertSql = """
-            INSERT INTO system_settings (key, value, value_type, category, description, is_encrypted, updated_at)
-            SELECT $1, $2, $3, $4, $5::jsonb, $6, CURRENT_TIMESTAMP
+            INSERT INTO system_settings (key, value, value_type, category, description, is_encrypted, default_value, updated_at)
+            SELECT $1, $2, $3, $4, $5::jsonb, $6, $7, CURRENT_TIMESTAMP
             WHERE NOT EXISTS (
-                SELECT 1 FROM system_settings WHERE key = $7
+                SELECT 1 FROM system_settings WHERE key = $8
             )
         """
         let insertParams: Array<Value> = [
@@ -226,6 +267,7 @@ public class SystemSettingsDao {
             vtext(data.category),
             vjson(data.description),
             vbool(data.isEncrypted),
+            vtext(data.defaultValue),
             vtext(data.key)
         ]
         match (DatabaseConfig.getDatabase()) {
@@ -253,14 +295,15 @@ public class SystemSettingsDao {
     public static func upsertSettings(settings: Array<SystemSettingData>): Bool {
         let updateSql = """
             UPDATE system_settings
-            SET value = $1, value_type = $2, category = $3, description = $4::jsonb, is_encrypted = $5, updated_at = CURRENT_TIMESTAMP
-            WHERE key = $6
+            SET value = $1, value_type = $2, category = $3, description = $4::jsonb, is_encrypted = $5,
+                default_value = $6, updated_at = CURRENT_TIMESTAMP
+            WHERE key = $7
         """
         let insertSql = """
-            INSERT INTO system_settings (key, value, value_type, category, description, is_encrypted, updated_at)
-            SELECT $1, $2, $3, $4, $5::jsonb, $6, CURRENT_TIMESTAMP
+            INSERT INTO system_settings (key, value, value_type, category, description, is_encrypted, default_value, updated_at)
+            SELECT $1, $2, $3, $4, $5::jsonb, $6, $7, CURRENT_TIMESTAMP
             WHERE NOT EXISTS (
-                SELECT 1 FROM system_settings WHERE key = $7
+                SELECT 1 FROM system_settings WHERE key = $8
             )
         """
         match (DatabaseConfig.getDatabase()) {
@@ -273,6 +316,7 @@ public class SystemSettingsDao {
                             vtext(data.category),
                             vjson(data.description),
                             vbool(data.isEncrypted),
+                            vtext(data.defaultValue),
                             vtext(data.key)
                         ]
                         let updated = db.execRaw(updateSql, updateParams)
@@ -284,6 +328,7 @@ public class SystemSettingsDao {
                                 vtext(data.category),
                                 vjson(data.description),
                                 vbool(data.isEncrypted),
+                                vtext(data.defaultValue),
                                 vtext(data.key)
                             ]
                             db.execRaw(insertSql, insertParams)
@@ -367,6 +412,32 @@ public class SystemSettingsDao {
             case None =>
                 logger.error("无法创建数据库连接")
                 return 0
+        }
+    }
+
+    /**
+     * 获取设置数量，失败时返回 None（区别于「表确实为空」）。
+     *
+     * 供初始化做安全闸：getAllSettings 失败会返回空数组，若把它当成「全部缺失」，
+     * 就会用代码默认值覆盖掉用户改过的全部设置（例如自定义 CACHE_PATH）。
+     */
+    public static func tryGetSettingCount(): Option<Int64> {
+        let sql = "SELECT COUNT(*) FROM system_settings"
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let rows = db.raw<Int64>(sql, [], { r => r.getOrNullInt64(0) ?? 0 })
+                    if (rows.size > 0) {
+                        return Option<Int64>.Some(rows[0])
+                    }
+                    return Option<Int64>.None
+                } catch (e: Exception) {
+                    logger.error("获取设置数量失败", ("error", e.message))
+                    return Option<Int64>.None
+                }
+            case None =>
+                logger.error("无法创建数据库连接")
+                return Option<Int64>.None
         }
     }
 }

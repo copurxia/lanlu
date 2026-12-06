@@ -182,7 +182,13 @@ public class PersistentCacheService {
                         bytes[i]
                     }
                 })
-                return Some(String.fromUtf8(out))
+                // 末字节 +1 可能破坏 UTF-8（0xBF → 0xC0 非合法 continuation byte），
+                // fromUtf8 抛异常时返回 None，调用方退回「scan + deleteMany」分支。
+                try {
+                    return Some(String.fromUtf8(out))
+                } catch (_: Exception) {
+                    return None
+                }
             }
             pos -= 1
         }

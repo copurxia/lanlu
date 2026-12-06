@@ -50,6 +50,13 @@ public struct rocksdb_cache_t {
 }
 
 @C
+public struct rocksdb_filterpolicy_t {
+    init() {
+        throw Exception("type should not be inited")
+    }
+}
+
+@C
 public struct rocksdb_transaction_options_t {
     init() {
         throw Exception("type should not be inited")
@@ -197,6 +204,17 @@ foreign func rocksdb_block_based_options_set_pin_top_level_index_and_filter(
 
 foreign func rocksdb_options_set_block_based_table_factory(options: CPointer<rocksdb_options_t>,
     tableOptions: CPointer<rocksdb_block_based_table_options_t>): Unit
+
+// Bloom filter：所有权转移给 table options（内部转成 shared_ptr），
+// 交给 options 之后**不要**再调用 rocksdb_filterpolicy_destroy，否则双重释放。
+foreign func rocksdb_filterpolicy_create_bloom(bitsPerKey: Float64): CPointer<rocksdb_filterpolicy_t>
+
+foreign func rocksdb_block_based_options_set_filter_policy(
+    options: CPointer<rocksdb_block_based_table_options_t>,
+    filterPolicy: CPointer<rocksdb_filterpolicy_t>
+): Unit
+
+foreign func rocksdb_options_set_max_total_wal_size(options: CPointer<rocksdb_options_t>, size: UIntNative): Unit
 
 foreign func rocksdb_cache_create_lru(capacity: UIntNative): CPointer<rocksdb_cache_t>
 
