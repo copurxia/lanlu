@@ -13,7 +13,12 @@
 | Phase 4 | E2E、设备、性能与 ratchet | 关键路径 nightly 稳定；覆盖率和性能有基线门禁 |
 三个立即行动项：① 先做 Phase 0，收敛工具链、lock、嵌套仓和分支头克隆；② 建 `justfile` + Python `tools/xtask`，让现有测试真跑；③ 固定 `summary.json` 与 XML 适配层，之后的 CI、AI 修复和覆盖率都复用它。
 
-**版本脚注**：本文引用的 cjpm/unittest 能力，除特别说明外，锚定 **cjpm 1.2.0 手册 / std 1.0.5 文档**。桌面 CI 与桌面 manifest 均已升到 Cangjie 1.2.0（`client-next.yml` 的 Linux / Windows 两处 `setup-cangjie`；`apps/desktop/cjpm.toml:2` 仍写 1.1.0，属最低版本而非 CI 安装版本），服务端为 1.2.0（主构建 `.github/workflows/build.yml:225`，`server-test` 为 `:120`），版本事实源为 `toolchain/versions.toml`。因此 Phase 0 应对 1.2.0 做一次实测，确认 `--include-tags`、`--parallel`、`--coverage` 与 `prop_test` 的行为与文档一致；确认前，不把新能力写成硬门禁。
+**版本脚注**：本文引用的 cjpm/unittest 能力，除特别说明外，锚定 **cjpm 1.2.0 手册 / std 1.0.5 文档**。桌面 CI 与桌面 manifest 均已升到 Cangjie 1.2.0（`client-next.yml` 的 Linux / Windows 两处 `setup-cangjie`；`apps/desktop/cjpm.toml:2` 仍写 1.1.0，属最低版本而非 CI 安装版本），服务端为 1.2.0（主构建 `.github/workflows/build.yml:225`，`server-test` 为 `:120`），版本事实源为 `toolchain/versions.toml`。因此 Phase 0 应对 1.2.0 做一次实测，确认 `--include-tags`、`--parallel`、`--coverage` 与 `prop_test` 的行为与文档一致；确认前，不把新能力写成硬门禁。**实测结论（issue #33，2026-12-06，本机 cjv 安装的 cjc/cjpm 1.2.0，`packages/lcodec` 18 例实测）**：
+1. `--include-tags <tag>`：CLI 接受并正常退出（0 用例命中时 TOTAL 0、success）；与 `--include-tags xyz` 过滤配合正常。
+2. `--parallel <N>`：`--parallel 4` 正常，18 例全绿。
+3. `--coverage`：命令被接受且测试正常执行退出 0；但**未产出 `*.cjcov` 文件**（lcodec 下 find 无命中）——覆盖率产物依赖 `--experimental-coverage` 类开关或运行时环境，采集链路仍以 `coverage.yml` + `xtask coverage` 的实际产出来校准（见 issue #34），不在 manifest 层启用。
+4. `prop_test`：**可用**。库 `libcangjie-std-unittest.prop_test.a/.so` 随 1.2.0 工具链分发；语法为方法级参数化宏 `@Test[x in random<Int64>()]`（class 级 `@Test` 不支持参数，报 "macro failed to expand"），实测 `propProbe` 用例 PASSED。注意：`@RandomSource` 不是 1.2.0 的宏名（undeclared identifier），文档若引用需更正。
+5. 附带：`cjpm bench --baseline-path <dir>` CLI 形态存在（`cjpm bench --help`），实测在缺 SDL 系统库的环境下链接失败，能力本身未否定；bench 门禁仍按 D-07 只报告不阻断。
 
 ## 1. 背景与问题
 
@@ -532,8 +537,8 @@ xtask 子命令至少包括：`doctor`、`setup`、`affected`、`build <target>`
 
 | Phase 0 待办 | 状态 | 证据 | 剩余动作 |
 |---|---|---|---|
-| `packages/lbase`、`lwindow/src/backend/`、`lwindow/src/displays/` 缺失跟踪 | **已在 b25f846 解决** | HEAD 跟踪数分别为 6、1、3 | 用干净 clone 验证，不再重复跟踪 |
-| `packages/cangjie-gui` 嵌套独立仓 | **已收编（`87a3887c`）** | 468 文件 / 56,998 行按工作树状态入库，`target/`、`cjpm.lock`、`.so/.dll/.hap`、`lgui/` 均零命中（最大文件 `images/gallery.jpg` 1.3MB）；嵌套 `.git` 已删，备份 `cangjie-gui-git-backup-20261120-124332.tar`（19M，`sha256=8a6f55fc…9a46b`）；顺带修正包内唯一失效依赖 `bench/harness` 的 `lgui → cui`。路径依赖（`client-next/cjpm.toml:12`、`packages/portcheck/cjpm.toml:17`）现指向被跟踪目录 | 备份在 `/tmp` 下，**非持久，建议转存到仓库外持久位置**；需要历史时从该 tar 用 `git filter-repo` 重放。`packages/cangjie-gui-p0` 的 worktree 指针已删（`bd9aeb27`），目录降级为普通未跟踪目录，仍由 `.gitignore:46` 挡住 |
+| `packages/lbase`、`lwindow/src/backend/`、`lwindow/src/displays/` 缺失跟踪 | **已在 b25f846 解决** | HEAD 跟踪数分别为 6、1、3 | ~~用干净 clone 验证~~ **已完成（issue #33，2026-12-06）**：`git clone --branch nightly file://<主仓> /tmp/lanlu-clean` 干净副本 0 改动、关键路径齐全；`apps/server` 冷副本 `cjpm build` 退出码 0（仅既有 warning）；仓库级 `xtask doctor` errors=0（warnings 3 条均为本机环境：cargo 缺失 / pnpm 版本 / lcodec-rehearsal 重复 target，与文件完整性无关） |
+| `packages/cangjie-gui` 嵌套独立仓 | **已收编（`87a3887c`）** | 468 文件 / 56,998 行按工作树状态入库，`target/`、`cjpm.lock`、`.so/.dll/.hap`、`lgui/` 均零命中（最大文件 `images/gallery.jpg` 1.3MB）；嵌套 `.git` 已删，备份 `cangjie-gui-git-backup-20261120-124332.tar`（19M，`sha256=8a6f55fc…9a46b`）；顺带修正包内唯一失效依赖 `bench/harness` 的 `lgui → cui`。路径依赖（`client-next/cjpm.toml:12`、`packages/portcheck/cjpm.toml:17`）现指向被跟踪目录 | ~~备份在 `/tmp` 下，非持久~~ **（issue #33 更新，2026-12-06）**：原 `cangjie-gui-git-backup-20261120-124332.tar` 已随宿主机 /tmp 清理**丢失**（全盘 find 无命中；roadmap 记录的 sha256 `8a6f55fc…9a46b` 仍可用作事后比对）。上游 46 提交历史确已不可从本机恢复，**owner 动作**：如 GitHub 镜像侧仍有 fork/分支残留，可从 `git.copur.xyz` 或旧 CI 缓存找回；否则接受历史丢失（源码已按 `87a3887c` 全量入库，功能不受影响），并在下表中销项。`packages/cangjie-gui-p0` 的 worktree 指针已删（`bd9aeb27`），目录降级为普通未跟踪目录，仍由 `.gitignore:46` 挡住 |
 | lock 文件停留在 v0 旧格式 | **已定案（不迁移）** | 1.2.0 冷缓存实测：`cjpm update` 不升级 v0→v1、不刷新 commitId；lock SHA256 `1594a8b6…d8f21417` 不变 | 守卫定位改为“漂移探测器”而非“迁移门禁”：lock 保持 v0 可接受；若未来工具链改变行为，守卫会先红，届时按需显式解析并单独提交 |
 | 桌面 CI 克隆分支头而非固定提交 | **已消除（`912fe24c`）** | 收编后 `.github/workflows/client-next.yml` 已无 `git clone`（计数 0），源码随 checkout 直接可用；`client-next/README.md:8`、`:101` 已改为“源码随主仓提供，CI 不再单独克隆” | 无需再改固定提交；嵌套仓守卫由 `doctor` 的 nested-git 检查承担 |
 | 工具链三处不一致 | **部分解决（工作树）** | 已建 `toolchain/versions.toml` 作为事实源；当前值：服务端 `build.yml:225` 1.2.0、桌面 CI（Linux/Windows）1.2.0、桌面 manifest `apps/desktop/cjpm.toml:2` 最低 1.1.0、服务端 manifest `apps/server/cjpm.toml:2` 1.2.0 | 由 `doctor` 持续校验事实源与 workflow 一致；桌面已升 1.2.0，待 push 后 CI 实测 |
