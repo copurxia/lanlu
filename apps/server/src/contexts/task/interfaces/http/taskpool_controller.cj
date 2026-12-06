@@ -91,6 +91,52 @@ public class TaskPoolController {
     }
 
     /**
+     * 调度器可观测性指标快照（只读）
+     * GET /api/admin/taskpool/metrics
+     *
+     * 内容：
+     * - scheduler：进程内指标（计数器 / gauge / 延迟直方图），来自 TaskMetrics
+     * - queue：DB 快照（按 status + task_type 的活动任务数与最老年龄）
+     * - recent_failures：最近 60 分钟失败任务数（按 task_type）
+     */
+    public static func getMetrics(ctx: Ctx) {
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("generated_at_ms").writeValue(TaskMetrics.nowMs())
+        w.writeName("scheduler")
+        TaskMetrics.writeJson(w)
+
+        w.writeName("queue")
+        w.startArray()
+        let stats = TaskDao.getActiveQueueStats()
+        for ((status, taskType, count, oldestAgeMs) in stats) {
+            w.startObject()
+            w.writeName("status").writeValue(status)
+            w.writeName("task_type").writeValue(taskType)
+            w.writeName("count").writeValue(count)
+            w.writeName("oldest_age_ms").writeValue(oldestAgeMs)
+            w.endObject()
+        }
+        w.endArray()
+
+        w.writeName("recent_failures")
+        w.startArray()
+        let failed = TaskDao.getRecentFailedStats(60)
+        for ((failedTaskType, failedCount) in failed) {
+            w.startObject()
+            w.writeName("task_type").writeValue(failedTaskType)
+            w.writeName("failed_count").writeValue(failedCount)
+            w.endObject()
+        }
+        w.endArray()
+
+        w.endObject()
+        w.flush()
+        ctx.json(String.fromUtf8(readToEnd(out)))
+    }
+
+    /**
      * 获取任务详情
      */
     public static func getTaskDetail(ctx: Ctx) {

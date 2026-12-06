@@ -23,6 +23,11 @@ private func registerTaskPoolRoutesAt(router: App, basePath: String) {
         TaskPoolController.getTasks(ctx)
     })
 
+    // 调度器可观测性指标快照（只读；必须注册在 /:taskId 之前，避免被动态路由吃掉）
+    taskpool.get("/metrics", { ctx =>
+        TaskPoolController.getMetrics(ctx)
+    })
+
     // 获取任务详情
     taskpool.get("/:taskId", { ctx =>
         TaskPoolController.getTaskDetail(ctx)

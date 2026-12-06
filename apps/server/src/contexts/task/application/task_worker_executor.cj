@@ -5,6 +5,7 @@ import lanlu.contexts.task.infrastructure.persistence.*
 import lanlu.contexts.system.application.*
 import lanlu.infrastructure.kv.*
 import lanlu.shared.utils.*
+import std.time.*
 
 /**
  * Owns worker spawning and per-worker lifecycle.
@@ -37,6 +38,8 @@ public class TaskWorkerExecutor {
 
     private func runWorker(task: TaskData, workerId: Int32): Unit {
         let logger = getLogger("taskpool")
+        let workerStartedAt = MonoTime.now()
+        let taskType = if (task.taskType.trimAscii().size > 0) { task.taskType } else { "unknown" }
         let groupId = task.groupId.trimAscii()
         let kvStore = TaskKVService.getStore()
         if (groupId.size > 0) {
@@ -54,13 +57,17 @@ public class TaskWorkerExecutor {
             try {
                 let context = createTaskRunnerContext(kvStore)
                 pipeline.run(task, workerId, context)
+                TaskMetrics.incCounter("taskpool_worker_total{result=returned,type=${taskType}}")
             } catch (e: Exception) {
                 TaskIO.appendLog(task.id, "ERROR: task worker crashed before runner completed: ${e.message}")
+                TaskMetrics.incCounter("taskpool_worker_total{result=crashed,type=${taskType}}")
                 if (TaskModel.failTask(task.id, "Task worker crashed: ${e.message}")) {
                     triggerDependentTasks(task.id)
                 }
             }
         } finally {
+            // 观测：worker 占用时长（含排队无关的执行时长），用于判断并发上限是否设得过低
+            TaskMetrics.observeSince("taskpool_worker_duration_ms{type=${taskType}}", workerStartedAt)
             if (groupId.size > 0) {
                 kvStore.releaseGroup(groupId)
             }

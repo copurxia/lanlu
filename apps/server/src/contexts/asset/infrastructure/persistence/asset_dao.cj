@@ -60,12 +60,22 @@ public class AssetDao {
         match (DatabaseConfig.getDatabase()) {
             case Some(db) =>
                 try {
-                    return db.rawOne<Int64>(sql, params, { r => r.getInt64(0) })
+                    let created = db.rawOne<Int64>(sql, params, { r => r.getInt64(0) })
+                    // 观测：区分「插入成功 / 未返回 id / 抛异常 / 无连接」四种结局。
+                    // 调用方只能看到 Option，异常细节原本只落在本文件日志里。
+                    match (created) {
+                        case Some(_) => TaskMetrics.incCounter("asset_create_total{result=ok,kind=${kind}}")
+                        case None => TaskMetrics.incCounter("asset_create_total{result=empty,kind=${kind}}")
+                    }
+                    return created
                 } catch (e: Exception) {
                     logger.error("create asset failed", ("error", e.message))
+                    TaskMetrics.incCounter("asset_create_total{result=exception,kind=${kind}}")
                     return None
                 }
-            case None => return None
+            case None =>
+                TaskMetrics.incCounter("asset_create_total{result=no_connection,kind=${kind}}")
+                return None
         }
     }
 

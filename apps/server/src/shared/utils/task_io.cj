@@ -19,6 +19,11 @@ public class TaskIO {
     private static let handles: HashMap<Int64, File> = HashMap<Int64, File>()
     private static let handlesMutex: Mutex = Mutex()
 
+    // IO 异常告警限频计数（按 op 维度），避免异常风暴刷爆日志
+    private static let errorLogCounts: HashMap<String, Int64> = HashMap<String, Int64>()
+    private static let errorLogMutex: Mutex = Mutex()
+    private static let errorLogEveryN: Int64 = 50
+
     private static func ensureReady(): Unit {
         if (!exists(rootDir)) {
             Directory.create(rootDir, recursive: true)
@@ -69,8 +74,39 @@ public class TaskIO {
             unsafe { file.write((line + "\n").rawData()) }
             file.flush()
             TaskEventHub.getInstance().publishLogAppended(taskId)
-        } catch (_: Exception) {
-            // 忽略IO异常，避免影响任务主流程
+        } catch (e: Exception) {
+            // 观测：不再静默吞异常——计数 + 限频告警，但仍然不影响任务主流程
+            reportIoError("append_log", taskId, e)
+        }
+    }
+
+    /**
+     * 记录一次 TaskIO 失败：指标计数 + 限频日志。
+     * 行为上仍然「不抛异常」，因此不改变任何调用方语义。
+     */
+    private static func reportIoError(op: String, taskId: Int64, e: Exception): Unit {
+        TaskMetrics.incCounter("task_io_error_total{op=${op}}")
+        let occurrence = bumpErrorCount(op)
+        if (occurrence == 1 || occurrence % errorLogEveryN == 0) {
+            try {
+                getLogger("task_io").warn(
+                    "TaskIO 操作失败（已限频，不影响任务主流程）",
+                    ("op", op),
+                    ("task_id", taskId.toString()),
+                    ("occurrence", occurrence.toString()),
+                    ("error", e.message)
+                )
+            } catch (_: Exception) {
+                // 日志自身失败时仍不能拖垮任务主流程
+            }
+        }
+    }
+
+    private static func bumpErrorCount(op: String): Int64 {
+        synchronized(errorLogMutex) {
+            let next = (errorLogCounts.get(op) ?? 0) + 1
+            errorLogCounts[op] = next
+            return next
         }
     }
 
@@ -82,7 +118,11 @@ public class TaskIO {
         synchronized(handlesMutex) {
             match (handles.get(taskId)) {
                 case Some(f) =>
-                    try { f.close() } catch (_: Exception) {}
+                    try {
+                        f.close()
+                    } catch (e: Exception) {
+                        reportIoError("close_handle", taskId, e)
+                    }
                     handles.remove(taskId)
                 case None => ()
             }
@@ -97,11 +137,16 @@ public class TaskIO {
                 unsafe { file.write(content.rawData()) }
                 file.flush()
             } finally {
-                try { file.close() } catch (_: Exception) {}
+                try {
+                    file.close()
+                } catch (e: Exception) {
+                    reportIoError("close_output", taskId, e)
+                }
             }
             TaskEventHub.getInstance().publishOutputWritten(taskId)
-        } catch (_: Exception) {
-            // 忽略IO异常，避免影响任务主流程
+        } catch (e: Exception) {
+            // 观测：不再静默吞异常——计数 + 限频告警，但仍然不影响任务主流程
+            reportIoError("write_output", taskId, e)
         }
     }
 
@@ -129,9 +174,14 @@ public class TaskIO {
                 }
                 return String.fromUtf8(buffer.slice(0, bytesRead))
             } finally {
-                try { file.close() } catch (_: Exception) {}
+                try {
+                    file.close()
+                } catch (e: Exception) {
+                    reportIoError("close_read", 0, e)
+                }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            reportIoError("read_text", 0, e)
             return ""
         }
     }

@@ -204,6 +204,54 @@ public class CronService {
         } catch (e: Exception) {
             logger.warn("Failed to cleanup orphaned upload dirs", ("error", e.message))
         }
+
+        // 周期输出调度器可观测性快照，便于在无外部监控时从日志回溯瓶颈
+        try {
+            emitSchedulerMetrics(logger)
+        } catch (e: Exception) {
+            logger.warn("Failed to emit scheduler metrics", ("error", e.message))
+        }
+    }
+
+    /**
+     * 输出一行结构化调度器指标快照。
+     *
+     * 队列深度来自 DB 快照（进程内 gauge 无法反映「DB 里还有多少活没被领」），
+     * 其余来自 TaskMetrics 的进程内计数与直方图。
+     */
+    private func emitSchedulerMetrics(logger: Logger): Unit {
+        let stats = TaskDao.getActiveQueueStats()
+        var pending: Int64 = 0
+        var running: Int64 = 0
+        var waiting: Int64 = 0
+        var oldestPendingAgeMs: Int64 = 0
+        var oldestRunningAgeMs: Int64 = 0
+        for ((status, _, count, oldestAgeMs) in stats) {
+            if (status == "pending") {
+                pending += count
+                if (oldestAgeMs > oldestPendingAgeMs) {
+                    oldestPendingAgeMs = oldestAgeMs
+                }
+            } else if (status == "running") {
+                running += count
+                if (oldestAgeMs > oldestRunningAgeMs) {
+                    oldestRunningAgeMs = oldestAgeMs
+                }
+            } else if (status == "waiting") {
+                waiting += count
+            }
+        }
+
+        logger.info(
+            "TaskPool metrics snapshot",
+            ("pending", pending.toString()),
+            ("running", running.toString()),
+            ("waiting", waiting.toString()),
+            ("oldest_pending_age_ms", oldestPendingAgeMs.toString()),
+            ("oldest_running_age_ms", oldestRunningAgeMs.toString()),
+            ("uptime_ms", TaskMetrics.uptimeMs().toString()),
+            ("metrics", TaskMetrics.summaryLine())
+        )
     }
 
     /**

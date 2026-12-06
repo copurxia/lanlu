@@ -1980,14 +1980,23 @@ public class ArchiveDao {
         match (DatabaseConfig.getDatabase()) {
             case Some(db) =>
                 try {
-                    db.execRaw("UPDATE archives SET thumbhash = $1 WHERE arcid = $2", [vtext(thumbHash), vtext(archiveId)])
+                    let affected = db.execRaw("UPDATE archives SET thumbhash = $1 WHERE arcid = $2", [vtext(thumbHash), vtext(archiveId)])
+                    // 观测：0 行受影响时本函数仍返回 true（保持原语义），
+                    // 但这属于「任务成功、数据没落库」的静默失败，必须能被看见。
+                    if (affected > 0) {
+                        TaskMetrics.incCounter("archive_thumbhash_update_total{result=ok}")
+                    } else {
+                        TaskMetrics.incCounter("archive_thumbhash_update_total{result=no_rows}")
+                    }
                     return true
                 } catch (e: Exception) {
                     logger.error("更新归档缩略图hash失败", ("error", e.message))
+                    TaskMetrics.incCounter("archive_thumbhash_update_total{result=exception}")
                     return false
                 }
             case None =>
                 logger.error("无法连接到数据库")
+                TaskMetrics.incCounter("archive_thumbhash_update_total{result=no_connection}")
                 return false
         }
     }
@@ -2430,11 +2439,14 @@ public class ArchiveDao {
      */
     public static func updateCoverAssetId(archiveId: String, assetId: Int64): Bool {
         if (!ensureArchiveMetadataRoot(archiveId)) {
+            TaskMetrics.incCounter("cover_association_step_total{step=ensure_metadata_root,result=failed}")
             return false
         }
         if (!MetadataDao.setMetadataAssetId("archive", archiveId, "cover", assetId)) {
+            TaskMetrics.incCounter("cover_association_step_total{step=set_metadata_asset_id,result=failed}")
             return false
         }
+        TaskMetrics.incCounter("cover_association_step_total{step=set_metadata_asset_id,result=ok}")
         let _ = MetadataDao.touchRootMetadataObject("archive", archiveId)
         invalidateArchiveAssetsRaw("updateCoverAssetId:${archiveId}")
         return true

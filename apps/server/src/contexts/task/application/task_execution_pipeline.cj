@@ -26,18 +26,26 @@ public class TaskExecutionPipeline {
                 let handled = registry.run(task, context)
                 if (!handled) {
                     TaskIO.appendLog(task.id, "Unknown task type: ${task.taskType}")
+                    TaskMetrics.incCounter("task_pipeline_total{result=unknown_type}")
                     TaskModel.failTask(task.id, "Unknown task type: ${task.taskType}")
                     TaskIO.writeOutput(task.id, "{\"success\":0,\"error\":\"Unknown task type: ${task.taskType}\"}")
+                } else {
+                    TaskMetrics.incCounter("task_pipeline_total{result=handled}")
                 }
             } catch (e: Exception) {
                 TaskIO.appendLog(task.id, "ERROR: task runner crashed: ${e.message}")
+                TaskMetrics.incCounter("task_pipeline_total{result=runner_crashed}")
                 TaskModel.failTask(task.id, "Task runner crashed: ${e.message}")
             }
 
             let latestTask = TaskDao.getTaskDataById(task.id)
             if (isTerminalStatus(latestTask.status)) {
+                // 观测：runner 返回后任务是否真的落到终态。
+                // 若 handled 但非终态，说明 runner 漏掉了 complete/fail 调用。
+                TaskMetrics.incCounter("task_pipeline_terminal_total{result=terminal,status=${latestTask.status}}")
                 triggerDependentTasks(task.id, context)
             } else {
+                TaskMetrics.incCounter("task_pipeline_terminal_total{result=not_terminal,status=${latestTask.status}}")
                 logger.debug(
                     "Skip triggering dependents because task is not terminal",
                     ("task_id", task.id.toString()),

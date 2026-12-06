@@ -79,6 +79,8 @@ public class GenerateThumbnailTaskRunner {
                     let existingHash = ArchiveDao.getThumbnailHash(archiveId)
                     if (existingHash.size > 0) {
                         TaskIO.appendLog(taskId, "Cover asset already exists and thumbhash present; skipping regeneration.")
+                        // 观测：量化「重扫时到底跳过了多少本该重新生成的封面」
+                        TaskMetrics.incCounter("cover_fastpath_total{result=skipped_has_cover}")
                         return ProcessResultData(true, assetFilePath, existingHash)
                     }
 
@@ -86,12 +88,22 @@ public class GenerateThumbnailTaskRunner {
                     let thumbHash = ThumbHashUtils.calculateAvifThumbHashFromFile(assetFilePath)
                     if (ArchiveDao.updateThumbHash(archiveId, thumbHash)) {
                         TaskIO.appendLog(taskId, "Thumbhash saved to database successfully (no regeneration needed)")
+                        TaskMetrics.incCounter("cover_fastpath_total{result=hash_backfilled}")
                         return ProcessResultData(true, assetFilePath, thumbHash)
                     }
                     TaskIO.appendLog(taskId, "WARN: Failed to save thumbhash; will continue to regenerate thumbnail.")
+                    TaskMetrics.incCounter("cover_fastpath_total{result=hash_backfill_failed}")
+                } else {
+                    // 观测：DB 里有封面关联但文件不在——典型的「关联成功、文件丢失」半成品状态
+                    TaskMetrics.incCounter("cover_fastpath_total{result=asset_file_missing}")
+                    TaskIO.appendLog(taskId, "WARN: cover asset ${existingAssetId} recorded but file missing; regenerating.")
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            // 观测：快速路径整体异常此前被完全静默，会直接退化成全量重新生成
+            TaskMetrics.incCounter("cover_fastpath_total{result=exception}")
+            TaskIO.appendLog(taskId, "WARN: cover fast-path check failed: ${e.message}")
+        }
 
         // 使用任务ID创建独立的临时目录
         let taskTempDir = FileUtils.joinPath(cachePath, "task/${taskId}")
@@ -280,7 +292,21 @@ public class GenerateThumbnailTaskRunner {
                     return ProcessResultData(false, "", errorMsg)
                 }
                 TaskIO.appendLog(taskId, "Thumbnail moved to asset location successfully")
-                let _ = ArchiveDao.updateCoverAssetId(archiveId, assetId)
+                // 观测：此处原先是 `let _ = ...`，封面关联失败被完全静默——
+                // thumbhash 仍会写入，重扫时会跳过该归档，最终永久无封面。
+                // 只加计数与日志，不改变成功/失败判定与返回路径。
+                let coverLinked = ArchiveDao.updateCoverAssetId(archiveId, assetId)
+                let linkResult = if (coverLinked) { "ok" } else { "failed" }
+                TaskMetrics.incCounter("cover_association_total{result=${linkResult}}")
+                TaskMetrics.incCounter("cover_association_step_total{step=set_metadata_asset_id,result=${linkResult}}")
+                if (!coverLinked) {
+                    TaskIO.appendLog(taskId, "WARN: failed to associate cover asset ${assetId} with archive ${archiveId}")
+                    logger.warn(
+                        "封面关联失败（任务仍会成功，thumbhash 已写入，重扫将跳过该归档）",
+                        ("archive_id", archiveId),
+                        ("asset_id", assetId.toString())
+                    )
+                }
                 // Move completed; continue.
                 // Return the asset path for callers/logs.
                 // (ProcessResultData.archiveId is reused as an "output path" here.)

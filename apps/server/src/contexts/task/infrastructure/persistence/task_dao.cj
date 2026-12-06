@@ -1097,6 +1097,67 @@ public class TaskDao {
         return result
     }
 
+    public static func getActiveQueueStats(): Array<(String, String, Int64, Int64)> {
+        let logger = getLogger("task_dao")
+        let sql = """
+            SELECT status,
+                   task_type,
+                   COUNT(*) AS task_count,
+                   CAST(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(COALESCE(started_at, created_at)))) * 1000 AS BIGINT) AS oldest_age_ms
+            FROM tasks
+            WHERE status IN ('pending', 'running', 'waiting')
+            GROUP BY status, task_type
+            ORDER BY status, task_type
+        """
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    return db.raw<(String, String, Int64, Int64)>(sql, [], { row =>
+                        (
+                            row.getOrNullText(0) ?? "",
+                            row.getOrNullText(1) ?? "",
+                            row.getOrNullInt64(2) ?? 0,
+                            row.getOrNullInt64(3) ?? 0
+                        )
+                    })
+                } catch (e: Exception) {
+                    logger.error("查询任务队列快照失败", ("error", e.message))
+                    return Array<(String, String, Int64, Int64)>()
+                }
+            case None =>
+                logger.error("无法创建数据库连接")
+                return Array<(String, String, Int64, Int64)>()
+        }
+    }
+
+    public static func getRecentFailedStats(windowMinutes: Int64): Array<(String, Int64)> {
+        let logger = getLogger("task_dao")
+        let sql = """
+            SELECT task_type, COUNT(*) AS failed_count
+            FROM tasks
+            WHERE status = 'failed'
+              AND completed_at IS NOT NULL
+              AND completed_at > CURRENT_TIMESTAMP - ($1 * INTERVAL '1 minute')
+            GROUP BY task_type
+            ORDER BY failed_count DESC
+        """
+        let params: Array<Value> = [vint(windowMinutes)]
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    return db.raw<(String, Int64)>(sql, params, { row =>
+                        (row.getOrNullText(0) ?? "", row.getOrNullInt64(1) ?? 0)
+                    })
+                } catch (e: Exception) {
+                    logger.error("查询近期失败任务统计失败", ("error", e.message))
+                    return Array<(String, Int64)>()
+                }
+            case None =>
+                logger.error("无法创建数据库连接")
+                return Array<(String, Int64)>()
+        }
+    }
+
     /**
      * 创建等待状态的任务（条件驱动）
      * 任务创建后处于 waiting 状态，等待 waitForTaskId 指定的任务完成后自动转为 pending

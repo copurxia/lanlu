@@ -263,6 +263,9 @@ public class ScanSingleCategoryTaskRunner {
                 // 档案已存在
                 if (archive.thumbhash.size > 0) {
                     getLogger("scan_single_category").debug("Archive already exists with thumbnail, skipping: ${archivePath}")
+                    // 观测：thumbhash 存在即跳过。若此前某次封面生成只写了 thumbhash、没写封面关联，
+                    // 这里会永久跳过——该计数用于量化「重扫也救不回来」的归档规模。
+                    TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash}")
                     return false
                 }
 

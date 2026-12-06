@@ -458,26 +458,7 @@ public class TaskModel {
      * 完成任务
      */
     public static func completeTask(id: Int64, result: String): Bool {
-        let logger = getLogger("task_model")
-        let data = TaskDao.getTaskDataById(id)
-        if (data.id == 0) {
-            logger.error("任务不存在，无法完成", ("id", id.toString()))
-            return false
-        }
-
-        data.status = TaskStatus.Completed.toDb()
-        data.progress = 100
-        data.message = "任务完成"
-        data.result = result
-        data.completedAt = getCurrentTimeString()
-
-        let success = TaskDao.updateTaskData(data)
-        if (success) {
-            logger.debug("完成任务成功", ("id", id))
-        } else {
-            logger.error("完成任务失败", ("id", id))
-        }
-        return success
+        return completeTaskWithPhase(id, result, "")
     }
 
     /**
@@ -488,22 +469,27 @@ public class TaskModel {
         let data = TaskDao.getTaskDataById(id)
         if (data.id == 0) {
             logger.error("任务不存在，无法完成", ("id", id.toString()))
+            TaskMetrics.incCounter("task_terminal_total{result=missing,status=completed}")
             return false
         }
 
+        let previousStatus = data.status
         data.status = TaskStatus.Completed.toDb()
         data.progress = 100
         data.message = "任务完成"
         data.result = result
         data.completedAt = getCurrentTimeString()
-        data.phase = phase
+        if (phase.trimAscii().size > 0) {
+            data.phase = phase
+        }
 
         let success = TaskDao.updateTaskData(data)
         if (success) {
-            logger.debug("完成任务成功", ("id", id), ("phase", phase))
+            logger.debug("完成任务成功", ("id", id), ("phase", data.phase))
         } else {
-            logger.error("完成任务失败", ("id", id), ("phase", phase))
+            logger.error("完成任务失败", ("id", id), ("phase", data.phase))
         }
+        observeTerminal(data, previousStatus, "completed", "", success)
         return success
     }
 
@@ -515,9 +501,11 @@ public class TaskModel {
         let data = TaskDao.getTaskDataById(id)
         if (data.id == 0) {
             logger.error("任务不存在，无法标记失败", ("id", id.toString()))
+            TaskMetrics.incCounter("task_terminal_total{result=missing,status=failed}")
             return false
         }
 
+        let previousStatus = data.status
         data.status = TaskStatus.Failed.toDb()
         data.message = errorMessage
         data.completedAt = getCurrentTimeString()
@@ -528,7 +516,55 @@ public class TaskModel {
         } else {
             logger.error("任务失败标记失败", ("id", id))
         }
+        observeTerminal(data, previousStatus, "failed", errorMessage, success)
         return success
+    }
+
+    /**
+     * 观测任务终态：计数 + 失败原因分类 + 执行耗时。
+     *
+     * - 已是终态的重复写入单独计数（例如 runner 崩溃后又被回收器处理），
+     *   避免污染失败率，也顺便暴露「同一任务被写两次终态」这一调度缺陷信号。
+     * - 耗时只在 started_at 可解析时观测，兼容回调型 runner 直接完成任务的情况。
+     * - outcome 取值：completed / failed / requeued（已重排等待重试）/ dead（死信）。
+     */
+    private static func observeTerminal(data: TaskData, previousStatus: String, outcome: String,
+        errorMessage: String, writeOk: Bool): Unit {
+        let taskType = if (data.taskType.trimAscii().size > 0) { data.taskType } else { "unknown" }
+        let writeResult = if (writeOk) { "ok" } else { "failed" }
+
+        TaskMetrics.incCounter("task_terminal_db_write_total{result=${writeResult},status=${outcome}}")
+
+        if (TaskStatus.fromDb(previousStatus).isTerminal()) {
+            TaskMetrics.incCounter("task_terminal_total{result=double_write,status=${outcome},type=${taskType}}")
+            return
+        }
+        TaskMetrics.incCounter("task_terminal_total{result=first_write,status=${outcome},type=${taskType}}")
+
+        if (data.startedAt.trimAscii().size > 0) {
+            match (TaskTimeUtils.ageMillisSince(data.startedAt)) {
+                case Some(durationMs) =>
+                    if (durationMs >= 0) {
+                        TaskMetrics.observe("task_execution_duration_ms{type=${taskType}}", durationMs)
+                    }
+                case None =>
+                    TaskMetrics.incCounter("task_timestamp_parse_failed_total{site=execution_duration}")
+            }
+        }
+
+        if (outcome == "completed") {
+            return
+        }
+        let reason = TaskFailureClassifier.classify(errorMessage)
+        TaskMetrics.incCounter("task_failure_total{reason=${reason},type=${taskType}}")
+        if (TaskFailureClassifier.isLikelyTransient(reason)) {
+            TaskMetrics.incCounter("task_failure_transient_total{reason=${reason}}")
+        }
+        if (outcome == "requeued") {
+            TaskMetrics.incCounter("task_retry_total{reason=${reason},type=${taskType}}")
+        } else if (outcome == "dead") {
+            TaskMetrics.incCounter("task_dead_letter_total{reason=${reason},type=${taskType}}")
+        }
     }
 
     /**

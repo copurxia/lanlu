@@ -294,6 +294,8 @@ public class ScanArchiveTaskRunner {
                     } else {
                         // Archive存在且已生成thumbhash - 跳过所有处理，直接返回成功
                         logger.debug("Archive already processed with thumbnail: ${filePath}")
+                        // 观测：与 scan_single_category 同一口径，量化因 thumbhash 存在而被跳过的归档
+                        TaskMetrics.incCounter("scan_skip_total{reason=has_thumbhash}")
                         try { tankoubonId = TankoubonAutocreateService.ensureAndSync(categoryInternalId, relativePath, dirFullPath) } catch (_: Exception) {}
                         return ProcessResultData(true, archive.id, "", tankoubonId: tankoubonId)
                     }

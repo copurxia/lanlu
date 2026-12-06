@@ -69,7 +69,15 @@ public class RegenerateCoverTaskRunner {
                     // Best-effort cleanup to force a real regeneration (avoid GenerateThumbnail fast-path).
                     if (deleteOldCover) {
                         try {
-                            let _ = ArchiveDao.updateThumbHash(archiveId, "")
+                            // 观测：清空 thumbhash 是「强制重新生成」的关键前置。
+                            // 若它失败，generate_thumbnail 的快速路径会直接跳过该归档，
+                            // 表现为「点了重新生成但封面没变」，此前完全静默。
+                            let hashCleared = ArchiveDao.updateThumbHash(archiveId, "")
+                            let hashResult = if (hashCleared) { "ok" } else { "failed" }
+                            TaskMetrics.incCounter("cover_thumbhash_clear_total{result=${hashResult}}")
+                            if (!hashCleared) {
+                                TaskIO.appendLog(taskId, "WARN: failed to clear thumbhash for archive=${archiveId}; regeneration may be skipped")
+                            }
 
                             if (row.coverAssetId > 0) {
                                 let assetFilePath = FileUtils.joinPath(context.paths.assetPath, "${row.coverAssetId}.avif")
@@ -78,14 +86,18 @@ public class RegenerateCoverTaskRunner {
                                     TaskIO.appendLog(taskId, "WARN: failed to delete cover file ${assetFilePath} (archive=${archiveId})")
                                 }
 
-                                let _ = ArchiveDao.updateCoverAssetId(archiveId, 0)
+                                let coverCleared = ArchiveDao.updateCoverAssetId(archiveId, 0)
+                                let clearResult = if (coverCleared) { "ok" } else { "failed" }
+                                TaskMetrics.incCounter("cover_clear_total{result=${clearResult}}")
                                 let deleted = AssetDao.deleteById(row.coverAssetId)
                                 if (!deleted) {
                                     TaskIO.appendLog(taskId, "WARN: failed to delete asset row id=${row.coverAssetId} (archive=${archiveId})")
                                 }
                                 deletedAssets += 1
                             } else {
-                                let _ = ArchiveDao.updateCoverAssetId(archiveId, 0)
+                                let coverCleared = ArchiveDao.updateCoverAssetId(archiveId, 0)
+                                let clearResult = if (coverCleared) { "ok" } else { "failed" }
+                                TaskMetrics.incCounter("cover_clear_total{result=${clearResult}}")
                             }
                         } catch (e: Exception) {
                             TaskIO.appendLog(taskId, "WARN: cleanup failed for archive=${archiveId}: ${e.message}")
