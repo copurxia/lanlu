@@ -55,16 +55,12 @@ public class TankoubonController {
             return
         }
 
-        let tankoubons = TankoubonModel.getAllTankoubonsWithUser(userId)
+        // 全量路径：result 数组整段缓存，命中时跳过对象装配与序列化（响应内容与逐条 writeJson 一致）。
+        let (resultJson, count) = TankoubonModel.getAllTankoubonResultJson(userId)
         w.startObject()
-        w.writeName("filtered").writeValue(tankoubons.size)
-        w.writeName("result")
-        w.startArray()
-        for (i in 0..tankoubons.size) {
-            tankoubons[i].writeJson(w)
-        }
-        w.endArray()
-        w.writeName("total").writeValue(tankoubons.size)
+        w.writeName("filtered").writeValue(count)
+        w.writeName("result").jsonValue(resultJson)
+        w.writeName("total").writeValue(count)
         w.writeName("next_cursor").writeValue("")
         w.endObject()
         w.flush()

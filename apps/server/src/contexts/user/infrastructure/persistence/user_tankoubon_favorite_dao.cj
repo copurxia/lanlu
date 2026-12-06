@@ -5,6 +5,7 @@ import std.collection.*
 import stdx.log.*
 import lanlu.shared.config.*
 import lanlu.shared.utils.*
+import lanlu.infrastructure.kv.DerivedCacheUtils
 
 /**
  * 用户收藏 Tankoubon 数据访问对象
@@ -39,6 +40,7 @@ public class UserTankoubonFavoriteDao {
                     """
                     let params: Array<Value> = [vint(userId), vtext(tankoubonId), vint(userId)]
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpUserFavoriteVersion("addTankoubonFavorite:${userId.toString()}:${tankoubonId}")
                     return true
                 } catch (e: Exception) {
                     logger.error("添加Tankoubon收藏失败", ("tankoubonId", tankoubonId), ("error", e.message))
@@ -70,6 +72,7 @@ public class UserTankoubonFavoriteDao {
                     """
                     let params: Array<Value> = [vint(userId), vtext(tankoubonId)]
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpUserFavoriteVersion("removeTankoubonFavorite:${userId.toString()}:${tankoubonId}")
                     return true
                 } catch (e: Exception) {
                     logger.error("取消Tankoubon收藏失败", ("tankoubonId", tankoubonId), ("error", e.message))

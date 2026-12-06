@@ -355,6 +355,13 @@ public class CategoryDao {
                     }
 
                     invalidateArchiveBasePath("categoryDelete:${catid}")
+                    if (deletedArchives > 0) {
+                        // 分类删除会级联删归档（连带收藏/阅读状态/合集成员），合集聚合元数据、
+                        // 成员列表与搜索结果都必须失效，否则派生缓存会继续返回已删除的数据。
+                        let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("categoryDelete:${catid}")
+                        let _ = DerivedCacheUtils.bumpTankoubonChildrenVersion("categoryDelete:${catid}")
+                        let _ = DerivedCacheUtils.bumpSearchResultVersion("categoryDelete:${catid}")
+                    }
                     return (true, deletedArchives, "")
                 } catch (e: Exception) {
                     logger.error("删除分类失败", ("error", e.message))

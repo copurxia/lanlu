@@ -520,6 +520,21 @@ CACHE_PATH=/data/cache tools/find-orphan-rocksdb.sh --root /data --root /srv
 
 ---
 
+## 十五、新增派生缓存命名空间（合集列表整段结果，2026-12-06）
+
+为消除 `/api/tankoubons` 的序列化瓶颈（详见 `docs/api-loadtest-report.md` 第九节），在 RocksDB 里新增两个命名空间，**不涉及任何表迁移**：
+
+| 命名空间 | 用途 | 写入方 | 失效方式 |
+| :-- | :-- | :-- | :-- |
+| `user_favorite` | 收藏状态版本号（`__version__`） | 6 个收藏写路径（`user_favorite_dao` 的 add/remove/deleteByUserId/deleteByArchiveId、`user_tankoubon_favorite_dao` 的 add/remove） | 收藏变更即 bump；全局版本（`deleteByArchiveId` 无法按用户区分） |
+| `tankoubon_list_result` | 全量合集列表的整段 `result` 数组 JSON + `current:u{userId}` 指针 | `TankoubonModel.getAllTankoubonResultJson` | key 内含内容/用户/成员/收藏四个版本 + 行数 + 有序 id 哈希；写入前按指针删除上一版条目，TTL 24 小时兜底 |
+
+维护约定：
+
+1. 任何会改变合集列表响应内容的写路径，都必须 bump 对应版本（内容 → `tankoubon_aggregated_content`、成员 → `tankoubon_children`、用户进度/isNew → `tankoubon_aggregated_user:{userId}`、收藏 → `user_favorite`），否则会命中陈旧缓存；
+2. 新增「会级联删归档」的写路径时（目前已补齐分类删除），必须同时 bump 合集内容/成员/搜索结果版本；
+3. 单条 value 可达 ~1.16MB，靠「每用户只保留一个条目」的指针回收控制存储，不要改成每条目一个键（实测冷路径更慢且存储会随版本 bump 膨胀）。
+
 ## 附：复现方式
 
 ```bash

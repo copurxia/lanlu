@@ -7,6 +7,7 @@ import lanlu.shared.config.*
 import lanlu.contexts.archive.infrastructure.persistence.ArchiveData
 import lanlu.contexts.archive.infrastructure.persistence.ArchiveDataMappers
 import lanlu.shared.utils.*
+import lanlu.infrastructure.kv.DerivedCacheUtils
 
 /**
  * 用户收藏数据行
@@ -41,6 +42,7 @@ public class UserFavoriteDao {
             case Some(db) =>
                 try {
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpUserFavoriteVersion("addFavorite:${userId.toString()}:${archiveId.toString()}")
                     return true
                 } catch (e: Exception) {
                     logger.error("添加收藏失败", ("error", e.message))
@@ -66,6 +68,7 @@ public class UserFavoriteDao {
             case Some(db) =>
                 try {
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpUserFavoriteVersion("removeFavorite:${userId.toString()}:${archiveId.toString()}")
                     return true
                 } catch (e: Exception) {
                     logger.error("取消收藏失败", ("error", e.message))
@@ -251,6 +254,7 @@ public class UserFavoriteDao {
             case Some(db) =>
                 try {
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpUserFavoriteVersion("deleteByUserId:${userId.toString()}")
                     return true
                 } catch (e: Exception) {
                     logger.error("删除用户收藏失败", ("error", e.message))
@@ -271,6 +275,7 @@ public class UserFavoriteDao {
             case Some(db) =>
                 try {
                     db.execRaw(sql, params)
+                    let _ = DerivedCacheUtils.bumpUserFavoriteVersion("deleteByArchiveId:${archiveId.toString()}")
                     return true
                 } catch (e: Exception) {
                     logger.error("删除档案收藏失败", ("error", e.message))

@@ -1,6 +1,7 @@
 package lanlu.contexts.tankoubon.domain
 import lanlu.contexts.tankoubon.infrastructure.persistence.*
 import lanlu.contexts.user.infrastructure.persistence.UserTankoubonFavoriteDao
+import lanlu.infrastructure.kv.{DerivedCacheUtils, PersistentCacheService}
 import std.collection.*
 import std.io.{ByteBuffer, readToEnd}
 import stdx.encoding.json.stream.*
@@ -113,6 +114,8 @@ public class Tankoubon {
  * 单行本数据访问层
  */
 public class TankoubonModel {
+    private static let listResultCacheTtlSeconds: Int64 = 24 * 60 * 60
+
     /**
      * 获取所有单行本（带聚合 tags/progress 等），用于列表展示。
      * 批量路径：基础行 + 批量聚合元数据（RocksDB 缓存）+ 批量 children + 批量收藏状态，
@@ -124,6 +127,79 @@ public class TankoubonModel {
             return []
         }
         return assembleTankoubonList(daoData, userId)
+    }
+
+    /**
+     * 列表接口专用的「整段 result 数组 JSON」版本：命中缓存时跳过对象装配与 JSON 序列化。
+     *
+     * 背景（本地压测）：GET /api/tankoubons 在 2,319 个合集下每请求约 119ms CPU，其中
+     * 4,638 次 KV 点查只占约 21ms，其余是对象装配 + 1.16MB 响应的序列化。这里把整段
+     * result 数组（已序列化）缓存成一个键：命中时只剩 1 次 KV 读 + 响应拷贝；未命中时
+     * 序列化次数与旧路径相同（一次），只是多一次 KV 写，因此冷路径不会比旧路径慢。
+     *
+     * 失效维度（与既有缓存同源，不新增表结构）：
+     * - contentVersion：合集/子归档元数据变化；
+     * - userVersion：该用户的阅读进度 / isNew 变化；
+     * - childrenVersion：合集成员变化；
+     * - favoriteVersion：收藏变化（此前收藏变更不 bump 任何版本，已在写路径补齐）；
+     * - 行集指纹：行数 + 有序 tankoubon_id 哈希，防止行集变化但版本未变时命中旧数组。
+     *
+     * 存储上界：每个用户只保留一个条目（写入前按指针删除旧键），避免版本频繁 bump 时堆积。
+     */
+    public static func getAllTankoubonResultJson(userId: Int64): (String, Int64) {
+        let daoData = TankoubonDao.getAllTankoubons(includeArchives: false)
+        if (daoData.size == 0) {
+            return ("[]", 0)
+        }
+
+        let cacheNamespace = DerivedCacheUtils.getTankoubonListResultNamespace()
+        let pointerKey = "current:u${userId.toString()}"
+        let cacheKey = buildListResultCacheKey(userId, daoData)
+
+        match (PersistentCacheService.get(cacheNamespace, cacheKey)) {
+            case Some(payload) =>
+                if (payload.size > 0) {
+                    return (payload, daoData.size)
+                }
+            case None => ()
+        }
+
+        let tankoubons = assembleTankoubonList(daoData, userId)
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startArray()
+        for (i in 0..tankoubons.size) {
+            tankoubons[i].writeJson(w)
+        }
+        w.endArray()
+        w.flush()
+        let json = String.fromUtf8(readToEnd(out))
+
+        // 先回收该用户上一版条目，再写入新条目：每个用户最多保留一个 1.16MB 级条目。
+        match (PersistentCacheService.get(cacheNamespace, pointerKey)) {
+            case Some(previousKey) =>
+                if (previousKey != cacheKey) {
+                    let _ = PersistentCacheService.delete(cacheNamespace, previousKey)
+                }
+            case None => ()
+        }
+        let _ = PersistentCacheService.set(cacheNamespace, cacheKey, json, listResultCacheTtlSeconds)
+        let _ = PersistentCacheService.set(cacheNamespace, pointerKey, cacheKey, listResultCacheTtlSeconds)
+
+        return (json, daoData.size)
+    }
+
+    private static func buildListResultCacheKey(userId: Int64, daoData: Array<TankoubonData>): String {
+        let fingerprint = StringBuilder()
+        for (i in 0..daoData.size) {
+            fingerprint.append(daoData[i].tankoubon_id)
+            fingerprint.append(",")
+        }
+        return "cv${DerivedCacheUtils.getTankoubonAggregatedContentVersion().toString()}" +
+            ":uv${DerivedCacheUtils.getTankoubonAggregatedUserVersion(userId).toString()}" +
+            ":chv${DerivedCacheUtils.getTankoubonChildrenVersion().toString()}" +
+            ":fv${DerivedCacheUtils.getUserFavoriteVersion().toString()}" +
+            ":u${userId.toString()}:n${daoData.size.toString()}:h${fingerprint.toString().hashCode().toString()}"
     }
 
     /**

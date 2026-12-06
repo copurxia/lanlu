@@ -25,6 +25,9 @@ public class DerivedCacheUtils {
     private static let tagCloudNamespace = "tag_cloud"
     private static let searchResultPayloadNamespace = "search_result_cache"
     private static let searchResultNamespace = "search_result"
+    // 收藏状态版本：合集列表的序列化片段缓存需要它（收藏变更不影响聚合元数据版本）。
+    private static let userFavoriteNamespace = "user_favorite"
+    private static let tankoubonListResultNamespace = "tankoubon_list_result"
 
     public static func normalizeUniqueIds(ids: Array<String>): Array<String> {
         let deduped = ArrayList<String>()
@@ -93,6 +96,24 @@ public class DerivedCacheUtils {
     public static func bumpTankoubonChildrenVersion(reason: String): Int64 {
         let _ = reason
         return PersistentCacheService.bumpNamespaceVersion(tankoubonChildrenNamespace)
+    }
+
+    /**
+     * 收藏状态版本（全局）。收藏变更不影响聚合元数据/children 版本，但合集列表响应里的
+     * isfavorite 会变，因此序列化片段缓存必须把它纳入 key。
+     */
+    public static func getUserFavoriteVersion(): Int64 {
+        return PersistentCacheService.getNamespaceVersion(userFavoriteNamespace)
+    }
+
+    public static func bumpUserFavoriteVersion(reason: String): Int64 {
+        let _ = reason
+        return PersistentCacheService.bumpNamespaceVersion(userFavoriteNamespace)
+    }
+
+    /** 合集列表「整段 result 数组 JSON」的缓存命名空间。 */
+    public static func getTankoubonListResultNamespace(): String {
+        return tankoubonListResultNamespace
     }
 
     public static func getArchiveAssetsRawVersion(): Int64 {

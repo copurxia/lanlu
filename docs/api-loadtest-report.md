@@ -12,7 +12,7 @@
 1. **绝大多数读接口是健康的**：`/api/search` 系列单请求 1~2ms、并发 4,700~10,000 rps；`/api/auth/me` 1.3ms。线上报告里「`/api/search` 1.4~8.2s」的根因（对非物化视图做 COUNT）已被 V029 的 `archive_search_docs` 反范式表 + GIN 索引解决，本地实测深分页（`page=600`）与首页耗时相同。
 2. **`/api/tankoubons` 是唯一显著瓶颈**：无分页时一次返回 2,319 个合集 / 1.16MB，单请求 111~156ms、并发 16 下 avg 445~771ms、仅 11~18 rps。它**不是 SQL 问题**（每请求仅 4 条 SQL、DB 耗时 3ms），是**进程内 CPU 问题**。
 3. **本轮发现并修复了一个真实根因**：`packages/rocksdb_ffi` 在 release 构建里**没有开启 `-O2`**（其它包都有），导致所有 KV 读走未优化的逐元素闭包。修复后 KV 点查 4.8~16× 加速，`/api/search` 吞吐约翻倍、`/api/tankoubons` 并发延迟降 42%。详见第五节。
-4. 剩余瓶颈是 `/api/tankoubons` 的**响应序列化**（每请求 ~119ms CPU，其中 KV 读已降到约 21ms）。接口**已支持 `?limit=&cursor=` 游标分页**，`?limit=100` 时单请求 CPU 仅 7ms（17× 便宜），但桌面端 `apps/desktop/src/net/lanlu_api.cj:596` 仍在拉全量。
+4. **剩余瓶颈已处理**：`/api/tankoubons` 修复后仍需 119ms CPU / 请求（其中 KV 读约 21ms，其余约 98ms 是 1.16MB 响应的对象构造与 JSON 序列化）。本轮已把「整段 result 数组 JSON」做成缓存（**无表迁移、响应逐字节不变**），并发 avg 510ms → 121ms、吞吐 16.4 → 56.3 rps，详见第九节。
 
 ## 二、基线压测结果（调优默认，未开 `-O2`）
 
@@ -140,7 +140,7 @@
 
 1. 桌面端 `apps/desktop/src/net/lanlu_api.cj:596` 的 `listTankoubons()` 改为走 `?limit=` 游标分页（服务端已支持，行为兼容）；
 2. 或服务端给无 `limit` 的请求加默认上限（例如 500）并在响应里带 `next_cursor`，把「全量拉取」变成显式行为；
-3. 序列化层可考虑缓存已序列化的 JSON 片段（合集聚合内容有版本号 `tankoubon_aggregated_content_version`，适合做整段缓存）。
+3. ~~序列化层可考虑缓存已序列化的 JSON 片段~~ → **已实施**（第九节）：全量路径缓存整段 result 数组；桌面端分页方案实测更慢（需要全量的调用方：全量单次 82~113ms vs 分 5 页 141~174ms），已撤回。
 
 ## 七、复现方式
 
@@ -170,3 +170,58 @@ cd .rocksdb-audit/apibench && ./run-server.sh          # 调优默认
 - 压测库上必须关闭启动校验任务，否则 `check_database` 会把「磁盘上没有对应文件」的归档删掉（实测两次启动把 13,435 条删到 6,700 条）。本次通过 `system_settings` 把 `ENABLE_INITIAL_DB_CHECK` / `ENABLE_INITIAL_SCAN` / `ENABLE_INITIAL_PLUGIN_SCAN` 设为 `false` 规避——这也验证了「用户改过的设置不会被默认值覆盖」。
 - 本机为 PostgreSQL 16.15；线上实例的 PG 版本与数据分布不同，绝对值需在真实实例上复核。
 - 压测为单机 loopback，未包含 TLS 与真实网络；线上报告里的 ~50ms TLS 握手开销不适用。
+
+## 九、已实施：合集列表「整段 result 数组」缓存
+
+### 方案
+
+`GET /api/tankoubons`（无 `limit` 的全量路径）把**已序列化的整段 `result` 数组 JSON** 缓存成一个键，命中时跳过对象装配与序列化，只做 1 次 KV 读 + 响应写出：
+
+| 项 | 内容 |
+| :-- | :-- |
+| 命名空间 | `tankoubon_list_result`（RocksDB，**无表迁移**） |
+| key | `cv{内容版本}:uv{用户版本}:chv{成员版本}:fv{收藏版本}:u{userId}:n{行数}:h{有序 tankoubon_id 哈希}` |
+| value | 整段 `result` 数组 JSON（2,319 条 ≈ 1.16MB） |
+| TTL | 24 小时（兜底；正常由版本失效 + 指针回收） |
+| 存储上界 | 每个用户只保留一个条目：写入前按 `current:u{userId}` 指针删除上一版键，避免版本频繁 bump 时堆积 |
+| 响应内容 | 与逐条 `writeJson` **逐字节一致**（同一 `writeJson`、同一字段顺序） |
+
+失效维度全部复用既有版本号，**唯一新增的是收藏版本**（`user_favorite` 命名空间）：`isfavorite` 由 `user_favorites` 派生，而此前收藏变更不 bump 任何版本。已在 6 个收藏写路径补齐（`user_favorite_dao` 的 add/remove/deleteByUserId/deleteByArchiveId，`user_tankoubon_favorite_dao` 的 add/remove）。
+
+顺带修掉一个既有失效缺口：**分类删除**会级联删归档（连带收藏、阅读状态、合集成员），但此前只失效了归档路径缓存，现在同时 bump 合集聚合内容 / 成员 / 搜索结果版本。
+
+### 效果（同一份数据、同一套压测；旧二进制 = 改动前 commit `d46d63af` 编出的对照二进制）
+
+> 注：对照二进制取自 `d46d63af`，比本次改动前的 HEAD（`5a8167db fix(driver): 事务内语句名冲突…`）少一个提交；该提交只涉及驱动层事务语句命名，且下方「逐字节对比」已覆盖它（对比结果为一致）。
+
+| 指标 | 旧二进制 | 整段缓存（本轮） | 变化 |
+| :-- | --: | --: | --: |
+| wrk avg（t4 c16 15s） | 510.27ms | **121.13ms** | −76% |
+| wrk p50 | 478.27ms | **106.79ms** | −78% |
+| wrk p99 | 1.06s | **425.14ms** | −60% |
+| wrk 吞吐 | 16.44 rps | **56.33 rps** | **3.4×** |
+| 单线程热请求（warm5） | 81.8ms | **32.8ms** | −60% |
+| 压测后 RSS | 240,504KB | 260,252KB | +8% |
+
+全冷首请求（清空缓存 → 启动 → 第 1 次请求，两轮各测一次）：
+
+| 轮次 | 旧二进制 冷 / 热 | 整段缓存 冷 / 热 |
+| :-- | --: | --: |
+| 1 | 420.9ms / 74.0ms | 565.0ms / 57.6ms |
+| 2 | 482.9ms / 109.3ms | 489.3ms / 53.0ms |
+
+→ 冷路径与旧版基本持平（未命中时序列化次数与旧路径相同，只多一次 1.16MB KV 写），热路径与并发吞吐显著更好。
+
+### 被否决的中间方案（实测更差，已撤回）
+
+先试过「每个合集一个已序列化片段」的缓存：热路径有效，但**未命中时每个条目要各自建 writer/缓冲区并做一次 native→String 转换**，冷首请求 111ms → 516ms；改成批量 `multiGet`/`putMany` 后仍有 418ms。整段缓存把未命中的额外序列化降到 0，因此最终采用整段方案，分页路径（`?limit=`）保持原有逐条 `writeJson` 实现（页请求本来就只有几毫秒，且避免 2,319 个键的存储膨胀）。
+
+### 正确性验证（本机压测环境，脚本与日志见 `.rocksdb-audit/apibench/`）
+
+- **新旧二进制逐字节对比**：`/api/tankoubons`、`?limit=20`、`?limit=20&order=desc`、`?limit=500` 四条路径响应体 `cmp` 全部 IDENTICAL（1,160,068B / 10,047B / 9,766B / 251,650B）；
+- **冷/热一致**：同一二进制下首次（装配+序列化）与后续（缓存命中）响应逐字节一致；
+- **收藏失效**：对 `TANK00001` 执行 `PUT` → `DELETE` `/api/tankoubons/:id/favorite`，列表中 `isfavorite` 依次为 `False → True → False`，即收藏变更后立即生效；
+- **分页与全量一致**：`?limit=20`（正序/倒序）返回条目与全量列表中同 id 条目逐字段相同，`next_cursor` 与 `total` 正确；
+- `apps/server` 全量 `cjpm test` **50/50 通过**。
+
+原始日志：`logs/bench-old-frag.log`、`logs/bench-new-result.log`、`logs/coldcmp-{old,new}{1,2}.log`、`logs/verify-result.log`、新旧对比结果见本节数据（`/tmp` 中的对比文件为临时产物）。
