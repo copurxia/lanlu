@@ -163,6 +163,31 @@ def collect_package(
     }
     combined_output = ""
 
+    # 第零步：cjpm build -i --coverage（issue #34 校准：1.2.0 的 `cjpm test
+    # --coverage` 要求先完成插桩构建，否则报 "please execute
+    # 'cjpm build -i --coverage' successfully first"。coverage.yml 首跑也会
+    # 踩这个坑，故在此固化前置步骤；不用 --parallel，与 §7.1 一致）
+    build_argv = ["cjpm", "build", "-i", "--coverage"]
+    started = time.monotonic()
+    stdout, stderr, code, kind, failure = run(
+        build_argv, package_root, timeout_s, log_dir / f"{safe_id}-build-cov.log"
+    )
+    record["duration_ms"] += int((time.monotonic() - started) * 1000)
+    combined_output += stdout + stderr
+    if failure:
+        record["failures"].append({"test_id": target.id, **failure})
+    if kind == "config":
+        record.update(status="config_error", exit_code=2)
+        return record
+    if kind == "timeout":
+        record.update(status="infra_error", exit_code=3)
+        return record
+    if code != 0:
+        record.update(status="failed", exit_code=1, failures=record["failures"] or [
+            {"test_id": target.id, "kind": "process", "message": f"cjpm build -i --coverage exited {code}", "file": None, "line": None}
+        ])
+        return record
+
     # 第一步：cjpm test --coverage（roadmap §7.1：v1 不用 --parallel）
     argv = [
         "cjpm",

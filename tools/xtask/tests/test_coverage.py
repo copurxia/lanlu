@@ -111,11 +111,14 @@ class CollectPackageTests(unittest.TestCase):
         self.assertEqual(record["percent"], 63.2)
         self.assertEqual(record["percent_source"], "stdout")
         self.assertTrue(record["html"].endswith("lanlu/html"))
-        # 第一步 cjpm test --coverage（无 --parallel），第二步 cjcov
+        # 第零步 cjpm build -i --coverage（插桩构建前置），第一步 cjpm test
+        # --coverage（无 --parallel），第二步 cjcov
+        self.assertEqual(calls[0][:2], ["cjpm", "build"])
         self.assertIn("--coverage", calls[0])
-        self.assertNotIn("--parallel", calls[0])
-        self.assertEqual(calls[1][0], "cjcov")
-        self.assertTrue(any(arg.startswith("--root=") for arg in calls[1]))
+        self.assertIn("--coverage", calls[1])
+        self.assertNotIn("--parallel", calls[1])
+        self.assertEqual(calls[2][0], "cjcov")
+        self.assertTrue(any(arg.startswith("--root=") for arg in calls[2]))
 
     def test_cjpm_missing_is_config_error(self):
         def missing(argv, cwd, timeout_s, log_path):
