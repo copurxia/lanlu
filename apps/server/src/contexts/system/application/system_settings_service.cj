@@ -3,6 +3,8 @@ package lanlu.contexts.system.application
 import std.collection.*
 import stdx.log.*
 import std.convert.*
+import std.fs.*
+import std.time.*
 import lanlu.contexts.system.infrastructure.persistence.*
 import lanlu.infrastructure.kv.*
 import lanlu.shared.utils.*
@@ -182,6 +184,10 @@ public class SystemSettingsService {
         settings.add(createSetting("PLUGIN_PATH", SystemSettingsDefaults.codeDefault("PLUGIN_PATH"), "path", "storage", "插件目录路径"))
         settings.add(createSetting("PLUGIN_SOURCE_URL", "https://github.com/copurxia/lanlup/releases/download/nightly", "text", "plugins", "插件源地址（每行一个，nightly release 的下载基址）"))
 
+        // 备用 WebUI 设置 - 默认值（类似 qBittorrent 的「使用备用 WebUI」）
+        settings.add(createSetting("WEBUI_ALTERNATIVE_ENABLED", SystemSettingsDefaults.codeDefault("WEBUI_ALTERNATIVE_ENABLED"), "boolean", "webui", "使用备用 WebUI"))
+        settings.add(createSetting("WEBUI_PATH", SystemSettingsDefaults.codeDefault("WEBUI_PATH"), "path", "webui", "备用 WebUI 目录（需包含 index.html）"))
+
         // 性能设置 - 默认值（与 LocalKVService.resolveBootstrap* 同一真相源）
         settings.add(createSetting("MAX_CONCURRENT_JOBS", "8", "integer", "performance", "最大并发任务数"))
         settings.add(createSetting("ROCKSDB_KV_MEMORY_MB", SystemSettingsDefaults.codeDefault("ROCKSDB_KV_MEMORY_MB"), "integer", "performance", "KV内存占用(MB)"))
@@ -287,6 +293,8 @@ public class SystemSettingsService {
         translations["启用 SSL/TLS"] = "Enable SSL/TLS"
         translations["SSL 证书链文件路径"] = "SSL Certificate Chain File Path"
         translations["SSL 私钥文件路径"] = "SSL Private Key File Path"
+        translations["使用备用 WebUI"] = "Use Alternative WebUI"
+        translations["备用 WebUI 目录（需包含 index.html）"] = "Alternative WebUI Directory (must contain index.html)"
 
         return translations.get(zhDescription) ?? "System Setting"
     }
@@ -387,6 +395,105 @@ public class SystemSettingsService {
     }
 
     /**
+     * 备用 WebUI 目录解析结果缓存。
+     *
+     * 前端静态文件回退中间件会在每个 404→静态请求上调用解析器；若每次都读 DB 再
+     * 做 exists/FileInfo 探测，会和 frontend_fallback.cj 里已规避的「文件系统调用
+     * 风暴」重新叠加。这里用短 TTL 缓存兜住：设置值不变时复用解析结果，同时保证
+     * 管理员补建目录后几秒内即可生效。
+     */
+    private static var webUiResolvedDir: String = ""
+    private static var webUiResolveExpireAtMs: Int64 = 0
+    private static let webUiResolveTtlMs: Int64 = 3000
+    private static var webUiLastStatus: String = ""
+
+    /**
+     * 解析当前应使用的前端静态目录（类似 qBittorrent 的「使用备用 WebUI」）。
+     *
+     * 只有「启用备用 WebUI」且目录存在并包含 index.html 时才返回自定义目录；
+     * 未启用 / 路径为空 / 目录无效 / 设置读取失败 一律回退到内置目录，
+     * 避免配置错误把整个 WebUI 打挂。
+     *
+     * @param bundledBaseDir 内置前端目录（打包产物，默认 frontend/out）
+     */
+    public static func resolveWebUiBaseDir(bundledBaseDir: String): String {
+        try {
+            let nowMs = DateTime.now().toUnixTimeStamp().toMilliseconds()
+            // 先看 TTL：命中时完全不碰 RocksDB，避免每个静态请求都产生 KV 读
+            if (nowMs < webUiResolveExpireAtMs) {
+                return webUiResolvedDir
+            }
+
+            let enabled = getBoolean("WEBUI_ALTERNATIVE_ENABLED")
+            let customDir = getString("WEBUI_PATH").trimAscii()
+            let (resolved, status) = resolveCustomWebUiDir(enabled, customDir, bundledBaseDir)
+
+            // 只在状态变化时打日志：配置错误时 TTL 会反复重算，不能每次都刷 warn
+            if (status != webUiLastStatus) {
+                logWebUiStatus(status, customDir, resolved)
+                webUiLastStatus = status
+            }
+
+            webUiResolvedDir = resolved
+            webUiResolveExpireAtMs = nowMs + webUiResolveTtlMs
+            return resolved
+        } catch (_: Exception) {
+            // 设置不可读（如测试基座未初始化 DB）时退回内置目录
+            return bundledBaseDir
+        }
+    }
+
+    /**
+     * 计算有效目录并返回状态标记（用于变化检测日志）。
+     * 状态取值：bundled / empty-path / missing-dir / missing-index / custom
+     */
+    private static func resolveCustomWebUiDir(enabled: Bool, customDir: String, bundledBaseDir: String): (String, String) {
+        if (!enabled) {
+            return (bundledBaseDir, "bundled")
+        }
+        if (customDir.size == 0) {
+            return (bundledBaseDir, "empty-path")
+        }
+        if (!exists(customDir) || !FileInfo(customDir).isDirectory()) {
+            return (bundledBaseDir, "missing-dir")
+        }
+        if (!exists(FileUtils.joinPath(customDir, "index.html"))) {
+            return (bundledBaseDir, "missing-index")
+        }
+        return (customDir, "custom")
+    }
+
+    private static func logWebUiStatus(status: String, customDir: String, resolved: String): Unit {
+        let logger = getLogger("system_settings_service")
+        match (status) {
+            case "custom" => logger.info("已启用备用 WebUI", ("webui_path", resolved))
+            case "empty-path" =>
+                logger.warn("已启用备用 WebUI，但目录为空，回退到内置前端目录", ("fallback", resolved))
+            case "missing-dir" =>
+                logger.warn("备用 WebUI 目录不存在或不是目录，回退到内置前端目录",
+                    ("webui_path", customDir), ("fallback", resolved))
+            case "missing-index" =>
+                logger.warn("备用 WebUI 目录缺少 index.html，回退到内置前端目录",
+                    ("webui_path", customDir), ("fallback", resolved))
+            case _ => logger.debug("使用内置前端目录", ("webui_path", resolved))
+        }
+    }
+
+    /**
+     * 清空备用 WebUI 解析缓存（设置变更时调用，使新目录立即生效）。
+     */
+    private static func invalidateWebUiResolveCache(): Unit {
+        webUiResolvedDir = ""
+        webUiResolveExpireAtMs = 0
+    }
+
+    private static func invalidateWebUiResolveCacheIfNeeded(key: String): Unit {
+        if (key.startsWith("WEBUI_")) {
+            invalidateWebUiResolveCache()
+        }
+    }
+
+    /**
      * 更新设置
      */
     public static func updateSetting(key: String, value: String): Bool {
@@ -404,6 +511,7 @@ public class SystemSettingsService {
                     let _ = PersistentCacheService.set(cacheNamespace, normalizedKey, setting.value, 0)
                     getLogger("system_settings_service").info("更新设置成功", ("key", normalizedKey), ("value", value))
                     logRestartRequiredIfNeeded(normalizedKey)
+                    invalidateWebUiResolveCacheIfNeeded(normalizedKey)
                 }
                 return success
             case Option<SystemSettingData>.None =>
@@ -419,6 +527,7 @@ public class SystemSettingsService {
                 if (success) {
                     let _ = PersistentCacheService.set(cacheNamespace, normalizedKey, newSetting.value, 0)
                     logRestartRequiredIfNeeded(normalizedKey)
+                    invalidateWebUiResolveCacheIfNeeded(normalizedKey)
                 }
                 return success
         }
@@ -453,6 +562,7 @@ public class SystemSettingsService {
             for (setting in settingsArray) {
                 let _ = PersistentCacheService.set(cacheNamespace, setting.key, setting.value, 0)
                 logRestartRequiredIfNeeded(setting.key)
+                invalidateWebUiResolveCacheIfNeeded(setting.key)
             }
         }
         return success
@@ -462,7 +572,7 @@ public class SystemSettingsService {
      * 获取所有分类（仅返回系统设置页面显示的分类，不包含 cron）
      */
     public static func getCategories(): Array<String> {
-        return ["storage", "plugins", "performance", "server", "ssl"]
+        return ["storage", "webui", "plugins", "performance", "server", "ssl"]
     }
 
     public static func filterVisibleSettings(settings: Array<SystemSettingData>): Array<SystemSettingData> {

@@ -160,7 +160,9 @@ pnpm run build
 > mkdir -p frontend && ln -sfn ../apps/web/out frontend/out
 > ```
 >
-> Docker 部署不受影响：镜像内仍是 `/app/frontend/out`。让该默认值可配置是待办项，不在本次纯路径迁移范围内。
+> Docker 部署不受影响：镜像内仍是 `/app/frontend/out`。
+>
+> 现在也可以在「设置 → 系统设置 → WebUI 设置」里启用「使用备用 WebUI」，把前端静态目录指向任意路径（类似 qBittorrent 的备用 WebUI）：目录需包含 `index.html`，保存后刷新页面即可生效、无需重启；目录无效时自动回退到内置 `frontend/out`。也可以用环境变量 `WEBUI_ALTERNATIVE_ENABLED` / `WEBUI_PATH` 覆盖默认值。
 
 ### 运行
 

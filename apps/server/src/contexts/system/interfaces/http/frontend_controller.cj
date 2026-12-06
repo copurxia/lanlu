@@ -24,6 +24,23 @@ public class FrontendController {
     }
 
     /**
+     * 判断相对路径是否包含 `..` 段（路径穿越）。
+     *
+     * 内置前端目录位于仓库内，穿越危害有限；但备用 WebUI 允许管理员指向任意目录，
+     * 若不拦截 `/../../etc/passwd` 之类的请求就能读到目录外文件。
+     * 这里按 `/` 分段精确匹配 `..`，不误伤 `chunk.abc.js` 这类含点的文件名。
+     */
+    private static func isUnsafeRelativePath(relativePath: String): Bool {
+        let normalized = relativePath.replace("\\", "/")
+        for (segment in normalized.split("/")) {
+            if (segment == "..") {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * 统一的路径服务函数
      * 根据请求路径自动判断是文件还是目录，目录时自动添加index.html
      * @param baseDir 前端静态文件的基础目录，默认为 "frontend/out"
@@ -35,10 +52,17 @@ public class FrontendController {
             println(
                 "Request path: ${path}, Clean path: ${cleanPath}, Relative path: ${relativePath}, Base dir: ${baseDir}")
 
+            // 拒绝路径穿越：备用 WebUI 可能是管理员指定的任意目录，
+            // 不能让 /../.. 之类的请求读到 baseDir 之外的文件
+            if (isUnsafeRelativePath(relativePath)) {
+                println("Rejected path traversal attempt: ${relativePath}")
+                return serve404(ctx, baseDir: baseDir)
+            }
+
             // 处理根路径
             if (relativePath.isEmpty()) {
                 println("Root path request, using index.html")
-                return serveFile(ctx, "${baseDir}/index.html")
+                return serveFile(ctx, "${baseDir}/index.html", baseDir: baseDir)
             }
 
             // 构建基础路径
@@ -47,7 +71,7 @@ public class FrontendController {
 
             // 尝试直接访问文件
             if (exists(basePath) && !FileInfo(basePath).isDirectory()) {
-                return serveFile(ctx, basePath)
+                return serveFile(ctx, basePath, baseDir: baseDir)
             }
 
             // 尝试React路由映射（针对.txt文件）
@@ -57,7 +81,7 @@ public class FrontendController {
                 println("Trying React route mapping: ${txtIndexPath}")
 
                 if (exists(txtIndexPath)) {
-                    return serveFile(ctx, txtIndexPath)
+                    return serveFile(ctx, txtIndexPath, baseDir: baseDir)
                 }
             }
 
@@ -66,12 +90,12 @@ public class FrontendController {
             println("Directory or file not found, trying with index.html: ${indexPath}")
 
             if (exists(indexPath)) {
-                return serveFile(ctx, indexPath)
+                return serveFile(ctx, indexPath, baseDir: baseDir)
             }
 
             // 所有尝试都失败，返回404
             println("File not found: ${indexPath}")
-            FrontendController.serve404(ctx)
+            FrontendController.serve404(ctx, baseDir: baseDir)
         } catch (ex: Exception) {
             ctx.status(500).sendString("Error serving file: ${ex.message}")
         }
@@ -105,12 +129,12 @@ public class FrontendController {
     /**
      * 服务文件内容
      */
-    private static func serveFile(ctx: Ctx, filePath: String) {
+    private static func serveFile(ctx: Ctx, filePath: String, baseDir!: String = "frontend/out") {
         println("Serving file: ${filePath}")
 
         if (!exists(filePath)) {
             println("File not found: ${filePath}")
-            FrontendController.serve404(ctx)
+            FrontendController.serve404(ctx, baseDir: baseDir)
             return
         }
 
@@ -342,10 +366,16 @@ public class FrontendController {
             println(
                 "HEAD Request path: ${path}, Clean path: ${cleanPath}, Relative path: ${relativePath}, Base dir: ${baseDir}")
 
+            // 拒绝路径穿越（同 servePath）
+            if (isUnsafeRelativePath(relativePath)) {
+                println("HEAD rejected path traversal attempt: ${relativePath}")
+                return serve404Head(ctx, baseDir: baseDir)
+            }
+
             // 处理根路径
             if (relativePath.isEmpty()) {
                 println("Root path HEAD request, checking index.html")
-                return serveFileHead(ctx, "${baseDir}/index.html")
+                return serveFileHead(ctx, "${baseDir}/index.html", baseDir: baseDir)
             }
 
             // 构建基础路径
@@ -354,7 +384,7 @@ public class FrontendController {
 
             // 尝试直接访问文件
             if (exists(basePath) && !FileInfo(basePath).isDirectory()) {
-                return serveFileHead(ctx, basePath)
+                return serveFileHead(ctx, basePath, baseDir: baseDir)
             }
 
             // 尝试React路由映射（针对.txt文件）
@@ -364,7 +394,7 @@ public class FrontendController {
                 println("HEAD Request trying React route mapping: ${txtIndexPath}")
 
                 if (exists(txtIndexPath)) {
-                    return serveFileHead(ctx, txtIndexPath)
+                    return serveFileHead(ctx, txtIndexPath, baseDir: baseDir)
                 }
             }
 
@@ -373,12 +403,12 @@ public class FrontendController {
             println("HEAD Request directory or file not found, trying with index.html: ${indexPath}")
 
             if (exists(indexPath)) {
-                return serveFileHead(ctx, indexPath)
+                return serveFileHead(ctx, indexPath, baseDir: baseDir)
             }
 
             // 所有尝试都失败，返回404
             println("HEAD Request file not found: ${indexPath}")
-            FrontendController.serve404Head(ctx)
+            FrontendController.serve404Head(ctx, baseDir: baseDir)
         } catch (ex: Exception) {
             ctx.status(500).sendString("Error serving file: ${ex.message}")
         }
@@ -388,12 +418,12 @@ public class FrontendController {
      * HEAD 请求：服务文件头部信息
      * 检查文件是否存在，设置头部信息，但不返回内容
      */
-    private static func serveFileHead(ctx: Ctx, filePath: String) {
+    private static func serveFileHead(ctx: Ctx, filePath: String, baseDir!: String = "frontend/out") {
         println("HEAD Request serving file: ${filePath}")
 
         if (!exists(filePath)) {
             println("HEAD Request file not found: ${filePath}")
-            FrontendController.serve404Head(ctx)
+            FrontendController.serve404Head(ctx, baseDir: baseDir)
             return
         }
 

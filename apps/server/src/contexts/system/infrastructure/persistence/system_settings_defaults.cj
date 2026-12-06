@@ -34,6 +34,10 @@ public class SystemSettingsDefaults {
             case "ROCKSDB_MAX_BACKGROUND_JOBS" => return "2"
             case "ROCKSDB_ALLOW_MMAP_READS" => return "false"
             case "ROCKSDB_COMPRESSION" => return "lz4"
+            // 备用 WebUI：默认关闭，路径默认指向数据目录下的 webui。
+            // 未启用时服务端仍使用内置前端目录（frontend/out）。
+            case "WEBUI_ALTERNATIVE_ENABLED" => return "false"
+            case "WEBUI_PATH" => return "./data/webui"
             case _ => return ""
         }
     }

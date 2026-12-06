@@ -65,3 +65,23 @@ func settingsDefaultsTunedDefaultsTest() {
     @Expect(SystemSettingsDefaults.codeDefault("ROCKSDB_COMPRESSION"), "lz4")
     @Expect(SystemSettingsDefaults.codeDefault("ROCKSDB_KV_MEMORY_MB"), "16")
 }
+
+@Test
+func settingsDefaultsWebUiManagedKeysTest() {
+    // 备用 WebUI 的两个键由 SystemSettingsDefaults 统一管理（codeDefault 非空）。
+    // 不断言具体取值：codeDefault 是 env 优先，断言字面量会被部署环境的
+    // WEBUI_PATH / WEBUI_ALTERNATIVE_ENABLED 打翻。
+    @Expect(SystemSettingsDefaults.codeDefault("WEBUI_ALTERNATIVE_ENABLED").size > 0)
+    @Expect(SystemSettingsDefaults.codeDefault("WEBUI_PATH").size > 0)
+}
+
+@Test
+func settingsDefaultsWebUiNeverFollowsTest() {
+    // 备用 WebUI 的开关与路径都不跟随新默认值：用户显式配置必须保留，
+    // 不能被一次代码默认值变更静默改写（尤其路径会改变实际服务的目录）。
+    @Expect(!SystemSettingsDefaults.followsUpdates("WEBUI_ALTERNATIVE_ENABLED"))
+    @Expect(!SystemSettingsDefaults.followsUpdates("WEBUI_PATH"))
+    @Expect(SystemSettingsDefaults.resolveValue("WEBUI_PATH", "/srv/custom-webui", "./data/webui"),
+        "/srv/custom-webui")
+    @Expect(SystemSettingsDefaults.resolveValue("WEBUI_ALTERNATIVE_ENABLED", "true", "false"), "true")
+}

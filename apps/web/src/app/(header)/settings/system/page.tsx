@@ -52,6 +52,7 @@ export default function SystemSettingsPage() {
 
   const categories = [
     { id: 'storage', name: t('settings.system.storage'), icon: '📁' },
+    { id: 'webui', name: t('settings.system.webui'), icon: '🌐' },
     { id: 'plugins', name: t('settings.system.plugins'), icon: '🧩' },
     { id: 'performance', name: t('settings.system.performance'), icon: '⚡' },
     { id: 'server', name: t('settings.system.server'), icon: '🖥️' },
@@ -341,6 +342,13 @@ export default function SystemSettingsPage() {
                 {category.id === 'plugins' && (
                   <div className="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
                     <p>{t('settings.system.pluginsNotice')}</p>
+                  </div>
+                )}
+
+                {category.id === 'webui' && (
+                  <div className="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
+                    <p>{t('settings.system.webuiNotice')}</p>
+                    <p className="mt-2">{t('settings.system.webuiHint')}</p>
                   </div>
                 )}
 
