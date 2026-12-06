@@ -46,3 +46,6 @@ tmpDir*/
 packages/lwp/lib/
 packages/cangjie-gui-p0/
 .worktrees/
+
+# 本地性能审计/压测工作区（基准库、日志、脚本产物），禁止入库。
+.rocksdb-audit/
