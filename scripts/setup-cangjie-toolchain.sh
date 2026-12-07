@@ -1,127 +1,101 @@
 #!/usr/bin/env bash
-# 安装仓颉 SDK 与 stdx（替代 Zxilly/setup-cangjie@v3）。
+# 安装仓颉 SDK 与 stdx（cjv 版本管理器，https://github.com/Zxilly/cjv）。
 #
-# 原 action 本体与 SDK 都要从境外拉取，国内自托管 runner 上经常把整个 job
-# 拖死在 Setup Cangjie。URL 改走仓库变量 vars.CANGJIE_URL / vars.STDX_URL
-# （国内源，与 client-next job 的手动安装样板同源）。
+# 替代 Zxilly/setup-cangjie@v3 与 vars.CANGJIE_URL/vars.STDX_URL 直链下载：
+# 版本固定进仓库根的 cangjie-sdk.toml（channel = "1.2.0" + components = ["stdx"]），
+# 与 toolchain/versions.toml 的 server/desktop = 1.2.0 及各 cjpm.toml 的
+# cjc-version 对齐。升级 SDK 时改 cangjie-sdk.toml 并提交，不再依赖仓库变量
+# （仓库变量只有 owner 能改，且历史上漂移到 1.1.0-beta.24 导致 lint 门禁必红）。
 #
-# 对 setup-cangjie 的调用方契约：
+# 对调用方的契约保持不变：
 #   - cjc/cjpm 进入 PATH（写 GITHUB_PATH）；
-#   - 注入 CANGJIE_STDX_PATH_STATIC（指向 <stdx 根>/linux_x86_64_cjnative/static，
-#     其下是 stdx/ 扁平目录）与 CANGJIE_STDX_PATH（写 GITHUB_ENV，直接指向该扁平
-#     目录），原 "Export CANGJIE_STDX_PATH" step 的 ${CANGJIE_STDX_PATH_STATIC}/stdx
-#     继续可用且与 setup-cangjie 同层级。
-set -eux
+#   - 注入 CANGJIE_HOME、LD_LIBRARY_PATH，以及 CANGJIE_STDX_PATH_STATIC（指向
+#     <stdx 根>/static，其下是 stdx/ 扁平目录）与 CANGJIE_STDX_PATH（直接指向该
+#     扁平目录）。manifest 的 bin-dependencies.path-option = ["${CANGJIE_STDX_PATH}"]
+#     与 ignite 的同名配置都按这一层级解析 stdx 二进制依赖。
+#
+# 为什么固定 cjv 本体版本：GitCode 镜像的 latest/download 不提供制品，
+# install.sh 只有带 --version（→ download/<tag>）才可用；固定版本也让 CI 可复现。
+# 镜像不可用时回退 GitHub 源（runner 可 clone github.com/WasmEdge，说明 GitHub
+# 出口可用，只是偶发抖动）。
+set -euxo pipefail
 
-CANGJIE_URL="${CANGJIE_URL:?需要仓库变量 CANGJIE_URL}"
-STDx_URL="${STDx_URL:?需要仓库变量 STDx_URL}"
-PREFIX="${CANGJIE_INSTALL_PREFIX:-/opt}"
+CJV_VERSION="${CJV_VERSION:-v0.5.1}"
+# CJV_HOME 必须为绝对路径。默认放 $HOME/.cjv：宿主直跑的串行 job 可复用已下载
+# 的 SDK；容器 job 的 HOME 是临时的，等价于每次重新下载（与旧脚本解包到 /opt
+# 的行为一致，无回归）。
+CJV_HOME="${CJV_HOME:-$HOME/.cjv}"
+export CJV_HOME
+export CJV_CONFIG_FILE="${CJV_CONFIG_FILE:-$CJV_HOME/settings.toml}"
+# 由脚本自己写 PATH（GITHUB_PATH），不要让安装器改 shell profile。
+export CJV_NO_PATH_SETUP=1
+# cangjie-lang.cn 是慢链路：旧脚本用 4×900s 的 wget -c 窗口兜底。cjv 默认
+# 180s×3 太短，放宽到 900s×4（与旧预算同量级；job 自身的 timeout 仍是上限）。
+export CJV_DOWNLOAD_TIMEOUT="${CJV_DOWNLOAD_TIMEOUT:-900}"
+export CJV_MAX_RETRIES="${CJV_MAX_RETRIES:-4}"
+mkdir -p "$CJV_HOME"
 
-if command -v sudo >/dev/null 2>&1; then
-  SUDO=sudo
-else
-  SUDO=
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+if [ ! -f "$REPO_ROOT/cangjie-sdk.toml" ]; then
+  echo "::error::缺少 $REPO_ROOT/cangjie-sdk.toml（SDK 版本固定文件）" >&2
+  exit 1
 fi
-# apt 源走 aliyun 内网 mirror，索引偶发损坏；apt-prepare.sh 带重试与切源。
-bash "$(dirname "${BASH_SOURCE[0]}")/apt-prepare.sh"
-command -v wget >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recommends wget
-command -v unzip >/dev/null 2>&1 || $SUDO apt-get install -y --no-install-recommends unzip
 
-fetch() {
-  # cangjie-lang.cn 鉴权下载链路很慢：900s 窗口 ×2 次都不够，且 -qO 每次重试
-  # 从头下载、进度不作数（run 1607 orm-test/server-test 实测 17m 失败）。
-  # 改用 wget -c 断点续传：4 个 900s 窗口累计最多 60 分钟，进度跨窗口累积。
-  # 关键：先清掉上一轮 job 残留在共享 /tmp 的半包——runner 复用工作区，
-  # -c 续到陈旧文件会拼出损坏 tar（run 1609 orm-test 实测 tar 解包失败）。
-  rm -f "$2"
-  for i in 1 2 3 4; do
-    if timeout 900 wget -c -qO "$2" "$1"; then
-      return 0
-    fi
-    echo "::warning::下载 $1 第 $i 次窗口超时/失败（断点续传，继续下一个窗口）"
-    sleep 5
-  done
-  echo "::error::下载 $1 连续 4 个窗口（共约 60 分钟）未完成"
-  return 1
-}
+# wget/unzip 仅在缺失时安装；apt 源走 aliyun 内网 mirror（apt-prepare.sh 带重试与切源）。
+if ! command -v wget >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
+  bash "$REPO_ROOT/scripts/apt-prepare.sh"
+  if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+  $SUDO apt-get install -y --no-install-recommends wget unzip
+fi
 
-verify_tarball() {
-  # 续传/截断都可能产出损坏包：解包前先验证一次，坏则删掉重新整包下载一轮。
-  case "$2" in
-    *.zip) verify_cmd=(unzip -tqq "$2") ;;
-    *)     verify_cmd=(tar -tzf "$2") ;;
-  esac
-  if ! "${verify_cmd[@]}" >/dev/null 2>&1; then
-    echo "::warning::$2 完整性校验失败（疑似损坏的续传包），删除后重新下载"
-    rm -f "$2"
-    timeout 900 wget -c -qO "$2" "$1"
+# 1) 安装 cjv 本体（固定版本；GitCode 镜像优先，失败回退 GitHub 源）
+if [ ! -x "$CJV_HOME/bin/cjv" ]; then
+  if ! wget -qO- https://cjv.zxilly.com/install.sh \
+       | sh -s -- --mirror --version "$CJV_VERSION" -y --default-toolchain none --no-modify-path; then
+    echo "::warning::cjv 镜像安装失败，回退 GitHub 源"
+    wget -qO- https://cjv.zxilly.com/install.sh \
+      | sh -s -- --version "$CJV_VERSION" -y --default-toolchain none --no-modify-path
   fi
-}
-
-rm -rf "$PREFIX/cangjie" "$PREFIX/stdx-root"
-mkdir -p "$PREFIX"
-
-fetch "$CANGJIE_URL" /tmp/lanlu-cangjie.tar.gz
-verify_tarball "$CANGJIE_URL" /tmp/lanlu-cangjie.tar.gz
-tar --no-same-owner --no-same-permissions -xzf /tmp/lanlu-cangjie.tar.gz -C "$PREFIX"
-# tar 根含 cangjie/（envsetup.sh、bin/ 等），对齐 client-next 的解包布局。
-
-fetch "$STDx_URL" /tmp/lanlu-stdx.zip
-verify_tarball "$STDx_URL" /tmp/lanlu-stdx.zip
-mkdir -p "$PREFIX/stdx-root/.extract"
-unzip -q /tmp/lanlu-stdx.zip -d "$PREFIX/stdx-root/.extract"
-# zip 根布局未知（有的带 stdx/ 顶层目录，有的直接是 linux_x86_64_cjnative/），
-# 统一归一成 $PREFIX/stdx-root/stdx/...，保证 ${STATIC}/stdx 恒成立。
-if [ -d "$PREFIX/stdx-root/.extract/stdx" ]; then
-  mv "$PREFIX/stdx-root/.extract/stdx" "$PREFIX/stdx-root/stdx"
-  rm -rf "$PREFIX/stdx-root/.extract"
-else
-  mkdir -p "$PREFIX/stdx-root/stdx"
-  mv "$PREFIX/stdx-root/.extract/"* "$PREFIX/stdx-root/stdx/"
-  rmdir "$PREFIX/stdx-root/.extract"
 fi
+export PATH="$CJV_HOME/bin:$PATH"
+cjv --version
 
-test -x "$PREFIX/cangjie/bin/cjc"
-test -d "$PREFIX/stdx-root/stdx/linux_x86_64_cjnative/static/stdx"
+# 2) 按 cangjie-sdk.toml 安装工具链与 stdx（幂等；缺包立即失败，而不是拖到
+#    第一次 cjpm 调用时才隐式下载）。镜像构建默认从 GitCode 取版本清单；
+#    清单源不可用时回退 GitHub raw（CJV_DIST_SERVER 的清单路径为 <base>/versions.json）。
+if ! cjv install -c stdx; then
+  echo "::warning::GitCode 清单不可用，回退 GitHub 清单源"
+  export CJV_DIST_SERVER="https://raw.githubusercontent.com/Zxilly/cangjie-version-manifest/refs/heads/master"
+  cjv install -c stdx
+fi
+# doctor 要在 envsetup 之前跑：envsetup 会把 SDK 直连目录放到 PATH 最前，
+# 而 doctor 期望 PATH 命中 <CJV_HOME>/bin 的代理入口（这里两者都合法，
+# 只是 doctor 的检查口径按代理入口设计）。
+cjv doctor
+
+# 3) 导出运行环境。envsetup 输出 CANGJIE_HOME / PATH / LD_LIBRARY_PATH /
+#    CANGJIE_STDX_PATH_DYNAMIC / CANGJIE_STDX_PATH_STATIC。
+eval "$(cjv envsetup)"
+test -x "$CANGJIE_HOME/bin/cjc"
+test -d "$CANGJIE_STDX_PATH_STATIC/stdx"
 
 if [ -n "${GITHUB_ENV:-}" ]; then
-  # 层级必须与 Zxilly/setup-cangjie 一致（.github/workflows/build.yml 的
-  # "Export CANGJIE_STDX_PATH" 注释）：CANGJIE_STDX_PATH_STATIC 指向 .../static，
-  # 调用方 step 取 ${CANGJIE_STDX_PATH_STATIC}/stdx 得到含 stdx.*.cjo / libstdx*.a
-  # 的扁平目录。manifest 的 bin-dependencies.path-option = ["${CANGJIE_STDX_PATH}"]
-  # 与 ignite 的同名配置都按这一层级解析 stdx 二进制依赖。
-  # 此前写成 $PREFIX/stdx-root，CI 实际得到 /opt/stdx-root/stdx（其下才是
-  # linux_x86_64_cjnative/static/stdx），高出两级，cjpm 解析不到 stdx：
-  # server-test 报 "root package 'ignite' imports package 'stdx.compress.zlib'
-  # in its source code, but it is not added as a dependency"（run 1839/1843）。
-  STDX_STATIC="$PREFIX/stdx-root/stdx/linux_x86_64_cjnative/static"
-  echo "CANGJIE_STDX_PATH_STATIC=$STDX_STATIC" >> "$GITHUB_ENV"
-  echo "CANGJIE_STDX_PATH=$STDX_STATIC/stdx" >> "$GITHUB_ENV"
-  # 与 setup-cangjie / envsetup.sh 对齐：SDK 自带可执行文件（cjpm/cjc 等）运行时
-  # 需要 libcangjie-runtime.so 等共享库（在 runtime/lib/<target>），cjfmt/cjlint
-  # 需要 tools/lib。原 Zxilly/setup-cangjie 会注入 CANGJIE_HOME 与 LD_LIBRARY_PATH；
-  # 国内化替换脚本只写了 PATH，导致 server-test/orm-test 的 `cjpm update` 直接报
-  # "cjpm: error while loading shared libraries: libcangjie-runtime.so"（run 1839）。
-  # 保留步骤内已有的 LD_LIBRARY_PATH（如 client-next 的 lwp 路径）。
-  SDK_ROOT="$PREFIX/cangjie"
-  lib_path=""
-  for d in "$SDK_ROOT/runtime/lib/linux_x86_64_cjnative" "$SDK_ROOT/tools/lib"; do
-    if [ -d "$d" ]; then
-      lib_path="${lib_path:+$lib_path:}$d"
-    fi
-  done
-  if [ -n "${LD_LIBRARY_PATH:-}" ]; then
-    lib_path="${lib_path:+$lib_path:}$LD_LIBRARY_PATH"
-  fi
-  echo "CANGJIE_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-  echo "LD_LIBRARY_PATH=$lib_path" >> "$GITHUB_ENV"
+  {
+    echo "CANGJIE_HOME=$CANGJIE_HOME"
+    echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}"
+    echo "CANGJIE_STDX_PATH_STATIC=$CANGJIE_STDX_PATH_STATIC"
+    echo "CANGJIE_STDX_PATH=$CANGJIE_STDX_PATH_STATIC/stdx"
+  } >> "$GITHUB_ENV"
 fi
 if [ -n "${GITHUB_PATH:-}" ]; then
-  echo "$PREFIX/cangjie/bin" >> "$GITHUB_PATH"
-  # cjpm/cjdb/cjfmt 在 <sdk>/tools/bin，不在 <sdk>/bin：只导出 bin 会让后续步骤
-  # 报 "cjpm: command not found"（exit 127）。实测 Gitea run 3167/3169 的
-  # orm-test「Run csorm tests」与 server-test「Resolve dependencies and guard lock」
-  # 都是这句。
-  echo "$PREFIX/cangjie/tools/bin" >> "$GITHUB_PATH"
+  # runner 逐行 prepend：最后写入的最先命中。直接 SDK 目录优先于 cjv 代理入口，
+  # 与旧脚本行为一致（所有 job 使用同一固定版本）。
+  {
+    echo "$CJV_HOME/bin"
+    echo "$CANGJIE_HOME/tools/bin"
+    echo "$CANGJIE_HOME/bin"
+  } >> "$GITHUB_PATH"
 fi
-"$PREFIX/cangjie/bin/cjc" --version
+"$CANGJIE_HOME/bin/cjc" --version

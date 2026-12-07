@@ -276,14 +276,11 @@ jobs:
           fi
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
-      - name: Install Cangjie SDK (domestic)
+      - name: Install Cangjie SDK (cjv)
         # 替代 Zxilly/setup-cangjie@v3：action 本体与 SDK 都要境外拉取，国内
-        # runner 上经常把 job 拖死在 Setup Cangjie。改走仓库变量里的国内 URL
-        # （与 client-next job 的手动样板同源），由脚本注入 setup-cangjie 同款
-        # 环境（cjc/cjpm 进 PATH、CANGJIE_STDX_PATH_STATIC）。
-        env:
-          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
-          STDx_URL: ${{ vars.STDX_URL }}
+        # runner 上经常把 job 拖死在 Setup Cangjie。改用 cjv 安装，版本固定
+        # 在仓库根 cangjie-sdk.toml（不再依赖仓库变量），由脚本注入
+        # setup-cangjie 同款环境（cjc/cjpm 进 PATH、CANGJIE_STDX_PATH_STATIC）。
         run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH
@@ -451,14 +448,11 @@ jobs:
           fi
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD) ($(git rev-list --count HEAD) commits)"
-      - name: Install Cangjie SDK (domestic)
+      - name: Install Cangjie SDK (cjv)
         # 替代 Zxilly/setup-cangjie@v3：action 本体与 SDK 都要境外拉取，国内
-        # runner 上经常把 job 拖死在 Setup Cangjie。改走仓库变量里的国内 URL
-        # （与 client-next job 的手动样板同源），由脚本注入 setup-cangjie 同款
-        # 环境（cjc/cjpm 进 PATH、CANGJIE_STDX_PATH_STATIC）。
-        env:
-          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
-          STDx_URL: ${{ vars.STDX_URL }}
+        # runner 上经常把 job 拖死在 Setup Cangjie。改用 cjv 安装，版本固定
+        # 在仓库根 cangjie-sdk.toml（不再依赖仓库变量），由脚本注入
+        # setup-cangjie 同款环境（cjc/cjpm 进 PATH、CANGJIE_STDX_PATH_STATIC）。
         run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH
@@ -751,12 +745,11 @@ jobs:
         run: |
           set -eux
           xmake --version
-      - name: Unzip Cangjie
-        run: |
-          wget -O c.tar.gz "${{ vars.CANGJIE_URL }}"
-          tar --no-same-owner --no-same-permissions --touch -xzvf c.tar.gz
-          wget -O s.zip "${{ vars.STDX_URL }}"
-          unzip s.zip -d stdx
+      - name: Install Cangjie SDK and stdx (cjv)
+        # 与其余 job 统一走 cjv：版本固定在仓库根 cangjie-sdk.toml。
+        # 旧实现在工作区解包 ./cangjie 与 ./stdx 并依赖后续 step 的
+        # `source cangjie/envsetup.sh`；现在由脚本写 GITHUB_ENV/GITHUB_PATH。
+        run: bash scripts/setup-cangjie-toolchain.sh
       - name: Checkout WasmEdge source (public)
         # 不用 actions/checkout 拉：默认向本实例查询 wasmedge 用户，
         # 报 "user redirect does not exist [name: wasmedge]"（run 985/993）。
@@ -777,11 +770,15 @@ jobs:
           fi
       - name: Set Up Cangjie and build
         run: |
-          export CANGJIE_STDX_PATH="$PWD/stdx/linux_x86_64_cjnative/static/stdx"
           export WASMEDGE_REPO_DIR="$PWD/build-script-cache/WasmEdge"
+          # wasmedge_ffi 的 build_native.sh 默认 -j$(getconf _NPROCESSORS_ONLN)：
+          # 容器没有 cpuset 时拿到宿主机全部核，十几个 cc1plus 同时编译 C++ 直接
+          # OOM（"Killed signal terminated program cc1plus"，run 1845 等 6 次同点
+          # 被杀；CNB 侧 runner 内存更大且有 build-script-cache 缓存卷所以正常）。
+          # 限 2 路并行，与 CNB 等效的资源约束（.cnb.yml 同一脚本未设该变量但
+          # 依赖大内存 runner）；代价是 WasmEdge 全量编译变慢，见 job timeout。
+          export WASMEDGE_BUILD_JOBS=2
           unset GIT_DIR GIT_WORK_TREE
-          # ln -s "$PWD/stdx/linux_x86_64_cjnative" "$PWD/stdx/linux_x86_64_llvm"
-          source cangjie/envsetup.sh
           # rocksdb_ffi 的 [ffi.c] 校验发生在 cjpm update 阶段，早于 build.cj 的
           # pre-build 钩子；fresh checkout 下 liblanlu_rocksdb_bridge.a 被 gitignore
           # 不存在，update 直接报 "can not find the library"。这里按 build.cj 的
@@ -827,10 +824,7 @@ jobs:
         # xtask 做键排序规范化再与入库 artifact 比对；不一致即失败。
         run: |
           set -eux
-          export CANGJIE_STDX_PATH="$PWD/stdx/linux_x86_64_cjnative/static/stdx"
-          export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
           unset GIT_DIR GIT_WORK_TREE
-          source cangjie/envsetup.sh
           cd apps/server
           LANLU_EXPORT_CONTRACT="$PWD/target/openapi.raw" ./target/release/bin/main
           cd ../..
@@ -843,11 +837,7 @@ jobs:
         # lcodec 单测 17 例。图片后端运行时 dlopen libvips，build job 已安装。
         run: |
           set -eux
-          export CANGJIE_STDX_PATH="$PWD/stdx/linux_x86_64_cjnative/static/stdx"
-          # envsetup.sh 第 48 行直接展开 $LD_LIBRARY_PATH，set -u 下会 unbound variable。
-          export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
           unset GIT_DIR GIT_WORK_TREE
-          source cangjie/envsetup.sh
           cd packages/lcodec
           cjpm test --no-color --timeout-each 60s
 
@@ -1334,11 +1324,9 @@ jobs:
           ls -l /usr/lib/x86_64-linux-gnu/libSDL3.so.0.4.2 \
                 /usr/lib/x86_64-linux-gnu/libSDL3_ttf.so.0.2.2
 
-      - name: Install Cangjie SDK (domestic)
-        # 同上：替代 Zxilly/setup-cangjie@v3，走国内源 + setup-cangjie 同款环境。
-        env:
-          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
-          STDx_URL: ${{ vars.STDX_URL }}
+      - name: Install Cangjie SDK (cjv)
+        # 同上：替代 Zxilly/setup-cangjie@v3，改用 cjv（版本固定在仓库根
+        # cangjie-sdk.toml）+ setup-cangjie 同款环境。
         run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH
@@ -1861,12 +1849,26 @@ jobs:
         run: bash scripts/ci-summary.sh guards target/test-results/.ci-guards-ok
 
   ci-required:
-    # issue #23：单一 required，不使用 needs。run 1678 实测：旧版 needs 聚合 job 在
-    # 所有 need 结束后仍显示 "Blocked by required conditions" 约 19 分钟才被调度
-    # （随后正确 exit 1；形态与 go-gitea#27906 的报告一致，因果未证实）。
-    # 因此这里自己算 plan、轮询 Build/<job> 的 commit status，把结论写成扁平
-    # needs.json 再交给 gate-result 聚合。
-    # 被跳过的 job 在 commit status description 里带 "Has been skipped"。
+    # issue #23：单一 required 聚合 job。改回 needs + always() 聚合：
+    # runner 有效并发自 2026-12-01 起为 1，旧版"自己轮询 commit status"的实现
+    # 在 plan 后立即抢占唯一槽位空等 35 分钟，其余 job 排在它后面全部
+    # timed_out（run 1845 等，结构性必红）。needs 版在 capacity=1 下天然排在
+    # 全部 job 之后，不再占槽；串行队列里最后一个 need 结束即空槽，run 1678
+    # 旧版 needs 聚合曾出现的 "Blocked by required conditions" ~19 分钟调度
+    # 延迟（go-gitea#27906 形态）在该条件下无争抢对象。
+    # 被 if 跳过的 job 在 needs.<job>.result 里是显式 "skipped"，与 commit
+    # status 把 skipped 报成 success 不同，gate 可直接区分"真跑过/被跳过"。
+    needs:
+      - plan
+      - orm-test
+      - server-test
+      - build
+      - package
+      - mcp
+      - client-next-test
+      - wayland-test
+      - guards
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -1975,17 +1977,50 @@ jobs:
               --write-plan target/ci >/dev/null
           fi
 
-      - name: Wait for build jobs
+      - name: Collect needs results
         env:
-          CLONE_TOKEN: ${{ github.token }}
+          RESULT_PLAN: ${{ needs.plan.result }}
+          RESULT_ORM_TEST: ${{ needs.orm-test.result }}
+          RESULT_SERVER_TEST: ${{ needs.server-test.result }}
+          RESULT_BUILD: ${{ needs.build.result }}
+          RESULT_PACKAGE: ${{ needs.package.result }}
+          RESULT_MCP: ${{ needs.mcp.result }}
+          RESULT_CLIENT_NEXT_TEST: ${{ needs.client-next-test.result }}
+          RESULT_WAYLAND_TEST: ${{ needs.wayland-test.result }}
+          RESULT_GUARDS: ${{ needs.guards.result }}
         run: |
           set -euo pipefail
-          python3 scripts/ci_wait_statuses.py \
-            --server "$GITHUB_SERVER_URL" \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha "$GITHUB_SHA" \
-            --timeout 2100 --interval 20 \
-            --out target/ci/needs.json
+          mkdir -p target/ci
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          JOBS = {
+              "plan": "RESULT_PLAN",
+              "orm-test": "RESULT_ORM_TEST",
+              "server-test": "RESULT_SERVER_TEST",
+              "build": "RESULT_BUILD",
+              "package": "RESULT_PACKAGE",
+              "mcp": "RESULT_MCP",
+              "client-next-test": "RESULT_CLIENT_NEXT_TEST",
+              "wayland-test": "RESULT_WAYLAND_TEST",
+              "guards": "RESULT_GUARDS",
+          }
+          VALID = {"success", "failure", "cancelled", "skipped"}
+          results = {}
+          for job, var in JOBS.items():
+              value = os.environ.get(var, "").strip()
+              if value not in VALID:
+                  sys.exit(
+                      f"error: needs result for {job} missing/invalid: {value!r}"
+                  )
+              results[job] = value
+          with open("target/ci/needs.json", "w", encoding="utf-8") as handle:
+              json.dump(results, handle, ensure_ascii=False, indent=2, sort_keys=True)
+              handle.write("\n")
+          print(json.dumps(results, ensure_ascii=False, sort_keys=True))
+          PY
 
       - name: Download summaries and aggregate gate
         env:

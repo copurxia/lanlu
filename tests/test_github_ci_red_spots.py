@@ -270,8 +270,11 @@ class CangjieToolchainPathTests(unittest.TestCase):
         self.text = TOOLCHAIN_SCRIPT.read_text(encoding="utf-8")
 
     def test_exports_bin_and_tools_bin_to_github_path(self):
-        self.assertIn('echo "$PREFIX/cangjie/bin" >> "$GITHUB_PATH"', self.text)
-        self.assertIn('echo "$PREFIX/cangjie/tools/bin" >> "$GITHUB_PATH"', self.text)
+        # cjv 安装布局：cjc 在 <CANGJIE_HOME>/bin，cjpm/cjfmt/cjlint 在
+        # <CANGJIE_HOME>/tools/bin（只导出 bin 会让后续 step 报 cjpm not found）。
+        self.assertIn('echo "$CANGJIE_HOME/bin"', self.text)
+        self.assertIn('echo "$CANGJIE_HOME/tools/bin"', self.text)
+        self.assertIn('>> "$GITHUB_PATH"', self.text)
 
 
 if __name__ == "__main__":

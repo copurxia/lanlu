@@ -120,14 +120,21 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("ARTIFACT_TOKEN", text)
         self.assertIn("CLONE_TOKEN", text)
 
-    def test_cangjie_script_uses_repo_vars_and_action_compatible_env(self):
+    def test_cangjie_script_uses_cjv_pinned_version_and_action_compatible_env(self):
         text = (ROOT / "scripts" / "setup-cangjie-toolchain.sh").read_text(
             encoding="utf-8"
         )
-        self.assertIn("CANGJIE_URL", text)
-        self.assertIn("STDx_URL", text)
+        # 版本固定进仓库根的 cangjie-sdk.toml，不再依赖 owner 才能改的仓库变量。
+        self.assertIn("cangjie-sdk.toml", text)
+        self.assertIn("cjv install", text)
+        self.assertIn("--mirror", text, "国内 runner 优先 GitCode 镜像")
+        self.assertIn("CJV_VERSION", text, "cjv 本体版本需固定")
         self.assertIn("CANGJIE_STDX_PATH_STATIC", text)
         self.assertIn("GITHUB_PATH", text)
+        self.assertNotIn("$CANGJIE_URL", text, "不应再引用 vars.CANGJIE_URL")
+        sdk = (ROOT / "cangjie-sdk.toml").read_text(encoding="utf-8")
+        self.assertIn('channel = "1.2.0"', sdk)
+        self.assertIn('components = ["stdx"]', sdk)
 
 
 class WorkflowDomesticTests(unittest.TestCase):

@@ -101,10 +101,8 @@ jobs:
           git checkout -q --force "$CLONE_SHA"
           echo "checked out $(git rev-parse HEAD)"
 
-      - name: Install Cangjie SDK (domestic)
-        env:
-          CANGJIE_URL: ${{ vars.CANGJIE_URL }}
-          STDx_URL: ${{ vars.STDX_URL }}
+      - name: Install Cangjie SDK (cjv)
+        # 版本固定在仓库根 cangjie-sdk.toml，不再依赖仓库变量。
         run: bash scripts/setup-cangjie-toolchain.sh
 
       - name: Export CANGJIE_STDX_PATH

@@ -124,19 +124,29 @@ class BuildWorkflowPlanTests(unittest.TestCase):
         self.assertIn("cd packages/lplatform-wayland", block)
         self.assertIn("cargo test", block)
 
-    def test_ci_required_aggregates_statuses_summaries_and_plan(self) -> None:
+    def test_ci_required_aggregates_needs_summaries_and_plan(self) -> None:
         block = job_block(self.text, "ci-required")
-        # run 1678 实测：needs 指向 skipped job 时，always() 聚合 job 在所有 need
-        # 结束后仍 Blocked 约 19 分钟才被调度（形态同 go-gitea#27906 报告）。
-        self.assertNotRegex(
-            block,
-            r"(?m)^    needs:",
-            "ci-required 不能依赖 needs：skipped 依赖会让聚合长时间不出结论",
-        )
-        self.assertIn("scripts/ci_wait_statuses.py", block)
-        self.assertIn("--repo \"$GITHUB_REPOSITORY\"", block)
-        self.assertIn("--sha \"$GITHUB_SHA\"", block)
-        self.assertIn("--out target/ci/needs.json", block)
+        # 2026-12-07 起 runner 有效并发=1：旧版"自己轮询 commit status"的聚合
+        # job 会在 plan 后抢占唯一槽位空等 35 分钟，其余 job 全部 timed_out
+        # （run 1845 等）。改回 needs + always()：capacity=1 时天然排在全部
+        # job 之后，不再占槽；needs.<job>.result 的 skipped 是显式的。
+        self.assertIn("if: always()", block)
+        for job in (
+            "plan",
+            "orm-test",
+            "server-test",
+            "build",
+            "package",
+            "mcp",
+            "client-next-test",
+            "wayland-test",
+            "guards",
+        ):
+            self.assertIn(f"      - {job}", block, f"ci-required 需等待 {job}")
+        self.assertIn("${{ needs.plan.result }}", block)
+        self.assertIn("${{ needs.build.result }}", block)
+        self.assertIn("${{ needs.guards.result }}", block)
+        self.assertIn("target/ci/needs.json", block)
         self.assertIn("--write-plan target/ci", block, "ci-required 自己重算 plan")
         self.assertIn("--fallback-reason", block)
         self.assertIn("download-artifact.sh", block)
@@ -148,7 +158,6 @@ class BuildWorkflowPlanTests(unittest.TestCase):
         self.assertIn("--require-job guards", block)
         self.assertIn("--allow-empty-summaries", block)
         self.assertIn("upload-artifact.sh ci-gate", block)
-        self.assertNotIn("toJSON(needs)", block)
 
     def test_no_job_runs_business_tests_without_plan(self) -> None:
         # package 只依赖 build；其余业务 job 必须直接 needs plan。

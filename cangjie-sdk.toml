@@ -1,0 +1,12 @@
+# 仓颉 SDK 版本固定（cjv 版本管理器，https://github.com/Zxilly/cjv）。
+#
+# CI 与本地开发共用：在仓库根执行 `cjv install -c stdx` 即安装下述工具链与
+# stdx 组件；`cjv` 代理命令（cjc/cjpm）会按当前目录向上查找本文件自动选版。
+#
+# channel 使用精确版本（cjv 的版本选择器 `1.2` 会解析到最新的 1.2.x，例如
+# 1.2.1，与 lint baseline / toolchain/versions.toml 的 1.2.0 漂移，因此固定
+# 完整版本号）。版本须与 toolchain/versions.toml 的 server/desktop 及各
+# cjpm.toml 的 cjc-version 保持一致；升级 SDK 时同步修改并提交。
+[toolchain]
+channel = "1.2.0"
+components = ["stdx"]
