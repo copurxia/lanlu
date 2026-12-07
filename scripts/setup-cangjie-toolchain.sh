@@ -7,9 +7,10 @@
 #
 # 对 setup-cangjie 的调用方契约：
 #   - cjc/cjpm 进入 PATH（写 GITHUB_PATH）；
-#   - 注入 CANGJIE_STDX_PATH_STATIC（指向包含 stdx/ 的目录）与
-#     CANGJIE_STDX_PATH（写 GITHUB_ENV），原 "Export CANGJIE_STDX_PATH" step
-#     的 ${CANGJIE_STDX_PATH_STATIC}/stdx 继续可用。
+#   - 注入 CANGJIE_STDX_PATH_STATIC（指向 <stdx 根>/linux_x86_64_cjnative/static，
+#     其下是 stdx/ 扁平目录）与 CANGJIE_STDX_PATH（写 GITHUB_ENV，直接指向该扁平
+#     目录），原 "Export CANGJIE_STDX_PATH" step 的 ${CANGJIE_STDX_PATH_STATIC}/stdx
+#     继续可用且与 setup-cangjie 同层级。
 set -eux
 
 CANGJIE_URL="${CANGJIE_URL:?需要仓库变量 CANGJIE_URL}"
@@ -84,8 +85,18 @@ test -x "$PREFIX/cangjie/bin/cjc"
 test -d "$PREFIX/stdx-root/stdx/linux_x86_64_cjnative/static/stdx"
 
 if [ -n "${GITHUB_ENV:-}" ]; then
-  echo "CANGJIE_STDX_PATH_STATIC=$PREFIX/stdx-root" >> "$GITHUB_ENV"
-  echo "CANGJIE_STDX_PATH=$PREFIX/stdx-root/stdx" >> "$GITHUB_ENV"
+  # 层级必须与 Zxilly/setup-cangjie 一致（.github/workflows/build.yml 的
+  # "Export CANGJIE_STDX_PATH" 注释）：CANGJIE_STDX_PATH_STATIC 指向 .../static，
+  # 调用方 step 取 ${CANGJIE_STDX_PATH_STATIC}/stdx 得到含 stdx.*.cjo / libstdx*.a
+  # 的扁平目录。manifest 的 bin-dependencies.path-option = ["${CANGJIE_STDX_PATH}"]
+  # 与 ignite 的同名配置都按这一层级解析 stdx 二进制依赖。
+  # 此前写成 $PREFIX/stdx-root，CI 实际得到 /opt/stdx-root/stdx（其下才是
+  # linux_x86_64_cjnative/static/stdx），高出两级，cjpm 解析不到 stdx：
+  # server-test 报 "root package 'ignite' imports package 'stdx.compress.zlib'
+  # in its source code, but it is not added as a dependency"（run 1839/1843）。
+  STDX_STATIC="$PREFIX/stdx-root/stdx/linux_x86_64_cjnative/static"
+  echo "CANGJIE_STDX_PATH_STATIC=$STDX_STATIC" >> "$GITHUB_ENV"
+  echo "CANGJIE_STDX_PATH=$STDX_STATIC/stdx" >> "$GITHUB_ENV"
   # 与 setup-cangjie / envsetup.sh 对齐：SDK 自带可执行文件（cjpm/cjc 等）运行时
   # 需要 libcangjie-runtime.so 等共享库（在 runtime/lib/<target>），cjfmt/cjlint
   # 需要 tools/lib。原 Zxilly/setup-cangjie 会注入 CANGJIE_HOME 与 LD_LIBRARY_PATH；

@@ -76,9 +76,10 @@ func migrationsEmptySchemaUpTest(): Unit {
             scalarText(db, "SELECT version FROM schema_migrations WHERE version LIKE 'V%' ORDER BY version ASC LIMIT 1", []),
             "V001"
         )
+        // 维护约定同上：新增迁移版本时同步更新这里的期望值（V031 已注册，见 registry）。
         @Expect(
             scalarText(db, "SELECT version FROM schema_migrations WHERE version LIKE 'V%' ORDER BY version DESC LIMIT 1", []),
-            "V030"
+            "V031"
         )
     })
 }
