@@ -532,7 +532,14 @@ jobs:
           # build-script-cache/ 都以 CWD 为基准，必须进入包目录再跑。
           # git 的 pathspec 相对 CWD 解析，故此处 cjpm.lock 即 apps/server/cjpm.lock。
           cd apps/server
-          cjpm update
+          # gitcode 等依赖源偶发 "Recv failure: Connection reset by peer"，cjpm 自身
+          # 不重试，直接把 job 拖红（run 1847）。与上面 fetch 同款退避重试 3 次。
+          update_ok=0
+          for attempt in 1 2 3; do
+            if cjpm update; then update_ok=1; break; fi
+            [ "$attempt" -lt 3 ] && { echo "::warning::cjpm update 第 $attempt 次失败，退避重试"; sleep $((attempt * 15)); }
+          done
+          [ "$update_ok" -eq 1 ] || { echo "::error::cjpm update 连续 3 次失败" >&2; exit 1; }
           if ! git diff --exit-code -- cjpm.lock; then
             git diff -- cjpm.lock || true
             echo "::error::cjpm.lock changed during dependency resolution; migrate and commit the lock before testing"
@@ -801,7 +808,14 @@ jobs:
           # PR6：manifest 在 apps/server。C 桥仍从仓库根预生成（路径不变），
           # 但 cjpm 的 target/ 与 build-script-cache/ 跟随 CWD，必须进包目录。
           cd apps/server
-          cjpm update
+          # gitcode 等依赖源偶发 "Recv failure: Connection reset by peer"，cjpm 自身
+          # 不重试，直接把 job 拖红（run 1847 server-test）。退避重试 3 次。
+          update_ok=0
+          for attempt in 1 2 3; do
+            if cjpm update; then update_ok=1; break; fi
+            [ "$attempt" -lt 3 ] && { echo "::warning::cjpm update 第 $attempt 次失败，退避重试"; sleep $((attempt * 15)); }
+          done
+          [ "$update_ok" -eq 1 ] || { echo "::error::cjpm update 连续 3 次失败" >&2; exit 1; }
           if ! git diff --exit-code -- cjpm.lock; then
             git diff -- cjpm.lock || true
             echo "::error::cjpm.lock changed during dependency resolution; migrate and commit the lock before building"

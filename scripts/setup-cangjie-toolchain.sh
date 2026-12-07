@@ -50,13 +50,30 @@ if ! command -v wget >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
   $SUDO apt-get install -y --no-install-recommends wget unzip
 fi
 
-# 1) 安装 cjv 本体（固定版本；GitCode 镜像优先，失败回退 GitHub 源）
+# 1) 安装 cjv 本体（固定版本）。runner 出口对 GitCode/GitHub 的 release 资源域名
+#    偶发 "Recv failure: Connection reset by peer"（run 1847：build 容器内两源在
+#    10 秒内相继被重置），单次失败不代表源不可用——两源交替，最多 4 次。
+#    容器 job 的 HOME 是临时的，每次都要重新下载 cjv 本体，这里必须稳。
 if [ ! -x "$CJV_HOME/bin/cjv" ]; then
-  if ! wget -qO- https://cjv.zxilly.com/install.sh \
-       | sh -s -- --mirror --version "$CJV_VERSION" -y --default-toolchain none --no-modify-path; then
-    echo "::warning::cjv 镜像安装失败，回退 GitHub 源"
-    wget -qO- https://cjv.zxilly.com/install.sh \
-      | sh -s -- --version "$CJV_VERSION" -y --default-toolchain none --no-modify-path
+  installed=0
+  for attempt in 1 2 3 4; do
+    if [ $((attempt % 2)) -eq 1 ]; then
+      source_args="--mirror"; source_name=GitCode
+    else
+      source_args=""; source_name=GitHub
+    fi
+    echo "cjv 安装第 $attempt 次（源：$source_name）"
+    if wget -qO- https://cjv.zxilly.com/install.sh \
+         | sh -s -- $source_args --version "$CJV_VERSION" -y --default-toolchain none --no-modify-path; then
+      installed=1
+      break
+    fi
+    echo "::warning::cjv 安装失败（$source_name），$((attempt * 10))s 后换源重试"
+    sleep $((attempt * 10))
+  done
+  if [ "$installed" -ne 1 ]; then
+    echo "::error::cjv 本体安装失败（GitCode/GitHub 各重试 2 次）" >&2
+    exit 1
   fi
 fi
 export PATH="$CJV_HOME/bin:$PATH"
