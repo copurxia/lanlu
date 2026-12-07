@@ -86,6 +86,24 @@ test -d "$PREFIX/stdx-root/stdx/linux_x86_64_cjnative/static/stdx"
 if [ -n "${GITHUB_ENV:-}" ]; then
   echo "CANGJIE_STDX_PATH_STATIC=$PREFIX/stdx-root" >> "$GITHUB_ENV"
   echo "CANGJIE_STDX_PATH=$PREFIX/stdx-root/stdx" >> "$GITHUB_ENV"
+  # 与 setup-cangjie / envsetup.sh 对齐：SDK 自带可执行文件（cjpm/cjc 等）运行时
+  # 需要 libcangjie-runtime.so 等共享库（在 runtime/lib/<target>），cjfmt/cjlint
+  # 需要 tools/lib。原 Zxilly/setup-cangjie 会注入 CANGJIE_HOME 与 LD_LIBRARY_PATH；
+  # 国内化替换脚本只写了 PATH，导致 server-test/orm-test 的 `cjpm update` 直接报
+  # "cjpm: error while loading shared libraries: libcangjie-runtime.so"（run 1839）。
+  # 保留步骤内已有的 LD_LIBRARY_PATH（如 client-next 的 lwp 路径）。
+  SDK_ROOT="$PREFIX/cangjie"
+  lib_path=""
+  for d in "$SDK_ROOT/runtime/lib/linux_x86_64_cjnative" "$SDK_ROOT/tools/lib"; do
+    if [ -d "$d" ]; then
+      lib_path="${lib_path:+$lib_path:}$d"
+    fi
+  done
+  if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+    lib_path="${lib_path:+$lib_path:}$LD_LIBRARY_PATH"
+  fi
+  echo "CANGJIE_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+  echo "LD_LIBRARY_PATH=$lib_path" >> "$GITHUB_ENV"
 fi
 if [ -n "${GITHUB_PATH:-}" ]; then
   echo "$PREFIX/cangjie/bin" >> "$GITHUB_PATH"

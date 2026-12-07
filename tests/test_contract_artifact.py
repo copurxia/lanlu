@@ -32,8 +32,8 @@ class ContractArtifactTests(unittest.TestCase):
     def test_artifact_is_canonical(self) -> None:
         self.assertEqual(self.spec_text, c.canonical_json_text(self.spec))
 
-    def test_artifact_declares_openapi_30(self) -> None:
-        self.assertEqual(self.spec["openapi"], "3.0.0")
+    def test_artifact_declares_openapi_31(self) -> None:
+        self.assertEqual(self.spec["openapi"], "3.1.0")
         self.assertEqual(self.spec["info"]["version"], "1.0.0")
 
     def test_p0_coverage_and_fixture_schemas(self) -> None:
