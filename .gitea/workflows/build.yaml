@@ -373,6 +373,10 @@ jobs:
       PG_DSN: postgres://pgtest@127.0.0.1:5432/lanlutest?sslmode=disable
       XMAKE_ROOT: "y"
       WASMEDGE_REPO_DIR: ${{ github.workspace }}/build-script-cache/WasmEdge
+      # cjpm test 的 pre-build 会全量编译 wasmedge_ffi（cjc 1.2.0 使 build-script
+      # 缓存失效）；build_native.sh 默认 -j$(nproc) 会 OOM（run 1849 server-test
+      # 实测），与 build job 同款限并行。
+      WASMEDGE_BUILD_JOBS: "2"
     steps:
       - name: Check out repository code
         env:
