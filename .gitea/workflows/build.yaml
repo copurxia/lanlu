@@ -2050,7 +2050,7 @@ jobs:
             if bash scripts/download-artifact.sh "summary-$job" "target/ci-summaries/$job"; then
               echo "summary: $job"
             else
-              echo "::warning::summary-$job 不可用（job 可能被跳过或 ARTIFACT_TOKEN 未配置）"
+              echo "::warning::summary-$job 不可用（job 被跳过，或该 job 的 artifact 上传失败——正常走原生 artifact 服务，不再依赖 ARTIFACT_TOKEN）"
             fi
           done
           echo "needs: $(cat target/ci/needs.json)"
