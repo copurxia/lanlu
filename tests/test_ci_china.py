@@ -114,11 +114,22 @@ class ScriptTests(unittest.TestCase):
             text.index("command -v rustup >/dev/null 2>&1 || official_install"),
         )
 
-    def test_upload_script_uses_instance_packages_api(self):
+    def test_upload_script_prefers_native_artifacts_with_packages_fallback(self):
+        # 首选原生 artifact 服务：run 级 ACTIONS_RUNTIME_TOKEN 不需要任何 secret，
+        # 也绕开自动 token 没有 package 写权限的限制（forgejo/forgejo#3571）。
         text = (ROOT / "scripts" / "upload-artifact.sh").read_text(encoding="utf-8")
+        self.assertIn("ACTIONS_RUNTIME_TOKEN", text)
+        self.assertIn("/api/actions_pipeline", text)
+        # 回退通道必须保留：老 runner / 非 Actions 环境下仍要能工作。
         self.assertIn("/api/packages/", text)
         self.assertIn("ARTIFACT_TOKEN", text)
         self.assertIn("CLONE_TOKEN", text)
+
+    def test_download_script_mirrors_upload_backends(self):
+        text = (ROOT / "scripts" / "download-artifact.sh").read_text(encoding="utf-8")
+        self.assertIn("ACTIONS_RUNTIME_TOKEN", text)
+        self.assertIn("/api/actions_pipeline", text)
+        self.assertIn("/api/packages/", text)
 
     def test_cangjie_script_uses_cjv_pinned_version_and_action_compatible_env(self):
         text = (ROOT / "scripts" / "setup-cangjie-toolchain.sh").read_text(

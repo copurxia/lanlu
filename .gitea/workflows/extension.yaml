@@ -148,7 +148,7 @@ jobs:
           pnpm run typecheck
 
       - name: Archive extension artifacts
-        # 替代 actions/upload-artifact@v3（境外拉取不可靠），走实例 Packages API。
+        # 替代 actions/upload-artifact@v3（境外拉取不可靠），走本实例原生 artifact 服务（Packages API 仅作回退）。
         env:
           CLONE_TOKEN: ${{ github.token }}
           ARTIFACT_TOKEN: ${{ secrets.ARTIFACT_TOKEN || github.token }}

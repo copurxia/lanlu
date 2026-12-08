@@ -10,7 +10,7 @@ crates.io 等）不可靠：轻则下载慢，重则 job 在 `Set up job` 阶段
 
 | 境外依赖 | 原形式 | 现形式 |
 | --- | --- | --- |
-| `actions/upload-artifact@v3` ×5、`download-artifact@v3` ×1 | uses: 境外拉取 + GitHub Artifact API | `scripts/upload-artifact.sh` / `download-artifact.sh`，走本实例 Generic Packages API（`/api/packages/{owner}/generic/...`） |
+| `actions/upload-artifact@v3` ×5、`download-artifact@v3` ×1 | uses: 境外拉取 + GitHub Artifact API | `scripts/upload-artifact.sh` / `download-artifact.sh`，首选本实例**原生 artifact 服务**（`/api/actions_pipeline/...`，用 runner 注入的 `ACTIONS_RUNTIME_TOKEN`，无需 secret）；仅当该 token 缺失时回退 Generic Packages API（`/api/packages/{owner}/generic/...`） |
 | `Zxilly/setup-cangjie@v3` ×3 | uses: 境外拉取 + SDK 境外下载 | `scripts/setup-cangjie-toolchain.sh`，URL 取仓库变量 `vars.CANGJIE_URL` / `vars.STDX_URL`（国内源，client-next job 已在用） |
 | `actions/setup-node@v4` ×2 | uses: + nodejs.org | npmmirror（`npmmirror.com/mirrors/node/`）钉版本解包 |
 | `actions/setup-python@v5` ×1 | uses: 境外拉取 | 系统 python3（guards 只用标准库），缺失时 apt 安装 |
@@ -50,6 +50,6 @@ crates.io 等）不可靠：轻则下载慢，重则 job 在 `Set up job` 阶段
 
 | 名称 | 用途 | 权限要求 |
 | --- | --- | --- |
-| `ARTIFACT_TOKEN`（secret） | upload/download-artifact.sh 调 Packages API | package:write；未配置时回退 Actions 默认 token，若 CI 里 401 `reqPackageAccess` 则必须配置 |
+| `ARTIFACT_TOKEN`（secret） | **仅回退通道**用：`ACTIONS_RUNTIME_TOKEN` 缺失时 upload/download-artifact.sh 才走 Packages API | package:write。**正常情况不需要配**：自动 token 没有 package 写权限（forgejo/forgejo#3571，v16 才计划支持），但原生 artifact 服务用的是 run 级临时凭证，不走 package registry |
 | `NIGHTLY_SYNC_TOKEN`（secret） | merge-window workflow 每周回流 main | repo main 写权限 |
 | `vars.CANGJIE_URL` / `vars.STDX_URL`（仓库变量） | setup-cangjie-toolchain.sh | 国内可直连的 SDK / STDx 下载地址 |
