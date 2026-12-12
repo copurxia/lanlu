@@ -502,16 +502,21 @@ jobs:
           set -eux
           mkdir -p build-script-cache
           # 上行动网抖动时 clone 会静默挂住（run 1490/1506 各出现一次，其中一次挂 22 分钟
-          # 占死单 runner）。加 300s 看门狗 + 单次重试：第一次的失败输出已由 set -x 留在
-          # 日志里，第二次仍失败则显式退出，不掩盖真实错误。
+          # 占死单 runner）。加 300s 看门狗。github.com 出口还会偶发
+          # "Recv failure: Connection reset by peer"（run 1859：server-test 与 build 的
+          # 两次尝试在 5 秒内相继被重置，直接拖红 job），单次重试的窗口太短——改为
+          # 最多 5 次、逐次退避（15/30/45/60s，合计约 2.5 分钟）。每次失败输出都由
+          # set -x 留在日志里，仍全部失败则显式退出，不掩盖真实错误。
           clone_wasmedge() {
             timeout 300 git clone https://github.com/WasmEdge/WasmEdge build-script-cache/WasmEdge
           }
-          if ! clone_wasmedge; then
-            echo "::warning::WasmEdge clone 首次失败或超时，清理残留后重试一次"
+          clone_ok=0
+          for attempt in 1 2 3 4 5; do
+            if clone_wasmedge; then clone_ok=1; break; fi
             rm -rf build-script-cache/WasmEdge
-            clone_wasmedge
-          fi
+            [ "$attempt" -lt 5 ] && { echo "::warning::WasmEdge clone 第 $attempt 次失败或超时，退避重试"; sleep $((attempt * 15)); }
+          done
+          [ "$clone_ok" -eq 1 ] || { echo "::error::WasmEdge clone 连续 5 次失败" >&2; exit 1; }
 
       - name: Pre-generate C bridge static libs
         run: |
@@ -769,16 +774,21 @@ jobs:
           set -eux
           mkdir -p build-script-cache
           # 上行动网抖动时 clone 会静默挂住（run 1490/1506 各出现一次，其中一次挂 22 分钟
-          # 占死单 runner）。加 300s 看门狗 + 单次重试：第一次的失败输出已由 set -x 留在
-          # 日志里，第二次仍失败则显式退出，不掩盖真实错误。
+          # 占死单 runner）。加 300s 看门狗。github.com 出口还会偶发
+          # "Recv failure: Connection reset by peer"（run 1859：server-test 与 build 的
+          # 两次尝试在 5 秒内相继被重置，直接拖红 job），单次重试的窗口太短——改为
+          # 最多 5 次、逐次退避（15/30/45/60s，合计约 2.5 分钟）。每次失败输出都由
+          # set -x 留在日志里，仍全部失败则显式退出，不掩盖真实错误。
           clone_wasmedge() {
             timeout 300 git clone https://github.com/WasmEdge/WasmEdge build-script-cache/WasmEdge
           }
-          if ! clone_wasmedge; then
-            echo "::warning::WasmEdge clone 首次失败或超时，清理残留后重试一次"
+          clone_ok=0
+          for attempt in 1 2 3 4 5; do
+            if clone_wasmedge; then clone_ok=1; break; fi
             rm -rf build-script-cache/WasmEdge
-            clone_wasmedge
-          fi
+            [ "$attempt" -lt 5 ] && { echo "::warning::WasmEdge clone 第 $attempt 次失败或超时，退避重试"; sleep $((attempt * 15)); }
+          done
+          [ "$clone_ok" -eq 1 ] || { echo "::error::WasmEdge clone 连续 5 次失败" >&2; exit 1; }
       - name: Set Up Cangjie and build
         run: |
           export WASMEDGE_REPO_DIR="$PWD/build-script-cache/WasmEdge"
@@ -1401,6 +1411,12 @@ jobs:
             # rsproxy 镜像 static.rust-lang.org 整站布局，/rustup/update 会 404
             export RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup
             sh /tmp/lanlu-rustup-init.sh -y --profile minimal
+            # 注意顺序：先把工具链 bin 加进 PATH 再校验。rustup-init 只写 profile
+            # 文件，不改当前 shell 的 PATH；直接 command -v 会把刚装好的 rustup 误判
+            # 为失败，回退到被墙的官方源后整个 job 挂掉（run 1859 client-next-test
+            # 实测：日志里 "Rust is installed now" 之后紧跟 "rsproxy 安装失败"）。
+            # 与 scripts/setup-musl-toolchain.sh 的 run 1597 回归修法一致。
+            export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
             command -v rustup >/dev/null 2>&1 || {
               echo "rsproxy 安装失败，回退官方源"
               unset RUSTUP_DIST_SERVER RUSTUP_UPDATE_ROOT
