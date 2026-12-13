@@ -478,7 +478,7 @@ public class ArchiveController {
                 if (detail.hasError() || (detail.title.size == 0 && detail.pageCount <= 0)) {
                     let errMsg = if (detail.hasError()) { detail.errorMessage } else { "plugin returned empty result" }
                     ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
-                    ResponseView.errorJson(ctx, "Failed to fetch source detail: ${errMsg}")
+                    ResponseView.errorJson(ctx, "Failed to fetch source detail: ${errMsg}", 500)
                     return
                 }
 
@@ -790,7 +790,7 @@ public class ArchiveController {
                 if (result.hasError() || result.pages.size == 0) {
                     let errMsg = if (result.hasError()) { result.errorMessage } else { "plugin returned empty result" }
                     ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
-                    ResponseView.errorJson(ctx, "Failed to fetch source pages: ${errMsg}")
+                    ResponseView.errorJson(ctx, "Failed to fetch source pages: ${errMsg}", 500)
                     return
                 }
 
@@ -1367,6 +1367,14 @@ public class ArchiveController {
             "${archivePath}/${archive.filename}"
         }
 
+        // 文件夹类归档没有可下载的单体文件，直接报错比让底层读目录失败更清晰。
+        if (archive.archive_type == "folder") {
+            let errorResponse = "{\"operation\":\"download_archive\",\"error\":\"Folder archives cannot be downloaded as a single file\",\"success\":0}"
+            ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+            ResponseView.json(ctx, errorResponse)
+            return
+        }
+
         // 检查文件是否存在并读取文件内容
         try {
             // 对于文件访问，需要解析软链接到实际路径
@@ -1407,7 +1415,13 @@ public class ArchiveController {
             // 统一使用分块流式传输，避免一次性分配 fileSize 大小的 buffer
             downloadArchiveChunked(ctx, file, fileSize, archive.filename)
         } catch (e: Exception) {
-            let errorResponse = "{\"operation\":\"download_archive\",\"error\":\"Failed to read archive file: ${e.message}\",\"success\":0}"
+            // 底层错误信息含绝对路径，只进日志，不回给客户端。
+            logger.error(
+                "download archive failed",
+                ("arcid", id),
+                ("error", e.message)
+            )
+            let errorResponse = "{\"operation\":\"download_archive\",\"error\":\"Failed to read archive file\",\"success\":0}"
             ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
             ResponseView.json(ctx, errorResponse)
         }
@@ -1571,18 +1585,176 @@ public class ArchiveController {
             return
         }
 
-        // 获取查询参数
+        // 获取查询参数：path 优先；只给 page 时按页码解析条目（兼容 LANraragi 式调用）
         let pathParam = ctx.query("path")
         match (pathParam) {
             case Some(path) => getPageInternal(ctx, id, path)
             case None =>
-                let errorResponse = "{\"operation\":\"serve_page\",\"error\":\"No path specified.\",\"success\":0}"
-                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
-                ResponseView.json(ctx, errorResponse)
+                let pageRaw = (ctx.query("page") ?? "").trimAscii()
+                var pageNo: Int64 = 0
+                if (pageRaw.size > 0) {
+                    try { pageNo = Int64.parse(pageRaw) } catch (_: Exception) { pageNo = 0 }
+                }
+                if (pageNo > 0) {
+                    match (resolveEntryPathByPage(id, pageNo)) {
+                        case Some(resolved) => getPageInternal(ctx, id, resolved)
+                        case None =>
+                            let notFound = "{\"operation\":\"serve_page\",\"error\":\"Page not found\",\"success\":0}"
+                            ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
+                            ResponseView.json(ctx, notFound)
+                    }
+                } else {
+                    let errorResponse = "{\"operation\":\"serve_page\",\"error\":\"No path specified.\",\"success\":0}"
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.json(ctx, errorResponse)
+                }
         }
     }
 
     // GET /api/archives/{id}/cover
+    /**
+     * 只给出 page（1 基）时，按 /files 的稳定顺序解析该页对应的条目路径。
+     * 顺序与 getFiles 保持一致：先按 sort_index 升序（同值按原始顺序），再补足未排序项；
+     * 隐藏页不参与；同名多源（如同一页的 jpg/png）合并为一页并取偏好源。
+     */
+    private static func resolveEntryPathByPage(id: String, pageNo: Int64): Option<String> {
+        if (pageNo <= 0) {
+            return Option<String>.None
+        }
+        let archive = ArchiveDao.getArchiveById(id)
+        if (archive.id.size == 0) {
+            return Option<String>.None
+        }
+        let archivePath = getArchiveBasePath(archive.id)
+        if (archivePath.size == 0) {
+            return Option<String>.None
+        }
+        let fullArchivePath = if (archive.relative_path.size > 0) {
+            "${archivePath}/${archive.relative_path}/${archive.filename}"
+        } else {
+            "${archivePath}/${archive.filename}"
+        }
+        let actualPath = FileUtils.resolvePath(fullArchivePath)
+        let handler = ArchiveHandlerFactory.getInstance().getHandlerByType(archive.archive_type)
+        let entriesWithTitle = handler.listEntriesWithTitle(actualPath)
+
+        let pageMetadata = MetadataDao.listPageMetadata(id, includeAttachments: false)
+        var metadataByPath = HashMap<String, PageMetadataData>()
+        var metadataByPage = HashMap<Int32, PageMetadataData>()
+        for (meta in pageMetadata) {
+            let pathKey = meta.entry_path.trimAscii()
+            if (pathKey.size > 0 && !metadataByPath.contains(pathKey)) {
+                metadataByPath[pathKey] = meta
+            }
+            if (meta.page_number > 0 && !metadataByPage.contains(meta.page_number)) {
+                metadataByPage[meta.page_number] = meta
+            }
+        }
+
+        var withSort = ArrayList<ArchiveFilesPageItem>()
+        var withoutSort = ArrayList<ArchiveFilesPageItem>()
+        for (i in 0..entriesWithTitle.size) {
+            let href = entriesWithTitle[i][0]
+            let pageNumber = Int32(i + 1)
+            let fileType = if (ArchiveType.fromDb(archive.archive_type).defaultFileType() == "html") {
+                "html"
+            } else {
+                resolveArchiveFileType(archive.archive_type, href)
+            }
+            var hidden = false
+            var hasSort = false
+            var sortIndex: Int32 = 0
+            match (metadataByPath.get(href.trimAscii())) {
+                case Some(meta) =>
+                    hidden = meta.hidden_in_files
+                    if (meta.sort_index > 0) {
+                        hasSort = true
+                        sortIndex = meta.sort_index
+                    }
+                case None =>
+                    match (metadataByPage.get(pageNumber)) {
+                        case Some(meta) =>
+                            hidden = meta.hidden_in_files
+                            if (meta.sort_index > 0) {
+                                hasSort = true
+                                sortIndex = meta.sort_index
+                            }
+                        case None => ()
+                    }
+            }
+            if (hidden) {
+                continue
+            }
+            let item = ArchiveFilesPageItem()
+            item.href = href
+            item.fileType = fileType
+            item.originalIndex = pageNumber
+            item.title = entriesWithTitle[i][1]
+            item.hasSort = hasSort
+            item.sortIndex = sortIndex
+            if (hasSort) {
+                withSort.add(item)
+            } else {
+                withoutSort.add(item)
+            }
+        }
+
+        var ordered = ArrayList<ArchiveFilesPageItem>()
+        if (withSort.size > 0) {
+            var used = HashSet<Int64>()
+            while (Int64(used.size) < Int64(withSort.size)) {
+                var found = false
+                var bestIdx: Int64 = -1
+                var bestSort: Int32 = 0
+                var bestOrder: Int32 = 0
+                for (i in 0..withSort.size) {
+                    if (used.contains(i)) {
+                        continue
+                    }
+                    let item = withSort[i]
+                    if (!found || item.sortIndex < bestSort ||
+                        (item.sortIndex == bestSort && item.originalIndex < bestOrder)) {
+                        found = true
+                        bestIdx = i
+                        bestSort = item.sortIndex
+                        bestOrder = item.originalIndex
+                    }
+                }
+                if (!found) {
+                    break
+                }
+                ordered.add(withSort[bestIdx])
+                used.add(bestIdx)
+            }
+        }
+        for (item in withoutSort) {
+            ordered.add(item)
+        }
+
+        var groupDefaults = ArrayList<ArchiveFilesPageItem>()
+        var groupIndexByKey = HashMap<String, Int64>()
+        for (item in ordered) {
+            let groupKey = extractGroupKey(item)
+            if (groupKey.size <= 0) {
+                groupDefaults.add(item)
+                continue
+            }
+            match (groupIndexByKey.get(groupKey)) {
+                case Some(existingIndex) =>
+                    groupDefaults[existingIndex] = choosePreferredSource(groupDefaults[existingIndex], item)
+                case None =>
+                    groupIndexByKey[groupKey] = Int64(groupDefaults.size)
+                    groupDefaults.add(item)
+            }
+        }
+
+        let target = pageNo - 1
+        if (target < 0 || target >= Int64(groupDefaults.size)) {
+            return Option<String>.None
+        }
+        return Option<String>.Some(groupDefaults[target].href)
+    }
+
     public static func getCover(ctx: Ctx): Unit {
         let id = ctx.paramsOpt("id") ?? ""
 
@@ -1698,9 +1870,17 @@ public class ArchiveController {
                     ("range", "none"),
                     ("error", errorMsg)
                 )
+                // 条目不存在是客户端可纠正的错误（404），不是服务端故障。
+                let lowerErr = errorMsg.toAsciiLower()
+                let entryMissing = lowerErr.contains("not found") || lowerErr.contains("no such entry") || lowerErr.contains("does not exist")
                 CacheUtils.setNoCacheHeaders(ctx)
-                ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
-                ResponseView.json(ctx, "{\"operation\":\"serve_page\",\"error\":\"${errorMsg}\",\"success\":0}")
+                if (entryMissing) {
+                    ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
+                    ResponseView.json(ctx, "{\"operation\":\"serve_page\",\"error\":\"Entry not found: " + safePath + "\",\"success\":0}")
+                } else {
+                    ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
+                    ResponseView.json(ctx, "{\"operation\":\"serve_page\",\"error\":\"" + errorMsg + "\",\"success\":0}")
+                }
             }
         } catch (e: Exception) {
             logger.error(
@@ -2238,6 +2418,13 @@ public class ArchiveController {
                 var progress = try {
                     Int32.parse(pageParam)
                 } catch (e: Exception) {
+                    let errorResponse = "{\"operation\":\"update_progress\",\"error\":\"Invalid page number\",\"success\":0}"
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.json(ctx, errorResponse)
+                    return
+                }
+                // 负数不是合法页码：明确拒绝，避免被静默夹到 0 后返回成功。
+                if (progress < 0) {
                     let errorResponse = "{\"operation\":\"update_progress\",\"error\":\"Invalid page number\",\"success\":0}"
                     ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
                     ResponseView.json(ctx, errorResponse)

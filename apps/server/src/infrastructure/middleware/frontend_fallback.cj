@@ -34,6 +34,12 @@ public func frontendFallbackMiddleware(baseDir!: String = "frontend/out"): Handl
             return
         }
 
+        // API 路径的 404 由 bootstrap 的 notFound 处理器输出 JSON，
+        // 不能被前端静态回退改写成 text/plain。
+        if (ctx.path.startsWith("/api/")) {
+            return
+        }
+
         // 动态解析：设置变更无需重启即可生效（解析器自带短 TTL 缓存）
         let effectiveBaseDir = SystemSettingsService.resolveWebUiBaseDir(baseDir)
         let usingCustomWebUi = effectiveBaseDir != baseDir

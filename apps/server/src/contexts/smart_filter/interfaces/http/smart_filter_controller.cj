@@ -229,6 +229,18 @@ public class SmartFilterController {
                 return
             }
 
+            // query 是智能分类的实际过滤条件，为空会存出一条永远无意义的分类。
+            if (filter.query.trimAscii().size == 0) {
+                ctx.status(400)
+                ResponseView.errorJson(ctx, "query is required", 400)
+                return
+            }
+            if (filter.query.size > 2000) {
+                ctx.status(400)
+                ResponseView.errorJson(ctx, "query is too long (max 2000)", 400)
+                return
+            }
+
             if (filter.sort_order.size == 0) {
                 filter.sort_order = "desc"
             }

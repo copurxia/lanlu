@@ -289,6 +289,80 @@ public class UserDao {
     }
 
     /**
+     * 带“至少一个管理员”保护的降权操作。
+     * 返回：0=用户不存在；1=成功（含本来就不是管理员）；2=最后一个管理员，拒绝降权。
+     *
+     * 关键：在同一事务里用 SELECT ... FOR UPDATE 锁住目标行并计数，
+     * 避免两个管理员并发互相降权导致管理员数归零。
+     */
+    public static func updateUserRoleGuarded(userId: Int64, isAdmin: Bool): Int32 {
+        if (isAdmin) {
+            if (updateUserRole(userId, true)) { return 1 }
+            return 0
+        }
+        let ok = DatabaseConfig.withTransaction({ db =>
+            let lockSql = "SELECT id FROM users WHERE id = $1 FOR UPDATE"
+            let locked = db.rawOne<Int64>(lockSql, [vint(userId)], { r => r.getInt64(0) })
+            if (locked.isNone()) { return false }
+            let isAdminSql = "SELECT is_admin FROM users WHERE id = $1"
+            let alreadyFalse = match (db.rawOne<Bool>(isAdminSql, [vint(userId)], { r => r.getOrNullBool(0) ?? false })) {
+                case Some(v) => !v
+                case None => return false
+            }
+            if (alreadyFalse) { return true }
+            let countSql = "SELECT count(*) FROM users WHERE is_admin = true"
+            let adminCount = db.rawOne<Int64>(countSql, [], { r => r.getInt64(0) }) ?? 0
+            if (adminCount <= 1) {
+                return false
+            }
+            db.execRaw("UPDATE users SET is_admin = false WHERE id = $1", [vint(userId)])
+            return true
+        })
+        if (ok) { return 1 }
+        return lastAdminConflict(userId)
+    }
+
+    private static func lastAdminConflict(userId: Int64): Int32 {
+        // withTransaction 返回 false 既可能是“用户不存在”，也可能是“最后一个管理员”。
+        // 这里只读复查：用户仍存在即为后者。
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                match (db.rawOne<Int64>("SELECT id FROM users WHERE id = $1", [vint(userId)], { r => r.getInt64(0) })) {
+                    case Some(_) => return 2
+                    case None => return 0
+                }
+            case None => return 0
+        }
+    }
+
+    /**
+     * 带“至少一个管理员”保护的用户删除。
+     * 返回：0=用户不存在；1=成功；2=最后一个管理员（或删除自己），拒绝。
+     */
+    public static func deleteUserGuarded(userId: Int64, operatorId: Int64): Int32 {
+        // 删除自己仍然禁止（与既有行为一致）。
+        if (userId == operatorId) { return 2 }
+        let ok = DatabaseConfig.withTransaction({ db =>
+            let lockSql = "SELECT is_admin FROM users WHERE id = $1 FOR UPDATE"
+            let adminOpt = db.rawOne<Bool>(lockSql, [vint(userId)], { r => r.getOrNullBool(0) ?? false })
+            let isAdmin = match (adminOpt) {
+                case Some(v) => v
+                case None => return false
+            }
+            if (isAdmin) {
+                let countSql = "SELECT count(*) FROM users WHERE is_admin = true"
+                let adminCount = db.rawOne<Int64>(countSql, [], { r => r.getInt64(0) }) ?? 0
+                if (adminCount <= 1) { return false }
+            }
+            db.execRaw("DELETE FROM user_tokens WHERE user_id = $1", [vint(userId)])
+            let affected = db.execRaw("DELETE FROM users WHERE id = $1", [vint(userId)])
+            return affected > 0
+        })
+        if (ok) { return 1 }
+        return lastAdminConflict(userId)
+    }
+
+    /**
      * 重置用户密码
      */
     public static func resetUserPassword(userId: Int64, newPassword: String, pepper: String): Bool {

@@ -22,6 +22,16 @@ class CategoryUpsertReq <: JsonDeserializable<CategoryUpsertReq> {
     // Stored as raw JSON string (array/object); defaults to [].
     var plugins: String = "[]"
 
+    // 兼容 "3" / 3 / true / "true" 等写法：统一按原始标量文本读取。
+    private static func readScalarText(r: JsonReader): String {
+        let raw = String.fromUtf8(r.readValueBytes()).trimAscii()
+        if (raw.size >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
+            let inner = raw[1..raw.size - 1]
+            return inner.replace("\\\"", "\"").replace("\\\\", "\\").trimAscii()
+        }
+        return raw
+    }
+
     private static func readRawJson(r: JsonReader): String {
         match (r.peek()) {
             case Some(BeginObject) =>
@@ -51,10 +61,12 @@ class CategoryUpsertReq <: JsonDeserializable<CategoryUpsertReq> {
                             case "description" => res.description = r.readValue<String>()
                             case "icon" => res.icon = r.readValue<String>()
                             case "sort_order" =>
-                                let s = r.readValue<String>().trimAscii()
-                                try { res.sortOrder = Int32.parse(s) } catch (_: Exception) {}
+                                let s = readScalarText(r)
+                                if (s.size > 0) {
+                                    try { res.sortOrder = Int32.parse(s) } catch (_: Exception) {}
+                                }
                             case "enabled" =>
-                                let s = r.readValue<String>().trimAscii()
+                                let s = readScalarText(r).toAsciiLower()
                                 res.enabled = s == "true" || s == "1"
                             case "plugins" =>
                                 let raw = readRawJson(r).trimAscii()

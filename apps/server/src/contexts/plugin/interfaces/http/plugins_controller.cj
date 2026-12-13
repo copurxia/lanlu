@@ -53,7 +53,7 @@ public class PluginsController {
             ctx.json(result)
         } catch (e: Exception) {
             logger.error("获取插件列表失败")
-            ResponseView.errorJson(ctx, "Failed to get plugins: ${e.message}")
+            ResponseView.errorJson(ctx, "Failed to get plugins: ${e.message}", 500)
         }
     }
 
@@ -147,7 +147,7 @@ public class PluginsController {
             ctx.json(result)
         } catch (e: Exception) {
             logger.error("按类型获取插件失败")
-            ResponseView.errorJson(ctx, "Failed to get plugins by type: ${e.message}")
+            ResponseView.errorJson(ctx, "Failed to get plugins by type: ${e.message}", 500)
         }
     }
 
@@ -166,7 +166,8 @@ public class PluginsController {
 
         let plugin = PluginDao.getPluginByNamespace(namespace)
         if (plugin.namespace.size == 0) {
-            ResponseView.errorJson(ctx, "Plugin not found")
+            ctx.status(404)
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
             return
         }
 
@@ -190,7 +191,8 @@ public class PluginsController {
 
         let plugin = PluginDao.getPluginByNamespace(namespace)
         if (plugin.namespace.size == 0) {
-            ResponseView.errorJson(ctx, "Plugin not found")
+            ctx.status(404)
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
             return
         }
 
@@ -216,7 +218,8 @@ public class PluginsController {
 
         let plugin = PluginDao.getPluginByNamespace(namespace)
         if (plugin.namespace.size == 0) {
-            ResponseView.errorJson(ctx, "Plugin not found")
+            ctx.status(404)
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
             return
         }
 
@@ -250,7 +253,7 @@ public class PluginsController {
             response["message"] = "Plugin configuration updated successfully"
             ctx.json(buildJsonResponse(response))
         } else {
-            ResponseView.errorJson(ctx, "Failed to update plugin configuration")
+            ResponseView.errorJson(ctx, "Failed to update plugin configuration", 500)
         }
     }
 
@@ -283,6 +286,14 @@ public class PluginsController {
             return
         }
 
+        // 不存在的插件不能返回“成功”：否则前端会把 404 当成已生效。
+        let existing = PluginDao.getPluginByNamespace(namespace)
+        if (existing.namespace.size == 0) {
+            ctx.status(404)
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
+            return
+        }
+
         let success = PluginDao.setEnabled(namespace, enabled)
 
         if (success) {
@@ -290,7 +301,7 @@ public class PluginsController {
             ResponseView.successJson(ctx, "Plugin enabled status updated successfully")
         } else {
             logger.error("设置插件状态失败")
-            ResponseView.errorJson(ctx, "Failed to update plugin enabled status")
+            ResponseView.errorJson(ctx, "Failed to update plugin enabled status", 500)
         }
     }
 
@@ -355,7 +366,8 @@ public class PluginsController {
 
         let plugin = PluginDao.getPluginByNamespace(namespace)
         if (plugin.namespace.size == 0) {
-            ResponseView.errorJson(ctx, "Plugin not found")
+            ctx.status(404)
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
             return
         }
 
@@ -391,10 +403,16 @@ public class PluginsController {
             return
         }
 
+        // 插件不存在是可纠正的客户端错误（404），不是服务端故障。
+        if (PluginDao.getPluginByNamespace(namespace).namespace.size == 0) {
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
+            return
+        }
+
         let err = PluginManagerService.deletePlugin(namespace)
         if (err.size > 0) {
             logger.error("删除插件失败", [("namespace", namespace), ("error", err)])
-            ResponseView.errorJson(ctx, err)
+            ResponseView.errorJson(ctx, err, 500)
             return
         }
         logger.info("删除插件成功", [("namespace", namespace)])
@@ -489,11 +507,16 @@ public class PluginsController {
             // No body or invalid JSON; ignore.
         }
 
+        if (PluginDao.getPluginByNamespace(namespace).namespace.size == 0) {
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
+            return
+        }
+
         logger.info("开始更新插件", [("namespace", namespace)])
         let r = PluginManagerService.updateFromDatabase(namespace, force: force)
         if (!r.success) {
             logger.error("更新插件失败", [("namespace", namespace), ("error", r.message)])
-            ResponseView.errorJson(ctx, r.message)
+            ResponseView.errorJson(ctx, r.message, 500)
             return
         }
 
@@ -537,11 +560,16 @@ public class PluginsController {
             }
         } catch (_: Exception) {}
 
+        if (PluginDao.getPluginByNamespace(namespace).namespace.size == 0) {
+            ResponseView.errorJson(ctx, "Plugin not found", 404)
+            return
+        }
+
         logger.info("检查插件更新", [("namespace", namespace), ("force", force.toString())])
         let r = PluginManagerService.checkUpdateFromDatabase(namespace, force: force)
         if (!r.success) {
             logger.error("检查更新失败", [("namespace", namespace), ("error", r.message)])
-            ResponseView.errorJson(ctx, r.message)
+            ResponseView.errorJson(ctx, r.message, 500)
             return
         }
 

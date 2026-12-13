@@ -31,7 +31,7 @@ public class SourcePluginController {
             ctx.json(result)
         } catch (e: Exception) {
             logger.error("列出Source插件失败")
-            ResponseView.errorJson(ctx, "Failed to list source plugins: ${e.message}")
+            ResponseView.errorJson(ctx, "Failed to list source plugins: ${e.message}", 500)
         }
     }
 
@@ -78,7 +78,7 @@ public class SourcePluginController {
                         ctx.setHeader("Content-Type", "application/json")
                         ctx.sendString(json)
                     case None =>
-                        ResponseView.errorJson(ctx, "Source plugin not found or disabled: ${request.namespace}")
+                        ResponseView.errorJson(ctx, "Source plugin not found or disabled: ${request.namespace}", 404)
                 }
             case None =>
                 logger.error("解析Source请求失败", [
@@ -127,7 +127,7 @@ public class SourcePluginController {
         let sourceId = "source:${namespace}:${remoteId}"
         let taskId = SourcePluginExecutionService.downloadArchive(sourceId, categoryId, kind)
         if (taskId <= 0) {
-            ResponseView.errorJson(ctx, "Failed to create download task")
+            ResponseView.errorJson(ctx, "Failed to create download task", 500)
             return
         }
 

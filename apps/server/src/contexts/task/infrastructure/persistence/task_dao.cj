@@ -477,6 +477,48 @@ public class TaskDao {
     }
 
     /**
+     * 只更新阶段与进度，不改主状态（仍要求任务处于 running）。
+     *
+     * 供 HTTP 线程在分片上传收尾时使用：HTTP 线程不持有 worker 租约，
+     * 不能走 fenced 终态写入；终态由持租约的占位 runner 自己落。
+     */
+    public static func updateTaskPhaseAndProgress(id: Int64, phase: String, progress: Int32, message: String): Bool {
+        let logger = getLogger("task_dao")
+        if (phase.trimAscii().size == 0) {
+            return false
+        }
+        let params: Array<Value> = [
+            vtext(phase),
+            vint(Int64(progress)),
+            vtext(message),
+            vint(id)
+        ]
+        let sql = """
+            UPDATE tasks
+            SET phase = $1, progress = $2, message = $3
+            WHERE id = $4 AND status = 'running'
+        """
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let affected = db.execRaw(sql, params)
+                    if (affected > 0) {
+                        let eventHub = TaskEventHub.getInstance()
+                        eventHub.publishTaskChanged(id)
+                        eventHub.publishTaskProgress(id)
+                    }
+                    return affected > 0
+                } catch (e: Exception) {
+                    logger.error("更新任务阶段失败", ("id", id.toString()), ("error", e.message))
+                    return false
+                }
+            case None =>
+                logger.error("无法创建数据库连接")
+                return false
+        }
+    }
+
+    /**
      * 定期清理超时的上传占位任务（running 且 timeout_at 已过期）
      */
     public static func failTimedOutUploadTasks(): Int64 {

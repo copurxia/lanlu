@@ -62,7 +62,19 @@ public func vint(x: Int64): Value { Value.VInt(x) }
 public func vtext(s: String): Value { Value.VText(s) }
 public func vbool(b: Bool): Value { Value.VBool(b) }
 public func vfloat(x: Float64): Value { Value.VFloat(x) }
-public func vjson(s: String): Value { Value.VJson(s) }
+/**
+ * JSONB 列绑定。
+ *
+ * 空串不是合法 JSON，直接绑定会让 PostgreSQL 报
+ * "invalid input syntax for type json"（参数为空串时整条 INSERT 失败）。
+ * 这里把空串/纯空白归一化为 "{}"，语义等价于“没有参数”。
+ */
+public func vjson(s: String): Value {
+    if (s.trimAscii().size == 0) {
+        return Value.VJson("{}")
+    }
+    return Value.VJson(s)
+}
 public func varr(elems: Array<Value>): Value { Value.VArr(elems) }
 public func vbytes(b: Array<UInt8>): Value { Value.VBytes(b) }
 public func vtimestamp(us: Int64): Value { Value.VTimestamp(us) }

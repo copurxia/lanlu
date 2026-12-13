@@ -22,13 +22,44 @@ private func poolBorrowTimeoutMessage(errMsg: String): String {
     return ""
 }
 
+// 查询串/路径里的非法百分号转义（例如 filter=%%）由框架解析阶段抛出。
+// 这是客户端可纠正的输入错误，应降级为 400，而不是计入 5xx。
+private func isInvalidUrlEncoding(errMsg: String): Bool {
+    let msg = errMsg.toAsciiLower()
+    return msg.contains("invalid url escape") || msg.contains("percent-encoding") || msg.contains("url escape")
+}
+
+// 安全响应头：只增不改，不触碰 body/状态码。
+// CSP 需要前端配合（内联脚本/第三方资源），先不启用，后续以 report-only 起步。
+private func securityHeadersMiddleware(): Handler {
+    { ctx =>
+        ctx.setHeader("X-Content-Type-Options", "nosniff")
+        ctx.setHeader("X-Frame-Options", "SAMEORIGIN")
+        ctx.setHeader("Referrer-Policy", "same-origin")
+        ctx.next()
+    }
+}
+
 public func installObservabilityMiddleware(app: App): Unit {
     app.use(requestIdMiddleware(config: RequestIdConfig()))
+    app.use(securityHeadersMiddleware())
+    app.use(corsMiddleware())
     app.use(recoverMiddleware(config: RecoverConfig(
         customHandler: { ctx, e =>
             let requestId = ctx.getLocal("request_id") ?? "-"
             // 连接池借出超时（postgresql-driver P1001）：过载时快速失败为 503，
             // 而非无限排队拖慢全站。
+            if (isInvalidUrlEncoding(e.message)) {
+                recoverLogger.warn(
+                    "Invalid URL encoding rejected",
+                    ("request_id", requestId),
+                    ("method", ctx.method),
+                    ("path", ctx.path)
+                )
+                ctx.status(400)
+                ResponseView.errorJson(ctx, "invalid URL encoding", 400)
+                return
+            }
             let poolTimeout = poolBorrowTimeoutMessage(e.message)
             if (poolTimeout.size > 0) {
                 recoverLogger.warn(

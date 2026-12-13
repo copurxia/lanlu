@@ -235,6 +235,16 @@ public class CronController {
             return
         }
 
+        // 先判存在：deleteScheduledTask 对不存在的 id 也会返回 true，
+        // 直接返回 {success:true} 会让调用方误以为删掉了。
+        match (ScheduledTaskModel.getById(id)) {
+            case None =>
+                ctx.status(404)
+                ctx.json("{\"success\":false,\"error\":\"Task not found\"}")
+                return
+            case Some(_) => ()
+        }
+
         let service = CronService.getInstance()
         if (service.deleteScheduledTask(id)) {
             ctx.json("{\"success\":true}")
@@ -264,12 +274,26 @@ public class CronController {
             return
         }
 
+        // 先区分“不存在”和“已禁用”：禁用任务不该被手动触发，也不该报 404 混淆排障。
+        match (ScheduledTaskModel.getById(id)) {
+            case Some(task) =>
+                if (!task.enabled) {
+                    ctx.status(409)
+                    ctx.json("{\"success\":false,\"error\":\"Task is disabled\"}")
+                    return
+                }
+            case None =>
+                ctx.status(404)
+                ctx.json("{\"success\":false,\"error\":\"Task not found\"}")
+                return
+        }
+
         let service = CronService.getInstance()
         if (service.triggerTaskNow(id)) {
             ctx.json("{\"success\":true,\"message\":\"Task triggered\"}")
         } else {
-            ctx.status(404)
-            ctx.json("{\"success\":false,\"error\":\"Task not found or failed to trigger\"}")
+            ctx.status(500)
+            ctx.json("{\"success\":false,\"error\":\"Failed to trigger task\"}")
         }
     }
 

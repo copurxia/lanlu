@@ -423,6 +423,19 @@ public class ScanArchiveTaskRunner {
 
             let success = ArchiveDao.insertArchive(archiveId, defaultTitle, fileName, fileSize, relativePath, archiveType, categoryId, pageCount)
             if (!success) {
+                // 归档 ID 是内容级唯一键：同一文件被另一个分类再次扫描时会撞唯一键。
+                // 这不是故障，而是“该归档已存在”，按跳过处理，避免整个扫描任务被判失败重试。
+                let existing = ArchiveDao.getArchiveById(archiveId)
+                if (existing.id.size > 0) {
+                    logger.info(
+                        "Archive already exists (duplicate arcid), skipping insert",
+                        ("archive_id", archiveId),
+                        ("file_path", filePath),
+                        ("existing_category_id", existing.category_id.toString())
+                    )
+                    TaskMetrics.incCounter("scan_skip_total{reason=duplicate_arcid}")
+                    return ProcessResultData(true, existing.id, "")
+                }
                 return ProcessResultData(false, "", "Failed to create archive record in database")
             }
 

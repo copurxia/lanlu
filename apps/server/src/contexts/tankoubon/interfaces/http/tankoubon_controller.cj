@@ -67,11 +67,42 @@ public class TankoubonController {
     /**
      * 创建新单行本
      */
+    /** 从 JSON body 里取 name（兼容只传 body 的调用方）。 */
+    private static func extractNameFromBody(body: String): String {
+        if (body.trimAscii().size == 0) {
+            return ""
+        }
+        try {
+            var buf = ByteBuffer()
+            unsafe { buf.write(body.rawData()) }
+            let r = JsonReader(buf)
+            if (r.peek() == Some(BeginObject)) {
+                r.startObject()
+                while (r.peek() != EndObject) {
+                    let k = r.readName()
+                    if (k == "name") {
+                        return r.readValue<String>().trimAscii()
+                    }
+                    r.skip()
+                }
+                r.endObject()
+            }
+        } catch (_: Exception) {
+            ()
+        }
+        return ""
+    }
+
     public static func createTankoubon(ctx: Ctx) {
-        let name = ctx.query("name") ?? ""
-        
+        // query 优先，其次 body；两者都支持，避免调用方只能拼 query。
+        var name = (ctx.query("name") ?? "").trimAscii()
+        if (name.size == 0) {
+            name = extractNameFromBody(ctx.bodyString())
+        }
+
         if (name.size == 0) {
             let errorResponse = "{\"error\":\"Tankoubon name not specified.\",\"operation\":\"create_tankoubon\",\"success\":0}"
+            ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
             ctx.json(errorResponse)
             return
         }

@@ -729,12 +729,27 @@ public class TagController {
 
             let id = TagDao.create(namespace, name, translations, links)
             if (id == 0) {
+                // TagDao.create 在唯一键冲突时返回 0（异常被吞），这里按是否存在区分 409 与真实故障。
+                match (TagDao.getByNamespaceName(namespace, name)) {
+                    case Some(_) =>
+                        ctx.status(409)
+                        ResponseView.errorJson(ctx, "tag already exists", 409)
+                        return
+                    case None => ()
+                }
                 ctx.status(500)
                 ResponseView.errorJson(ctx, "Create failed", 500)
                 return
             }
             ResponseView.successJson(ctx, "{\"success\":1,\"id\":${id.toString()}}", "创建成功")
         } catch (e: Exception) {
+            // 唯一键冲突是可纠正的客户端错误，不应计为 5xx。
+            if (e.message.contains("duplicate key value violates unique constraint")) {
+                logger.warn("adminCreate 标签已存在", ("error", e.message))
+                ctx.status(409)
+                ResponseView.errorJson(ctx, "tag already exists", 409)
+                return
+            }
             logger.error("adminCreate异常", ("error", e.message))
             ctx.status(500)
             ResponseView.errorJson(ctx, "Internal error", 500)

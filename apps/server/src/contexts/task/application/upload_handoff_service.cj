@@ -78,7 +78,17 @@ public class UploadHandoffService {
         TaskPoolService.getInstance().notifyTaskAvailable()
         TaskIO.appendLog(taskId, "all chunks uploaded; spawned asset_upload_process=${processTask.id}")
         TaskIO.writeOutput(taskId, buildAssetUploadPlaceholderOutput(processTask.id))
-        TaskModel.completeTaskWithPhase(taskId, "asset_upload completed", "handoff_completed")
+        // 本方法跑在 HTTP 线程上，没有 worker 租约，fenced 终态写入必然被拒绝。
+        // 这里只把阶段推进到 handoff_completed，终态交给持租约的占位 runner 落。
+        let marked = TaskDao.updateTaskPhaseAndProgress(
+            taskId,
+            "handoff_completed",
+            70,
+            "分片上传完成，等待处理任务"
+        )
+        if (!marked) {
+            TaskIO.appendLog(taskId, "warn: failed to mark handoff_completed (task not running?)")
+        }
         return true
     }
 

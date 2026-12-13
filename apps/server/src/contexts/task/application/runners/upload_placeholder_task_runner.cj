@@ -2,6 +2,7 @@ package lanlu.contexts.task.application.runners
 
 import stdx.log.*
 import lanlu.contexts.task.*
+import lanlu.contexts.task.domain.*
 import lanlu.contexts.task.infrastructure.persistence.*
 import lanlu.shared.utils.*
 
@@ -36,7 +37,15 @@ public class UploadPlaceholderTaskRunner {
             }
 
             if (task.phase == "handoff_completed" || task.phase == "phase_completed") {
-                TaskIO.appendLog(taskId, "${placeholderTaskType} task phase completed; release worker")
+                // 终态只能由持租约的 worker 写：HTTP 线程只推进 phase，这里补上完成。
+                if (!isTerminalStatus(task.status)) {
+                    let output = TaskIO.readOutput(taskId)
+                    let result = if (output.trimAscii().size > 0) { output } else { "${placeholderTaskType} completed" }
+                    let done = TaskModel.completeTaskWithPhase(taskId, result, task.phase)
+                    TaskIO.appendLog(taskId, "${placeholderTaskType} task phase completed; finalize=${done}")
+                } else {
+                    TaskIO.appendLog(taskId, "${placeholderTaskType} task phase completed; release worker")
+                }
                 return
             }
 

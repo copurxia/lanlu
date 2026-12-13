@@ -821,10 +821,15 @@ public class AuthController {
                 }
             }
 
-            if (UserDao.updateUserRole(targetUserId, isAdmin)) {
-                reply<String>(ctx, HttpStatusCode.STATUS_OK, ApiResponse<String>(200, "user role updated", None))
-            } else {
-                reply<String>(ctx, HttpStatusCode.STATUS_NOT_FOUND, ApiResponse<String>(404, "user not found", None))
+            // 保护：不允许把系统降权到 0 个管理员（并发安全由 DAO 事务 + 行锁保证）。
+            let guardResult = UserDao.updateUserRoleGuarded(targetUserId, isAdmin)
+            match (guardResult) {
+                case 1 =>
+                    reply<String>(ctx, HttpStatusCode.STATUS_OK, ApiResponse<String>(200, "user role updated", None))
+                case 2 =>
+                    reply<String>(ctx, HttpStatusCode.STATUS_CONFLICT, ApiResponse<String>(409, "cannot demote the last administrator", None))
+                case _ =>
+                    reply<String>(ctx, HttpStatusCode.STATUS_NOT_FOUND, ApiResponse<String>(404, "user not found", None))
             }
         } catch (e: Exception) {
             logger.error("updateUserRole 处理异常", ("error", e.message))
@@ -852,10 +857,15 @@ public class AuthController {
                 return
             }
 
-            if (UserDao.deleteUser(targetUserId)) {
-                reply<String>(ctx, HttpStatusCode.STATUS_OK, ApiResponse<String>(200, "user deleted", None))
-            } else {
-                reply<String>(ctx, HttpStatusCode.STATUS_NOT_FOUND, ApiResponse<String>(404, "user not found", None))
+            // 删除同样受“至少一个管理员”保护（含上面的“不可删自己”）。
+            let guardResult = UserDao.deleteUserGuarded(targetUserId, userId)
+            match (guardResult) {
+                case 1 =>
+                    reply<String>(ctx, HttpStatusCode.STATUS_OK, ApiResponse<String>(200, "user deleted", None))
+                case 2 =>
+                    reply<String>(ctx, HttpStatusCode.STATUS_BAD_REQUEST, ApiResponse<String>(400, "cannot delete the last administrator or your own account", None))
+                case _ =>
+                    reply<String>(ctx, HttpStatusCode.STATUS_NOT_FOUND, ApiResponse<String>(404, "user not found", None))
             }
         } catch (e: Exception) {
             logger.error("deleteUser 处理异常", ("error", e.message))

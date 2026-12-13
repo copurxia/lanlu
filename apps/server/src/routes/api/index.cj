@@ -5,6 +5,8 @@ import lanlu.contexts.system.interfaces.http.DbExplainController
 import lanlu.contexts.system.interfaces.http.InfoController
 import lanlu.contexts.system.interfaces.http.SystemSettingsController
 import lanlu.infrastructure.middleware.*
+import lanlu.shared.config.*
+import lanlu.shared.views.*
 
 /**
  * API路由注册
@@ -61,6 +63,27 @@ public func registerApiRoutes(router: App) {
     // 注册服务器信息路由
     router.get("/api/info", { ctx =>
         InfoController.getServerInfo(ctx)
+    })
+
+    // 健康检查（免鉴权，供容器编排/反代探活；只做轻量只读探测）
+    router.get("/api/health", { ctx =>
+        var dbOk = false
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let probe = db.rawOne<Int64>("SELECT 1", [], { r => r.getInt64(0) })
+                    dbOk = probe.isSome()
+                } catch (_: Exception) {
+                    dbOk = false
+                }
+            case None =>
+                dbOk = false
+        }
+        let dbState = if (dbOk) { "ok" } else { "down" }
+        let overall = if (dbOk) { "ok" } else { "degraded" }
+        let status = if (dbOk) { 200u16 } else { 503u16 }
+        ctx.status(status)
+        ctx.json("{\"status\":\"" + overall + "\",\"db\":\"" + dbState + "\"}")
     })
 }
 

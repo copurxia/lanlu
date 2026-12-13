@@ -77,9 +77,20 @@ public class AssetUploadController {
                 return
             }
 
-            if (chunkSize <= 0 || totalChunks <= 0 || fileSize <= 0) {
+            // 逐字段校验：合并成一句 "invalid upload meta" 会让调用方不知道缺哪个字段。
+            if (fileSize <= 0) {
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
-                ResponseView.errorJson(ctx, "invalid upload meta", 400)
+                ResponseView.errorJson(ctx, "filesize must be greater than 0", 400)
+                return
+            }
+            if (chunkSize <= 0) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "chunk_size must be greater than 0", 400)
+                return
+            }
+            if (totalChunks <= 0) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "total_chunks must be greater than 0", 400)
                 return
             }
             if (chunkSize > MAX_UPLOAD_CHUNK_SIZE) {

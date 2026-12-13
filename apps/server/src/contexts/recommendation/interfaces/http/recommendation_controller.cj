@@ -289,7 +289,9 @@ public class RecommendationController {
 
     public static func getRecommendations(ctx: Ctx): Unit {
         CacheUtils.setNoCacheHeaders(ctx)
-        let scene = (ctx.query("scene") ?? "").trimAscii().toAsciiLower()
+        // 未显式指定 scene 时按发现页推荐处理，避免客户端不带参数就 400。
+        let sceneRaw = (ctx.query("scene") ?? "").trimAscii().toAsciiLower()
+        let scene = if (sceneRaw.size == 0) { "discover" } else { sceneRaw }
         let count = parsePositiveInt32(ctx.query("count") ?? "", 12i32)
         let archiveId = (ctx.query("archive_id") ?? "").trimAscii()
         let tankoubonId = (ctx.query("tankoubon_id") ?? "").trimAscii()
@@ -327,7 +329,7 @@ public class RecommendationController {
                 items = RecommendationService.getTankoubonRelatedRecommendations(userId, sessionKey, tankoubonId, count)
             case _ =>
                 ctx.status(400)
-                ResponseView.errorJson(ctx, "unsupported recommendation scene")
+                ResponseView.errorJson(ctx, "unsupported recommendation scene (supported: discover, archive_related, tankoubon_related)")
                 return
         }
 
@@ -361,7 +363,7 @@ public class RecommendationController {
         )
         if (!ok) {
             ctx.status(500)
-            ResponseView.errorJson(ctx, "failed to record recommendation interaction")
+            ResponseView.errorJson(ctx, "failed to record recommendation interaction", 500)
             return
         }
         ResponseView.successJson(ctx, "{\"success\":1}", "ok")

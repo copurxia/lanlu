@@ -54,11 +54,18 @@ public class ResponseView {
      * 返回 JSON 格式的错误响应
      */
     public static func errorJson(ctx: Ctx, message: String) {
+        // 错误必须同时体现在 HTTP 状态码上：只写 body 的 code 会让网关/客户端
+        // 按 200 判成功（历史行为，已按缺陷修复）。
+        ctx.status(400)
         json(ctx, ApiResponse<String>(400, message, None))
     }
 
     public static func errorJson(ctx: Ctx, message: String, code: Int64) {
         // ApiResponse uses Int32 code; keep compatibility by truncating to Int32 range.
+        // 4xx/5xx 同步到 HTTP 状态；2xx 不改状态（保持既有成功语义）。
+        if (code >= 400 && code <= 599) {
+            ctx.status(UInt16(code))
+        }
         json(ctx, ApiResponse<String>(Int32(code), message, None))
     }
 }

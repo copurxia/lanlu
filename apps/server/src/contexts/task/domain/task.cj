@@ -478,7 +478,9 @@ public class TaskModel {
         }
 
         let previousStatus = data.status
-        let effectivePhase = if (phase.trimAscii().size > 0) { phase } else { data.phase }
+        // 未显式指定阶段时用「completed」对应的默认阶段，而不是沿用执行中的 phase，
+        // 否则完成任务会残留 phase=executing，与 status 自相矛盾。
+        let effectivePhase = if (phase.trimAscii().size > 0) { phase } else { TaskStatus.Completed.defaultPhase() }
         let token = TaskLeaseRegistry.tokenFor(id)
         let success = TaskDao.completeTaskFenced(id, result, effectivePhase, token)
         if (success) {

@@ -73,7 +73,7 @@ COPY --chmod=0755 ./app /app
 EXPOSE 8082
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD curl -fsS -o /dev/null "http://127.0.0.1:${PORT:-8082}/" || exit 1
+  CMD curl -fsS -o /dev/null "http://127.0.0.1:${PORT:-8082}/api/health" || exit 1
 
 # Keep the allocator override on the app process instead of the image
 # environment, so healthchecks and docker exec stay on the system allocator.

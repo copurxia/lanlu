@@ -448,6 +448,13 @@ public class TaskPoolController {
             return
         }
 
+        // 终态任务的进度不允许再改：否则 completed 任务的 progress 会被写坏。
+        if (TaskStatus.fromDb(task.status).isTerminal()) {
+            ctx.status(409)
+            ctx.json("{\"success\":0,\"error\":\"Task already finished (status: " + task.status + ")\"}")
+            return
+        }
+
         // 解析请求体
         let body = ctx.bodyString().trimAscii()
         var progress: Int32 = 0

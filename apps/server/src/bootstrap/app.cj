@@ -59,7 +59,14 @@ public func buildLanluApp(
     // 服务静态 HTML 时再追加 text/html，两个值拼成
     // "text/plain; charset=utf-8,text/html; charset=utf-8"。
     // 空 handler 保持 404 状态码交给 fallback 中间件接管，不再污染响应头。
-    app.notFound({ _ => })
+    // API 路径的 404 用统一 JSON（前端/客户端不需要解析 text/plain）；
+    // 非 API 路径保持空 handler，交给 frontendFallbackMiddleware 处理静态资源。
+    app.notFound({ ctx =>
+        if (ctx.path.startsWith("/api/")) {
+            ctx.status(404)
+            ctx.json("{\"code\":404,\"message\":\"Not Found\",\"data\":null}")
+        }
+    })
 
     Routes.register(app)
     return app
