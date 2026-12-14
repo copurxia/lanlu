@@ -3818,6 +3818,15 @@
         ]
       }
     },
+    "/api/health": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/info": {
       "get": {
         "responses": {
