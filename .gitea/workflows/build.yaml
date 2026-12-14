@@ -518,6 +518,36 @@ jobs:
           done
           [ "$clone_ok" -eq 1 ] || { echo "::error::WasmEdge clone 连续 5 次失败" >&2; exit 1; }
 
+      - name: Prefetch WasmEdge CMake deps
+        # WasmEdge 的 CMake 通过 FetchContent 从 github.com 拉 fmt/spdlog/tree-sitter，
+        # git 默认没有低速超时，网络卡住时会在 pre-build 静默挂死（run 1881 server-test
+        # 挂满 65 分钟直到 75 分钟 job 超时）。这里用与 WasmEdge clone 同款 180s 看门狗 +
+        # 5 次退避预取固定 commit，稍后通过 -DFETCHCONTENT_SOURCE_DIR_* 注入并断网。
+        run: |
+          set -eux
+          mkdir -p build-script-cache/wasmedge-deps
+          fetch_dep() {
+            name="$1"; url="$2"; sha="$3"
+            dest="build-script-cache/wasmedge-deps/$name"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              rm -rf "$dest"
+              mkdir -p "$dest"
+              git -C "$dest" init -q
+              git -C "$dest" remote add origin "$url"
+              if timeout 180 git -C "$dest" fetch -q --depth 1 origin "$sha" \
+                  && git -C "$dest" checkout -q FETCH_HEAD; then
+                ok=1
+                break
+              fi
+              [ "$attempt" -lt 5 ] && { echo "::warning::$name 预取第 $attempt 次失败或超时，退避重试"; sleep $((attempt * 15)); }
+            done
+            [ "$ok" -eq 1 ] || { echo "::error::$name 连续 5 次预取失败" >&2; exit 1; }
+          }
+          fetch_dep fmt https://github.com/fmtlib/fmt.git 407c905e45ad75fc29bf0f9bb7c5c2fd3475976f
+          fetch_dep spdlog https://github.com/gabime/spdlog.git 79524ddd08a4ec981b7fea76afd08ee05f83755d
+          fetch_dep treesitter https://github.com/tree-sitter/tree-sitter.git d97971e24500218865c05ed1febdee2acf41bae1
+
       - name: Pre-generate C bridge static libs
         run: |
           set -eux
@@ -537,6 +567,7 @@ jobs:
         run: |
           set -eux
           unset GIT_DIR GIT_WORK_TREE
+          WS="$PWD"
           # PR6：服务端 manifest 已迁到 apps/server。cjpm 的 target/ 与
           # build-script-cache/ 都以 CWD 为基准，必须进入包目录再跑。
           # git 的 pathspec 相对 CWD 解析，故此处 cjpm.lock 即 apps/server/cjpm.lock。
@@ -557,6 +588,9 @@ jobs:
           for f in $(find "$HOME/.cjpm/git/wasmedge_ffi" -type f -name build_native.sh 2>/dev/null); do
             grep -q "^unset GIT_DIR GIT_WORK_TREE$" "$f" || sed -i "2iunset GIT_DIR GIT_WORK_TREE" "$f"
             grep -q -- "-Wno-error=stringop-truncation" "$f" || sed -i "s/-Wno-array-bounds/-Wno-array-bounds -Wno-error=stringop-truncation/" "$f"
+            if ! grep -q -- "-DFETCHCONTENT_SOURCE_DIR_FMT=" "$f"; then
+              sed -i "s|-DWASMEDGE_USE_LLVM=OFF|-DWASMEDGE_USE_LLVM=OFF -DFETCHCONTENT_SOURCE_DIR_FMT=${WS}/build-script-cache/wasmedge-deps/fmt -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${WS}/build-script-cache/wasmedge-deps/spdlog -DFETCHCONTENT_SOURCE_DIR_TREESITTER=${WS}/build-script-cache/wasmedge-deps/treesitter -DFETCHCONTENT_FULLY_DISCONNECTED=ON|" "$f"
+            fi
           done
 
       - name: Run root package tests
@@ -789,8 +823,38 @@ jobs:
             [ "$attempt" -lt 5 ] && { echo "::warning::WasmEdge clone 第 $attempt 次失败或超时，退避重试"; sleep $((attempt * 15)); }
           done
           [ "$clone_ok" -eq 1 ] || { echo "::error::WasmEdge clone 连续 5 次失败" >&2; exit 1; }
+      - name: Prefetch WasmEdge CMake deps
+        # WasmEdge 的 CMake 通过 FetchContent 从 github.com 拉 fmt/spdlog/tree-sitter，
+        # git 默认没有低速超时，网络卡住时会在 pre-build 静默挂死（run 1881 server-test
+        # 挂满 65 分钟直到 75 分钟 job 超时）。这里用与 WasmEdge clone 同款 180s 看门狗 +
+        # 5 次退避预取固定 commit，稍后通过 -DFETCHCONTENT_SOURCE_DIR_* 注入并断网。
+        run: |
+          set -eux
+          mkdir -p build-script-cache/wasmedge-deps
+          fetch_dep() {
+            name="$1"; url="$2"; sha="$3"
+            dest="build-script-cache/wasmedge-deps/$name"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              rm -rf "$dest"
+              mkdir -p "$dest"
+              git -C "$dest" init -q
+              git -C "$dest" remote add origin "$url"
+              if timeout 180 git -C "$dest" fetch -q --depth 1 origin "$sha" \
+                  && git -C "$dest" checkout -q FETCH_HEAD; then
+                ok=1
+                break
+              fi
+              [ "$attempt" -lt 5 ] && { echo "::warning::$name 预取第 $attempt 次失败或超时，退避重试"; sleep $((attempt * 15)); }
+            done
+            [ "$ok" -eq 1 ] || { echo "::error::$name 连续 5 次预取失败" >&2; exit 1; }
+          }
+          fetch_dep fmt https://github.com/fmtlib/fmt.git 407c905e45ad75fc29bf0f9bb7c5c2fd3475976f
+          fetch_dep spdlog https://github.com/gabime/spdlog.git 79524ddd08a4ec981b7fea76afd08ee05f83755d
+          fetch_dep treesitter https://github.com/tree-sitter/tree-sitter.git d97971e24500218865c05ed1febdee2acf41bae1
       - name: Set Up Cangjie and build
         run: |
+          WS="$PWD"
           export WASMEDGE_REPO_DIR="$PWD/build-script-cache/WasmEdge"
           # wasmedge_ffi 的 build_native.sh 默认 -j$(getconf _NPROCESSORS_ONLN)：
           # 容器没有 cpuset 时拿到宿主机全部核，十几个 cc1plus 同时编译 C++ 直接
@@ -842,6 +906,9 @@ jobs:
             # the blanket -Wno-error in the script default; only a warning-specific
             # -Wno-error=... survives, so append one to the CXX flags default.
             grep -q -- "-Wno-error=stringop-truncation" "$f" || sed -i "s/-Wno-array-bounds/-Wno-array-bounds -Wno-error=stringop-truncation/" "$f"
+            if ! grep -q -- "-DFETCHCONTENT_SOURCE_DIR_FMT=" "$f"; then
+              sed -i "s|-DWASMEDGE_USE_LLVM=OFF|-DWASMEDGE_USE_LLVM=OFF -DFETCHCONTENT_SOURCE_DIR_FMT=${WS}/build-script-cache/wasmedge-deps/fmt -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${WS}/build-script-cache/wasmedge-deps/spdlog -DFETCHCONTENT_SOURCE_DIR_TREESITTER=${WS}/build-script-cache/wasmedge-deps/treesitter -DFETCHCONTENT_FULLY_DISCONNECTED=ON|" "$f"
+            fi
           done
           cjc -v
           cjpm build -V
