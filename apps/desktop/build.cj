@@ -223,31 +223,66 @@ private func buildLwpNative(): Int64 {
     0
 }
 
+// pre-test 只在原生产物缺失时补建（例如直接执行 cjpm test 而未先 build）。
+// CI 的 Build client-next（pre-build）已生成这些产物；pre-test 再跑一遍 cargo
+// 构建会在 runner 缓存脏时静默挂死（run 1875 与 1877 各 30–40 分钟，2400s
+// 看门狗也救不了），且重复构建本身没有收益。
+private func preTestArtifactsReady(): Bool {
+    if (!exists(Path("../../packages/lwp/lib/liblwp_native.so"))) {
+        return false
+    }
+    if (!exists(Path("../../packages/fontkit_ffi/native/target/release/libfontkit_native.a"))) {
+        return false
+    }
+    if (!exists(Path("../../packages/webview/native/target/release/libwebview_native.a"))) {
+        return false
+    }
+    if (!exists(Path("../../packages/libavformat_ffi/native/liblanlu_avformat_bridge.a"))) {
+        return false
+    }
+    if (!exists(Path("../../packages/libass_ffi/native/liblanlu_ass_bridge.a"))) {
+        return false
+    }
+    if (!exists(Path("src/ui/embedded_logo.cj"))) {
+        return false
+    }
+    return true
+}
+
+private func buildNativeArtifacts(): Int64 {
+    let lwpExitCode = buildLwpNative()
+    if (lwpExitCode != 0) {
+        return lwpExitCode
+    }
+    let exitCode = buildFontkitNative()
+    if (exitCode != 0) {
+        return exitCode
+    }
+    let webviewExitCode = buildWebviewNative()
+    if (webviewExitCode != 0) {
+        return webviewExitCode
+    }
+    let subtitleExitCode = buildSubtitleNative()
+    if (subtitleExitCode != 0) {
+        return subtitleExitCode
+    }
+    // logo 字节内嵌为源码；源资源缺失或生成失败都属于打包错误，直接让构建失败。
+    generateEmbeddedLogo()
+    0
+}
+
 main(args: Array<String>): Int64 {
     if (args.size == 0) {
         return 0
     }
     match (args[0]) {
-        case "pre-build" | "pre-test" | "pre-run" =>
-            let lwpExitCode = buildLwpNative()
-            if (lwpExitCode != 0) {
-                return lwpExitCode
+        case "pre-build" | "pre-run" => buildNativeArtifacts()
+        case "pre-test" =>
+            if (preTestArtifactsReady()) {
+                0
+            } else {
+                buildNativeArtifacts()
             }
-            let exitCode = buildFontkitNative()
-            if (exitCode != 0) {
-                return exitCode
-            }
-            let webviewExitCode = buildWebviewNative()
-            if (webviewExitCode != 0) {
-                return webviewExitCode
-            }
-            let subtitleExitCode = buildSubtitleNative()
-            if (subtitleExitCode != 0) {
-                return subtitleExitCode
-            }
-            // logo 字节内嵌为源码；源资源缺失或生成失败都属于打包错误，直接让构建失败。
-            generateEmbeddedLogo()
-            0
         case _ => 0
     }
 }
