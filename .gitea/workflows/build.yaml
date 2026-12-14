@@ -590,6 +590,7 @@ jobs:
             grep -q -- "-Wno-error=stringop-truncation" "$f" || sed -i "s/-Wno-array-bounds/-Wno-array-bounds -Wno-error=stringop-truncation/" "$f"
             if ! grep -q -- "-DFETCHCONTENT_SOURCE_DIR_FMT=" "$f"; then
               sed -i "s|-DWASMEDGE_USE_LLVM=OFF|-DWASMEDGE_USE_LLVM=OFF -DFETCHCONTENT_SOURCE_DIR_FMT=${WS}/build-script-cache/wasmedge-deps/fmt -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${WS}/build-script-cache/wasmedge-deps/spdlog -DFETCHCONTENT_SOURCE_DIR_TREESITTER=${WS}/build-script-cache/wasmedge-deps/treesitter -DFETCHCONTENT_FULLY_DISCONNECTED=ON|" "$f"
+              grep -q -- "-DFETCHCONTENT_SOURCE_DIR_FMT=" "$f" || { echo "::error::build_native.sh 未注入 FETCHCONTENT_SOURCE_DIR（上游脚本变化？）" >&2; exit 1; }
             fi
           done
 
@@ -908,6 +909,7 @@ jobs:
             grep -q -- "-Wno-error=stringop-truncation" "$f" || sed -i "s/-Wno-array-bounds/-Wno-array-bounds -Wno-error=stringop-truncation/" "$f"
             if ! grep -q -- "-DFETCHCONTENT_SOURCE_DIR_FMT=" "$f"; then
               sed -i "s|-DWASMEDGE_USE_LLVM=OFF|-DWASMEDGE_USE_LLVM=OFF -DFETCHCONTENT_SOURCE_DIR_FMT=${WS}/build-script-cache/wasmedge-deps/fmt -DFETCHCONTENT_SOURCE_DIR_SPDLOG=${WS}/build-script-cache/wasmedge-deps/spdlog -DFETCHCONTENT_SOURCE_DIR_TREESITTER=${WS}/build-script-cache/wasmedge-deps/treesitter -DFETCHCONTENT_FULLY_DISCONNECTED=ON|" "$f"
+              grep -q -- "-DFETCHCONTENT_SOURCE_DIR_FMT=" "$f" || { echo "::error::build_native.sh 未注入 FETCHCONTENT_SOURCE_DIR（上游脚本变化？）" >&2; exit 1; }
             fi
           done
           cjc -v

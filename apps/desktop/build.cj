@@ -223,32 +223,9 @@ private func buildLwpNative(): Int64 {
     0
 }
 
-// pre-test 只在原生产物缺失时补建（例如直接执行 cjpm test 而未先 build）。
-// CI 的 Build client-next（pre-build）已生成这些产物；pre-test 再跑一遍 cargo
-// 构建会在 runner 缓存脏时静默挂死（run 1875 与 1877 各 30–40 分钟，2400s
-// 看门狗也救不了），且重复构建本身没有收益。
-private func preTestArtifactsReady(): Bool {
-    if (!exists(Path("../../packages/lwp/lib/liblwp_native.so"))) {
-        return false
-    }
-    if (!exists(Path("../../packages/fontkit_ffi/native/target/release/libfontkit_native.a"))) {
-        return false
-    }
-    if (!exists(Path("../../packages/webview/native/target/release/libwebview_native.a"))) {
-        return false
-    }
-    if (!exists(Path("../../packages/libavformat_ffi/native/liblanlu_avformat_bridge.a"))) {
-        return false
-    }
-    if (!exists(Path("../../packages/libass_ffi/native/liblanlu_ass_bridge.a"))) {
-        return false
-    }
-    if (!exists(Path("src/ui/embedded_logo.cj"))) {
-        return false
-    }
-    return true
-}
-
+// pre-test 只负责跳过重复原生构建：原生产物与内嵌 logo 由 build（pre-build）生成，
+// CI/coverage 流程也都先执行 build。pre-test 再跑 cargo 构建会在 runner 上静默
+// 挂死（run 1875/1877/1881 各挂 30–40 分钟），因此这里直接返回 0。
 private func buildNativeArtifacts(): Int64 {
     let lwpExitCode = buildLwpNative()
     if (lwpExitCode != 0) {
@@ -277,12 +254,7 @@ main(args: Array<String>): Int64 {
     }
     match (args[0]) {
         case "pre-build" | "pre-run" => buildNativeArtifacts()
-        case "pre-test" =>
-            if (preTestArtifactsReady()) {
-                0
-            } else {
-                buildNativeArtifacts()
-            }
+        case "pre-test" => 0
         case _ => 0
     }
 }
