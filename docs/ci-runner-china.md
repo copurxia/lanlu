@@ -23,10 +23,9 @@ crates.io 等）不可靠：轻则下载慢，重则 job 在 `Set up job` 阶段
 
 ## 仍残留的境外依赖（phase 2，待迁移）
 
-- `docker/setup-buildx-action@v3` / `docker/login-action@v3` / `docker/build-push-action@v6`
-  （build.yaml package job，共 4 个 uses:）：action 本体仍境外拉取。镜像层已由
-  buildkitd-config-inline 指向国内 mirror（run 1680 教训）。迁移方向：改为本地
-  `docker build` / `docker push` 脚本（需复刻 buildx builder 管理与 registry cache 语义）。
+- `docker/login-action@v3`（build.yaml package job）：action 本体仍境外拉取。
+  镜像构建/推送已改为宿主 dockerd 的 `docker build` / `docker push`（2026-W51
+  run 1873 教训：dind buildkit 走 docker.1ms.run/Cloudflare，基础层反复 reset）。
 - `git clone https://github.com/WasmEdge/WasmEdge`（client-next job）：已有 300s
   看门狗 + 单次重试；可改为镜像仓库后移除。
 

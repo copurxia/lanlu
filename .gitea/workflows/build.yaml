@@ -1028,18 +1028,13 @@ jobs:
           bash scripts/download-artifact.sh release ./app/
       - name: Set execute permissions
         run: chmod +x ./app/main
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-        with:
-          # buildkitd 跑在 dind 内的独立容器里，不读 dockerd 的 registry 加速配置；
-          # 国内直连 registry-1.docker.io 被拒（run 1680：FROM ubuntu:26.04 处
-          #   dial tcp 108.160.162.104:443: connect: connection refused），
-          # 所以在这里直接把 docker.io 的 mirror 交给 buildkitd。
-          # 官方输入：docker/setup-buildx-action 的 buildkitd-config-inline
-          # （action.yml: "Inline BuildKit daemon config"）。
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["docker.1ms.run"]
+      # 不再用 docker/setup-buildx-action：它创建的是 docker-container(dind)
+      # builder，不读宿主 dockerd 的 registry-mirrors。run 1873（2026-W51）
+      # package 卡在 docker.1ms.run(Cloudflare) 的 ubuntu:26.04 基础层：
+      # 30 分钟只下了 3.6MB/42MB 且反复 connection reset。宿主 daemon 已配
+      # 可用的 registry mirror，且 build job 的 ubuntu:26.04 容器镜像就在宿主
+      # 镜像库里，因此直接用宿主 dockerd 的 BuildKit(docker driver) 构建；
+      # docker driver 不支持 registry cache 导入导出，故去掉 cache-from/to。
       - name: Resolve image metadata
         id: image_meta
         env:
@@ -1067,26 +1062,21 @@ jobs:
           username: ${{ secrets.USERNAME }}
           password: ${{ secrets.TOKEN }}
       - name: Build image for smoke test
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          load: true
-          tags: lanlu:smoke
-          cache-from: type=registry,ref=${{ steps.image_meta.outputs.image }}-cache
-          cache-to: type=registry,ref=${{ steps.image_meta.outputs.image }}-cache,mode=max
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          set -eux
+          docker build -t lanlu:smoke .
 
       - name: Smoke test image
         run: bash ./scripts/docker-smoke-test.sh lanlu:smoke
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          tags: ${{ steps.image_meta.outputs.image }}
-          cache-from: type=registry,ref=${{ steps.image_meta.outputs.image }}-cache
+      - name: Push Docker image
+        run: |
+          set -eux
+          image='${{ steps.image_meta.outputs.image }}'
+          docker tag lanlu:smoke "$image"
+          docker push "$image"
 
   mcp:
     needs: plan
