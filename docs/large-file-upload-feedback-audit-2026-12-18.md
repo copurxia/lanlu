@@ -4,7 +4,7 @@
 
 ## 1. 结论摘要
 
-- **分页/解码瓶颈已定位并修复**：ZIP 中央目录解析、ZIP64 偏移解析、逐条目本地头读取、每请求全量索引构建、deflate 4KB 小缓冲、FFI 逐字节拷贝、PDF 每页重复 spawn Ghostscript、EPUB 每请求重解析整本并解压全部 XHTML，是主要热点。修复后 MANY 页按路径 4.2ms→1.0ms、8K 条目页按索引 33.3ms→5.5ms、ZIP64 stored Range 16.5ms→1.6ms、PDF 缓存页 57-60ms→1.6-2.6ms、EPUB 页 7.1ms→1.0ms；8K 页并发吞吐从约 66 rps 提升到 3744 rps（8 线程）。
+- **分页/解码瓶颈已定位并修复**：ZIP 中央目录解析、ZIP64 偏移解析、逐条目本地头读取、每请求全量索引构建、deflate 4KB 小缓冲、FFI 逐字节拷贝、PDF 每页重复 spawn Ghostscript、EPUB 每请求重解析整本并解压全部 XHTML，是主要热点。修复后 MANY 页按路径 4.2ms→1.0ms、8K 条目页按索引 33.3ms→5.5ms、ZIP64 stored Range 16.5ms→1.6ms、EPUB 页 7.1ms→1.0ms；8K 页并发吞吐从约 66 rps 提升到 3744 rps（8 线程）。PDF 按“客户端缓存页面”的前提移除服务端按页缓存，改为每次请求用独立临时文件渲染并立即清理，单页约 51-66ms、8 并发无错误且无共享临时文件覆盖风险。
 - **上传反馈相比高级 S3 系统存在结构性缺陷**：init/chunk 响应只回 taskId 或空对象，客户端拿不到分片状态、ETag、进度和下一步索引；`file_checksum` 被接受但不校验；分片无序/重复/越界与归属权限缺失（任一登录用户可写/取消他人上传）；最后由管理员专属 taskpool 提供进度，普通用户查询 403，导致 Web/Mobile 上传等待链路实际卡死；最终校验失败仍返回 200；chunked 请求可绕过 12MB body limit。本轮已逐项修复并新增集成测试。
 - **ignite 采用可复现 vendoring 方案**：将 `ignite`（上游 `stdx` 分支 commit `887723da`）与传递依赖 `brotli_middleware`（commit `1c4d0eee`）放入 `third_party/`，通过 path 依赖接入，移除 `.git`，在 `third_party/ignite/PATCHES.md` 记录补丁。补丁修复了 `bodyBytes`/流式落盘逐字节开销，并为无 `Content-Length` 的 chunked/HTTP2 请求补齐硬上限（超限立即 413）。
 - **验证**：服务端 `cjpm test` 56/56 PASS（新增 1 个集成测试）、驱动测试 89/89 PASS、Web typecheck 通过 + vitest 27/27 PASS、移动端 `tsc --noEmit` 通过、上传端到端脚本 24/24 PASS、静态守卫与 OpenAPI 契约对比（140/140）全部通过。
@@ -43,10 +43,10 @@
 ### 3.2 PDF / EPUB handler
 
 - `apps/server/src/infrastructure/archivehandler/pdf_handler.cj`（重写）：
-  - 页数缓存（128 条、mtime+size 指纹）；
-  - 页面 JPEG 磁盘缓存 `./data/cache/archive/pdf/<sha1(path)>/<mtime>_<size>/page_N.jpg`，64 把按 key 锁 + 双重检查 + `.tmp.jpg` 原子 rename，消除固定临时文件竞争并实现同页并发单飞；
-  - `getEntryReader` 返回可 seek 的 `FileEntryReader`，支持 Range 流式读取原 PDF；
-  - `extractEntryToFile` 流式复制，`extractEntryToStream` 优先读缓存。
+  - 页数元数据缓存（128 条、mtime+size 指纹）；
+  - **移除服务端按页内容缓存**（客户端已缓存页面）：每次请求使用含时间戳与自增序号的唯一临时路径渲染，读取后立即删除，不落持久页面缓存，也避免基线共享 `temp_pdf_page_N.jpg` 的并发覆盖；
+  - `getEntryReader` 返回 `MemoryEntryReader`（支持 seek），Range/HEAD 语义保持不变；
+  - `extractEntryToFile` 直接渲染并写入目标路径，`extractEntryToStream` 返回本次渲染字节。
 - `apps/server/src/infrastructure/archivehandler/epub_handler.cj`（重写）：
   - 目录元数据缓存（128 条指纹、32 把构建锁），通过 `Epub.openMetadata` 只解析 OPF/容器，不预读 XHTML；
   - 条目读取复用 `ArchivePackageIndexStore` + `ZipIndexedEntryReaderFactory` 流式解压，失败回退 FFI 提取；
@@ -93,7 +93,7 @@
 
 ## 7. 基准对比（最终二进制，隔离实例 8095）
 
-同一组夹具、warmup 后统计均值；冷数据需重启实例/清空磁盘缓存。
+同一组夹具、warmup 后统计均值；冷数据需重启实例。
 
 | 场景 | 基线 | 本轮 | 变化 |
 | --- | --- | --- | --- |
@@ -104,8 +104,7 @@
 | MANY deflated Range 20-21MB | 11.4ms | 7.3-7.5ms | 约 1.5 倍 |
 | ZIP64 stored Range 1MB | 16.5ms | 1.6-2.0ms | 约 8-10 倍 |
 | ZIP64 页按路径 | 1.5ms | 0.9-1.6ms | 约 1.2 倍 |
-| PDF 页（缓存命中） | 每请求 57-60ms | 1.6-2.6ms | 约 25-30 倍 |
-| PDF 页（未缓存首渲） | 57-60ms | 51-61ms（重启后首张 108.5ms） | 单页冷渲染仍为 Ghostscript 启动成本 |
+| PDF 页（每请求渲染，无服务端页缓存） | 每请求 57-60ms，且并发共享临时文件有覆盖风险 | 单页 51-66ms；8 并发无错误 | 按客户端缓存前提移除服务端页缓存，消除并发冲突 |
 | EPUB 页按路径 / `?page=20` | 7.1-7.3ms | 0.9-1.4 / 1.6-1.9ms | 约 5-7 倍 |
 | 8K `/files` 冷 / 暖（4.2MB JSON） | 184.8 / 56.0ms | 189.7 / 53.1ms | 持平，瓶颈为 4.2MB JSON 序列化 |
 | 8K 页按路径 | 15.5ms | 1.0ms | 约 15 倍 |
@@ -119,7 +118,7 @@
 | MANY 页按索引 rps | 437 | 1109 | 1719 |
 | 8K 页按路径 rps | 1222（基线 61） | 3026 | 3744（基线 4/8 线程约 66） |
 | 8K 页按索引 rps | 210 | 459 | 624 |
-| PDF 缓存页 rps | - | 1538（12 页轮转） | 1903（12 页）/ 2173（同页） |
+| PDF 每请求渲染 rps | 14.5 | 55.9 | 101.0（12 页轮转）/ 100.3（同页） |
 
 上传基准（20MB 文件，4MB 分片，5 片，顺序上传，每片带 `X-Chunk-Sha256`）：
 
@@ -154,8 +153,8 @@ chunked 请求体限制验证：
 ## 9. 剩余不足与建议
 
 1. **JSON 大列表仍是 CPU/带宽瓶颈**：8K 条目的 `/files` 返回 4.2MB JSON，暖 53ms、冷 190ms；MANY `/files` 约 860KB、暖 7.4ms。建议后续为 `/files` 增加分页/字段裁剪或流式 JSON，并让前端按页加载索引。
-2. **PDF 未缓存页仍需 spawn Ghostscript**：冷渲染每页约 51-61ms（重启后首张 108.5ms），高并发首次翻阅会占满 CPU；当前靠按 key 锁与磁盘缓存避免重复渲染，建议增加渲染队列/进程池、预渲染下一批页，以及磁盘缓存容量/过期清理（当前 `./data/cache/archive/pdf` 无上限）。
-3. **归档索引缓存为单进程内存缓存**：多实例部署各自构建；PDF 磁盘缓存是共享目录但无淘汰策略。若要多实例，建议改用共享索引存储或按内容哈希落盘。
+2. **PDF 每页请求仍需 spawn Ghostscript**：按“客户端已缓存页面”的前提不保留服务端页缓存，单页渲染约 51-66ms（8 并发约 100 rps，无错误），高并发首次翻阅会占满 CPU；建议增加受控渲染队列/进程池与限流，避免大量并发 gs 争抢 CPU，同时确保客户端页面缓存生效；不恢复服务端按页内容缓存。
+3. **归档索引缓存为单进程内存缓存**：多实例部署各自构建；若要多实例，建议改用共享索引存储或按内容哈希落盘。
 4. **deflated ZIP Range 仍从流开始解压**：21MB 位置 7.3ms 已是 ZIP deflate 格式固有限制；若媒体 Range 频繁，考虑入库时对视频等大文件采用 stored 存储或旁路转存/独立文件区间。
 5. **上传仍是串行 offset 代理**：与 S3 Multipart 相比，不支持并行乱序分片、ListParts、预签名直传、分片号语义和多算法校验；当前可改进方向是允许基于 `chunkIndex` 的独立分片临时文件（或幂等合并）以支持并行上传、引入 CRC32C/CRC32 校验、增加 abandoned upload 定时清理任务与上传会话过期策略。
 6. **校验和协议范围**：整文件仅支持 SHA-256；分片校验头 `X-Chunk-Sha256` 可选（浏览器无 WebCrypto 时降级，但服务端仍返回 ETag）。若要兼容 S3 客户端生态，可扩展多算法及完整对象校验头。

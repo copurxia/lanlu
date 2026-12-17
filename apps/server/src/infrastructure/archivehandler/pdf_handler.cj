@@ -6,8 +6,6 @@ import std.collection.*
 import std.convert.*
 import std.sync.*
 import std.time.*
-import stdx.crypto.digest.*
-import stdx.encoding.hex.*
 import lanlu.contexts.archive.domain.ArchiveTypes
 import lanlu.shared.utils.{ArchiveUtils, DirectoryScanner}
 import lanlu.shared.utils.FileUtils
@@ -25,21 +23,18 @@ private class PdfPageCountCacheEntry {
 /**
  * PDF文件类型处理器
  *
- * 优化要点：
- * - 页数缓存：避免每次 /files、?page 解析都重新启动 Ghostscript 统计页数；
- * - 页面渲染磁盘缓存：按（路径哈希 + mtime + size）缓存已渲染页面，重复请求直接流式读文件；
- * - 原子临时文件 + 按页串行：消除固定 temp_pdf_page_N.jpg 的并发覆盖竞争；
- * - getEntryReader 返回可 seek 的 FileEntryReader，支持 Range 与断点播放。
+ * 设计要点：
+ * - 不在服务端缓存渲染后的页面：客户端已做页面缓存，服务端每次按需渲染；
+ * - 页数元数据缓存：避免每次 /files、?page 解析都重新启动 Ghostscript 统计页数；
+ * - 每次请求使用唯一临时文件渲染，读取后立即删除，不保留服务端页面缓存；
+ * - getEntryReader 返回 MemoryEntryReader，支持 Range/HEAD 与流式响应。
  */
 public class PdfHandler <: ArchiveHandler {
     private static let pageCountCacheMaxEntries: Int64 = 128
     private static let pageCountCacheMutex: Mutex = Mutex()
     private static let pageCountCache: HashMap<String, PdfPageCountCacheEntry> = HashMap<String, PdfPageCountCacheEntry>()
-    private static let renderLockCount: Int64 = 64
-    private static let renderLocks: Array<Mutex> = Array<Mutex>(renderLockCount, {
-        i => if (i >= 0) { Mutex() } else { Mutex() }
-    })
-    private static let cacheRoot = "./data/cache/archive/pdf"
+    private static let tempFileMutex: Mutex = Mutex()
+    private static var tempFileCounter: Int64 = 0
 
     public func getType(): String {
         return ArchiveTypes.PDF
@@ -62,11 +57,9 @@ public class PdfHandler <: ArchiveHandler {
                 return (1i64, Array<UInt8>(), errorMsg.toArray())
             }
 
-            match (ensurePageCached(archivePath, pageNumber)) {
-                case Some(cachePath) =>
-                    let data = File.readFrom(Path(cachePath))
-                    let uint8Data = Array<UInt8>(data.size, { i => UInt8(data[i]) })
-                    return (0i64, uint8Data, Array<UInt8>())
+            match (renderPageBytes(archivePath, pageNumber)) {
+                case Some(data) =>
+                    return (0i64, data, Array<UInt8>())
                 case None =>
                     let errorMsg = "Failed to extract PDF page ${pageNumber}"
                     return (1i64, Array<UInt8>(), errorMsg.toArray())
@@ -82,9 +75,9 @@ public class PdfHandler <: ArchiveHandler {
         if (pageNumber < 1) {
             return false
         }
-        match (ensurePageCached(archivePath, pageNumber)) {
-            case Some(cachePath) =>
-                return copyFileStreaming(cachePath, outputPath)
+        match (renderPageBytes(archivePath, pageNumber)) {
+            case Some(data) =>
+                return writeAllBytes(outputPath, data)
             case None =>
                 return false
         }
@@ -95,14 +88,10 @@ public class PdfHandler <: ArchiveHandler {
         if (pageNumber < 1) {
             return (1i64, None, "Invalid page number in: ${entryName}")
         }
-        match (ensurePageCached(archivePath, pageNumber)) {
-            case Some(cachePath) =>
-                try {
-                    let reader = FileEntryReader(cachePath)
-                    return (0i64, Some(reader), "")
-                } catch (e: Exception) {
-                    return (1i64, None, "Failed to open cached PDF page: ${e.message}")
-                }
+        match (renderPageBytes(archivePath, pageNumber)) {
+            case Some(data) =>
+                let reader = MemoryEntryReader(data)
+                return (0i64, Some(reader), "")
             case None =>
                 return (1i64, None, "Failed to extract PDF page ${pageNumber}")
         }
@@ -182,58 +171,72 @@ public class PdfHandler <: ArchiveHandler {
         }
     }
 
-    private func ensurePageCached(pdfPath: String, pageNumber: Int32): Option<String> {
+    private func nextTempFilePath(pageNumber: Int32): String {
+        tempFileMutex.lock()
+        tempFileCounter += 1
+        let seq = tempFileCounter
+        tempFileMutex.unlock()
+        let stamp = DateTime.now().toUnixTimeStamp().toMilliseconds()
+        return "./data/cache/tmp/pdf/page_${pageNumber}_${stamp}_${seq}.jpg"
+    }
+
+    private func renderPageBytes(pdfPath: String, pageNumber: Int32): ?Array<UInt8> {
         if (pageNumber < 1) {
             return None
         }
-        let fp = buildFingerprint(pdfPath)
-        let cacheDir = buildPageCacheDir(pdfPath, fp)
-        let finalPath = "${cacheDir}/page_${pageNumber}.jpg"
-        if (isNonEmptyFile(finalPath)) {
-            return Some(finalPath)
-        }
-
-        let lock = getRenderMutex(finalPath)
-        lock.lock()
+        let tmpPath = nextTempFilePath(pageNumber)
+        var result: ?Array<UInt8> = None
         try {
-            if (isNonEmptyFile(finalPath)) {
-                return Some(finalPath)
+            let outputDir = FileUtils.getParentDirectory(tmpPath)
+            if (outputDir.size > 0 && !DirectoryScanner.directoryExists(outputDir)) {
+                Directory.create(Path(outputDir), recursive: true)
             }
-            if (!DirectoryScanner.directoryExists(cacheDir)) {
-                Directory.create(Path(cacheDir), recursive: true)
-            }
-            let tmpPath = "${finalPath}.tmp.jpg"
-            try {
-                if (exists(Path(tmpPath))) {
-                    remove(Path(tmpPath))
-                }
-            } catch (_: Exception) {}
-            if (!extractPdfPageToPath(pdfPath, pageNumber, tmpPath)) {
-                try { if (exists(Path(tmpPath))) { remove(Path(tmpPath)) } } catch (_: Exception) {}
-                return None
-            }
-            if (!isNonEmptyFile(tmpPath)) {
-                return None
-            }
-            try {
-                rename(Path(tmpPath), to: Path(finalPath))
-            } catch (_: Exception) {
-                try { if (exists(Path(tmpPath))) { remove(Path(tmpPath)) } } catch (_: Exception) {}
-                if (!isNonEmptyFile(finalPath)) {
-                    return None
+            // 每次请求独立临时路径，读取后立即删除；不使用 stdout 管道避免并发阻塞。
+            let process = launch("gs", "-q", "-dNOPAUSE", "-dBATCH",
+                "-dFirstPage=${pageNumber}", "-dLastPage=${pageNumber}",
+                "-sDEVICE=jpeg", "-r200", "-o", tmpPath, pdfPath,
+                stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
+            let (exitCode, _, _) = process.waitOutput()
+            if (exitCode == 0 && DirectoryScanner.fileExists(tmpPath)) {
+                let data = File.readFrom(Path(tmpPath))
+                if (data.size > 0) {
+                    result = Some(Array<UInt8>(data.size, { i => UInt8(data[i]) }))
                 }
             }
-            return Some(finalPath)
-        } finally {
-            lock.unlock()
+        } catch (_: Exception) {
+            result = None
         }
+        try {
+            if (exists(Path(tmpPath))) {
+                remove(Path(tmpPath))
+            }
+        } catch (_: Exception) {}
+        result
     }
 
-    private func buildPageCacheDir(pdfPath: String, fingerprint: String): String {
-        var sha1 = SHA1()
-        sha1.write(pdfPath.toArray())
-        let hash = toHexString(sha1.finish())
-        return "${cacheRoot}/${hash}/${fingerprint}"
+    private func writeAllBytes(outputPath: String, data: Array<UInt8>): Bool {
+        try {
+            let outputDir = FileUtils.getParentDirectory(outputPath)
+            if (outputDir.size > 0 && !DirectoryScanner.directoryExists(outputDir)) {
+                Directory.create(Path(outputDir), recursive: true)
+            }
+            let dest = File(Path(outputPath), Write)
+            try {
+                var offset: Int64 = 0
+                let total = Int64(data.size)
+                while (offset < total) {
+                    let remaining = total - offset
+                    let chunk = if (remaining > 131072) { 131072 } else { remaining }
+                    dest.write(data[offset..offset + chunk])
+                    offset += chunk
+                }
+            } finally {
+                try { dest.close() } catch (_: Exception) {}
+            }
+            return true
+        } catch (_: Exception) {
+            return false
+        }
     }
 
     private func buildFingerprint(pdfPath: String): String {
@@ -243,72 +246,6 @@ public class PdfHandler <: ArchiveHandler {
             return "${mtime}_${info.size}"
         } catch (_: Exception) {
             return "0_0"
-        }
-    }
-
-    private func isNonEmptyFile(path: String): Bool {
-        try {
-            return DirectoryScanner.fileExists(path) && FileInfo(Path(path)).size > 0
-        } catch (_: Exception) {
-            return false
-        }
-    }
-
-    private func getRenderMutex(key: String): Mutex {
-        let hash = key.hashCode()
-        let positiveHash = if (hash < 0) { -hash } else { hash }
-        return renderLocks[positiveHash % renderLocks.size]
-    }
-
-    private func copyFileStreaming(sourcePath: String, outputPath: String): Bool {
-        try {
-            if (FileUtils.resolvePath(sourcePath) == FileUtils.resolvePath(outputPath)) {
-                return true
-            }
-            let outputDir = FileUtils.getParentDirectory(outputPath)
-            if (outputDir.size > 0 && !DirectoryScanner.directoryExists(outputDir)) {
-                Directory.create(Path(outputDir), recursive: true)
-            }
-            let source = File(Path(sourcePath), Read)
-            let dest = File(Path(outputPath), Write)
-            try {
-                let buffer = Array<Byte>(131072, repeat: 0)
-                while (true) {
-                    let n = source.read(buffer)
-                    if (n <= 0) {
-                        break
-                    }
-                    dest.write(buffer[0..n])
-                }
-            } finally {
-                try { source.close() } catch (_: Exception) {}
-                try { dest.close() } catch (_: Exception) {}
-            }
-            return true
-        } catch (_: Exception) {
-            return false
-        }
-    }
-
-    private func extractPdfPage(pdfPath: String, pageNumber: Int32, outputPath: String): Bool {
-        return extractPdfPageToPath(pdfPath, pageNumber, outputPath)
-    }
-
-    private func extractPdfPageToPath(pdfPath: String, pageNumber: Int32, outputPath: String): Bool {
-        try {
-            let outputDir = FileUtils.getParentDirectory(outputPath)
-            // If outputPath has no parent (e.g. "out.jpg"), keep it in the current directory.
-            if (outputDir.size > 0 && !DirectoryScanner.directoryExists(outputDir)) {
-                Directory.create(Path(outputDir), recursive: true)
-            }
-
-            let process = launch("gs", "-dNOPAUSE", "-dFirstPage=${pageNumber}",
-                "-dLastPage=${pageNumber}", "-sDEVICE=jpeg", "-r200", "-o", outputPath, pdfPath,
-                stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
-            let (exitCode, _, _) = process.waitOutput()
-            return exitCode == 0
-        } catch (_: Exception) {
-            return false
         }
     }
 
