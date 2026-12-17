@@ -30,12 +30,12 @@ public class AssetsRoutes {
             AssetUploadController.initUpload(ctx, userId)
         }), riskLevel: 2))
 
-        assets.put("/upload/chunk", audited("asset.upload.chunk", { ctx =>
-            AssetUploadController.uploadChunk(ctx)
-        }, riskLevel: 3))
+        assets.put("/upload/chunk", audited("asset.upload.chunk", withUser({ ctx, userId =>
+            AssetUploadController.uploadChunk(ctx, userId)
+        }), riskLevel: 3))
 
-        assets.delete("/upload/:taskId", audited("asset.upload.cancel", { ctx =>
-            AssetUploadController.cancelUpload(ctx)
-        }, riskLevel: 3))
+        assets.delete("/upload/:taskId", audited("asset.upload.cancel", withUser({ ctx, userId =>
+            AssetUploadController.cancelUpload(ctx, userId)
+        }), riskLevel: 3))
     }
 }

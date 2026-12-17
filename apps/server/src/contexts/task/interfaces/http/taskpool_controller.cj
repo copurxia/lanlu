@@ -8,7 +8,9 @@ import lanlu.contexts.task.*
 import lanlu.contexts.task.domain.*
 import lanlu.contexts.task.infrastructure.persistence.*
 import lanlu.contexts.task.application.*
+import lanlu.contexts.task.application.runners.*
 import lanlu.contexts.plugin.domain.*
+import lanlu.contexts.user.infrastructure.persistence.*
 import lanlu.shared.utils.*
 
 /**
@@ -155,6 +157,11 @@ public class TaskPoolController {
             ctx.json("{\"error\":\"Task not found\"}")
             return
         }
+        if (!canAccessTask(ctx, task)) {
+            ctx.status(403)
+            ctx.json("{\"error\":\"Forbidden\"}")
+            return
+        }
 
         // For detail polling, prefer TaskIO output over the DB `result` field.
         // Many runners write the final JSON result to TaskIO to keep DB rows small.
@@ -188,6 +195,11 @@ public class TaskPoolController {
         if (initialTask.id == 0) {
             ctx.status(404)
             ctx.json("{\"error\":\"Task not found\"}")
+            return
+        }
+        if (!canAccessTask(ctx, initialTask)) {
+            ctx.status(403)
+            ctx.json("{\"error\":\"Forbidden\"}")
             return
         }
 
@@ -525,6 +537,27 @@ public class TaskPoolController {
     /**
      * 将任务数据转换为JSON
      */
+    /**
+     * 管理员可见全部任务；普通用户仅可见自己发起的上传链路任务
+     * （所有上传后续任务参数均携带 upload_user_id）。
+     */
+    private static func canAccessTask(ctx: Ctx, task: TaskData): Bool {
+        let actorStr = ctx.getLocal("actor") ?? ""
+        let actorId = try {
+            Int64.parse(actorStr)
+        } catch (_: Exception) {
+            0i64
+        }
+        if (actorId <= 0) {
+            return false
+        }
+        if (UserDao.isAdmin(actorId)) {
+            return true
+        }
+        let ownerId = TaskRunnerUtils.parseInt64Safely(TaskRunnerUtils.parseField(task.parameters, "upload_user_id"))
+        return ownerId > 0 && ownerId == actorId
+    }
+
     private static func writeTaskDataJson(w: JsonWriter, task: TaskData, messageOverride!: String = "", resultOverride!: String = ""): Unit {
         let effectiveMessage = if (messageOverride.size > 0) { messageOverride } else { task.message }
         let effectiveResult = if (resultOverride.size > 0) { resultOverride } else { task.result }

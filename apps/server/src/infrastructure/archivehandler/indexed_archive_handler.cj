@@ -1,6 +1,7 @@
 package lanlu.infrastructure.archivehandler
 
 import std.collection.*
+import lanlu.contexts.archive.domain.ArchiveTypes
 import lanlu.infrastructure.archiveindex.*
 import lanlu.shared.utils.VolumeArchiveUtils
 
@@ -24,7 +25,7 @@ public class IndexedArchiveHandler <: ArchiveHandler {
     }
 
     public func getEntryReader(archivePath: String, entryName: String): (Int64, Option<EntryReader>, String) {
-        if (isVolumeArchivePath(archivePath)) {
+        if (base.getType() == ArchiveTypes.EPUB || isVolumeArchivePath(archivePath)) {
             return base.getEntryReader(archivePath, entryName)
         }
         match (ArchivePackageIndexStore.getOrBuild(base.getType(), archivePath, { path => base.listEntriesWithTitle(path) })) {
@@ -63,7 +64,7 @@ public class IndexedArchiveHandler <: ArchiveHandler {
     }
 
     public func listEntriesWithTitle(archivePath: String): Array<(String, String)> {
-        if (isVolumeArchivePath(archivePath)) {
+        if (base.getType() == ArchiveTypes.EPUB || isVolumeArchivePath(archivePath)) {
             return base.listEntriesWithTitle(archivePath)
         }
         match (ArchivePackageIndexStore.getOrBuild(base.getType(), archivePath, { path => base.listEntriesWithTitle(path) })) {

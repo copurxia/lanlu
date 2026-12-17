@@ -214,11 +214,59 @@ class ArchivePackageIndexCodec {
 public class ArchivePackageIndexStore {
     private static let logger = getLogger("archive_package_index_store")
     private static let namespace = "archive_package_index"
-    private static let cacheVersion: Int32 = 1
+    private static let cacheVersion: Int32 = 2
     private static let buildLockCount: Int64 = 64
     private static let buildLocks: Array<Mutex> = Array<Mutex>(buildLockCount, {
         i => if (i >= 0) { Mutex() } else { Mutex() }
     })
+    // 进程内热索引缓存：避免每个页面请求都从 RocksDB 读整份 JSON 并重新解码。
+    // 指纹（mtime + size）在每次访问时仍会校验，文件变更后自动失效。
+    private static let cacheMaxEntries: Int64 = 128
+    private static let cacheMutex: Mutex = Mutex()
+    private static let indexCache: HashMap<String, ArchivePackageIndex> = HashMap<String, ArchivePackageIndex>()
+
+    private static func getCached(
+        cacheKey: String,
+        archiveType: String,
+        actualPath: String,
+        fingerprint: ArchivePackageFingerprint
+    ): Option<ArchivePackageIndex> {
+        cacheMutex.lock()
+        let candidate = indexCache.get(cacheKey)
+        cacheMutex.unlock()
+        match (candidate) {
+            case Some(index) =>
+                if (matchesFingerprint(index, archiveType, actualPath, fingerprint)) {
+                    return Some(index)
+                }
+                dropCached(cacheKey)
+                return None
+            case None => return None
+        }
+    }
+
+    private static func putCached(cacheKey: String, index: ArchivePackageIndex): Unit {
+        cacheMutex.lock()
+        try {
+            if (!indexCache.contains(cacheKey) && indexCache.size >= cacheMaxEntries) {
+                indexCache.clear()
+            }
+            indexCache[cacheKey] = index
+        } finally {
+            cacheMutex.unlock()
+        }
+    }
+
+    private static func dropCached(cacheKey: String): Unit {
+        cacheMutex.lock()
+        try {
+            if (indexCache.contains(cacheKey)) {
+                let _ = indexCache.remove(cacheKey)
+            }
+        } finally {
+            cacheMutex.unlock()
+        }
+    }
 
     public static func getOrBuild(
         archiveType: String,
@@ -235,13 +283,22 @@ public class ArchivePackageIndexStore {
 
         let fingerprint = buildFingerprint(normalizedPath)
         let key = buildStorageKey(archiveType, normalizedPath)
+        let cacheKey = "${archiveType}:${normalizedPath}"
+        match (getCached(cacheKey, archiveType, normalizedPath, fingerprint)) {
+            case Some(index) => return Some(index)
+            case None => ()
+        }
         let storeOpt = LocalKVService.getStore()
 
         // Singleflight: serialize build path by (archiveType + actualPath) to avoid
         // concurrent cache misses repeatedly rebuilding the same index.
-        let buildMutex = getBuildMutex("${archiveType}:${normalizedPath}")
+        let buildMutex = getBuildMutex(cacheKey)
         buildMutex.lock()
         try {
+            match (getCached(cacheKey, archiveType, normalizedPath, fingerprint)) {
+                case Some(index) => return Some(index)
+                case None => ()
+            }
             match (storeOpt) {
                 case Some(store) =>
                     match (store.get(namespace, key)) {
@@ -249,6 +306,7 @@ public class ArchivePackageIndexStore {
                             match (ArchivePackageIndexCodec.decode(payload)) {
                                 case Some(index) =>
                                     if (matchesFingerprint(index, archiveType, normalizedPath, fingerprint)) {
+                                        putCached(cacheKey, index)
                                         logger.debug("archive package index hit", ("path", normalizedPath))
                                         return Some(index)
                                     }
@@ -273,8 +331,10 @@ public class ArchivePackageIndexStore {
                             }
                         case None => ()
                     }
+                    putCached(cacheKey, index)
                     return Some(index)
                 case None =>
+                    dropCached(cacheKey)
                     logger.warn("failed to build archive package index", ("path", normalizedPath), ("archive_type", archiveType))
                     return None
             }
@@ -289,11 +349,23 @@ public class ArchivePackageIndexStore {
         listEntriesWithTitle: (String) -> Array<(String, String)>,
         fingerprint: ArchivePackageFingerprint
     ): Option<ArchivePackageIndex> {
-        if (ArchiveType.fromDb(archiveType).toDb() == ArchiveTypes.ARCHIVE && ZipPackageIndexBuilder.canHandle(actualPath)) {
+        let normalizedType = ArchiveType.fromDb(archiveType).toDb()
+        if (normalizedType == ArchiveTypes.ARCHIVE && ZipPackageIndexBuilder.canHandle(actualPath)) {
             match (ZipPackageIndexBuilder.build(actualPath, fingerprint, cacheVersion)) {
-                case Some(index) => return Some(index)
+                case Some(index) =>
+                    index.archiveType = archiveType
+                    return Some(index)
                 case None =>
                     logger.warn("zip package index builder failed; falling back to handler enumeration", ("path", actualPath))
+            }
+        }
+        if (normalizedType == ArchiveTypes.EPUB && ZipPackageIndexBuilder.canHandle(actualPath)) {
+            match (ZipPackageIndexBuilder.build(actualPath, fingerprint, cacheVersion, includeNonMedia: true)) {
+                case Some(index) =>
+                    index.archiveType = archiveType
+                    return Some(index)
+                case None =>
+                    logger.warn("epub package index builder failed; falling back to handler enumeration", ("path", actualPath))
             }
         }
 

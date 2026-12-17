@@ -352,18 +352,26 @@ public class FolderHandler <: ArchiveHandler {
             if (!DirectoryScanner.fileExists(sourcePath)) {
                 return false
             }
-            let sourceData = File.readFrom(Path(sourcePath))
-
             let outputDir = FileUtils.getParentDirectory(outputPath)
             // If outputPath has no parent (e.g. "out.jpg"), keep it in the current directory.
             if (outputDir.size > 0 && !DirectoryScanner.directoryExists(outputDir)) {
                 Directory.create(outputDir, recursive: true)
             }
 
+            // 流式复制，避免大页面/视频一次性读入内存。
+            let source = File(Path(sourcePath), Read)
             let destFile = File(Path(outputPath), Write)
             try {
-                destFile.write(sourceData)
+                let buffer = Array<Byte>(131072, repeat: 0)
+                while (true) {
+                    let n = source.read(buffer)
+                    if (n <= 0) {
+                        break
+                    }
+                    destFile.write(buffer[0..n])
+                }
             } finally {
+                try { source.close() } catch (_: Exception) {}
                 try { destFile.close() } catch (_: Exception) {}
             }
             return true

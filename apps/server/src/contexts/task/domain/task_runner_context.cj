@@ -53,6 +53,7 @@ public interface TaskKVStore {
     func commitUploadChunk(
         groupId: String,
         chunkKey: String,
+        chunkValue: String,
         newOffset: Int64,
         uploadedProgress: Int64,
         shouldUpdateProgress: Bool,

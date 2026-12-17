@@ -53,8 +53,21 @@ public class MemoryEntryReader <: EntryReader {
         }
         let remaining = Int64(data.size) - offset
         let toRead = if (Int64(buffer.size) < remaining) { Int64(buffer.size) } else { remaining }
-        for (i in 0..toRead) {
-            buffer[i] = data[offset + i]
+        let dstHandle = unsafe { acquireArrayRawData(buffer) }
+        let srcHandle = unsafe { acquireArrayRawData(data) }
+        try {
+            unsafe {
+                memcpy(
+                    CPointer<Unit>(dstHandle.pointer),
+                    CPointer<Unit>(CPointer<UInt8>(srcHandle.pointer) + offset),
+                    UIntNative(toRead)
+                )
+            }
+        } finally {
+            unsafe {
+                releaseArrayRawData(srcHandle)
+                releaseArrayRawData(dstHandle)
+            }
         }
         offset += toRead
         return toRead

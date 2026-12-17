@@ -21,6 +21,8 @@ import std.collection.*
 import std.io.{ByteBuffer, InputStream, readToEnd}
 import stdx.encoding.json.stream.*
 
+foreign func memcpy(dest: CPointer<Unit>, src: CPointer<Unit>, n: UIntNative): CPointer<Unit>
+
 private class PageEntryBody <: InputStream {
     private let reader: EntryReader
     private var remaining: Int64
@@ -78,8 +80,21 @@ private class PageEntryBody <: InputStream {
             bytesRead
         }
         if (readBuffer.size != buffer.size) {
-            for (i in 0..sendLen) {
-                buffer[i] = readBuffer[i]
+            let dstHandle = unsafe { acquireArrayRawData(buffer) }
+            let srcHandle = unsafe { acquireArrayRawData(readBuffer) }
+            try {
+                unsafe {
+                    memcpy(
+                        CPointer<Unit>(dstHandle.pointer),
+                        CPointer<Unit>(srcHandle.pointer),
+                        UIntNative(sendLen)
+                    )
+                }
+            } finally {
+                unsafe {
+                    releaseArrayRawData(srcHandle)
+                    releaseArrayRawData(dstHandle)
+                }
             }
         }
 
@@ -107,7 +122,8 @@ private class PageEntryBody <: InputStream {
             return true
         }
 
-        let skipBuffer = Array<Byte>(8192, {_ => 0})
+        // 顺序解压条目无法 seek：用更大缓冲快速丢弃前缀，降低 Range 请求的循环与解压调用开销。
+        let skipBuffer = Array<Byte>(262144, {_ => 0})
         while (skipRemaining > 0) {
             let toRead = if (skipRemaining > Int64(skipBuffer.size)) {
                 Int64(skipBuffer.size)

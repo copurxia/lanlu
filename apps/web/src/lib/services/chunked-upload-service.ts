@@ -509,8 +509,8 @@ export class ChunkedUploadService {
     const status = Number(error?.response?.status ?? 0);
     const message = String(error?.response?.data?.message ?? error?.message ?? '');
 
-    // 不可重试: 400 Bad Request, 404 Not Found, 文件已存在 (409 + 文件已存在)
-    if (status === 400 || status === 404) {
+    // 不可重试: 客户端/权限/体积/格式错误
+    if (status === 400 || status === 401 || status === 403 || status === 404 || status === 413 || status === 415) {
       return { retryable: false, isPending409: false, is5xx: false };
     }
     if (status === 409 && message.includes('文件已存在')) {
@@ -615,6 +615,20 @@ export class ChunkedUploadService {
     params.append('totalChunks', totalChunks.toString());
     params.append('filename', 'chunk.bin');
 
+    // 可选分片校验和：与 S3 UploadPart 的 ChecksumSHA256 对齐，若浏览器支持则发送
+    let chunkChecksum = '';
+    try {
+      const subtle = globalThis.crypto?.subtle;
+      if (subtle && typeof chunkData.arrayBuffer === 'function') {
+        const digest = await subtle.digest('SHA-256', await chunkData.arrayBuffer());
+        chunkChecksum = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      }
+    } catch (error) {
+      console.warn(`分片 ${chunkIndex} 计算校验和失败，降级为无分片校验上传:`, error);
+    }
+
     // 创建 AbortController 用于空闲超时取消
     const abortController = new AbortController();
     let lastActivityTime = Date.now();
@@ -652,6 +666,7 @@ export class ChunkedUploadService {
         {
           headers: {
             'Content-Type': 'application/octet-stream',
+            ...(chunkChecksum ? { 'X-Chunk-Sha256': chunkChecksum } : {}),
           },
           signal: abortController.signal,
           // 不设置固定 timeout，依赖空闲超时检测

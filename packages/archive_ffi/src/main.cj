@@ -16,14 +16,11 @@ public class ArchiveEntryReader {
     private var entryPtr: CPointer<archive_entry>
     private let entrySize: Int64
     private var closed: Bool = false
-    private let bufSize: Int64 = 1024 * 1024  // 1MB 缓冲区，避免对齐问题
-    private var buf: CPointer<UInt8>
 
     public init(archivePtr: CPointer<archive>, entryPtr: CPointer<archive_entry>, entrySize: Int64) {
         this.archivePtr = archivePtr
         this.entryPtr = entryPtr
         this.entrySize = entrySize
-        this.buf = unsafe { LibC.malloc<UInt8>(count: bufSize) }
     }
 
     public func getSize(): Int64 {
@@ -31,35 +28,29 @@ public class ArchiveEntryReader {
     }
 
     public func read(buffer: Array<Byte>): Int64 {
-        if (closed) {
+        if (closed || buffer.size == 0) {
             return 0
         }
 
-        let toRead = if (Int64(buffer.size) < bufSize) {
-            Int64(buffer.size)
-        } else {
-            bufSize
+        // 直接解压到调用方数组的底层缓冲区，避免 1MB C 中转缓冲与逐字节拷贝。
+        let handle = unsafe { acquireArrayRawData(buffer) }
+        try {
+            let readLen = unsafe {
+                archive_read_data(archivePtr, CPointer<Unit>(handle.pointer), UIntNative(buffer.size))
+            }
+            if (readLen <= 0) {
+                return 0
+            }
+            return Int64(readLen)
+        } finally {
+            unsafe { releaseArrayRawData(handle) }
         }
-
-        let readLen = unsafe {
-            archive_read_data(archivePtr, CPointer<Unit>(buf), UIntNative(toRead))
-        }
-
-        if (readLen <= 0) {
-            return 0
-        }
-
-        for (i in 0..Int64(readLen)) {
-            buffer[i] = unsafe { (buf + i).read() }
-        }
-        return Int64(readLen)
     }
 
     public func close(): Unit {
         if (!closed) {
             closed = true
             unsafe {
-                LibC.free(buf)
                 archive_entry_free(entryPtr)
                 archive_read_close(archivePtr)
                 archive_read_free(archivePtr)
@@ -557,31 +548,13 @@ public class Archive {
                 return Array<UInt8>()
             }
 
-            let result = ArrayList<UInt8>()
-            let bufSize: Int64 = 8192
-            let buf = unsafe { LibC.malloc<UInt8>(count: bufSize) }
-
-            while (true) {
-                let readLen = unsafe {
-                    archive_read_data(a, CPointer<Unit>(buf), UIntNative(bufSize))
-                }
-                if (readLen <= 0) {
-                    break
-                }
-                for (i in 0..Int64(readLen)) {
-                    let byte = unsafe { (buf + i).read() }
-                    result.add(byte)
-                }
-            }
-
+            let data = readCurrentEntry(a, size)
             unsafe {
-                LibC.free(buf)
                 archive_entry_free(entry)
                 archive_read_close(a)
                 archive_read_free(a)
             }
-
-            return result.toArray()
+            return data
         }
 
         unsafe {
@@ -647,31 +620,13 @@ public class Archive {
                     return Array<UInt8>()
                 }
 
-                let result = ArrayList<UInt8>()
-                let bufSize: Int64 = 8192
-                let buf = unsafe { LibC.malloc<UInt8>(count: bufSize) }
-
-                while (true) {
-                    let readLen = unsafe {
-                        archive_read_data(a, CPointer<Unit>(buf), UIntNative(bufSize))
-                    }
-                    if (readLen <= 0) {
-                        break
-                    }
-                    for (i in 0..Int64(readLen)) {
-                        let byte = unsafe { (buf + i).read() }
-                        result.add(byte)
-                    }
-                }
-
+                let data = readCurrentEntry(a, size)
                 unsafe {
-                    LibC.free(buf)
                     archive_entry_free(entry)
                     archive_read_close(a)
                     archive_read_free(a)
                 }
-
-                return result.toArray()
+                return data
             }
 
             unsafe {
@@ -691,6 +646,39 @@ public class Archive {
     }
 
     // ---- helpers ----
+
+    private static func readCurrentEntry(a: CPointer<archive>, declaredSize: Int64): Array<UInt8> {
+        if (declaredSize <= 0) {
+            return Array<UInt8>()
+        }
+        let out = Array<UInt8>(declaredSize, repeat: 0)
+        let handle = unsafe { acquireArrayRawData(out) }
+        var total: Int64 = 0
+        let maxStep: Int64 = 4 * 1024 * 1024
+        try {
+            while (total < declaredSize) {
+                let remaining = declaredSize - total
+                let step = if (remaining < maxStep) { remaining } else { maxStep }
+                let n = unsafe {
+                    archive_read_data(
+                        a,
+                        CPointer<Unit>(CPointer<UInt8>(handle.pointer) + total),
+                        UIntNative(step)
+                    )
+                }
+                if (n <= 0) {
+                    break
+                }
+                total += Int64(n)
+            }
+        } finally {
+            unsafe { releaseArrayRawData(handle) }
+        }
+        if (total == declaredSize) {
+            return out
+        }
+        return out.slice(0, total)
+    }
 
     private static func isMediaEntryName(name: String): Bool {
         return isImageEntryName(name) || isVideoEntryName(name)

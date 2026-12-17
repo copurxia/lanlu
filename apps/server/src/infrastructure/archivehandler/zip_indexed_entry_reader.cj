@@ -5,6 +5,8 @@ import std.io.*
 import stdx.compress.zlib.*
 import lanlu.infrastructure.archiveindex.ArchivePackageEntryRecord
 
+foreign func memcpy(dest: CPointer<Unit>, src: CPointer<Unit>, n: UIntNative): CPointer<Unit>
+
 class LimitedFileInputStream <: InputStream & Resource {
     private var file: File
     private let startOffset: Int64
@@ -36,8 +38,21 @@ class LimitedFileInputStream <: InputStream & Resource {
         let temp = Array<Byte>(remaining, repeat: 0)
         let readLen = file.read(temp)
         if (readLen > 0) {
-            for (i in 0..readLen) {
-                buffer[i] = temp[i]
+            let dstHandle = unsafe { acquireArrayRawData(buffer) }
+            let srcHandle = unsafe { acquireArrayRawData(temp) }
+            try {
+                unsafe {
+                    memcpy(
+                        CPointer<Unit>(dstHandle.pointer),
+                        CPointer<Unit>(srcHandle.pointer),
+                        UIntNative(readLen)
+                    )
+                }
+            } finally {
+                unsafe {
+                    releaseArrayRawData(srcHandle)
+                    releaseArrayRawData(dstHandle)
+                }
             }
             consumed += readLen
         }
@@ -134,20 +149,33 @@ class ZipDeflateEntryReader <: EntryReader {
 }
 
 public class ZipIndexedEntryReaderFactory {
+    private static let localHeaderSignature: UInt32 = 0x04034b50u32
+
     public static func open(actualPath: String, entry: ArchivePackageEntryRecord): Option<EntryReader> {
-        if (entry.dataOffset < 0 || entry.compressedSize < 0 || entry.uncompressedSize < 0 || entry.isEncrypted) {
+        if (entry.compressedSize < 0 || entry.uncompressedSize < 0 || entry.isEncrypted) {
             return None
         }
 
+        var dataOffset = entry.dataOffset
+        if (dataOffset < 0) {
+            if (entry.localHeaderOffset < 0) {
+                return None
+            }
+            dataOffset = resolveDataOffset(actualPath, entry.localHeaderOffset)
+            if (dataOffset < 0) {
+                return None
+            }
+        }
+
         if (entry.compressionMethod == 0) {
-            let stream = LimitedFileInputStream(actualPath, entry.dataOffset, entry.compressedSize)
+            let stream = LimitedFileInputStream(actualPath, dataOffset, entry.compressedSize)
             return Some(ZipStoredEntryReader(stream, entry.uncompressedSize))
         }
 
         if (entry.compressionMethod == 8) {
             try {
-                let stream = LimitedFileInputStream(actualPath, entry.dataOffset, entry.compressedSize)
-                let inflater = DecompressInputStream(stream, wrap: DeflateFormat, bufLen: 4096)
+                let stream = LimitedFileInputStream(actualPath, dataOffset, entry.compressedSize)
+                let inflater = DecompressInputStream(stream, wrap: DeflateFormat, bufLen: 65536)
                 return Some(ZipDeflateEntryReader(stream, inflater, entry.uncompressedSize))
             } catch (_: Exception) {
                 return None
@@ -155,5 +183,40 @@ public class ZipIndexedEntryReaderFactory {
         }
 
         return None
+    }
+
+    private static func resolveDataOffset(actualPath: String, localHeaderOffset: Int64): Int64 {
+        try {
+            let file = File(Path(actualPath), Read)
+            try {
+                file.seek(SeekPosition.Begin(localHeaderOffset))
+                let header = Array<Byte>(30, repeat: 0)
+                let n = file.read(header)
+                if (n < 30 || readUInt32LE(header, 0) != localHeaderSignature) {
+                    return -1
+                }
+                let nameLen = Int64(readUInt16LE(header, 26))
+                let extraLen = Int64(readUInt16LE(header, 28))
+                return localHeaderOffset + 30 + nameLen + extraLen
+            } finally {
+                file.close()
+            }
+        } catch (_: Exception) {
+            return -1
+        }
+    }
+
+    private static func readUInt16LE(data: Array<Byte>, offset: Int64): UInt16 {
+        let b0 = UInt16(UInt8(data[offset]))
+        let b1 = UInt16(UInt8(data[offset + 1]))
+        return b0 | (b1 << 8)
+    }
+
+    private static func readUInt32LE(data: Array<Byte>, offset: Int64): UInt32 {
+        let b0 = UInt32(UInt8(data[offset]))
+        let b1 = UInt32(UInt8(data[offset + 1]))
+        let b2 = UInt32(UInt8(data[offset + 2]))
+        let b3 = UInt32(UInt8(data[offset + 3]))
+        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
     }
 }

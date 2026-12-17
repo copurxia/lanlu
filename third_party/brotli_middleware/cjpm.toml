@@ -1,0 +1,10 @@
+[package]
+  cjc-version = "1.1.0"
+  name = "brotli_middleware"
+  description = "Brotli HTTP response middleware for Ignite-based Cangjie services"
+  version = "0.1.0"
+  output-type = "static"
+  link-option = "-lbrotlienc -lbrotlicommon"
+
+[dependencies]
+  ignite = { path = "../ignite" }

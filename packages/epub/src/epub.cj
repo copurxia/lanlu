@@ -40,7 +40,16 @@ public class Epub {
      */
     public static func open(filePath: String): Epub {
         let extractor = ZipExtractor.fromPath(filePath)
-        return parseEpub(extractor)
+        return parseEpub(extractor, loadContent: true)
+    }
+
+    /**
+     * 仅解析目录/元数据，不预读所有 XHTML 正文。
+     * 服务端按页按需流式读取时使用，避免每请求全量解压整本 EPUB。
+     */
+    public static func openMetadata(filePath: String): Epub {
+        let extractor = ZipExtractor.fromPath(filePath)
+        return parseEpub(extractor, loadContent: false)
     }
 
     /**
@@ -48,13 +57,13 @@ public class Epub {
      */
     public static func fromBytes(data: Array<UInt8>): Epub {
         let extractor = ZipExtractor.fromBytes(data)
-        return parseEpub(extractor)
+        return parseEpub(extractor, loadContent: true)
     }
 
     /**
      * 解析 EPUB 文件
      */
-    private static func parseEpub(extractor: ZipExtractor): Epub {
+    private static func parseEpub(extractor: ZipExtractor, loadContent!: Bool = true): Epub {
         // 1. 读取 container.xml
         let containerXml = extractor.extractToString("META-INF/container.xml")
         let opfPath = ContainerParser.parse(containerXml)
@@ -104,7 +113,7 @@ public class Epub {
         }
 
         // 5. 解析所有 XHTML 文件
-        var allFiles = parseAllFiles(extractor, packageDoc, navTitles)
+        var allFiles = parseAllFiles(extractor, packageDoc, navTitles, loadContent)
 
         // 6. 创建目录
         var toc = createTableOfContents(allFiles)
@@ -128,7 +137,8 @@ public class Epub {
     private static func parseAllFiles(
         extractor: ZipExtractor,
         packageDoc: PackageDocument,
-        navTitles: HashMap<String, String>
+        navTitles: HashMap<String, String>,
+        loadContent: Bool
     ): ArrayList<EpubFile> {
         var files = ArrayList<EpubFile>()
 
@@ -140,7 +150,11 @@ public class Epub {
 
                 let filePath = resolvePath(packageDoc.opfPath, item.href)
                 try {
-                    let content = extractor.extractToString(filePath)
+                    let content = if (loadContent) {
+                        extractor.extractToString(filePath)
+                    } else {
+                        ""
+                    }
                     let title = navTitles.get(item.href)
                     let epubFile = EpubFile(
                         id: item.id,
@@ -268,6 +282,41 @@ public class Epub {
      */
     public func getResourceList(): ArrayList<ManifestItem> {
         return packageDoc.manifest
+    }
+
+    /**
+     * 将 manifest/resources 中的 href 解析为 ZIP 内实际条目路径。
+     */
+    public func resolveEntryPath(href: String): String {
+        return resolvePath(packageDoc.opfPath, href)
+    }
+
+    /**
+     * 封面图片在 ZIP 内的实际条目路径（未声明封面时返回 None）。
+     */
+    public func getCoverEntryPath(): ?String {
+        match (metadata.cover) {
+            case Some(coverId) =>
+                for (item in packageDoc.manifest) {
+                    if (item.id == coverId) {
+                        return Some(resolvePath(packageDoc.opfPath, item.href))
+                    }
+                }
+                return None
+            case None => return None
+        }
+    }
+
+    /**
+     * 第一张图片资源的 ZIP 内实际条目路径（无图片时返回 None）。
+     */
+    public func getFirstImageEntryPath(): ?String {
+        for (item in packageDoc.manifest) {
+            if (item.mediaType.startsWith("image/")) {
+                return Some(resolvePath(packageDoc.opfPath, item.href))
+            }
+        }
+        return None
     }
 
     /**

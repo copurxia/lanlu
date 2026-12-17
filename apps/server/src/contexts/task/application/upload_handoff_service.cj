@@ -13,6 +13,18 @@ import lanlu.shared.utils.*
  * Keeps the HTTP controller out of the task phase protocol: the controller only
  * validates chunk IO and delegates finalization here.
  */
+public class UploadHandoffResult {
+    public var handled: Bool = false
+    public var processTaskId: Int64 = 0
+    public var phase: String = ""
+
+    public init(handled!: Bool = false, processTaskId!: Int64 = 0, phase!: String = "") {
+        this.handled = handled
+        this.processTaskId = processTaskId
+        this.phase = phase
+    }
+}
+
 public class UploadHandoffService {
     private static let uploadIdleTimeoutSeconds: Int32 = 600
 
@@ -25,10 +37,10 @@ public class UploadHandoffService {
         kvGroupId: String,
         kvStore: TaskKVStore,
         kvTtlSeconds: Int64
-    ): Bool {
+    ): UploadHandoffResult {
         let handoff = kvStore.insertIfAbsent(kvGroupId, "handoff", "1", kvTtlSeconds)
         if (!handoff) {
-            return false
+            return UploadHandoffResult(handled: false)
         }
 
         let filename = parseField(parameters, "filename")
@@ -72,7 +84,7 @@ public class UploadHandoffService {
                 70,
                 "分片上传完成，等待处理任务"
             )
-            return true
+            return UploadHandoffResult(handled: true, processTaskId: 0, phase: "waiting_for_process_task")
         }
 
         TaskPoolService.getInstance().notifyTaskAvailable()
@@ -89,7 +101,7 @@ public class UploadHandoffService {
         if (!marked) {
             TaskIO.appendLog(taskId, "warn: failed to mark handoff_completed (task not running?)")
         }
-        return true
+        return UploadHandoffResult(handled: true, processTaskId: processTask.id, phase: "handoff_completed")
     }
 
     private static func buildAssetUploadProcessParams(

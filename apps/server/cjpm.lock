@@ -1,7 +1,6 @@
 version = 0
 
 [requires]
-  ignite = {git = "https://gitcode.com/copur/ignite-cangjie.git", commitId = "887723da036ab3676f5789e167f077ae47bb4e8e", branch = "stdx"}
   jinguissl = {git = "https://atomgit.com/cinyu/jinguiSSL", commitId = "4d7875db5cd2ee1030aa973bf62a10bf8de5d05b", branch = "jg062"}
   lisi = {git = "https://gitcode.com/copur/lisi.git", commitId = "421bf86379ab5b80511d53a703dcf89cb4138eb5"}
   cjdotenv = {git = "https://gitcode.com/copur/cjdotenv.git", commitId = "cc1619b3d6677aa6a2d6ad359666d107f3b7ae26", branch = "master"}
@@ -11,7 +10,6 @@ version = 0
   i128 = {git = "https://gitcode.com/OpenCangjieCommunity/i128", commitId = "74e2557d1cd09e33a37d9e286f27693dc9ec1f12", branch = "master"}
   hash2 = {git = "https://gitcode.com/OpenCangjieCommunity/hash2", commitId = "9076cb7d439b2e0edc060fa12094726cae67fdad", branch = "master"}
   cjpminfo = {git = "https://github.com/ystyle/cjpminfo.git", commitId = "61ce32d4cf18641b054b9a8a02ef5d8c82c8a9ef", branch = "master"}
-  brotli_middleware = {git = "https://gitcode.com/copur/brotli_middleware.git", commitId = "1c4d0eebbefe66f2fb360f935ecbcee86df95654", branch = "stdx"}
   wasmedge_ffi = {git = "https://gitcode.com/copur/wasmedge_ffi.git", commitId = "7c23c33910c87f19d9ff0a87a0cbde7c6bf5f906", branch = "main"}
   totp_cj = {git = "https://gitcode.com/copur/totp-cj.git", commitId = "2fa0a8fac5632115add414c653dfe0718906ff8b", branch = "main"}
   webauthn_cj = {git = "https://gitcode.com/copur/webauthn.git", commitId = "ce99c8954833cf54ea9bf345f47ad74d39d6e483", branch = "main"}

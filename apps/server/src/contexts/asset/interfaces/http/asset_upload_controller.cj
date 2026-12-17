@@ -7,6 +7,8 @@ import std.time.*
 import std.convert.*
 import std.io.*
 import std.io.{ByteBuffer, readToEnd}
+import stdx.crypto.digest.*
+import stdx.encoding.hex.*
 import stdx.encoding.json.stream.*
 import stdx.log.*
 import lanlu.contexts.task.*
@@ -31,6 +33,15 @@ private class InitPayload {
     public var chunkSize: Int64 = 0
     public var totalChunks: Int64 = 0
     public var contentType: String = ""
+    public var fileChecksum: String = ""
+}
+
+private class ChunkWriteOutcome {
+    public var bytesWritten: Int64 = 0
+    public var exceeded: Bool = false
+    public var sha256Hex: String = ""
+
+    public init() {}
 }
 
 /**
@@ -70,6 +81,21 @@ public class AssetUploadController {
             let totalChunks = payload.totalChunks
             let contentType = payload.contentType
 
+            // 与 S3 CompleteMultipartUpload 一致：客户端声明的整文件校验和必须在服务端真正校验。
+            // 仅接受 SHA-256（裸 64 位 hex 或 sha256:<hex>），避免接受任意伪造字符串。
+            var checksumAlgorithm = ""
+            var checksumHex = ""
+            let rawChecksum = payload.fileChecksum.trimAscii()
+            if (rawChecksum.size > 0) {
+                checksumHex = normalizeSha256Checksum(rawChecksum)
+                if (checksumHex.size == 0) {
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.errorJson(ctx, "invalid file_checksum: expected SHA-256 hex (64 chars)", 400)
+                    return
+                }
+                checksumAlgorithm = "sha256"
+            }
+
             targetType = normalizeTargetType(targetType)
             if (!isSupportedTargetType(targetType)) {
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
@@ -98,6 +124,16 @@ public class AssetUploadController {
                 ResponseView.errorJson(ctx, "chunk_size exceeds 10MB", 400)
                 return
             }
+            let expectedTotalChunks = (fileSize + chunkSize - 1) / chunkSize
+            if (totalChunks != expectedTotalChunks) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(
+                    ctx,
+                    "total_chunks mismatch: expected ${expectedTotalChunks.toString()} for filesize/chunk_size",
+                    400
+                )
+                return
+            }
 
             if (filename.trimAscii().size == 0) {
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
@@ -120,7 +156,9 @@ public class AssetUploadController {
                 targetId,
                 overwrite,
                 userId,
-                contentType
+                contentType,
+                checksumAlgorithm,
+                checksumHex
             )
 
             let task = TaskModel.createTaskWithOptions(
@@ -163,8 +201,8 @@ public class AssetUploadController {
             let kvGroupId = "asset_upload:${task.id}"
             let kvStore = TaskKVService.getStore()
             kvStore.deleteGroup(kvGroupId)
-            let initKeys = ["filesize", "chunk_size", "total_chunks", "uploaded_count", "written_offset", "last_reported_progress", "last_timeout_extend_ts"]
-            let initValues = [fileSize.toString(), chunkSize.toString(), totalChunks.toString(), "0", "0", "0", "0"]
+            let initKeys = ["filesize", "chunk_size", "total_chunks", "uploaded_count", "written_offset", "last_reported_progress", "last_timeout_extend_ts", "file_checksum", "checksum_algorithm"]
+            let initValues = [fileSize.toString(), chunkSize.toString(), totalChunks.toString(), "0", "0", "0", "0", checksumHex, checksumAlgorithm]
             let initOk = kvStore.setMulti(kvGroupId, initKeys, initValues, UPLOAD_KV_TTL_SECONDS)
             let uploadLogger = getLogger("asset_upload")
             uploadLogger.debug(
@@ -174,7 +212,15 @@ public class AssetUploadController {
                 ("key_count", initKeys.size.toString())
             )
 
-            ResponseView.successJson(ctx, "{\"taskId\":\"${task.id}\"}", "ok")
+            let initJson = buildUploadInitJson(
+                task.id,
+                fileSize,
+                chunkSize,
+                totalChunks,
+                checksumAlgorithm,
+                checksumHex
+            )
+            ResponseView.successJson(ctx, initJson, "ok")
         } catch (e: Exception) {
             ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
             ResponseView.errorJson(ctx, e.message, 500)
@@ -184,8 +230,13 @@ public class AssetUploadController {
     /**
      * PUT /api/assets/upload/chunk
      */
-    public static func uploadChunk(ctx: Ctx): Unit {
+    public static func uploadChunk(ctx: Ctx, userId: Int64): Unit {
         try {
+            if (userId <= 0) {
+                ctx.status(HttpStatusCode.STATUS_UNAUTHORIZED)
+                ResponseView.errorJson(ctx, "unauthorized", 401)
+                return
+            }
             let chunkLogger = getLogger("asset_upload")
             let taskIdStr = ctx.query("taskId") ?? ""
             let chunkIndexStr = ctx.query("chunkIndex") ?? ""
@@ -213,8 +264,20 @@ public class AssetUploadController {
                 return
             }
 
-            let chunkIndex = Int64.parse(chunkIndexStr)
-            let totalChunksFromQuery = Int64.parse(totalChunksStr)
+            let chunkIndex = try {
+                Int64.parse(chunkIndexStr)
+            } catch (_: Exception) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "Invalid chunkIndex", 400)
+                return
+            }
+            let totalChunksFromQuery = try {
+                Int64.parse(totalChunksStr)
+            } catch (_: Exception) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "Invalid totalChunks", 400)
+                return
+            }
             let taskIdInt = try {
                 Int64.parse(taskIdStr)
             } catch (_: Exception) {
@@ -254,14 +317,34 @@ public class AssetUploadController {
                 ResponseView.errorJson(ctx, "Task not found", 404)
                 return
             }
+            if (!canManageUploadTask(userId, task)) {
+                chunkLogger.warn(
+                    "uploadChunk forbidden: task not owned by actor",
+                    ("taskId", taskIdStr),
+                    ("actor", userId.toString())
+                )
+                ctx.status(HttpStatusCode.STATUS_FORBIDDEN)
+                ResponseView.errorJson(ctx, "无权操作该上传任务", 403)
+                return
+            }
+            if (task.taskType != "asset_upload") {
+                ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
+                ResponseView.errorJson(ctx, "Upload task not found", 404)
+                return
+            }
             if (task.status == "pending") {
                 chunkLogger.warn(
                     "[DBG] uploadChunk task pending",
                     ("taskId", taskIdStr),
                     ("chunkIndex", chunkIndexStr)
                 )
+                ctx.setHeader("Retry-After", "1")
                 ctx.status(HttpStatusCode.STATUS_CONFLICT)
-                ResponseView.errorJson(ctx, "任务正在排队，请等待调度", 409)
+                ResponseView.json(ctx, ApiResponse<JsonRaw>(
+                    409,
+                    "任务正在排队，请等待调度",
+                    Some(JsonRaw(buildTaskStatusJson(task.id, "pending", 1)))
+                ))
                 return
             }
             if (task.status != "running") {
@@ -272,7 +355,11 @@ public class AssetUploadController {
                     ("status", task.status)
                 )
                 ctx.status(HttpStatusCode.STATUS_CONFLICT)
-                ResponseView.errorJson(ctx, "任务状态异常: ${task.status}", 409)
+                ResponseView.json(ctx, ApiResponse<JsonRaw>(
+                    409,
+                    "任务状态异常: ${task.status}",
+                    Some(JsonRaw(buildTaskStatusJson(task.id, task.status, 0)))
+                ))
                 return
             }
 
@@ -293,7 +380,7 @@ public class AssetUploadController {
             let kvStore = TaskKVService.getStore()
             
             // 优化：批量读取KV，6次独立读 → 1次批量读
-            let metaKeys = ["filesize", "chunk_size", "total_chunks", "uploaded_count", "written_offset", "last_reported_progress", "last_timeout_extend_ts"]
+            let metaKeys = ["filesize", "chunk_size", "total_chunks", "uploaded_count", "written_offset", "last_reported_progress", "last_timeout_extend_ts", "file_checksum", "checksum_algorithm"]
             chunkLogger.debug(
                 "[DBG] uploadChunk before getMulti",
                 ("taskId", taskIdStr),
@@ -320,46 +407,15 @@ public class AssetUploadController {
                 ("written_offset", if (metaValues.size > 4) { match (metaValues[4]) { case Some(v) => v; case None => "None" } } else { "N/A" })
             )
 
-            var fileSize: Int64 = 0
-            var chunkSize: Int64 = 0
-            var totalChunks: Int64 = 0
-            var uploadedCount: Int64 = 0
-            var currentOffset: Int64 = 0
-            var lastReportedProgress: Int64 = 0
-            var lastTimeoutExtendTs: Int64 = 0
-
-            if (metaValues.size >= 6) {
-                match (metaValues[0]) {
-                    case Some(v) => try { fileSize = Int64.parse(v) } catch (_: Exception) { fileSize = 0 }
-                    case None => fileSize = 0
-                }
-                match (metaValues[1]) {
-                    case Some(v) => try { chunkSize = Int64.parse(v) } catch (_: Exception) { chunkSize = 0 }
-                    case None => chunkSize = 0
-                }
-                match (metaValues[2]) {
-                    case Some(v) => try { totalChunks = Int64.parse(v) } catch (_: Exception) { totalChunks = 0 }
-                    case None => totalChunks = 0
-                }
-                match (metaValues[3]) {
-                    case Some(v) => try { uploadedCount = Int64.parse(v) } catch (_: Exception) { uploadedCount = 0 }
-                    case None => uploadedCount = 0
-                }
-                match (metaValues[4]) {
-                    case Some(v) => try { currentOffset = Int64.parse(v) } catch (_: Exception) { currentOffset = 0 }
-                    case None => currentOffset = 0
-                }
-                match (metaValues[5]) {
-                    case Some(v) => try { lastReportedProgress = Int64.parse(v) } catch (_: Exception) { lastReportedProgress = 0 }
-                    case None => lastReportedProgress = 0
-                }
-                if (metaValues.size > 6) {
-                    match (metaValues[6]) {
-                        case Some(v) => try { lastTimeoutExtendTs = Int64.parse(v) } catch (_: Exception) { lastTimeoutExtendTs = 0 }
-                        case None => lastTimeoutExtendTs = 0
-                    }
-                }
-            }
+            var fileSize: Int64 = parseMetaInt(metaValues, 0)
+            var chunkSize: Int64 = parseMetaInt(metaValues, 1)
+            var totalChunks: Int64 = parseMetaInt(metaValues, 2)
+            var uploadedCount: Int64 = parseMetaInt(metaValues, 3)
+            var currentOffset: Int64 = parseMetaInt(metaValues, 4)
+            var lastReportedProgress: Int64 = parseMetaInt(metaValues, 5)
+            var lastTimeoutExtendTs: Int64 = parseMetaInt(metaValues, 6)
+            let expectedFileChecksum = parseMetaString(metaValues, 7)
+            let checksumAlgorithm = parseMetaString(metaValues, 8)
 
             if (fileSize <= 0 || chunkSize <= 0 || totalChunks <= 0) {
                 chunkLogger.warn(
@@ -429,7 +485,23 @@ public class AssetUploadController {
                     ("uploadedCount", uploadedCount.toString())
                 )
                 let _ = TaskDao.extendTaskTimeout(taskIdInt, UPLOAD_IDLE_TIMEOUT_SECONDS)
-                ResponseView.successJson(ctx, "{}", "Chunk already uploaded")
+                let storedEtag = parseChunkEtag(kvStore.get(kvGroupId, "chunk_${chunkIndexStr}"))
+                let duplicateState = buildUploadStateJson(
+                    taskIdInt,
+                    fileSize,
+                    chunkSize,
+                    totalChunks,
+                    uploadedCount,
+                    currentOffset,
+                    chunkIndex,
+                    storedEtag,
+                    true,
+                    uploadedCount >= totalChunks,
+                    0,
+                    checksumAlgorithm,
+                    if (uploadedCount >= totalChunks) { "unknown" } else { if (checksumAlgorithm.size > 0) { "pending" } else { "none" } }
+                )
+                ResponseView.successJson(ctx, duplicateState, "Chunk already uploaded")
                 return
             }
             if (chunkIndex > uploadedCount) {
@@ -468,9 +540,9 @@ public class AssetUploadController {
                                 ("expectedOffset", expectedOffset.toString()),
                                 ("actualFileSize", actualFileSize.toString())
                             )
-                            // 修复 KV 中的 written_offset
-                            let _ = kvStore.set(kvGroupId, "written_offset", actualFileSize.toString(), UPLOAD_KV_TTL_SECONDS)
-                            currentOffset = actualFileSize
+                            // 修复 KV 中的 written_offset（重试当前分片，从 expectedOffset 幂等重写）
+                            let _ = kvStore.set(kvGroupId, "written_offset", expectedOffset.toString(), UPLOAD_KV_TTL_SECONDS)
+                            currentOffset = expectedOffset
                             recovered = true
                         }
                     } catch (e: Exception) {
@@ -483,6 +555,41 @@ public class AssetUploadController {
                         ctx,
                         "Upload offset mismatch: expected ${expectedOffset.toString()} got ${currentOffset.toString()}",
                         409
+                    )
+                    return
+                }
+            }
+
+            let isLastChunk = chunkIndex == totalChunks - 1
+            if (expectedOffset < 0 || expectedOffset >= fileSize) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "Invalid chunk offset", 400)
+                return
+            }
+            let expectedChunkBytes = if (isLastChunk) { fileSize - expectedOffset } else { chunkSize }
+            if (expectedChunkBytes <= 0 || expectedOffset + expectedChunkBytes > fileSize) {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "Invalid chunk size", 400)
+                return
+            }
+            let contentLengthRaw = (ctx.header("Content-Length") ?? "").trimAscii()
+            if (contentLengthRaw.size > 0) {
+                let contentLength = try {
+                    Int64.parse(contentLengthRaw)
+                } catch (_: Exception) {
+                    -1
+                }
+                if (contentLength < 0) {
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.errorJson(ctx, "Invalid Content-Length", 400)
+                    return
+                }
+                if (contentLength != expectedChunkBytes) {
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.errorJson(
+                        ctx,
+                        "Chunk size mismatch: expected ${expectedChunkBytes.toString()} got ${contentLength.toString()}",
+                        400
                     )
                     return
                 }
@@ -510,9 +617,8 @@ public class AssetUploadController {
                 ("partPath", partPath.toString())
             )
             let bodyStream = ctx.requestBody()
-            var bytesWritten: Int64 = 0
             // 使用 ReadWrite + seek 实现幂等写入：重试时始终从 expectedOffset 分片写入，
-            // 避免 Append 模式下幺幺写入导致文件损坏。
+            // 避免 Append 模式下重复写入导致文件损坏。
             chunkLogger.debug(
                 "[DBG] uploadChunk opening part file",
                 ("taskId", taskIdStr),
@@ -520,30 +626,19 @@ public class AssetUploadController {
                 ("partPath", partPath.toString())
             )
             let partFile = File(partPath, OpenMode.ReadWrite)
+            var outcome = ChunkWriteOutcome()
             try {
                 partFile.seek(SeekPosition.Begin(expectedOffset))
-                bytesWritten = streamWriteToFile(bodyStream, partFile)
+                outcome = streamWriteToFileLimited(bodyStream, partFile, expectedChunkBytes)
                 chunkLogger.debug(
                     "[DBG] uploadChunk stream write completed",
                     ("taskId", taskIdStr),
                     ("chunkIndex", chunkIndex.toString()),
-                    ("bytesWritten", bytesWritten.toString()),
+                    ("bytesWritten", outcome.bytesWritten.toString()),
                     ("expectedOffset", expectedOffset.toString())
                 )
-                
-                if (bytesWritten <= 0) {
-                    chunkLogger.warn(
-                        "[DBG] uploadChunk empty body",
-                        ("taskId", taskIdStr),
-                        ("chunkIndex", chunkIndex.toString())
-                    )
-                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
-                    ResponseView.errorJson(ctx, "Empty body", 400)
-                    return
-                }
-                
-                // 仅在最后一块分片时flush
-                if (chunkIndex == totalChunks - 1) {
+                // 仅在最后一块分片时 flush
+                if (isLastChunk) {
                     partFile.flush()
                 }
             } catch (e: Exception) {
@@ -561,48 +656,71 @@ public class AssetUploadController {
                 partFile.close()
             }
 
-            // 大小校验
-            if (expectedOffset < 0 || expectedOffset >= fileSize) {
+            if (outcome.exceeded) {
                 chunkLogger.warn(
-                    "[DBG] uploadChunk invalid chunk offset",
+                    "uploadChunk body exceeds expected chunk size",
                     ("taskId", taskIdStr),
                     ("chunkIndex", chunkIndex.toString()),
-                    ("expectedOffset", expectedOffset.toString()),
-                    ("fileSize", fileSize.toString())
+                    ("expectedChunkBytes", expectedChunkBytes.toString())
                 )
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
-                ResponseView.errorJson(ctx, "Invalid chunk offset", 400)
+                ResponseView.errorJson(ctx, "Chunk exceeds expected size", 400)
                 return
             }
-            if (expectedOffset + bytesWritten > fileSize) {
+            if (outcome.bytesWritten <= 0) {
                 chunkLogger.warn(
-                    "[DBG] uploadChunk exceeds file size",
+                    "[DBG] uploadChunk empty body",
                     ("taskId", taskIdStr),
-                    ("chunkIndex", chunkIndex.toString()),
-                    ("expectedOffset", expectedOffset.toString()),
-                    ("bytesWritten", bytesWritten.toString()),
-                    ("fileSize", fileSize.toString())
+                    ("chunkIndex", chunkIndex.toString())
                 )
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
-                ResponseView.errorJson(ctx, "Chunk exceeds file size", 400)
+                ResponseView.errorJson(ctx, "Empty body", 400)
                 return
             }
-            if (chunkIndex != totalChunks - 1 && bytesWritten != chunkSize) {
+            if (outcome.bytesWritten != expectedChunkBytes) {
                 chunkLogger.warn(
                     "[DBG] uploadChunk invalid chunk size",
                     ("taskId", taskIdStr),
                     ("chunkIndex", chunkIndex.toString()),
-                    ("bytesWritten", bytesWritten.toString()),
-                    ("expectedChunkSize", chunkSize.toString()),
+                    ("bytesWritten", outcome.bytesWritten.toString()),
+                    ("expectedChunkBytes", expectedChunkBytes.toString()),
                     ("totalChunks", totalChunks.toString())
                 )
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
-                ResponseView.errorJson(ctx, "Invalid chunk size", 400)
+                ResponseView.errorJson(
+                    ctx,
+                    "Chunk size mismatch: expected ${expectedChunkBytes.toString()} got ${outcome.bytesWritten.toString()}",
+                    400
+                )
                 return
             }
 
+            let clientChunkSha = (ctx.header("X-Chunk-Sha256") ?? "").trimAscii()
+            if (clientChunkSha.size > 0) {
+                let normalizedClientSha = normalizeSha256Checksum(clientChunkSha)
+                if (normalizedClientSha.size == 0) {
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.errorJson(ctx, "Invalid X-Chunk-Sha256", 400)
+                    return
+                }
+                if (normalizedClientSha != outcome.sha256Hex) {
+                    chunkLogger.warn(
+                        "uploadChunk checksum mismatch",
+                        ("taskId", taskIdStr),
+                        ("chunkIndex", chunkIndex.toString())
+                    )
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.errorJson(ctx, "Chunk checksum mismatch", 400)
+                    return
+                }
+            }
+
+            let bytesWritten = outcome.bytesWritten
+            let chunkSha = outcome.sha256Hex
+            ctx.setHeader("X-Chunk-Sha256", chunkSha)
+            ctx.setHeader("ETag", "\"${chunkSha}\"")
             // 更新偏移量
-            let newOffset = currentOffset + bytesWritten
+            let newOffset = expectedOffset + bytesWritten
             chunkLogger.debug(
                 "[DBG] uploadChunk post write state",
                 ("taskId", taskIdStr),
@@ -638,6 +756,7 @@ public class AssetUploadController {
             let commitResult = kvStore.commitUploadChunk(
                 kvGroupId,
                 chunkKey,
+                chunkSha,
                 newOffset,
                 uploadedProgress,
                 shouldUpdateProgress,
@@ -677,25 +796,70 @@ public class AssetUploadController {
             }
 
             if (uploadedChunkCount >= totalChunks && task.taskType == "asset_upload") {
-                // 最终校验文件大小，检测数据完整性
+                let uploadLogger2 = getLogger("asset_upload")
+                var finalSize: Int64 = -1
                 try {
-                    let finalSize = Int64(FileInfo(partPath).size)
-                    if (finalSize != fileSize) {
-                        getLogger("asset_upload").error(
-                            "Final file size mismatch",
-                            ("taskId", taskIdStr),
-                            ("expected", fileSize.toString()),
-                            ("actual", finalSize.toString())
-                        )
-                        TaskDao.updateTaskStatus(taskIdInt, TaskStatus.Failed, "文件大小校验失败", 70)
-                        ResponseView.successJson(ctx, "{}", "Chunk uploaded but final validation failed")
-                        return
-                    }
+                    finalSize = Int64(FileInfo(partPath).size)
                 } catch (e: Exception) {
-                    getLogger("asset_upload").warn("Final file size validation failed", ("error", e.message))
+                    uploadLogger2.warn("Final file size read failed", ("error", e.message))
+                }
+                if (finalSize != fileSize) {
+                    uploadLogger2.error(
+                        "Final file size mismatch",
+                        ("taskId", taskIdStr),
+                        ("expected", fileSize.toString()),
+                        ("actual", finalSize.toString())
+                    )
+                    let _ = TaskDao.updateTaskStatus(taskIdInt, TaskStatus.Failed, "文件大小校验失败", 70)
+                    cleanupUploadDir(uploadDir)
+                    kvStore.deleteGroup(kvGroupId)
+                    let failedState = buildUploadStateJson(
+                        taskIdInt, fileSize, chunkSize, totalChunks, uploadedChunkCount, newOffset,
+                        chunkIndex, chunkSha, false, false, 0, checksumAlgorithm, "size_mismatch"
+                    )
+                    ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                    ResponseView.json(ctx, ApiResponse<JsonRaw>(
+                        400,
+                        "Final file size validation failed: expected ${fileSize.toString()} got ${finalSize.toString()}",
+                        Some(JsonRaw(failedState))
+                    ))
+                    return
                 }
 
-                let handoffHandled = UploadHandoffService.completeAssetUpload(
+                var checksumStatus = if (checksumAlgorithm.size > 0) { "verified" } else { "none" }
+                if (checksumAlgorithm == "sha256" && expectedFileChecksum.size > 0) {
+                    var actualChecksum = ""
+                    try {
+                        actualChecksum = sha256FileHex(partPath)
+                    } catch (e: Exception) {
+                        uploadLogger2.warn("Final checksum read failed", ("error", e.message))
+                    }
+                    if (actualChecksum != expectedFileChecksum.toAsciiLower()) {
+                        uploadLogger2.error(
+                            "Final file checksum mismatch",
+                            ("taskId", taskIdStr),
+                            ("expected", expectedFileChecksum),
+                            ("actual", actualChecksum)
+                        )
+                        let _ = TaskDao.updateTaskStatus(taskIdInt, TaskStatus.Failed, "文件校验失败: SHA-256 不匹配", 70)
+                        cleanupUploadDir(uploadDir)
+                        kvStore.deleteGroup(kvGroupId)
+                        let failedState = buildUploadStateJson(
+                            taskIdInt, fileSize, chunkSize, totalChunks, uploadedChunkCount, newOffset,
+                            chunkIndex, chunkSha, false, false, 0, checksumAlgorithm, "mismatch"
+                        )
+                        ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                        ResponseView.json(ctx, ApiResponse<JsonRaw>(
+                            400,
+                            "File checksum mismatch: expected ${expectedFileChecksum} got ${actualChecksum}",
+                            Some(JsonRaw(failedState))
+                        ))
+                        return
+                    }
+                    checksumStatus = "verified"
+                }
+
+                let handoff = UploadHandoffService.completeAssetUpload(
                     taskIdInt,
                     task.parameters,
                     fileSize,
@@ -705,13 +869,21 @@ public class AssetUploadController {
                     kvStore,
                     UPLOAD_KV_TTL_SECONDS
                 )
-                if (!handoffHandled) {
-                    ResponseView.successJson(ctx, "{}", "Chunk uploaded successfully")
-                    return
-                }
+                let finalState = buildUploadStateJson(
+                    taskIdInt, fileSize, chunkSize, totalChunks, uploadedChunkCount, newOffset,
+                    chunkIndex, chunkSha, false, true, handoff.processTaskId, checksumAlgorithm, checksumStatus
+                )
+                let finalMessage = if (handoff.handled) { "Upload completed" } else { "Upload already finalized" }
+                ResponseView.successJson(ctx, finalState, finalMessage)
+                return
             }
 
-            ResponseView.successJson(ctx, "{}", "Chunk uploaded successfully")
+            let chunkState = buildUploadStateJson(
+                taskIdInt, fileSize, chunkSize, totalChunks, uploadedChunkCount, newOffset,
+                chunkIndex, chunkSha, false, false, 0, checksumAlgorithm,
+                if (checksumAlgorithm.size > 0) { "pending" } else { "none" }
+            )
+            ResponseView.successJson(ctx, chunkState, "Chunk uploaded successfully")
         } catch (e: Exception) {
             ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
             ResponseView.errorJson(ctx, e.message, 500)
@@ -721,8 +893,13 @@ public class AssetUploadController {
     /**
      * DELETE /api/assets/upload/:taskId
      */
-    public static func cancelUpload(ctx: Ctx): Unit {
+    public static func cancelUpload(ctx: Ctx, userId: Int64): Unit {
         try {
+            if (userId <= 0) {
+                ctx.status(HttpStatusCode.STATUS_UNAUTHORIZED)
+                ResponseView.errorJson(ctx, "unauthorized", 401)
+                return
+            }
             let taskIdStr = ctx.paramsOpt("taskId") ?? ""
             if (taskIdStr.size == 0) {
                 ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
@@ -739,18 +916,42 @@ public class AssetUploadController {
             }
 
             let task = TaskDao.getTaskDataById(taskId)
-            if (task.id > 0 && !task.taskStatus.isTerminal()) {
-                let _ = TaskDao.updateTaskStatus(taskId, TaskStatus.Failed, "上传已取消", task.progress)
-                TaskIO.appendLog(taskId, "upload canceled by client")
+            if (task.id == 0) {
+                ctx.status(HttpStatusCode.STATUS_NOT_FOUND)
+                ResponseView.errorJson(ctx, "Task not found", 404)
+                return
             }
+            if (!canManageUploadTask(userId, task)) {
+                ctx.status(HttpStatusCode.STATUS_FORBIDDEN)
+                ResponseView.errorJson(ctx, "无权操作该上传任务", 403)
+                return
+            }
+            // 只允许取消上传占位任务，绝不能按任意 taskId 删目录/KV。
+            if (task.taskType != "asset_upload") {
+                ctx.status(HttpStatusCode.STATUS_BAD_REQUEST)
+                ResponseView.errorJson(ctx, "Not an upload task", 400)
+                return
+            }
+            if (task.taskStatus.isTerminal()) {
+                let terminalState = buildCancelStateJson(taskId, false, task.status)
+                ResponseView.successJson(ctx, terminalState, "Task already terminal")
+                return
+            }
+
+            let updated = TaskDao.updateTaskStatus(taskId, TaskStatus.Failed, "上传已取消", task.progress)
+            if (!updated) {
+                ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
+                ResponseView.errorJson(ctx, "Failed to cancel upload task", 500)
+                return
+            }
+            TaskIO.appendLog(taskId, "upload canceled by client")
 
             let uploadDir = Path("${CACHE_DIR}/task/${taskIdStr}")
             if (exists(uploadDir)) {
                 cleanupUploadDir(uploadDir)
             }
-
             TaskKVService.getStore().deleteGroup("asset_upload:${taskIdStr}")
-            ResponseView.successJson(ctx, "{}", "ok")
+            ResponseView.successJson(ctx, buildCancelStateJson(taskId, true, "failed"), "ok")
         } catch (e: Exception) {
             ctx.status(HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR)
             ResponseView.errorJson(ctx, e.message, 500)
@@ -812,6 +1013,10 @@ public class AssetUploadController {
                                     } catch (_: Exception) {
                                         try { payload.targetId = reader.readValue<Int64>().toString() } catch (_: Exception) { let _ = reader.skip() }
                                     }
+                                case "file_checksum" =>
+                                    try {
+                                        payload.fileChecksum = reader.readValue<String>().trimAscii()
+                                    } catch (_: Exception) { let _ = reader.skip() }
                                 case "content_type" =>
                                     try {
                                         payload.contentType = reader.readValue<String>().trimAscii()
@@ -968,7 +1173,9 @@ public class AssetUploadController {
         targetId: String,
         overwrite: Bool,
         userId: Int64,
-        contentType: String
+        contentType: String,
+        checksumAlgorithm: String,
+        checksumHex: String
     ): String {
         let out = ByteBuffer()
         let w = JsonWriter(out)
@@ -983,6 +1190,10 @@ public class AssetUploadController {
         w.writeName("overwrite").writeValue(if (overwrite) { "true" } else { "false" })
         w.writeName("upload_user_id").writeValue(userId.toString())
         w.writeName("content_type").writeValue(contentType)
+        w.writeName("checksum_algorithm").writeValue(checksumAlgorithm)
+        w.writeName("file_checksum").writeValue(
+            if (checksumAlgorithm.size > 0) { "${checksumAlgorithm}:${checksumHex}" } else { "" }
+        )
         w.endObject()
         w.flush()
         return String.fromUtf8(readToEnd(out))
@@ -1012,35 +1223,267 @@ public class AssetUploadController {
         }
     }
 
+    private static func canManageUploadTask(userId: Int64, task: TaskData): Bool {
+        if (UserDao.isAdmin(userId)) {
+            return true
+        }
+        let ownerStr = parseParamField(task.parameters, "upload_user_id")
+        let ownerId = try {
+            Int64.parse(ownerStr)
+        } catch (_: Exception) {
+            0i64
+        }
+        return ownerId > 0 && ownerId == userId
+    }
+
+    private static func parseParamField(parameters: String, key: String): String {
+        let trimmed = parameters.trimAscii()
+        if (trimmed.size == 0) {
+            return ""
+        }
+        try {
+            var buf = ByteBuffer()
+            unsafe { buf.write(trimmed.rawData()) }
+            let r = JsonReader(buf)
+            if (r.peek() != Some(BeginObject)) {
+                return ""
+            }
+            r.startObject()
+            while (r.peek() != EndObject) {
+                let k = r.readName()
+                if (k == key) {
+                    return r.readValue<String>().trimAscii()
+                } else {
+                    r.skip()
+                }
+            }
+            r.endObject()
+        } catch (_: Exception) {}
+        return ""
+    }
+
+    private static func parseMetaInt(values: Array<Option<String>>, index: Int64): Int64 {
+        if (index < 0 || index >= values.size) {
+            return 0
+        }
+        match (values[index]) {
+            case Some(v) =>
+                try {
+                    return Int64.parse(v.trimAscii())
+                } catch (_: Exception) {
+                    return 0
+                }
+            case None => return 0
+        }
+    }
+
+    private static func parseMetaString(values: Array<Option<String>>, index: Int64): String {
+        if (index < 0 || index >= values.size) {
+            return ""
+        }
+        match (values[index]) {
+            case Some(v) => return v.trimAscii()
+            case None => return ""
+        }
+    }
+
+    private static func parseChunkEtag(valueOpt: Option<String>): String {
+        match (valueOpt) {
+            case Some(v) =>
+                let trimmed = v.trimAscii()
+                if (trimmed.size == 0 || trimmed == "1") {
+                    return ""
+                }
+                return trimmed
+            case None => return ""
+        }
+    }
+
+    private static func normalizeSha256Checksum(raw: String): String {
+        var value = raw.trimAscii().toAsciiLower()
+        if (value.startsWith("sha256:")) {
+            value = value[7..].trimAscii()
+        } else if (value.startsWith("sha256=")) {
+            value = value[7..].trimAscii()
+        }
+        if (value.size != 64) {
+            return ""
+        }
+        for (b in value.toArray()) {
+            let isDigit = b >= 48 && b <= 57
+            let isLowerHex = b >= 97 && b <= 102
+            if (!isDigit && !isLowerHex) {
+                return ""
+            }
+        }
+        return value
+    }
+
+    private static func sha256FileHex(path: Path): String {
+        let file = File(path, OpenMode.Read)
+        var sha = SHA256()
+        let buffer = Array<UInt8>(131072, repeat: 0)
+        try {
+            while (true) {
+                let n = file.read(buffer)
+                if (n <= 0) {
+                    break
+                }
+                sha.write(buffer[..n])
+            }
+        } finally {
+            file.close()
+        }
+        return toHexString(sha.finish())
+    }
+
+    private static func buildUploadInitJson(
+        taskId: Int64,
+        fileSize: Int64,
+        chunkSize: Int64,
+        totalChunks: Int64,
+        checksumAlgorithm: String,
+        checksumHex: String
+    ): String {
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("taskId").writeValue(taskId.toString())
+        w.writeName("status").writeValue("pending")
+        w.writeName("fileSize").writeValue(fileSize)
+        w.writeName("chunkSize").writeValue(chunkSize)
+        w.writeName("totalChunks").writeValue(totalChunks)
+        w.writeName("uploadedChunks").writeValue(0)
+        w.writeName("receivedBytes").writeValue(0)
+        w.writeName("nextChunkIndex").writeValue(0)
+        w.writeName("progress").writeValue(0)
+        w.writeName("complete").writeValue(false)
+        w.writeName("checksumAlgorithm").writeValue(checksumAlgorithm)
+        w.writeName("checksum").writeValue(checksumHex)
+        w.writeName("chunkChecksumHeader").writeValue("X-Chunk-Sha256")
+        w.endObject()
+        w.flush()
+        return String.fromUtf8(readToEnd(out))
+    }
+
+    private static func buildUploadStateJson(
+        taskId: Int64,
+        fileSize: Int64,
+        chunkSize: Int64,
+        totalChunks: Int64,
+        uploadedChunks: Int64,
+        receivedBytes: Int64,
+        chunkIndex: Int64,
+        etag: String,
+        duplicate: Bool,
+        complete: Bool,
+        processTaskId: Int64,
+        checksumAlgorithm: String,
+        checksumStatus: String
+    ): String {
+        var progress = if (fileSize > 0) { (receivedBytes * 100) / fileSize } else { 0 }
+        if (progress < 0) { progress = 0 }
+        if (progress > 100) { progress = 100 }
+        let nextChunkIndex = if (uploadedChunks < totalChunks) { uploadedChunks } else { totalChunks }
+        let statusValue = if (processTaskId > 0) {
+            "processing"
+        } else if (complete) {
+            "completed"
+        } else {
+            "uploading"
+        }
+
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("taskId").writeValue(taskId.toString())
+        w.writeName("status").writeValue(statusValue)
+        w.writeName("fileSize").writeValue(fileSize)
+        w.writeName("chunkSize").writeValue(chunkSize)
+        w.writeName("totalChunks").writeValue(totalChunks)
+        w.writeName("uploadedChunks").writeValue(uploadedChunks)
+        w.writeName("receivedBytes").writeValue(receivedBytes)
+        w.writeName("nextChunkIndex").writeValue(nextChunkIndex)
+        w.writeName("progress").writeValue(progress)
+        w.writeName("complete").writeValue(complete)
+        w.writeName("duplicate").writeValue(duplicate)
+        if (chunkIndex >= 0) {
+            w.writeName("chunkIndex").writeValue(chunkIndex)
+            w.writeName("etag").writeValue(etag)
+            w.writeName("chunkSha256").writeValue(etag)
+        }
+        w.writeName("processTaskId").writeValue(processTaskId)
+        w.writeName("checksumAlgorithm").writeValue(checksumAlgorithm)
+        w.writeName("checksumStatus").writeValue(checksumStatus)
+        w.endObject()
+        w.flush()
+        return String.fromUtf8(readToEnd(out))
+    }
+
+    private static func buildTaskStatusJson(taskId: Int64, status: String, retryAfterSeconds: Int64): String {
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("taskId").writeValue(taskId.toString())
+        w.writeName("status").writeValue(status)
+        w.writeName("retryAfterSeconds").writeValue(retryAfterSeconds)
+        w.endObject()
+        w.flush()
+        return String.fromUtf8(readToEnd(out))
+    }
+
+    private static func buildCancelStateJson(taskId: Int64, canceled: Bool, status: String): String {
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("taskId").writeValue(taskId.toString())
+        w.writeName("canceled").writeValue(canceled)
+        w.writeName("status").writeValue(status)
+        w.endObject()
+        w.flush()
+        return String.fromUtf8(readToEnd(out))
+    }
+
     /**
-     * 流式写入辅助函数
+     * 有上限的流式写入 + 分片 SHA-256 计算。
      *
-     * 优化说明：
-     * - 直接从输入流写入文件，避免ArrayList逐字节添加的内存开销
-     * - 使用固定 128KB 缓冲区，对 10MB 分片仅需约 80 次读写，吞吐提升 3-5 倍
-     * - 性能提升：内存峰值从O(n)降至O(1)，CPU开销降低约80%
-     *
-     * @param inputStream 请求体输入流
-     * @param file 目标文件（ReadWrite + seek 模式）
-     * @return 写入的总字节数，空输入返回0
+     * 读取超过 maxBytes 时立刻停止并标记 exceeded，避免把超量字节写入文件或耗尽磁盘；
+     * 写入的字节同时进入摘要器，返回分片 ETag/校验和。
      */
-    private static func streamWriteToFile(
+    private static func streamWriteToFileLimited(
         inputStream: InputStream,
-        file: File
-    ): Int64 {
-        let bufferSize: Int64 = 131072 // 128KB（原 8KB）
-        var totalWritten: Int64 = 0
+        file: File,
+        maxBytes: Int64
+    ): ChunkWriteOutcome {
+        let outcome = ChunkWriteOutcome()
+        let bufferSize: Int64 = 131072
         let buffer = Array<UInt8>(bufferSize, repeat: 0)
+        let sha = SHA256()
+        var totalWritten: Int64 = 0
+        let limit = if (maxBytes > 0) { maxBytes } else { 0 }
 
         while (true) {
             let n = inputStream.read(buffer)
             if (n <= 0) {
                 break
             }
+            let remaining = limit - totalWritten
+            if (n > remaining) {
+                if (remaining > 0) {
+                    file.write(buffer[0..remaining])
+                    sha.write(buffer[0..remaining])
+                    totalWritten += remaining
+                }
+                outcome.exceeded = true
+                break
+            }
             file.write(buffer[0..n])
+            sha.write(buffer[0..n])
             totalWritten += n
         }
 
-        return totalWritten
+        outcome.bytesWritten = totalWritten
+        outcome.sha256Hex = toHexString(sha.finish())
+        return outcome
     }
 }

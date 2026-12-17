@@ -375,6 +375,7 @@ public class TaskGroupKVStore <: TaskKVStore {
     public func commitUploadChunk(
         groupId: String,
         chunkKey: String,
+        chunkValue: String,
         newOffset: Int64,
         uploadedProgress: Int64,
         shouldUpdateProgress: Bool,
@@ -409,7 +410,8 @@ public class TaskGroupKVStore <: TaskKVStore {
                         match (getRecordNormalizedFromTxn(txn, normalizedGroupId, normalizedChunkKey)) {
                             case Some(_) => result.inserted = false
                             case None =>
-                                let putChunk = putRecordNormalizedToTxn(txn, normalizedGroupId, normalizedChunkKey, "1",
+                                let storedChunkValue = if (chunkValue.size > 0) { chunkValue } else { "1" }
+                                let putChunk = putRecordNormalizedToTxn(txn, normalizedGroupId, normalizedChunkKey, storedChunkValue,
                                     ttlSeconds)
                                 match (putChunk) {
                                     case LocalKVResult<Unit>.Ok(_) => ()

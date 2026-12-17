@@ -12,7 +12,8 @@
   link-option = "-larchive -lavif -lvips -lrocksdb -largon2 -lbrotlienc -lbrotlicommon -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lgcc_s -lstdc++ -lpq"
 
 [dependencies]
-  ignite = { git = "https://gitcode.com/copur/ignite-cangjie.git", branch = "stdx"}
+  # vendored 自 ignite stdx 分支 887723da036ab3676f5789e167f077ae47bb4e8e，补丁见 third_party/ignite/PATCHES.md
+  ignite = { path = "../../third_party/ignite" }
   postgresql_driver = { path = "../../packages/postgresql-driver" }
   csorm = { path = "../../packages/csorm" }
   csorm_macros = { path = "../../packages/csorm/macros" }
@@ -27,7 +28,7 @@
   argon2_ffi = { path = "../../packages/argon2_ffi" }
   avif_ffi = { path = "../../packages/avif_ffi" }
   vips_ffi = { path = "../../packages/vips_ffi" }
-  brotli_middleware = { git = "https://gitcode.com/copur/brotli_middleware.git", branch = "stdx" }
+  brotli_middleware = { path = "../../third_party/brotli_middleware" }
   wasmedge_ffi = { git = "https://gitcode.com/copur/wasmedge_ffi.git", branch = "main" }
   semver = { path = "../../packages/semver" }
   totp_cj = { git = "https://gitcode.com/copur/totp-cj.git", branch = "main" }
