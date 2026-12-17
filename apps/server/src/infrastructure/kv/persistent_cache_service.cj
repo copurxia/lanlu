@@ -2,6 +2,8 @@ package lanlu.infrastructure.kv
 
 import std.sync.*
 import std.convert.*
+import std.time.*
+import std.collection.*
 import lanlu.shared.utils.*
 
 public class PersistentCacheService {
@@ -15,6 +17,15 @@ public class PersistentCacheService {
             Mutex()
         }
     })
+    private static let sweepLockCount: Int64 = 64
+    private static let sweepLocks: Array<Mutex> = Array<Mutex>(sweepLockCount, {
+        i => if (i >= 0) {
+            Mutex()
+        } else {
+            Mutex()
+        }
+    })
+    private static let lastSweepSeconds: Array<Int64> = Array<Int64>(sweepLockCount, { i => if (i >= 0) { 0i64 } else { 0i64 } })
 
     public static func get(namespace: String, key: String): Option<String> {
         let normalizedNamespace = normalizeNamespace(namespace)
@@ -274,5 +285,78 @@ public class PersistentCacheService {
 
     private static func isExpired(record: KvTtlRecord): Bool {
         return KvTtlRecords.isExpired(record)
+    }
+
+    /**
+     * 清理指定命名空间里已过期的字符串 TTL 记录。
+     *
+     * 背景：TTL 仅在 get 命中时惰性删除；版本键（如 search_result_cache 的
+     * v{version}:...）推进或随机查询参数会产生不再被访问的键，若不清扫会永久
+     * 留在 RocksDB 中，造成磁盘/内存慢增长。二进制记录（CJT1 头）解码失败会
+     * 被跳过，不会被误删。返回实际清理条数。
+     */
+    public static func sweepExpired(namespace: String): Int64 {
+        let normalizedNamespace = normalizeNamespace(namespace)
+        if (normalizedNamespace.size == 0) {
+            return 0
+        }
+        let storeOpt = LocalKVService.getStore()
+        match (storeOpt) {
+            case Some(store) =>
+                let entries = try {
+                    store.scan(normalizedNamespace, "")
+                } catch (_: Exception) {
+                    return 0
+                }
+                if (entries.size == 0) {
+                    return 0
+                }
+                let expiredKeys = ArrayList<String>()
+                for ((key, payload) in entries) {
+                    match (KvTtlRecordCodec.decode(payload)) {
+                        case Some(record) =>
+                            if (isExpired(record)) {
+                                expiredKeys.add(key)
+                            }
+                        case None => ()
+                    }
+                }
+                if (expiredKeys.size == 0) {
+                    return 0
+                }
+                let keys = Array<String>(expiredKeys.size, { i => expiredKeys[i] })
+                let _ = try {
+                    store.deleteMany(normalizedNamespace, keys)
+                } catch (_: Exception) {
+                    false
+                }
+                return keys.size
+            case None => return 0
+        }
+    }
+
+    /** 按命名空间节流的过期清理：距上次清理不足 minIntervalSeconds 时直接跳过。 */
+    public static func sweepExpiredThrottled(namespace: String, minIntervalSeconds: Int64): Int64 {
+        let normalizedNamespace = normalizeNamespace(namespace)
+        if (normalizedNamespace.size == 0) {
+            return 0
+        }
+        let hash = normalizedNamespace.hashCode()
+        let positiveHash = if (hash < 0) { -hash } else { hash }
+        let slot = positiveHash % sweepLockCount
+        let lock = sweepLocks[slot]
+        var due = false
+        synchronized(lock) {
+            let now = DateTime.now().toUnixTimeStamp().toSeconds()
+            let last = lastSweepSeconds[slot]
+            if (last <= 0i64 || now - last >= minIntervalSeconds) {
+                lastSweepSeconds[slot] = now
+                due = true
+            }
+        }
+        if (!due) {
+            return 0
+        }
+        return sweepExpired(normalizedNamespace)
     }
 }

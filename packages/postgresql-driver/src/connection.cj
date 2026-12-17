@@ -241,12 +241,10 @@ public class PGDatabase {
     static func execCached(c: CPointer<Unit>, sql: String, params: Array<PGValue>, st: PGConnState,
         resultFormat: Int32): PGResult {
         let name = st.stmtCache.stmtName(sql, params.size)
+        var prepared = false
         match (st.stmtCache.lookup(name)) {
             case Some(_) =>
-                match (execPreparedFmt(c, name, params, st, resultFormat)) {
-                    case Some(r) => return r
-                    case None => return execParamsFmt(c, sql, params, st, resultFormat)
-                }
+                prepared = true
             case None =>
                 // 缓存已满且连接在事务块内：不能淘汰（DEALLOCATE 失败会中止事务），
                 // 直接走 PQexecParams —— 不留下服务端语句名，也就不可能触发 42P05。
@@ -257,14 +255,65 @@ public class PGDatabase {
                     for (evictedName in st.stmtCache.register(name, sql)) {
                         deallocateQuiet(c, evictedName)
                     }
-                    match (execPreparedFmt(c, name, params, st, resultFormat)) {
-                        case Some(r) => return r
-                        case None => return execParamsFmt(c, sql, params, st, resultFormat)
-                    }
+                    prepared = true
+                } else {
+                    // prepare 失败（含事务已中止的 42P05）：走 PQexecParams，让真实错误上抛
+                    return execParamsFmt(c, sql, params, st, resultFormat)
                 }
-                // prepare 失败（含事务已中止的 42P05）：走 PQexecParams，让真实错误上抛
-                return execParamsFmt(c, sql, params, st, resultFormat)
         }
+        var format = resultFormat
+        if (prepared && st.binaryResult && resultFormat == 1) {
+            // 二进制模式：执行前用 PQdescribePrepared 读取结果列 OID。
+            // 若列类型不全在二进制白名单（timestamp/numeric/json 等），直接改用文本协议
+            // 执行一次——旧实现先二进制完整执行、检查到非白名单列再文本重发，读查询被
+            // 执行两遍（大库搜索数据查询实测多花 ~1 倍时间）。
+            match (st.stmtCache.cachedResultDecodable(name)) {
+                case Some(decodable) =>
+                    format = if (decodable) { 1 } else { 0 }
+                case None =>
+                    match (describeStmtBinaryDecodable(c, name)) {
+                        case Some(decodable) =>
+                            st.stmtCache.setResultDecodable(name, decodable)
+                            format = if (decodable) { 1 } else { 0 }
+                        case None =>
+                            format = 1  // 描述失败：保留旧的二进制尝试 + 结果检查回退
+                    }
+            }
+        }
+        match (execPreparedFmt(c, name, params, st, format)) {
+            case Some(r) => return r
+            case None => return execParamsFmt(c, sql, params, st, 0)
+        }
+    }
+
+    /**
+     * 用 PQdescribePrepared 获取已 prepare 语句的结果列类型，判断是否全部可二进制解码。
+     * 不执行语句本身；失败返回 None（调用方回退旧的先执行后检查路径）。
+     */
+    static func describeStmtBinaryDecodable(c: CPointer<Unit>, name: String): ?Bool {
+        let cname = unsafe { LibC.mallocCString(name) }
+        let rawRes = unsafe { PQdescribePrepared(c, cname) }
+        unsafe { LibC.free(cname) }
+        if (rawRes.isNull()) {
+            return None
+        }
+        let res = PGResult(rawRes)
+        if (!res.isTuplesOk() && !res.isCommandOk()) {
+            res.close()
+            return None
+        }
+        var allOk = true
+        let ncols = res.fieldCount()
+        var j = 0
+        while (j < ncols) {
+            if (!binaryDecodableOid(res.fieldType(j))) {
+                allOk = false
+                break
+            }
+            j += 1
+        }
+        res.close()
+        return Some(allOk)
     }
 
     /** 连接的事务状态（PQTRANS_*）。 */
@@ -386,9 +435,13 @@ public class PGDatabase {
         if (sqlIsWriteStatement(sql)) {
             return runPreparedOrParams(c, sql, params, st, 0)
         }
-        // 执行（带语句缓存，二进制格式）
+        // 执行（带语句缓存，二进制格式；execCached 会先 describe，列类型不全在白名单时直接文本执行）
         let res = runPreparedOrParams(c, sql, params, st, 1)
         if (!res.isTuplesOk()) {
+            return res
+        }
+        // 已是文本协议结果（describe 预判为非二进制或本就走文本）：无需再检查/重发
+        if (!res.isBinary()) {
             return res
         }
         // 检查结果 OID 白名单

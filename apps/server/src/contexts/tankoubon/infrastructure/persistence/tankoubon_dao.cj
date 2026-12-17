@@ -295,10 +295,13 @@ public class TankoubonDao {
 
     private static func invalidateTankoubonAggregatedContent(reason: String): Unit {
         let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion(reason)
+        // 合集聚合内容（标题/简介/标签/成员）也会出现在 groupby_tanks 搜索结果中。
+        let _ = DerivedCacheUtils.bumpSearchResultVersion(reason)
     }
 
     private static func invalidateTankoubonChildren(reason: String): Unit {
         let _ = DerivedCacheUtils.bumpTankoubonChildrenVersion(reason)
+        let _ = DerivedCacheUtils.bumpSearchResultVersion(reason)
     }
 
     /**

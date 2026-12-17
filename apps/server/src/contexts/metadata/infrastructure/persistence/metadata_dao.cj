@@ -94,7 +94,9 @@ public class MetadataDao {
         }
         if (normalizedType == "archive") {
             let _ = DerivedCacheUtils.bumpArchiveAssetsRawVersion("${reason}:${normalizedId}")
-            // 归档元数据（标题/标签/时间）变化影响搜索结果，一并失效。
+        }
+        // 归档/合集元数据（标题/标签/时间/封面）变化都会影响搜索结果（含 groupby_tanks 的合集项）。
+        if (normalizedType == "archive" || normalizedType == "tankoubon") {
             let _ = DerivedCacheUtils.bumpSearchResultVersion("${reason}:${normalizedId}")
         }
         // 合集列表的聚合元数据与「整段 result 缓存」同时依赖合集侧与归档侧的 metadata/tags
@@ -107,6 +109,8 @@ public class MetadataDao {
         let normalizedType = entityType.trimAscii().toAsciiLower()
         if (normalizedType == "archive") {
             let _ = DerivedCacheUtils.bumpArchiveAssetsRawVersion(reason)
+        }
+        if (normalizedType == "archive" || normalizedType == "tankoubon") {
             let _ = DerivedCacheUtils.bumpSearchResultVersion(reason)
         }
         let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("${reason}:${normalizedType}")

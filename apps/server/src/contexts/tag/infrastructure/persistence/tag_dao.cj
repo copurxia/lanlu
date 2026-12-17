@@ -384,6 +384,8 @@ public class TagDao {
         }
         if (ok) {
             let _ = DerivedCacheUtils.bumpTankoubonAggregatedContentVersion("updateArchiveTags:${archiveId}")
+            // 归档标签变化会影响 filter 命中与响应 tags 字段（扫描/插件回调也走这里）。
+            let _ = DerivedCacheUtils.bumpSearchResultVersion("updateArchiveTags:${archiveId}")
         }
         return ok
     }
@@ -1345,7 +1347,17 @@ public class TagDao {
         // 翻译写路径同时影响全量翻译映射缓存与词云（翻译显示文案），一并失效。
         let _ = DerivedCacheUtils.bumpTagTranslationsMapVersion("tag_dao")
         let _ = DerivedCacheUtils.bumpTagCloudVersion("tag_dao")
+        // 搜索结果包含翻译后的标签文案，且 filter 支持按翻译文本反查标签。
+        let _ = DerivedCacheUtils.bumpSearchResultVersion("tag_translation")
         logger.debug("tag translation search cache version bumped", ("version", nextVersion.toString()))
+    }
+
+    private static func escapeTranslationLikeTerm(raw: String): String {
+        var s = raw
+        s = s.replace("\\", "\\\\")
+        s = s.replace("%", "\\%")
+        s = s.replace("_", "\\_")
+        return s
     }
 
     private static func normalizeTranslationSearchTerm(searchTerm: String): String {
@@ -1390,6 +1402,8 @@ public class TagDao {
             payload,
             translationSearchCacheTtlSeconds
         )
+        // 搜索词可任意输入，6h TTL 的键若只靠 get 惰性删除会长期堆积；定期节流清理。
+        let _ = PersistentCacheService.sweepExpiredThrottled(cacheNamespace, 300)
     }
 
     private static func queryTagsByTranslationWithConn(db: Database, normalizedSearchTerm: String): ArrayList<String> {
@@ -1399,8 +1413,8 @@ public class TagDao {
             // 使用 translations::text ILIKE 在 JSONB 文本中模糊搜索。
             // Add a LIMIT to cap worst-case work and response size (caller expands matches into OR tags LIKE ...).
             let patternExpr = if (unaccentFunction.size > 0) { "${unaccentFunction}($1)" } else { "$1" }
-            let sql = "SELECT namespace, name FROM tags WHERE " + wrapSearchExpr("translations::text", unaccentFunction) + " ILIKE " + patternExpr + " LIMIT 200"
-            let pattern = "%" + normalizedSearchTerm + "%"
+            let sql = "SELECT namespace, name FROM tags WHERE " + wrapSearchExpr("translations::text", unaccentFunction) + " ILIKE " + patternExpr + " ESCAPE '\\' LIMIT 200"
+            let pattern = "%" + escapeTranslationLikeTerm(normalizedSearchTerm) + "%"
             let rows = db.raw<(String, String)>(sql, [vtext(pattern)], { row =>
                 (row.getOrNullText(0) ?? "", row.getOrNullText(1) ?? "")
             })
@@ -1442,19 +1456,27 @@ public class TagDao {
 
         try {
             let unaccentFunction = getUnaccentFunction(db)
-            let patternExpr = if (unaccentFunction.size > 0) { "${unaccentFunction}($1)" } else { "$1" }
             let searchExpr = wrapSearchExpr("translations::text", unaccentFunction)
             let subqueries = ArrayList<String>()
             var paramIndex = 1
             for (_term in uniqueTerms) {
-                subqueries.add("SELECT \$${paramIndex} AS matched_term, namespace, name FROM tags WHERE ${searchExpr} ILIKE ${patternExpr} LIMIT 200")
+                // 每个子查询必须使用自己的 matched_term 与 pattern 占位符：
+                // 旧实现把所有子查询的 ILIKE 都绑到 $1（且没有 % 通配），同时把多余的
+                // $2/$4... 参数传给驱动，导致整条 SQL 报参数数量不匹配、翻译搜索恒为空。
+                let matchedPlaceholder = "\$${paramIndex}"
+                let patternPlaceholder = if (unaccentFunction.size > 0) {
+                    "${unaccentFunction}(\$${paramIndex + 1})"
+                } else {
+                    "\$${paramIndex + 1}"
+                }
+                subqueries.add("SELECT ${matchedPlaceholder} AS matched_term, namespace, name FROM tags WHERE ${searchExpr} ILIKE ${patternPlaceholder} ESCAPE '\\' LIMIT 200")
                 paramIndex += 2
             }
             let sql = String.join(subqueries.toArray(), delimiter: " UNION ALL ")
             var params: ArrayList<Value> = ArrayList<Value>()
             for (normalized in uniqueTerms) {
                 params.add(vtext(normalized))
-                params.add(vtext("%" + normalized + "%"))
+                params.add(vtext("%" + escapeTranslationLikeTerm(normalized) + "%"))
             }
             let rows = db.raw<(String, String, String)>(sql, params.toArray(), { row =>
                 (row.getOrNullText(0) ?? "", row.getOrNullText(1) ?? "", row.getOrNullText(2) ?? "")

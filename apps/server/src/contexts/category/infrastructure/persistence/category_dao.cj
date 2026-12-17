@@ -301,6 +301,8 @@ public class CategoryDao {
                     let affected = db.execRaw(sql, params)
                     if (affected > 0) {
                         invalidateArchiveBasePath("categoryUpdate:${catid}")
+                        // enabled 开关会影响无分类过滤搜索的可见归档集合。
+                        let _ = DerivedCacheUtils.bumpSearchResultVersion("categoryUpdate:${catid}")
                     }
                     return affected > 0
                 } catch (e: Exception) {

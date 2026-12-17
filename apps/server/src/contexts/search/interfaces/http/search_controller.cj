@@ -20,6 +20,7 @@ import stdx.encoding.json.stream.*
  * 搜索控制器
  */
 public class SearchController {
+    private static let invalidCategorySentinel: String = "__invalid_category__"
     private static func writeArchiveAssetsJson(w: JsonWriter, assetsRaw: String): Unit {
         let raw = assetsRaw.trimAscii()
         let normalized = if (raw.size > 0) { raw } else { "{}" }
@@ -365,16 +366,26 @@ public class SearchController {
      */
     public static func searchArchives(ctx: Ctx) {
         let aggregateBy = (ctx.query("aggregate_by") ?? "").trimAscii().toAsciiLower()
-        var categoryIds = parseCategoryIds(ctx.query("category_ids") ?? "")
+        let rawCategoryIds = (ctx.query("category_ids") ?? "").trimAscii()
+        let rawCategory = (ctx.query("category") ?? "").trimAscii()
+        let rawCategoryId = (ctx.query("category_id") ?? "").trimAscii()
+        var categoryIds = parseCategoryIds(rawCategoryIds)
         var category = ""
         if (categoryIds.size > 0) {
             category = joinCategoryIds(categoryIds)
         } else {
-            category = normalizeCategoryToken(ctx.query("category") ?? "")
-            if (category.size == 0) {
-                category = normalizeCategoryToken(ctx.query("category_id") ?? "")
+            if (rawCategory.size > 0) {
+                category = normalizeCategoryToken(rawCategory)
             }
-            if (aggregateBy == "category" && category.size > 0) {
+            if (category.size == 0 && rawCategoryId.size > 0) {
+                category = normalizeCategoryToken(rawCategoryId)
+            }
+            if (category.size == 0 && (rawCategory.size > 0 || rawCategoryId.size > 0 || rawCategoryIds.size > 0)) {
+                // 显式传了分类参数但无法解析为任何分类：必须匹配空集，
+                // 不能像旧实现那样回退成「全部启用分类」。
+                category = invalidCategorySentinel
+            }
+            if (aggregateBy == "category" && category.size > 0 && category != invalidCategorySentinel) {
                 categoryIds.add(category)
             }
         }
@@ -407,28 +418,33 @@ public class SearchController {
         // 处理语言参数（用于标签翻译）
         let lang = ctx.query("lang") ?? ""
 
-        // 解析分页参数
+        // 解析分页参数：用 Int64 计算偏移并夹紧，避免超大 page 触发 Int32 乘法溢出
+        // （例如 page=2147483647 时 (page-1)*pageSize 溢出为负数，SQL OFFSET 报错返回 500）。
         var page = 1i32
         var pageSize = 20i32
         var start = 0i32
         var count = 20i32
 
-        page = try {
-            Int32.parse(pageStr)
+        var page64 = try {
+            Int64.parse(pageStr.trimAscii())
         } catch (e: Exception) {
-            1i32
+            1i64
         }
-        if (page < 1i32) { page = 1i32 }
+        if (page64 < 1i64) { page64 = 1i64 }
+        if (page64 > 2147483647i64) { page64 = 2147483647i64 }
+        page = Int32(page64)
 
         pageSize = try {
-            Int32.parse(pageSizeStr)
+            Int32.parse(pageSizeStr.trimAscii())
         } catch (e: Exception) {
             20i32
         }
         if (pageSize < 1i32) { pageSize = 20i32 }
         if (pageSize > 200i32) { pageSize = 200i32 }
 
-        start = (page - 1i32) * pageSize
+        let start64 = (page64 - 1i64) * Int64(pageSize)
+        let maxStart64 = 2147483647i64 - Int64(pageSize)
+        start = if (start64 > maxStart64) { Int32(maxStart64) } else { Int32(start64) }
         count = pageSize
 
         // 获取用户ID（用于 newOnly 过滤）
@@ -501,9 +517,19 @@ public class SearchController {
         // 主路径缓存：同参数请求在 TTL 窗口内直接复用上次响应 JSON。
         // 不缓存：source 类型（实时读插件）、按分类聚合（结构不同）、
         // 随机排序（sortby=="RANDOM()" 要求每次重新采样，客户端「换一批」依赖此语义）。
+        // 键里除内容版本外还包含用户状态/收藏/翻译版本：用户阅读进度、收藏、标签翻译
+        // 变更后立即换键，避免 30s TTL 内返回旧的 isnew/isfavorite/progress/翻译标签。
         let cacheable = isSearchResultCacheable(sortby, aggregateBy)
+        let userStatusVersion = if (userId > 0) {
+            DerivedCacheUtils.getTankoubonAggregatedUserVersion(userId)
+        } else {
+            0i64
+        }
         let cacheKey = buildSearchResultCacheKey(
             DerivedCacheUtils.getSearchResultVersion(),
+            userStatusVersion,
+            DerivedCacheUtils.getUserFavoriteVersion(),
+            DerivedCacheUtils.getTagTranslationsMapVersion(),
             filter, category, page, pageSize, sortby, order,
             newOnly, untaggedOnly, groupByTanks, favoriteOnly,
             dateFrom, dateTo, userId, tankoubonId, lang, cursorParam
@@ -521,7 +547,7 @@ public class SearchController {
         let w = JsonWriter(out)
         w.startObject()
 
-        if (aggregateBy == "category" && categoryIds.size > 0) {
+        if (aggregateBy == "category") {
             w.writeName("data")
             w.startArray()
             w.endArray()
@@ -571,7 +597,9 @@ public class SearchController {
         var bundle = SearchPageBundle()
         // keyset（游标）分页：确定性排序键（时间列/id）+ 非分组模式时走游标路径，
         // 深分页不再扫描 OFFSET 之前的行；其余排序保持 OFFSET 兼容回退。
-        let keysetEligibleSort = sortby == "id" || sortby == "date_added" || sortby == "created_at" || sortby == "updated_at" || sortby == "release_at"
+        // release_at 允许为 NULL，元组游标无法安全表达 NULLS FIRST/LAST 边界，
+        // 因此不启用游标（继续走 OFFSET 兼容路径），避免丢行或提前结束分页。
+        let keysetEligibleSort = sortby == "id" || sortby == "date_added" || sortby == "created_at" || sortby == "updated_at"
         if (!groupByTanks && keysetEligibleSort) {
             let (archiveRows, keysetTotal, keysetNext) = ArchiveDao.searchArchivesKeyset(
                 filter, category, start, count, sortby, order,
@@ -640,18 +668,33 @@ public class SearchController {
     }
 
     // ===== 搜索结果缓存（短 TTL + 版本失效）=====
-    // 搜索含对聚合视图的全量 COUNT/物化，是实测最贵的读路径；同参数请求在
-    // TTL 窗口内直接返回缓存 JSON。写路径（归档/元数据/标签/合集变更）通过
-    // bumpSearchResultVersion 失效；用户相关状态（newonly/收藏）键入 userId 隔离。
+    // 搜索含对聚合表的 COUNT/过滤，是相对贵的读路径；同参数请求在 TTL 窗口内
+    // 直接返回缓存 JSON。内容写路径通过 bumpSearchResultVersion 失效；用户阅读
+    // 状态、收藏与标签翻译版本单独进键（不依赖每个写路径逐一 bump 搜索版本）。
     private static let searchResultCacheTtlSeconds: Int64 = 30
+    private static let searchResultCacheSweepIntervalSeconds: Int64 = 60
 
     /** 判定某次搜索是否允许结果缓存。随机排序必须每次重新采样（客户端「换一批」）。 */
     public static func isSearchResultCacheable(sortby: String, aggregateBy: String): Bool {
         return aggregateBy != "category" && sortby.trimAscii() != "RANDOM()"
     }
 
-    private static func buildSearchResultCacheKey(
+    /**
+     * 转义缓存键中的参数片段：括号与百分号转义后，任意参数值都不可能伪造
+     * 后续字段边界（防止如 lang="zh]:cur[Q" 与 cursor="Q]:cur[" 碰撞同一键）。
+     */
+    public static func encodeSearchCacheKeyPart(raw: String): String {
+        return raw
+            .replace("%", "%25")
+            .replace("[", "%5B")
+            .replace("]", "%5D")
+    }
+
+    public static func buildSearchResultCacheKey(
         version: Int64,
+        userStatusVersion: Int64,
+        favoriteVersion: Int64,
+        translationVersion: Int64,
         filter: String,
         category: String,
         page: Int32,
@@ -669,24 +712,31 @@ public class SearchController {
         lang: String,
         cursor: String
     ): String {
-        return "v${version.toString()}:u${userId.toString()}:f[${filter}]:c[${category}]" +
-            ":p${page.toString()}:${pageSize.toString()}:s[${sortby}]:o[${order}]" +
+        return "v${version.toString()}:usv${userStatusVersion.toString()}:fuv${favoriteVersion.toString()}:tv${translationVersion.toString()}" +
+            ":u${userId.toString()}:f[${encodeSearchCacheKeyPart(filter)}]:c[${encodeSearchCacheKeyPart(category)}]" +
+            ":p${page.toString()}:${pageSize.toString()}:s[${encodeSearchCacheKeyPart(sortby)}]:o[${encodeSearchCacheKeyPart(order)}]" +
             ":n${if (newOnly) { "1" } else { "0" }}:t${if (untaggedOnly) { "1" } else { "0" }}" +
             ":g${if (groupByTanks) { "1" } else { "0" }}:fv${if (favoriteOnly) { "1" } else { "0" }}" +
-            ":df[${dateFrom}]:dt[${dateTo}]:tk[${tankoubonId}]:l[${lang}]:cur[${cursor}]"
+            ":df[${encodeSearchCacheKeyPart(dateFrom)}]:dt[${encodeSearchCacheKeyPart(dateTo)}]" +
+            ":tk[${encodeSearchCacheKeyPart(tankoubonId)}]:l[${encodeSearchCacheKeyPart(lang)}]:cur[${encodeSearchCacheKeyPart(cursor)}]"
     }
 
     private static func readSearchResultCache(cacheKey: String): Option<String> {
+        // 使用字符串 TTL 通道（JSON 记录）：命名空间可被 sweepExpired 安全扫描清理
+        // （二进制 CJT1 记录无法按 UTF-8 扫描，会让过期键清理失效）。
         return PersistentCacheService.get(DerivedCacheUtils.getSearchResultPayloadNamespace(), cacheKey)
     }
 
     private static func writeSearchResultCache(cacheKey: String, body: String): Unit {
+        let namespace = DerivedCacheUtils.getSearchResultPayloadNamespace()
         let _ = PersistentCacheService.set(
-            DerivedCacheUtils.getSearchResultPayloadNamespace(),
+            namespace,
             cacheKey,
             body,
             searchResultCacheTtlSeconds
         )
+        // 版本推进/参数海量变化会产生不再被读取的过期键；按命名空间节流清理。
+        let _ = PersistentCacheService.sweepExpiredThrottled(namespace, searchResultCacheSweepIntervalSeconds)
     }
 
 }

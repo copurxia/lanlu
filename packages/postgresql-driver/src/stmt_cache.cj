@@ -34,6 +34,8 @@ public class StmtCache {
     // 双向链表节点：语句名 <-> SQL 文本。用 ArrayList 模拟 LRU 队列（容量小，O(n) 移动可接受）。
     private var order = ArrayList<String>()          // 语句名，队尾 = 最近使用
     private let names = HashMap<String, String>()    // 语句名 -> SQL 文本
+    // 语句名 -> 结果列是否全部命中二进制解码白名单（描述一次后缓存，避免重复 PQdescribePrepared）
+    private let resultDecodable = HashMap<String, Bool>()
     private var hits = 0
     private var misses = 0
     private var evictions = 0
@@ -96,12 +98,31 @@ public class StmtCache {
         return evicted.toArray()
     }
 
+    /** 取已缓存的「结果列是否全部可二进制解码」；未探测过返回 None。 */
+    public func cachedResultDecodable(name: String): ?Bool {
+        if (!enabled() || name.isEmpty()) {
+            return None
+        }
+        resultDecodable.get(name)
+    }
+
+    /** 登记探测到的结果列可二进制解码性。 */
+    public func setResultDecodable(name: String, decodable: Bool): Unit {
+        if (!enabled() || name.isEmpty()) {
+            return
+        }
+        if (names.contains(name)) {
+            resultDecodable[name] = decodable
+        }
+    }
+
     /** 语句执行失败（如 42P05/0A000）后从缓存移除并计入回退。 */
     public func invalidate(name: String): Unit {
         if (name.isEmpty()) {
             return
         }
         names.remove(name)
+        resultDecodable.remove(name)
         let idx = listIndexOf(order, name)
         if (idx >= 0) {
             order.remove(at: idx)
@@ -113,6 +134,7 @@ public class StmtCache {
     public func clear(): Unit {
         order.clear()
         names.clear()
+        resultDecodable.clear()
     }
 
     public func size(): Int64 { Int64(names.size) }

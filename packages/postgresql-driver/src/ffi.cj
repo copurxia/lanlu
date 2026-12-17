@@ -30,6 +30,9 @@ foreign func PQprepare(conn: CPointer<Unit>, stmtName: CString, query: CString, 
 foreign func PQexecPrepared(conn: CPointer<Unit>, stmtName: CString, nParams: Int32,
     paramValues: CPointer<CString>, paramLengths: CPointer<Int32>,
     paramFormats: CPointer<Int32>, resultFormat: Int32): CPointer<Unit>
+// PQdescribePrepared：只返回结果列元信息（不执行语句），用于在执行前判定列类型
+// 是否全部命中二进制解码白名单，避免"先二进制执行一遍、发现不可解码再文本重发"的重复执行。
+foreign func PQdescribePrepared(conn: CPointer<Unit>, stmtName: CString): CPointer<Unit>
 
 // 结果元信息（纯内存访问器：短耗时、无阻塞、不回调仓颉，符合 @FastNative 约束；
 // 物化循环每格调用 2~3 次，是本包 FFI 调用量最大的路径。

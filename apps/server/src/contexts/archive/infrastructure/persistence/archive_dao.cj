@@ -304,7 +304,14 @@ public class ArchiveDao {
     }
 
     private static func appendCategoryFilter(whereConditions: ArrayList<String>, filterParams: ArrayList<String>, category: String) {
+        let rawCategory = category.trimAscii()
         let categoryValues = parseCategoryFilterValues(category)
+        if (rawCategory.size > 0 && categoryValues.size == 0) {
+            // 显式分类过滤但没有任何可解析的分类 ID：匹配空集，
+            // 而不是回退到「仅启用分类」把全部归档返回。
+            whereConditions.add("1 = 0")
+            return
+        }
         if (categoryValues.size > 0) {
             if (categoryValues.size == 1) {
                 whereConditions.add("archive_search_docs.category_id = ?")
@@ -719,7 +726,12 @@ public class ArchiveDao {
      * @param filter 搜索词
      * @return 相关度评分表达式字符串
      */
-    private static func buildRelevanceExpr(filter: String, tablePrefix: String, unaccentFunction: String): String {
+    private static func buildRelevanceExpr(
+        filter: String,
+        tablePrefix: String,
+        unaccentFunction: String,
+        translatedTagsLookup: HashMap<String, ArrayList<String>>
+    ): String {
         // 使用 SearchFilter 解析搜索语法
         let searchResult = SearchFilter.parse(filter)
 
@@ -736,15 +748,25 @@ public class ArchiveDao {
             return "1"  // 无普通搜索词时返回常量
         }
 
-        // 构建 ILIKE 条件用于评分
+        // 构建 ILIKE 条件用于评分（与 WHERE 匹配共用搜索通配符转义规则）
+        let escapeClause = " ESCAPE '\\'"
         var ilikeScoreExpr = "0"
         for (term in relevanceTerms) {
-            let escapedTerm = term.replace("'", "''")
-            let pattern = "'%" + escapedTerm + "%'"
+            let escapedTerm = SearchFilter.toLikePattern(term).replace("'", "''")
+            let pattern = "'" + escapedTerm + "'"
             let patternExpr = if (unaccentFunction.size > 0) { "${unaccentFunction}(${pattern})" } else { pattern }
-            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "title", unaccentFunction) + " ILIKE " + patternExpr + " THEN 0.15 ELSE 0 END"
-            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "filename", unaccentFunction) + " ILIKE " + patternExpr + " THEN 0.1 ELSE 0 END"
-            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "tags", unaccentFunction) + " ILIKE " + patternExpr + " THEN 0.05 ELSE 0 END"
+            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "title", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.15 ELSE 0 END"
+            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "filename", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.1 ELSE 0 END"
+            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "tags", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.05 ELSE 0 END"
+            // summary/description 也参与匹配，必须给分 >= 阈值，否则仅简介命中的归档会被整体滤掉。
+            ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "summary", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.1 ELSE 0 END"
+            // 命中翻译文本反查到的标签同样需要给分，否则纯翻译词搜索会被滤成空结果。
+            for (tagName in getPreloadedTranslatedTags(translatedTagsLookup, term)) {
+                let escapedTag = SearchFilter.toLikePattern(tagName).replace("'", "''")
+                let tagPattern = "'" + escapedTag + "'"
+                let tagPatternExpr = if (unaccentFunction.size > 0) { "${unaccentFunction}(${tagPattern})" } else { tagPattern }
+                ilikeScoreExpr = ilikeScoreExpr + " + CASE WHEN " + wrapSearchExpr(tablePrefix + "tags", unaccentFunction) + " ILIKE " + tagPatternExpr + escapeClause + " THEN 0.05 ELSE 0 END"
+            }
         }
 
         // 构建用于全文搜索的查询字符串
@@ -774,15 +796,16 @@ public class ArchiveDao {
             return "0"
         }
 
+        let escapeClause = " ESCAPE '\\'"
         var expr = "0"
         for (term in relevanceTerms) {
-            let escapedTerm = term.replace("'", "''")
-            let pattern = "'%" + escapedTerm + "%'"
+            let escapedTerm = SearchFilter.toLikePattern(term).replace("'", "''")
+            let pattern = "'" + escapedTerm + "'"
             let patternExpr = if (unaccentFunction.size > 0) { "${unaccentFunction}(${pattern})" } else { pattern }
-            expr = expr + " + CASE WHEN " + wrapSearchExpr("tankoubon_metadata.title", unaccentFunction) + " ILIKE " + patternExpr + " THEN 0.35 ELSE 0 END"
-            expr = expr + " + CASE WHEN " + wrapSearchExpr("tankoubon_metadata.description", unaccentFunction) + " ILIKE " + patternExpr + " THEN 0.12 ELSE 0 END"
-            expr = expr + " + CASE WHEN " + wrapSearchExpr("tb.tankoubon_id", unaccentFunction) + " ILIKE " + patternExpr + " THEN 0.08 ELSE 0 END"
-            expr = expr + " + CASE WHEN EXISTS (SELECT 1 FROM metadata_objects mo JOIN metadata_tags mt ON mt.metadata_id = mo.id WHERE mo.entity_type = 'tankoubon' AND mo.entity_id = tb.tankoubon_id AND " + wrapSearchExpr("mt.tag", unaccentFunction) + " ILIKE " + patternExpr + ") THEN 0.08 ELSE 0 END"
+            expr = expr + " + CASE WHEN " + wrapSearchExpr("tankoubon_metadata.title", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.35 ELSE 0 END"
+            expr = expr + " + CASE WHEN " + wrapSearchExpr("tankoubon_metadata.description", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.12 ELSE 0 END"
+            expr = expr + " + CASE WHEN " + wrapSearchExpr("tb.tankoubon_id", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + " THEN 0.08 ELSE 0 END"
+            expr = expr + " + CASE WHEN EXISTS (SELECT 1 FROM metadata_objects mo JOIN metadata_tags mt ON mt.metadata_id = mo.id WHERE mo.entity_type = 'tankoubon' AND mo.entity_id = tb.tankoubon_id AND " + wrapSearchExpr("mt.tag", unaccentFunction) + " ILIKE " + patternExpr + escapeClause + ") THEN 0.08 ELSE 0 END"
         }
         return expr
     }
@@ -848,7 +871,7 @@ public class ArchiveDao {
                             // 查询翻译匹配的标签，添加 OR 条件
                             let translatedTags = getPreloadedTranslatedTags(translatedTagsLookup, termValue)
                             for (tagName in translatedTags) {
-                                fieldCondition += " OR " + buildTagLikeCondition("%" + tagName + "%", filterParams, "archive_search_docs", unaccentFunction)
+                                fieldCondition += " OR " + buildTagLikeCondition(SearchFilter.toLikePattern(tagName), filterParams, "archive_search_docs", unaccentFunction)
                             }
 
                             fieldCondition += ")"
@@ -891,7 +914,7 @@ public class ArchiveDao {
                             // 查询翻译匹配的标签
                             let translatedTags = getPreloadedTranslatedTags(translatedTagsLookup, phraseValue)
                             for (tagName in translatedTags) {
-                                fieldCondition += " OR " + buildTagLikeCondition("%" + tagName + "%", filterParams, "archive_search_docs", unaccentFunction)
+                                fieldCondition += " OR " + buildTagLikeCondition(SearchFilter.toLikePattern(tagName), filterParams, "archive_search_docs", unaccentFunction)
                             }
 
                             fieldCondition += ")"
@@ -924,7 +947,7 @@ public class ArchiveDao {
                             // 查询翻译匹配的标签
                             let translatedTags = getPreloadedTranslatedTags(translatedTagsLookup, excludeValue)
                             for (tagName in translatedTags) {
-                                fieldCondition += " OR " + buildTagLikeCondition("%" + tagName + "%", filterParams, "archive_search_docs", unaccentFunction)
+                                fieldCondition += " OR " + buildTagLikeCondition(SearchFilter.toLikePattern(tagName), filterParams, "archive_search_docs", unaccentFunction)
                             }
 
                             fieldCondition += ")"
@@ -982,54 +1005,35 @@ public class ArchiveDao {
                     // 构建相关度评分表达式。
                     // 优化：当存在 relevance 时，在 SQL 内部用 CTE 计算一次 relevance_score，
                     // 然后复用于阈值过滤/排序，避免重复拼接/重复计算表达式。
-                    let relevanceExpr = buildRelevanceExpr(filter, "", unaccentFunction)
+                    let relevanceExpr = buildRelevanceExpr(filter, "", unaccentFunction, translatedTagsLookup)
                     let hasRelevance = filter.size > 0 && relevanceExpr != "1"
                     let minRelevanceThreshold = 0.05  // 最低相关度阈值
 
-                    // keyset（游标）分页：把 (排序键, id) 行比较条件下推进 WHERE。
-                    // 激活时跳过 OFFSET（见下方 LIMIT 拼接），排序键与 ORDER BY 列一致。
-                    // 语义说明：整页行集与 OFFSET 方式一致，只是用游标代替跳过 N 行。
-                    var keysetActive = false
-                    if (keysetSortKey.size > 0 && keysetId > 0) {
-                        let keysetCmp = if (order == "desc") { "<" } else { ">" }
-                        if (sortby == "id") {
-                            whereConditions.add("archive_search_docs.id " + keysetCmp + " ?::BIGINT")
-                            filterParams.add(keysetSortKey)
-                            keysetActive = true
-                        } else if (sortby == "date_added" || sortby == "created_at" || sortby == "updated_at" || sortby == "release_at") {
-                            let keysetCol = normalizeSearchTimeField(sortby)
-                            whereConditions.add("(archive_search_docs." + keysetCol + ", archive_search_docs.id) " + keysetCmp + " (?::timestamp, ?::BIGINT)")
-                            filterParams.add(keysetSortKey)
-                            filterParams.add(keysetId.toString())
-                            keysetActive = true
-                        }
-                    }
-
-                    // 组合基础 WHERE（不包含相关度阈值）
-                    var baseWhereClause = ""
+                    // 计数 SQL 使用「不含 keyset 游标条件」的 WHERE：recordsFiltered/recordsTotal
+                    // 表示整个结果集总数，不能随翻页递减。因此先构建并执行 COUNT，再追加游标条件。
+                    var countWhereClause = ""
                     for (i in 0..whereConditions.size) {
                         if (i > 0) {
-                            baseWhereClause += " AND "
+                            countWhereClause += " AND "
                         }
-                        baseWhereClause += whereConditions[i]
+                        countWhereClause += whereConditions[i]
                     }
 
-                    // 构建计数 SQL
                     // 无任何过滤条件且无搜索词时，搜索文档表 archive_search_docs 的
                     // "FROM archives LEFT JOIN metadata ... GROUP BY a.id" 每个 archive 恰好
                     // 聚合为一行，COUNT(*) 与基表计数恒等，改用 SELECT COUNT(*) FROM archives
                     // 走索引 only-scan，避免对聚合视图全量物化（万级归档下 ~1s → 毫秒级）。
                     if (!hasRelevance) {
-                        if (baseWhereClause.size > 0) {
-                            countSql += " WHERE " + baseWhereClause
+                        if (countWhereClause.size > 0) {
+                            countSql += " WHERE " + countWhereClause
                         } else {
                             countSql = "SELECT COUNT(*) FROM archives"
                         }
                     } else {
                         // relevance_score 只在本语句内计算一次
                         countSql = "WITH base AS (SELECT (" + relevanceExpr + ") AS relevance_score FROM archive_search_docs"
-                        if (baseWhereClause.size > 0) {
-                            countSql += " WHERE " + baseWhereClause
+                        if (countWhereClause.size > 0) {
+                            countSql += " WHERE " + countWhereClause
                         }
                         countSql += ") SELECT COUNT(*) FROM base WHERE relevance_score >= " + minRelevanceThreshold.toString()
                     }
@@ -1043,6 +1047,34 @@ public class ArchiveDao {
                             getLogger("archive_dao").debug("获取到总记录数", ("count", totalCount.toString()))
                         case None =>
                             getLogger("archive_dao").error("无法获取总记录数")
+                    }
+
+                    // keyset（游标）分页：把 (排序键, id) 行比较条件下推进 WHERE。
+                    // 激活时跳过 OFFSET（见下方 LIMIT 拼接），排序键与 ORDER BY 列一致。
+                    // 语义说明：整页行集与 OFFSET 方式一致，只是用游标代替跳过 N 行。
+                    var keysetActive = false
+                    if (keysetSortKey.size > 0 && keysetId > 0) {
+                        let keysetCmp = if (order == "desc") { "<" } else { ">" }
+                        if (sortby == "id") {
+                            whereConditions.add("archive_search_docs.id " + keysetCmp + " ?::BIGINT")
+                            filterParams.add(keysetSortKey)
+                            keysetActive = true
+                        } else if (sortby == "date_added" || sortby == "created_at" || sortby == "updated_at") {
+                            let keysetCol = normalizeSearchTimeField(sortby)
+                            whereConditions.add("(archive_search_docs." + keysetCol + ", archive_search_docs.id) " + keysetCmp + " (?::timestamp, ?::BIGINT)")
+                            filterParams.add(keysetSortKey)
+                            filterParams.add(keysetId.toString())
+                            keysetActive = true
+                        }
+                    }
+
+                    // 组合数据查询 WHERE（不含相关度阈值；包含 keyset 条件）
+                    var baseWhereClause = ""
+                    for (i in 0..whereConditions.size) {
+                        if (i > 0) {
+                            baseWhereClause += " AND "
+                        }
+                        baseWhereClause += whereConditions[i]
                     }
 
                     // 然后查询分页数据
@@ -1102,7 +1134,7 @@ public class ArchiveDao {
                                 LEFT JOIN metadata_assets cover
                                        ON cover.metadata_id = mo.id AND cover.slot = 'cover'
                                 LEFT JOIN assets cover_asset ON cover_asset.id = cover.asset_id
-                                ORDER BY (${fastPageSortKey}) ${dir}
+                                ORDER BY (${fastPageSortKey}) ${dir}, a.id ${dir}
                                 LIMIT ${count} OFFSET ${start}
                             )
                             SELECT p.id, p.arcid, p.filename, p.title, p.summary, p.thumbhash,
@@ -1114,7 +1146,7 @@ public class ArchiveDao {
                                 SELECT string_agg(mt.tag, ',' ORDER BY mt.tag) AS tags
                                 FROM metadata_tags mt WHERE mt.metadata_id = p.mo_id
                             ) tagmap ON true
-                            ORDER BY p.sort_key ${dir}
+                            ORDER BY p.sort_key ${dir}, p.id ${dir}
                         """
                     } else if (!hasRelevance) {
                         // 无 relevance：保持原查询形态
@@ -1195,10 +1227,15 @@ public class ArchiveDao {
                         sql += " ORDER BY title ${orderDirection}"
                     }
 
-                    // keyset 分页需要确定序：主排序键相同的行按 id 平局裁决
-                    if (keysetActive && sortby != "id") {
+                    // keyset 分页需要确定序：主排序键相同的行按 id 平局裁决。
+                    // 第一页（无 cursor）也必须带同样的 tie-breaker，否则同时间戳并列行
+                    // 在首页的末行可能不是最大 id，下一页游标比较会永久漏掉并列行。
+                    // 这里用输出列名 id：带 relevance 的查询外层 FROM 的是 base CTE，
+                    // 写 archive_search_docs.id 会报 missing FROM-clause entry 导致整页 SQL 失败。
+                    let keysetTieEligible = sortby == "date_added" || sortby == "created_at" || sortby == "updated_at"
+                    if (!useFastPage && keysetTieEligible) {
                         let keysetTieDirection = if (order == "desc") { "DESC" } else { "ASC" }
-                        sql += ", archive_search_docs.id ${keysetTieDirection}"
+                        sql += ", id ${keysetTieDirection}"
                     }
 
                     // start=-1 时不添加 LIMIT/OFFSET，返回全部数据（快速路径已自带分页）
@@ -1297,7 +1334,7 @@ public class ArchiveDao {
      * - 记录总数仍返回全量 COUNT（供 recordsTotal 展示）；深分页时 OFFSET 成本被游标取代。
      */
     public static func searchArchivesKeyset(filter: String, category: String, start: Int32, count: Int32, sortby: String, order: String, newOnly: Bool, untaggedOnly: Bool, favoriteOnly: Bool, dateFrom: String, dateTo: String, userId: Int64, tankoubonId: String, cursor: String): (Array<ArchiveData>, Int64, String) {
-        let eligible = sortby == "id" || sortby == "date_added" || sortby == "created_at" || sortby == "updated_at" || sortby == "release_at"
+        let eligible = sortby == "id" || sortby == "date_added" || sortby == "created_at" || sortby == "updated_at"
         if (!eligible) {
             let (rows, total) = searchArchives(filter, category, start, count, sortby, order, newOnly, untaggedOnly, favoriteOnly, dateFrom, dateTo, userId, tankoubonId)
             return (rows, total, "")
@@ -1414,7 +1451,7 @@ public class ArchiveDao {
 
                             let translatedTags = getPreloadedTranslatedTags(translatedTagsLookup, termValue)
                             for (tagName in translatedTags) {
-                                fieldCondition += " OR " + buildTagLikeCondition("%" + tagName + "%", filterParams, "archive_search_docs", unaccentFunction)
+                                fieldCondition += " OR " + buildTagLikeCondition(SearchFilter.toLikePattern(tagName), filterParams, "archive_search_docs", unaccentFunction)
                             }
 
                             fieldCondition += ")"
@@ -1453,7 +1490,7 @@ public class ArchiveDao {
 
                             let translatedTags = getPreloadedTranslatedTags(translatedTagsLookup, phraseValue)
                             for (tagName in translatedTags) {
-                                fieldCondition += " OR " + buildTagLikeCondition("%" + tagName + "%", filterParams, "archive_search_docs", unaccentFunction)
+                                fieldCondition += " OR " + buildTagLikeCondition(SearchFilter.toLikePattern(tagName), filterParams, "archive_search_docs", unaccentFunction)
                             }
 
                             fieldCondition += ")"
@@ -1484,7 +1521,7 @@ public class ArchiveDao {
 
                             let translatedTags = getPreloadedTranslatedTags(translatedTagsLookup, excludeValue)
                             for (tagName in translatedTags) {
-                                fieldCondition += " OR " + buildTagLikeCondition("%" + tagName + "%", filterParams, "archive_search_docs", unaccentFunction)
+                                fieldCondition += " OR " + buildTagLikeCondition(SearchFilter.toLikePattern(tagName), filterParams, "archive_search_docs", unaccentFunction)
                             }
 
                             fieldCondition += ")"
@@ -1516,6 +1553,10 @@ public class ArchiveDao {
                     if (tankoubonId.size > 0) {
                         whereConditions.add("EXISTS (SELECT 1 FROM tankoubons t JOIN tankoubon_archives ta ON ta.tankoubon_id = t.id WHERE t.tankoubon_id = ? AND ta.archive_id = archive_search_docs.id)")
                         filterParams.add(tankoubonId)
+                        // 分组维度也限制到该合集：否则一个归档同时属于 T1/T2 时，
+                        // tankoubon_id=T1 的分组结果会多出 T2 分组。
+                        whereConditions.add("tb.tankoubon_id = ?")
+                        filterParams.add(tankoubonId)
                     }
 
                     if (dateFrom.size > 0) {
@@ -1527,7 +1568,7 @@ public class ArchiveDao {
                         filterParams.add(dateTo + " 23:59:59")
                     }
 
-                    let archiveRelevanceExpr = buildRelevanceExpr(filter, "archive_search_docs.", unaccentFunction)
+                    let archiveRelevanceExpr = buildRelevanceExpr(filter, "archive_search_docs.", unaccentFunction, translatedTagsLookup)
                     let tankRelevanceExpr = buildTankoubonRelevanceExpr(filter, unaccentFunction)
                     let relevanceExpr = if (archiveRelevanceExpr == "1") {
                         "1"
@@ -2641,6 +2682,7 @@ public class ArchiveDao {
                     let affected = db.execRaw("UPDATE archives SET category_id = $1 WHERE arcid = $2", [vint(categoryId), vtext(arcid)])
                     if (affected > 0) {
                         invalidateArchiveBasePath("updateArchiveCategoryId:${arcid}")
+                        let _ = DerivedCacheUtils.bumpSearchResultVersion("updateArchiveCategoryId:${arcid}")
                     }
                     return affected > 0
                 } catch (e: Exception) {
