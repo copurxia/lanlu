@@ -55,7 +55,11 @@ public class DirectoryScanner {
      * 检查目录是否存在（支持软链接）
      */
     public static func directoryExists(path: String): Bool {
-        let dirPath = Path(path)
+        let trimmed = path.trimAscii()
+        if (trimmed.size == 0) {
+            return false
+        }
+        let dirPath = Path(trimmed)
 
         // 先检查路径是否存在
         if (!exists(dirPath)) {
@@ -85,7 +89,11 @@ public class DirectoryScanner {
      * 检查文件是否存在（支持软链接）
      */
     public static func fileExists(path: String): Bool {
-        let filePath = Path(path)
+        let trimmed = path.trimAscii()
+        if (trimmed.size == 0) {
+            return false
+        }
+        let filePath = Path(trimmed)
 
         // 先检查路径是否存在
         if (!exists(filePath)) {

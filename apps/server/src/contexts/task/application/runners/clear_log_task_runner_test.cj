@@ -170,6 +170,14 @@ func clearLogTaskKeepsActiveSystemLogTest() {
     removeIfExists(root)
 }
 
+@Test
+func directoryHelpersTreatEmptyPathAsMissingTest() {
+    @Assert(!TaskRunnerUtils.directoryExists(""))
+    @Assert(!TaskRunnerUtils.directoryExists("   "))
+    @Assert(!TaskRunnerUtils.fileExists(""))
+    @Assert(!TaskRunnerUtils.fileExists("   "))
+}
+
 // ---- 测试辅助 ----
 
 private func removeIfExists(path: String): Unit {

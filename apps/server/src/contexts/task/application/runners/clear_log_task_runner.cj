@@ -35,7 +35,10 @@ public class ClearLogTaskRunner {
                 "Starting log cleanup with maxAgeDays=${maxAgeDays}, dryRun=${dryRun}, cleanSystemLog=${cleanSystemLog}")
             TaskIO.appendLog(taskId,
                 "Task log dir: ${taskLogDir} (exists=${TaskRunnerUtils.directoryExists(taskLogDir)})")
-            if (cleanSystemLog) {
+            let shouldCleanSystemLog = cleanSystemLog && systemLogDir.size > 0
+            if (cleanSystemLog && !shouldCleanSystemLog) {
+                TaskIO.appendLog(taskId, "System log cleanup skipped: LOG_FILE is empty")
+            } else if (shouldCleanSystemLog) {
                 TaskIO.appendLog(taskId,
                     "System log dir: ${systemLogDir} (exists=${TaskRunnerUtils.directoryExists(systemLogDir)})")
             }
@@ -61,7 +64,7 @@ public class ClearLogTaskRunner {
             }
 
             // 清理系统日志归档（默认开启；活动 system.log 不在此删除）
-            if (cleanSystemLog) {
+            if (shouldCleanSystemLog) {
                 TaskIO.appendLog(taskId, "Cleaning system log archives...")
                 TaskModel.updateTaskProgress(taskId, 70, "Cleaning system log")
                 let sysLogResult = cleanLogDirectory(systemLogDir, maxAgeSeconds, dryRun, matchSystemLogArchiveName)
