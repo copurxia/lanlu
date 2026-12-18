@@ -16,7 +16,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { TagService } from '@/lib/services/tag-service';
 import { stripNamespace } from '@/lib/utils/tag-utils';
 import { cn } from '@/lib/utils/utils';
-import { Settings, Check } from '@lucide/solid';
+import { Settings, Check, ZoomIn, ZoomOut, RotateCcw } from '@lucide/solid';
 import { useNavigate } from '@solidjs/router';
 import type { ArchiveMetadata } from '@/types/archive';
 
@@ -33,6 +33,15 @@ export type ReaderSettingButton = {
 export type ReaderMediaSourceOption = {
   value: number;
   label: string;
+};
+
+export type ReaderZoomControls = {
+  scale: number;
+  min: number;
+  max: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
 };
 
 export function ReaderSettingsSheet(props: {
@@ -56,6 +65,7 @@ export function ReaderSettingsSheet(props: {
   lyricsOptions?: ReaderMediaSourceOption[];
   activeLyricsIndexes?: number[];
   onLyricsChange?: (value: number) => void;
+  zoom?: ReaderZoomControls | null;
   t: (key: string) => string;
 }) {
   const navigate = useNavigate();
@@ -265,6 +275,52 @@ export function ReaderSettingsSheet(props: {
               }}
             </For>
           </div>
+
+          {props.zoom ? (
+            <div class="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium">{t('reader.zoom')}</span>
+                <span class="text-sm tabular-nums text-muted-foreground">{Math.round(props.zoom.scale * 100)}%</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="flex-1 rounded-lg"
+                  disabled={props.zoom.scale <= props.zoom.min}
+                  onClick={props.zoom.onZoomOut}
+                  title={t('reader.zoomOut')}
+                  aria-label={t('reader.zoomOut')}
+                >
+                  <ZoomOut class="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="flex-1 rounded-lg"
+                  disabled={props.zoom.scale >= props.zoom.max}
+                  onClick={props.zoom.onZoomIn}
+                  title={t('reader.zoomIn')}
+                  aria-label={t('reader.zoomIn')}
+                >
+                  <ZoomIn class="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="flex-1 rounded-lg"
+                  onClick={props.zoom.onResetZoom}
+                  title={t('reader.resetZoom')}
+                  aria-label={t('reader.resetZoom')}
+                >
+                  <RotateCcw class="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           {props.autoPlayMode && (
             <div class="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">

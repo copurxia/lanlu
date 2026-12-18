@@ -27,12 +27,18 @@ export function useReaderKeyboardNavigation({
   onPrevPage,
   onNextPage,
   onToggleFullscreen,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
   webtoonContainerRef,
 }: {
   readingMode: MaybeAccessor<ReadingMode>;
   onPrevPage: () => void;
   onNextPage: () => void;
   onToggleFullscreen?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onResetZoom?: () => void;
   webtoonContainerRef?: { current: HTMLDivElement | null };
 }) {
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -48,6 +54,22 @@ export function useReaderKeyboardNavigation({
       if (!onToggleFullscreen || e.shiftKey) return;
       e.preventDefault();
       onToggleFullscreen();
+      return;
+    }
+
+    if (onZoomIn && (key === '+' || key === '=')) {
+      e.preventDefault();
+      onZoomIn();
+      return;
+    }
+    if (onZoomOut && (key === '-' || key === '_')) {
+      e.preventDefault();
+      onZoomOut();
+      return;
+    }
+    if (onResetZoom && key === '0') {
+      e.preventDefault();
+      onResetZoom();
       return;
     }
 

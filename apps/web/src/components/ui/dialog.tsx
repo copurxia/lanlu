@@ -1,7 +1,8 @@
-import { createContext, createSignal, createUniqueId, onSettled, Show, useContext } from 'solid-js';
+import { createContext, createSignal, createTrackedEffect, createUniqueId, onSettled, Show, useContext } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { cn } from '@/lib/utils/utils';
 import { usePresence } from '@/hooks/use-presence';
+import { activateFocusTrap } from '@/lib/utils/focus-trap';
 
 interface DialogProps {
   open?: boolean;
@@ -81,6 +82,14 @@ export function DialogContent(props: {
   const ctx = useDialogContext();
   const presence = usePresence(() => ctx.open(), 160);
   const [isMobile, setIsMobile] = createSignal(false);
+  const [dialogEl, setDialogEl] = createSignal<HTMLDivElement | null>(null);
+
+  createTrackedEffect(() => {
+    const open = ctx.open();
+    const el = dialogEl();
+    if (!open || !el) return;
+    return activateFocusTrap(el);
+  });
 
   onSettled(() => {
     const mql = window.matchMedia('(max-width: 639px)');
@@ -129,6 +138,7 @@ export function DialogContent(props: {
             />
           ) : null}
           <div
+            ref={(el) => setDialogEl(el)}
             role="dialog"
             aria-modal="true"
             aria-labelledby={ctx.titleId}

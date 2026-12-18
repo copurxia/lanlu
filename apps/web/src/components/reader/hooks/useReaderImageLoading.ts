@@ -401,20 +401,6 @@ export function useReaderImageLoading({
   });
 
   // Resolve source pages on-demand via page URL (backend uses path as resource key)
-  const resolvingPagesRef = { current: new Set<number>() };
-  const abortControllerRef: { current: AbortController | null } = { current: null };
-
-  // Create/re-create AbortController on each render cycle (covers all in-flight resolutions)
-  createTrackedEffect(() => {
-    readValue(sourceId);
-    abortControllerRef.current = new AbortController();
-    const controller = abortControllerRef.current;
-    return () => {
-      controller.abort();
-      abortControllerRef.current = null;
-    };
-  });
-
   createTrackedEffect(() => {
     const currentSourceId = readValue(sourceId);
     if (!currentSourceId || !ArchiveService.isSourceId(currentSourceId)) return;
@@ -423,13 +409,8 @@ export function useReaderImageLoading({
     const loadingSet = imagesLoading();
     const cached = cachedPages();
     const loaded = loadedImages();
-    void loaded;
-
-    const controller = abortControllerRef.current;
-    void controller;
 
     for (const pageIndex of Array.from(loadingSet)) {
-      if (resolvingPagesRef.current.has(pageIndex)) continue;
       if (loaded.has(pageIndex)) continue;
       if (cached[pageIndex]) continue;
 
@@ -446,20 +427,18 @@ export function useReaderImageLoading({
       const pagePath = source.path || page.path || source.metadata?.path || page.metadata?.path;
       if (!pagePath) continue;
 
-      resolvingPagesRef.current.add(pageIndex);
-
-      const resolvedUrl = `/api/archives/${encodeURIComponent(currentSourceId)}/page?path=${encodeURIComponent(pagePath)}`;
+      const resolvedUrl = ArchiveService.getPageUrl(currentSourceId, pagePath);
       setCachedPages((prev) => {
         const next = [...prev];
         next[pageIndex] = resolvedUrl;
         return next;
       });
       setImagesLoading((prev) => {
+        if (prev.has(pageIndex)) return prev;
         const next = new Set(prev);
         next.add(pageIndex);
         return next;
       });
-      resolvingPagesRef.current.delete(pageIndex);
     }
   });
 

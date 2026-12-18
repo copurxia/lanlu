@@ -2,14 +2,33 @@ import { createTrackedEffect, For, Show } from 'solid-js';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 
 /**
- * 预加载图片时只取字节，不进解码器。
+ * 预加载图片时只消费响应流，不进入图片解码器。
  *
  * 旧实现用 <img width=1 height=1> 预加载：HTML 的 width/height 只影响布局，
  * 浏览器仍按原图分辨率解码（6336x9504 的页面约 230MB/张），一次预加载 6 张
  * 就是 ~1.4GB，弱网/低内存设备上表现为部分图片加载失败、显示错乱甚至崩溃。
  * 这里改用 fetch 把响应写入 HTTP 缓存（响应带 private, max-age=3600），
- * 后续真正显示时 <img> 直接命中缓存，内存开销接近零。
+ * 并逐块读取后丢弃，既不把整张图片字节驻留在 JS 堆里，也不创建 Image/Bitmap，
+ * 后续真正显示时 <img> 直接命中缓存。
  */
+
+async function consumeResponseBody(response: Response): Promise<void> {
+  const body = response.body;
+  if (!body) {
+    await response.arrayBuffer();
+    return;
+  }
+  const reader = body.getReader();
+  try {
+    while (true) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function PreloadImageFetch(props: {
   src: string;
   onLoaded: () => void;
@@ -25,8 +44,8 @@ function PreloadImageFetch(props: {
         if (!response.ok) {
           throw new Error(`preload failed: ${response.status}`);
         }
-        // 读完 body 以便浏览器完成缓存写入；不创建 Image/Bitmap，避免解码
-        return response.arrayBuffer();
+        // 逐块消费 body 以便浏览器完成缓存写入；不缓存整图字节、不创建 Image/Bitmap
+        return consumeResponseBody(response);
       })
       .then(() => {
         if (!cancelled) props.onLoaded();

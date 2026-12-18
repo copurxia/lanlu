@@ -100,6 +100,14 @@ type WebtoonZoomState = {
 };
 
 const WEBTOON_DOUBLE_TAP_SCALE = 1.8;
+const MIN_READER_SCALE = 0.5;
+const MAX_READER_SCALE = 3;
+const READER_SCALE_STEP = 0.25;
+
+function clampReaderScale(value: number) {
+  const clamped = Math.max(MIN_READER_SCALE, Math.min(MAX_READER_SCALE, value));
+  return Math.round(clamped * 100) / 100;
+}
 
 function ReaderContent() {
   type EndPageNextArchive = {
@@ -971,6 +979,8 @@ function ReaderContent() {
 
   const appendNextArchiveToStream = async () => {
     if (!seamlessEnabled()) return false;
+    const sessionId = sourceArchiveId();
+    if (!sessionId) return false;
     const segs = segments();
     if (segs.length === 0) return false;
     if (seamlessAppendInFlightRef.current) return false;
@@ -980,20 +990,28 @@ function ReaderContent() {
 
     const excluded = new Set(appendedArchiveIdsRef.current);
     excluded.add(tailSegment.archiveId);
+    // 会话变化（切换档案/关闭无缝）后，异步返回的旧追加结果必须丢弃，
+    // 否则会把上一个会话的页面和段落拼进当前阅读流。
+    const isSessionCurrent = () => seamlessEnabled() && sourceArchiveId() === sessionId;
 
     seamlessAppendInFlightRef.current = true;
     try {
       const target = await resolveNextArchiveCandidateCached(tailSegment.archiveId, excluded);
+      if (!isSessionCurrent()) return false;
       setResolvedNextArchive(tailSegment.archiveId, target);
       if (!target?.id) return false;
       if (appendedArchiveIdsRef.current.has(target.id)) return false;
 
       const data = await ArchiveService.getFiles(target.id);
+      if (!isSessionCurrent()) return false;
       if (!data.pages || data.pages.length === 0) return false;
 
-      const start = pagesLengthRef.current;
       const appendedPages = mapPageDtosToReaderPageItems(data.pages, target.id);
-      setPages((prev) => [...prev, ...appendedPages]);
+      const basePages = pages();
+      const start = basePages.length;
+      const nextPages = [...basePages, ...appendedPages];
+      pagesLengthRef.current = nextPages.length;
+      setPages(() => nextPages);
       setSegments((prev) => [
         ...prev,
         {
@@ -1422,6 +1440,21 @@ function ReaderContent() {
     setScale(1);
     setTranslateX(0);
     setTranslateY(0);
+  };
+
+  const handleZoomIn = () => {
+    if (readingMode() === 'webtoon') return;
+    setScale((prev) => clampReaderScale(prev + READER_SCALE_STEP));
+  };
+
+  const handleZoomOut = () => {
+    if (readingMode() === 'webtoon') return;
+    setScale((prev) => clampReaderScale(prev - READER_SCALE_STEP));
+  };
+
+  const handleResetZoom = () => {
+    if (readingMode() === 'webtoon') return;
+    resetTransform();
   };
 
   const handleChangePageSource = (pageIndex: number, nextSourceIndex: number) => {
@@ -2222,6 +2255,9 @@ function ReaderContent() {
     onPrevPage: handlePrevPage,
     onNextPage: handleNextPage,
     onToggleFullscreen: toggleFullscreen,
+    onZoomIn: handleZoomIn,
+    onZoomOut: handleZoomOut,
+    onResetZoom: handleResetZoom,
     webtoonContainerRef,
   });
 
@@ -2449,6 +2485,18 @@ function ReaderContent() {
             id={activeArchiveId()}
             onNavigateToArchive={handleNavigateToArchiveFromSettings}
             settingButtons={settingButtons()}
+            zoom={
+              readingMode() !== 'webtoon'
+                ? {
+                    scale: scale(),
+                    min: MIN_READER_SCALE,
+                    max: MAX_READER_SCALE,
+                    onZoomIn: handleZoomIn,
+                    onZoomOut: handleZoomOut,
+                    onResetZoom: handleResetZoom,
+                  }
+                : null
+            }
             autoPlayMode={autoPlayMode()}
             autoPlayInterval={autoPlayInterval()}
             onAutoPlayIntervalChange={setAutoPlayInterval}
@@ -2468,8 +2516,17 @@ function ReaderContent() {
             onTouchEnd={interactionHandlers.onTouchEnd}
             onClick={interactionHandlers.onClick}
           >
+            <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+              {!isCollectionEndPage() && effectivePages().length > 0
+                ? t('reader.pageAnnouncement', {
+                    current: sliderCurrentPage() + 1,
+                    total: sliderTotalPages(),
+                  })
+                : ''}
+            </div>
+
             <Show when={mediaInfoEnabled()}>
-              <MediaInfoOverlay lines={mediaInfoOverlayLines()} sidebarOpen={sidebar.sidebarOpen} />
+              <MediaInfoOverlay lines={mediaInfoOverlayLines()} sidebarOpen={sidebar.sidebarOpen} t={t} />
             </Show>
 
             {/* 侧边栏导航 */}

@@ -4,6 +4,7 @@ import { getNextTheme, resolveTheme, type Theme } from './theme-utils';
 import { useLanguage } from '@/contexts/LanguageContext';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils/utils';
 
 function useThemeToggleState() {
   const themeCtx = useTheme();
@@ -53,7 +54,7 @@ export function ThemeToggle() {
 }
 
 // 简单的主题切换按钮版本（用于移动端菜单）
-export function ThemeButton() {
+export function ThemeButton(props: { class?: string; tabIndex?: number } = {}) {
   const { toggle, description } = useThemeToggleState();
 
   return (
@@ -61,7 +62,8 @@ export function ThemeButton() {
       variant="ghost"
       size="icon"
       onClick={toggle}
-      class="relative h-9 w-9 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+      tabIndex={props.tabIndex}
+      class={cn('relative h-9 w-9 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted', props.class)}
       title={description()}
       aria-label={description()}
     >

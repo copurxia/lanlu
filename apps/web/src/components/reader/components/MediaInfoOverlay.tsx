@@ -131,6 +131,7 @@ function parseMediaBlocks(lines: string[]) {
 export function MediaInfoOverlay(props: {
   lines: string[];
   sidebarOpen: boolean;
+  t: (key: string) => string;
 }) {
   const data = createMemo(() => {
     const lines = props.lines;
@@ -166,7 +167,7 @@ export function MediaInfoOverlay(props: {
           <div class="w-[min(92vw,560px)] lg:w-[520px] overflow-hidden rounded-xl border border-border/60 bg-background/85 shadow-xl backdrop-blur-md">
             <div class="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
               <div class="text-[12px] font-medium text-foreground font-mono">{d().header}</div>
-              <div class="text-[10px] text-muted-foreground">Media Info</div>
+              <div class="text-[10px] text-muted-foreground">{props.t('reader.mediaInfo')}</div>
             </div>
 
             <div class="space-y-2 px-3 py-2">
@@ -203,13 +204,13 @@ export function MediaInfoOverlay(props: {
                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {d().envItems.length > 0 ? (
                     <div class="rounded-lg border border-border/60 bg-muted/30 p-2">
-                      <div class="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Env</div>
+                      <div class="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{props.t('reader.mediaInfoEnv')}</div>
                       <CompactKVRow items={d().envItems} />
                     </div>
                   ) : null}
                   {d().loadItems.length > 0 ? (
                     <div class="rounded-lg border border-border/60 bg-muted/30 p-2">
-                      <div class="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Load</div>
+                      <div class="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{props.t('reader.mediaInfoLoad')}</div>
                       <CompactKVRow items={d().loadItems} />
                     </div>
                   ) : null}

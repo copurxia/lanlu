@@ -5,7 +5,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils/utils';
 import { Heart, Pause, Play, Rewind, FastForward, ChevronLeft, ChevronRight, Volume2, VolumeX, SlidersHorizontal, Book, ListVideo, Captions, Music2, Check } from '@lucide/solid';
-import { ReaderSettingsSheet, type ReaderMediaSourceOption, type ReaderSettingButton } from '@/components/reader/components/ReaderSettingsSheet';
+import { ReaderSettingsSheet, type ReaderMediaSourceOption, type ReaderSettingButton, type ReaderZoomControls } from '@/components/reader/components/ReaderSettingsSheet';
 import type { ArchiveMetadata } from '@/types/archive';
 
 export type ReaderProgressLane = {
@@ -175,6 +175,7 @@ export function ReaderFloatingControls(props: {
   id: string | null;
   onNavigateToArchive: () => void;
   settingButtons: ReaderSettingButton[];
+  zoom?: ReaderZoomControls | null;
   autoPlayMode: boolean;
   autoPlayInterval: number;
   onAutoPlayIntervalChange: (seconds: number) => void;
@@ -239,6 +240,7 @@ export function ReaderFloatingControls(props: {
       id={props.id}
       onNavigateToArchive={props.onNavigateToArchive}
       settingButtons={props.settingButtons}
+      zoom={props.zoom}
       autoPlayMode={props.autoPlayMode}
       autoPlayInterval={props.autoPlayInterval}
       onAutoPlayIntervalChange={props.onAutoPlayIntervalChange}

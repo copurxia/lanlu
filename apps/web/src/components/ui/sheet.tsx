@@ -1,9 +1,10 @@
-import { omit, createContext, createSignal, onSettled, Show, useContext } from 'solid-js';
+import { omit, createContext, createSignal, createTrackedEffect, onSettled, Show, useContext } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { X } from '@lucide/solid';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils/utils';
 import { usePresence } from '@/hooks/use-presence';
+import { activateFocusTrap } from '@/lib/utils/focus-trap';
 
 const SheetContext = createContext<{ open: () => boolean; setOpen: (open: boolean) => void } | null>(null);
 
@@ -82,10 +83,18 @@ const sheetVariants = cva(
   }
 );
 
-export function SheetContent(props: Record<string, any> & VariantProps<typeof sheetVariants> & { showCloseButton?: boolean }) {
+export function SheetContent(props: Record<string, any> & VariantProps<typeof sheetVariants> & { showCloseButton?: boolean; closeLabel?: string }) {
   const ctx = useContext(SheetContext);
   const presence = usePresence(() => !!ctx?.open(), 240);
-  const rest = omit(props, 'side', 'class', 'children', 'showCloseButton');
+  const rest = omit(props, 'side', 'class', 'children', 'showCloseButton', 'closeLabel');
+  const [sheetEl, setSheetEl] = createSignal<HTMLDivElement | null>(null);
+
+  createTrackedEffect(() => {
+    const open = !!ctx?.open();
+    const el = sheetEl();
+    if (!open || !el) return;
+    return activateFocusTrap(el);
+  });
   const side = () => props.side ?? 'right';
   const animationClass = () => {
     const classes = {
@@ -117,6 +126,7 @@ export function SheetContent(props: Record<string, any> & VariantProps<typeof sh
           onClick={() => ctx?.setOpen(false)}
         />
         <div
+          ref={(el) => setSheetEl(el)}
           role="dialog"
           aria-modal="true"
           data-reader-overlay="true"
@@ -134,11 +144,12 @@ export function SheetContent(props: Record<string, any> & VariantProps<typeof sh
           {props.showCloseButton !== false ? (
             <button
               type="button"
+              aria-label={props.closeLabel ?? 'Close'}
               class="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-2"
               onClick={() => ctx?.setOpen(false)}
             >
               <X class="h-4 w-4" />
-              <span class="sr-only">Close</span>
+              <span class="sr-only">{props.closeLabel ?? 'Close'}</span>
             </button>
           ) : null}
         </div>

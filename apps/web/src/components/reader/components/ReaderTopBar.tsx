@@ -50,8 +50,14 @@ export function ReaderTopBar(props: {
               <span class="hidden sm:inline">{props.t('reader.back')}</span>
             </Button>
 
-            <ThemeButton />
-            <LanguageButton />
+            <ThemeButton
+              tabIndex={props.showToolbar ? 0 : -1}
+              class={props.showToolbar ? '' : 'pointer-events-none'}
+            />
+            <LanguageButton
+              tabIndex={props.showToolbar ? 0 : -1}
+              class={props.showToolbar ? '' : 'pointer-events-none'}
+            />
 
             <Button
               variant="ghost"
