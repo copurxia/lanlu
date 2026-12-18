@@ -1,6 +1,33 @@
 import { apiClient, uploadClient } from '../api';
 import { TaskPoolService } from './taskpool-service';
 import type { ApiEnvelope } from '@/types/common';
+import {
+  CHUNK_SIZE,
+  MAX_RETRIES,
+  MAX_RETRIES_5XX,
+  UPLOAD_IDLE_TIMEOUT,
+  bytesToHex,
+  buildChunkQueryParams,
+  clampTaskProgress,
+  classifyUploadRetryError,
+  computeRetryDelayMs,
+  computeUploadProgress,
+  computeUploadedBytes,
+  getChunkRange,
+  getRemainingChunks,
+  getUploadErrorMessage,
+  isTerminalUploadStatus,
+  isUploadAbortError,
+  parseUploadTaskResult,
+  shouldRemoveUploadSession,
+  validateUploadFile,
+  withCompletedChunk,
+  type UploadSessionLike,
+  type UploadTargetType,
+  type ValidationResult,
+} from './chunked-upload-service-utils';
+
+export type { ValidationResult } from './chunked-upload-service-utils';
 
 // 上传元数据接口
 export interface UploadMetadata {
@@ -10,7 +37,7 @@ export interface UploadMetadata {
   categoryId?: string | number;
   fileChecksum?: string;
   overwrite?: boolean;  // 是否覆盖已存在的文件
-  targetType?: 'archive' | 'tag_icon' | 'tag_background' | 'user_avatar' | 'metadata_asset' | 'plugin';
+  targetType?: UploadTargetType;
   targetId?: string | number;
   contentType?: string;
 }
@@ -46,36 +73,11 @@ export interface UploadStatus {
   fileHash: string;
 }
 
-// 文件验证结果接口
-export interface ValidationResult {
-  valid: boolean;
-  error?: string;
-}
-
 /**
  * 分片上传服务
  * 支持断点续传、进度显示、错误重试等功能
  */
 export class ChunkedUploadService {
-  // 配置常量
-  private static readonly CHUNK_SIZE = 10 * 1024 * 1024; // 10MB
-  private static readonly MAX_RETRIES = 3;
-  private static readonly MAX_RETRIES_5XX = 5;  // 5xx 错误允许更多重试
-  // 空闲超时：600秒（10分钟），与后端 UPLOAD_IDLE_TIMEOUT_SECONDS 对齐
-  // 如果在此时间内没有数据传输活动，则认为连接已断开
-  private static readonly UPLOAD_IDLE_TIMEOUT = 600000;
-  private static readonly SUPPORTED_EXTENSIONS = ['zip', 'rar', '7z', 'tar', 'gz', 'pdf', 'epub', 'mobi', 'cbz', 'cbr', 'cb7', 'cbt'];
-  // 分卷/分片归档入口文件扩展名
-  private static readonly VOLUME_EXTENSIONS = [
-    'zip.part.001', 'zip.part.01', 'zip.part.1',
-    '7z.001', '7z.01', '7z.1',
-    'tar.001', 'tar.01', 'tar.1',
-    'tar.gz.001', 'tar.gz.01', 'tar.gz.1',
-    'tgz.001', 'tgz.01', 'tgz.1',
-    'z01', 'z02',
-    'part1.rar', 'part01.rar', 'part.1.rar',
-    'r00',
-  ];
   private static readonly MAX_CONCURRENT_CHUNKS = 1; // 顺序上传（与后端顺序写入一致）
 
   /**
@@ -99,7 +101,7 @@ export class ChunkedUploadService {
       const fileHash = metadata.fileChecksum || '';
 
       // 3. 计算分片信息
-      const totalChunks = Math.ceil(file.size / this.CHUNK_SIZE);
+      const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
 
       // 4. 初始化上传会话
       const initResult = await this.initUploadSession(file.name, file.size, fileHash, totalChunks, metadata);
@@ -118,7 +120,7 @@ export class ChunkedUploadService {
       const waitingResult = await this.waitForTaskReady(taskId, callbacks);
       if (!waitingResult.ready) {
         const terminal = await this.getTerminalTaskIfAny(taskId);
-        if (terminal && this.isTerminalTaskStatus(terminal.status)) {
+        if (terminal && isTerminalUploadStatus(terminal.status)) {
           this.cleanupUploadSession(taskId);
         }
         return { success: false, error: waitingResult.error || '任务等待超时或失败' };
@@ -126,7 +128,7 @@ export class ChunkedUploadService {
 
       // 6. 不再检查断点续传，直接上传所有分片
       const completedChunks: number[] = [];
-      const remainingChunks = this.getRemainingChunks(totalChunks, completedChunks);
+      const remainingChunks = getRemainingChunks(totalChunks, completedChunks);
 
       // 7. 上传剩余分片（传入 taskId 用于进度同步）
       const firstUploadResult = await this.uploadChunksSequentially(
@@ -179,43 +181,7 @@ export class ChunkedUploadService {
    * 文件验证
    */
   static validateFile(file: File, targetType: UploadMetadata['targetType'] = 'archive'): ValidationResult {
-    // 分片上传已实现，这里不再限制总文件大小；仅确保文件非空。
-    if (file.size <= 0) {
-      return { valid: false, error: '文件不能为空' };
-    }
-
-    if (targetType && targetType !== 'archive') {
-      return { valid: true };
-    }
-
-    // 检查文件扩展名（支持多段扩展名如 .zip.part.001）
-    const fullName = file.name.toLowerCase();
-    const extension = fullName.split('.').pop()?.toLowerCase();
-    if (!extension) {
-      return { valid: false, error: '无法识别文件格式' };
-    }
-
-    // 标准扩展名匹配
-    if (this.SUPPORTED_EXTENSIONS.includes(extension)) {
-      return { valid: true };
-    }
-
-    // 分卷扩展名匹配（检查完整文件名）
-    for (const volExt of this.VOLUME_EXTENSIONS) {
-      if (fullName.endsWith(volExt)) {
-        return { valid: true };
-      }
-    }
-
-    // 分卷后缀（入口或跟随分卷：.001-.999, .z01-.z99, .r00-.r99）
-    if (/\.(?:\d{2,3}|z\d{2}|r\d{2})$/.test(fullName)) {
-      return { valid: true };
-    }
-
-    return {
-      valid: false,
-      error: `不支持的文件格式: ${extension}。支持的格式: ${this.SUPPORTED_EXTENSIONS.join(', ')}`
-    };
+    return validateUploadFile(file, targetType);
   }
 
   /**
@@ -236,7 +202,7 @@ export class ChunkedUploadService {
         filename: fileName,
         file_checksum: fileHash,
         filesize: fileSize,
-        chunk_size: this.CHUNK_SIZE,
+        chunk_size: CHUNK_SIZE,
         total_chunks: totalChunks,
         title: metadata.title || '',
         tags: metadata.tags || '',
@@ -357,49 +323,15 @@ export class ChunkedUploadService {
 
 
   /**
-   * 获取剩余需要上传的分片
-   */
-  private static getRemainingChunks(totalChunks: number, completedChunks: number[]): number[] {
-    const remaining: number[] = [];
-    for (let i = 0; i < totalChunks; i++) {
-      if (!completedChunks.includes(i)) {
-        remaining.push(i);
-      }
-    }
-    return remaining;
-  }
-
-  /**
    * 更新localStorage中的completedChunks
    */
   private static updateLocalStorageCompletedChunks(taskId: string, chunkIndex: number, totalChunks: number): void {
     try {
       const sessionData = localStorage.getItem(`upload_${taskId}`);
-      if (sessionData) {
-        const session = JSON.parse(sessionData);
-
-        // 确保completedChunks数组存在
-        if (!session.completedChunks) {
-          session.completedChunks = [];
-        }
-
-        // 添加新的分片索引（避免重复）
-        if (!session.completedChunks.includes(chunkIndex)) {
-          session.completedChunks.push(chunkIndex);
-          // 排序
-          session.completedChunks.sort((a: number, b: number) => a - b);
-        }
-
-        // 更新状态
-        if (session.completedChunks.length === totalChunks) {
-          session.status = 'completed';
-        } else {
-          session.status = 'uploading';
-        }
-
-        // 保存回localStorage
-        localStorage.setItem(`upload_${taskId}`, JSON.stringify(session));
-      }
+      if (!sessionData) return;
+      const session = JSON.parse(sessionData) as UploadSessionLike;
+      const next = withCompletedChunk(session, chunkIndex, totalChunks);
+      localStorage.setItem(`upload_${taskId}`, JSON.stringify(next));
     } catch (error) {
       console.warn('Failed to update localStorage completedChunks:', error);
     }
@@ -427,12 +359,10 @@ export class ChunkedUploadService {
 
       try {
         // 计算当前分片之前已上传的字节数
-        const previousUploadedBytes = [...previouslyCompletedChunks, ...completedChunkIndices]
-          .reduce((total, idx) => {
-            const start = idx * this.CHUNK_SIZE;
-            const end = Math.min(start + this.CHUNK_SIZE, totalBytes);
-            return total + (end - start);
-          }, 0);
+        const previousUploadedBytes = computeUploadedBytes(
+          [...previouslyCompletedChunks, ...completedChunkIndices],
+          totalBytes
+        );
 
         // 上传分片，并实时报告进度
         await this.uploadChunkWithRetry(
@@ -463,77 +393,13 @@ export class ChunkedUploadService {
 
       // 计算进度：包括之前已完成的分片和本次新完成的分片
       const allCompletedChunks = [...previouslyCompletedChunks, ...completedChunkIndices];
-      // 去重并排序，确保分片索引不重复
-      const uniqueCompletedChunks = Array.from(new Set(allCompletedChunks)).sort((a, b) => a - b);
-      const uploadedBytes = uniqueCompletedChunks.reduce((total, idx) => {
-        const start = idx * this.CHUNK_SIZE;
-        const end = Math.min(start + this.CHUNK_SIZE, totalBytes);
-        return total + (end - start);
-      }, 0);
-
-      const progress = Math.round((uploadedBytes / totalBytes) * 100);
+      const uniqueCompletedChunks = Array.from(new Set(allCompletedChunks));
+      const progress = computeUploadProgress(allCompletedChunks, totalBytes);
       callbacks.onProgress(progress);
       callbacks.onChunkComplete?.(chunkIndex, totalChunks, uniqueCompletedChunks.length);
     }
 
     return { successCount: completedChunkIndices.length, failedChunks };
-  }
-
-  /**
-   * 检查Promise是否已解决
-   */
-  private static async isPromiseResolved(promise: Promise<any>): Promise<boolean> {
-    // 创建一个新的Promise来检查原始Promise的状态
-    return new Promise((resolve) => {
-      // 设置一个很短的超时来检查Promise状态
-      const timeout = setTimeout(() => {
-        resolve(false); // 如果超时，说明Promise还未完成
-      }, 0);
-
-      promise
-        .then(() => {
-          clearTimeout(timeout);
-          resolve(true); // Promise成功完成
-        })
-        .catch(() => {
-          clearTimeout(timeout);
-          resolve(true); // Promise失败但已完成
-        });
-    });
-  }
-
-  /**
-   * 判断错误是否可重试
-   */
-  private static isRetryableError(error: any): { retryable: boolean; isPending409: boolean; is5xx: boolean } {
-    const status = Number(error?.response?.status ?? 0);
-    const message = String(error?.response?.data?.message ?? error?.message ?? '');
-
-    // 不可重试: 客户端/权限/体积/格式错误
-    if (status === 400 || status === 401 || status === 403 || status === 404 || status === 413 || status === 415) {
-      return { retryable: false, isPending409: false, is5xx: false };
-    }
-    if (status === 409 && message.includes('文件已存在')) {
-      return { retryable: false, isPending409: false, is5xx: false };
-    }
-
-    // 可重试: 409 pending（任务排队中）
-    if (status === 409) {
-      const isRecoverable409 =
-        message.includes('任务正在排队') ||
-        message.includes('任务状态异常: pending') ||
-        message.includes('Out of order chunk') ||
-        message.includes('Upload offset mismatch');
-      return { retryable: isRecoverable409, isPending409: isRecoverable409, is5xx: false };
-    }
-
-    // 可重试: 5xx 服务器错误（允许更多重试次数）
-    if (status >= 500) {
-      return { retryable: true, isPending409: false, is5xx: true };
-    }
-
-    // 网络超时、连接失败等视为可重试
-    return { retryable: true, isPending409: false, is5xx: false };
   }
 
   /**
@@ -554,29 +420,22 @@ export class ChunkedUploadService {
       const chunk = await this.getFileChunk(file, chunkIndex);
       await this.uploadChunk(taskId, chunkIndex, totalChunks, chunk, onChunkProgress);
     } catch (error) {
-      const { retryable, isPending409, is5xx } = this.isRetryableError(error);
+      const { retryable, isPending409, is5xx } = classifyUploadRetryError(error);
 
       if (!retryable) {
         // 不可重试错误，直接抛出
         throw new Error(`分片 ${chunkIndex} 上传失败 (不可重试): ${error instanceof Error ? error.message : 'Unknown error'}`);
       }
 
-      const maxRetries = is5xx ? this.MAX_RETRIES_5XX : this.MAX_RETRIES;
+      const maxRetries = is5xx ? MAX_RETRIES_5XX : MAX_RETRIES;
 
       if (retryCount < maxRetries) {
-        let delayMs: number;
-        if (isPending409) {
-          // 任务排队中：使用固定 5s 间隔
-          delayMs = 5000;
-        } else {
-          // 指数退避：1s, 2s, 4s, 8s, 16s（上限 16s）
-          delayMs = Math.min(1000 * Math.pow(2, retryCount), 16000);
-        }
+        const delayMs = computeRetryDelayMs(retryCount, isPending409);
 
         await this.delay(delayMs);
         if (isPending409) {
           const latestTask = await this.getTaskSafely(taskId);
-          if (latestTask && this.isTerminalTaskStatus(latestTask.status)) {
+          if (latestTask && isTerminalUploadStatus(latestTask.status)) {
             throw new Error(latestTask.message || `任务状态为 ${latestTask.status}`);
           }
         }
@@ -592,9 +451,8 @@ export class ChunkedUploadService {
    * 获取文件分片
    */
   private static async getFileChunk(file: File, chunkIndex: number): Promise<Blob> {
-    const start = chunkIndex * this.CHUNK_SIZE;
-    const end = Math.min(start + this.CHUNK_SIZE, file.size);
-    return file.slice(start, end);
+    const range = getChunkRange(chunkIndex, file.size);
+    return file.slice(range.start, range.end);
   }
 
   /**
@@ -609,11 +467,7 @@ export class ChunkedUploadService {
     onChunkProgress?: (loaded: number, total: number) => void
   ): Promise<void> {
     // 使用查询参数而不是FormData，因为后端使用getQuery获取参数
-    const params = new URLSearchParams();
-    params.append('taskId', taskId);
-    params.append('chunkIndex', chunkIndex.toString());
-    params.append('totalChunks', totalChunks.toString());
-    params.append('filename', 'chunk.bin');
+    const params = buildChunkQueryParams(taskId, chunkIndex, totalChunks);
 
     // 可选分片校验和：与 S3 UploadPart 的 ChecksumSHA256 对齐，若浏览器支持则发送
     let chunkChecksum = '';
@@ -621,9 +475,7 @@ export class ChunkedUploadService {
       const subtle = globalThis.crypto?.subtle;
       if (subtle && typeof chunkData.arrayBuffer === 'function') {
         const digest = await subtle.digest('SHA-256', await chunkData.arrayBuffer());
-        chunkChecksum = Array.from(new Uint8Array(digest))
-          .map((b) => b.toString(16).padStart(2, '0'))
-          .join('');
+        chunkChecksum = bytesToHex(digest);
       }
     } catch (error) {
       console.warn(`分片 ${chunkIndex} 计算校验和失败，降级为无分片校验上传:`, error);
@@ -638,7 +490,7 @@ export class ChunkedUploadService {
     const startIdleCheck = () => {
       idleCheckInterval = setInterval(() => {
         const idleTime = Date.now() - lastActivityTime;
-        if (idleTime > this.UPLOAD_IDLE_TIMEOUT) {
+        if (idleTime > UPLOAD_IDLE_TIMEOUT) {
           console.warn(`分片 ${chunkIndex} 上传空闲超时（${idleTime}ms），取消请求`);
           abortController.abort();
           if (idleCheckInterval) {
@@ -690,8 +542,8 @@ export class ChunkedUploadService {
       stopIdleCheck();
 
       // 如果是空闲超时导致的取消，抛出特定错误
-      if (error.name === 'AbortError' || error.code === 'ERR_CANCELED') {
-        throw new Error(`分片 ${chunkIndex} 上传空闲超时（${this.UPLOAD_IDLE_TIMEOUT / 1000}秒内无数据传输）`);
+      if (isUploadAbortError(error)) {
+        throw new Error(`分片 ${chunkIndex} 上传空闲超时（${UPLOAD_IDLE_TIMEOUT / 1000}秒内无数据传输）`);
       }
 
       throw error;
@@ -715,7 +567,7 @@ export class ChunkedUploadService {
         timeoutMs,
         onUpdate: (nextTask) => {
           if (typeof nextTask.progress === 'number') {
-            lastProgress = Math.max(lastProgress, Math.min(100, Math.max(0, nextTask.progress)));
+            lastProgress = clampTaskProgress(lastProgress, nextTask.progress);
             callbacks.onProgress(lastProgress);
           }
         },
@@ -723,14 +575,14 @@ export class ChunkedUploadService {
 
       this.cleanupUploadSession(taskId);
       if (task.status === 'completed') {
-        let resultPayload = this.parseTaskResult(task.result);
+        let resultPayload = parseUploadTaskResult(task.result);
         const processTaskId = Number(resultPayload?.process_task_id || 0);
         if (processTaskId > 0) {
           const processTask = await TaskPoolService.waitForTaskTerminal(processTaskId, {
             timeoutMs,
             onUpdate: (nextTask) => {
               if (typeof nextTask.progress === 'number') {
-                lastProgress = Math.max(lastProgress, Math.min(100, Math.max(0, nextTask.progress)));
+                lastProgress = clampTaskProgress(lastProgress, nextTask.progress);
                 callbacks.onProgress(lastProgress);
               }
             },
@@ -739,7 +591,7 @@ export class ChunkedUploadService {
           if (processTask.status !== 'completed') {
             return { success: false, error: processTask.message || `任务状态为 ${processTask.status}` };
           }
-          const processPayload = this.parseTaskResult(processTask.result);
+          const processPayload = parseUploadTaskResult(processTask.result);
           resultPayload = { ...(resultPayload || {}), ...(processPayload || {}) };
         }
         const consumeTaskId = Number(resultPayload?.consume_task_id || 0);
@@ -748,7 +600,7 @@ export class ChunkedUploadService {
             timeoutMs,
             onUpdate: (nextTask) => {
               if (typeof nextTask.progress === 'number') {
-                lastProgress = Math.max(lastProgress, Math.min(100, Math.max(0, nextTask.progress)));
+                lastProgress = clampTaskProgress(lastProgress, nextTask.progress);
                 callbacks.onProgress(lastProgress);
               }
             },
@@ -757,7 +609,7 @@ export class ChunkedUploadService {
           if (consumeTask.status !== 'completed') {
             return { success: false, error: consumeTask.message || `任务状态为 ${consumeTask.status}` };
           }
-          const consumePayload = this.parseTaskResult(consumeTask.result);
+          const consumePayload = parseUploadTaskResult(consumeTask.result);
           resultPayload = { ...(resultPayload || {}), ...(consumePayload || {}) };
         }
         return { success: true, taskId, data: resultPayload || undefined };
@@ -801,7 +653,7 @@ export class ChunkedUploadService {
       }
 
       // 继续上传剩余分片
-      const remainingChunks = this.getRemainingChunks(totalChunks, completedChunks);
+      const remainingChunks = getRemainingChunks(totalChunks, completedChunks);
 
       // 创建包装的回调，以正确计算总的已上传分片数
       const wrappedCallbacks: UploadProgressCallback = {
@@ -876,10 +728,6 @@ export class ChunkedUploadService {
     }
   }
 
-  private static isTerminalTaskStatus(status: string | undefined): boolean {
-    return status === 'completed' || status === 'failed' || status === 'stopped';
-  }
-
   private static async getTaskSafely(taskId: string) {
     try {
       return await TaskPoolService.getTaskById(parseInt(taskId, 10));
@@ -890,7 +738,7 @@ export class ChunkedUploadService {
 
   private static async getTerminalTaskIfAny(taskId: string) {
     const task = await this.getTaskSafely(taskId);
-    if (task && this.isTerminalTaskStatus(task.status)) {
+    if (task && isTerminalUploadStatus(task.status)) {
       return task;
     }
     return null;
@@ -904,17 +752,6 @@ export class ChunkedUploadService {
       localStorage.removeItem(`upload_${taskId}`);
     } catch (cleanupError) {
       console.warn('Failed to clean localStorage after terminal upload:', cleanupError);
-    }
-  }
-
-  private static parseTaskResult(raw: unknown): Record<string, any> | null {
-    if (typeof raw !== 'string' || raw.trim() === '') return null;
-    try {
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return null;
-      return parsed as Record<string, any>;
-    } catch {
-      return null;
     }
   }
 
@@ -934,14 +771,8 @@ export class ChunkedUploadService {
           try {
             const sessionData = localStorage.getItem(key);
             if (sessionData) {
-              const session = JSON.parse(sessionData);
-              const createdAt = new Date(session.createdAt).getTime();
-
-              // 如果会话过期或已经完成，添加到待清理列表
-              const isExpired = now - createdAt > maxAge;
-              const isCompleted = session.status === 'completed';
-
-              if (isCompleted || isExpired) {
+              const session = JSON.parse(sessionData) as UploadSessionLike;
+              if (shouldRemoveUploadSession(session, now, maxAge)) {
                 keysToRemove.push(key);
               }
             }
@@ -981,16 +812,6 @@ export class ChunkedUploadService {
    * 获取错误消息
    */
   static getErrorMessage(error: any): string {
-    if (error.response?.status === 413) {
-      return "文件太大，请选择较小的文件";
-    } else if (error.response?.status === 415) {
-      return "不支持的文件格式";
-    } else if (error.code === 'NETWORK_ERROR') {
-      return "网络连接失败，请检查网络后重试";
-    } else if (error.response?.status === 408) {
-      return "上传超时，请检查网络连接或尝试较小的文件";
-    } else {
-      return error.message || "上传失败，请稍后重试";
-    }
+    return getUploadErrorMessage(error);
   }
 }
