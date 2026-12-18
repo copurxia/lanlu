@@ -33,9 +33,11 @@ export function ReaderWebtoonModeView(props: {
   finishedId: string | null;
   finishedTitle: string;
   finishedCoverAssetId?: number;
+  finishedCoverUrl?: string;
   nextId: string | null;
   nextTitle: string | null;
   nextCoverAssetId?: number;
+  nextCoverUrl?: string;
   nextMode?: 'chapter' | 'related';
   onOpenNextDetails?: () => void;
   onOpenNextReader?: () => void;
@@ -303,9 +305,11 @@ export function ReaderWebtoonModeView(props: {
                       finishedId={props.finishedId}
                       finishedTitle={props.finishedTitle}
                       finishedCoverAssetId={props.finishedCoverAssetId}
+                      finishedCoverUrl={props.finishedCoverUrl}
                       nextId={props.nextId}
                       nextTitle={props.nextTitle}
                       nextCoverAssetId={props.nextCoverAssetId}
+                      nextCoverUrl={props.nextCoverUrl}
                       nextMode={props.nextMode ?? 'chapter'}
                       onOpenNextDetails={props.onOpenNextDetails}
                       onOpenNextReader={props.onOpenNextReader}

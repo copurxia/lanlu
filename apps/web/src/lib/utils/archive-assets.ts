@@ -2,6 +2,9 @@ import type { ArchiveAssets } from '@/types/archive';
 
 type ArchiveAssetSource = {
   assets?: unknown;
+  cover?: unknown;
+  backdrop?: unknown;
+  clearlogo?: unknown;
 } | null | undefined;
 
 type CoverAssetSource = {
@@ -10,19 +13,47 @@ type CoverAssetSource = {
 
 function toPositiveAssetId(value: unknown): number | undefined {
   if (value === null || value === undefined) return undefined;
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n)) return undefined;
-  const id = Math.trunc(n);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const urlMatch = trimmed.match(/^\/api\/assets\/(\d+)(?:$|[?#])/);
+    if (urlMatch) {
+      const id = Number(urlMatch[1]);
+      return Number.isFinite(id) && id > 0 ? Math.trunc(id) : undefined;
+    }
+    const n = Number(trimmed);
+    if (!Number.isFinite(n)) return undefined;
+    const id = Math.trunc(n);
+    return id > 0 ? id : undefined;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const id = Math.trunc(value);
   return id > 0 ? id : undefined;
 }
 
 export function normalizeArchiveAssets(rawAssets: unknown): ArchiveAssets {
   const normalized: ArchiveAssets = {};
-  if (rawAssets && typeof rawAssets === 'object' && !Array.isArray(rawAssets)) {
-    for (const [key, value] of Object.entries(rawAssets as Record<string, unknown>)) {
-      const id = toPositiveAssetId(value);
+  if (Array.isArray(rawAssets)) {
+    for (const item of rawAssets) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      const key = String(row.key ?? row.type ?? row.name ?? '').trim().toLowerCase();
+      if (!key) continue;
+      const id = toPositiveAssetId(row.value ?? row.path ?? row.id ?? row.asset_id ?? row.assetId);
       if (id !== undefined) {
         normalized[key] = id;
+      }
+    }
+    return normalized;
+  }
+
+  if (rawAssets && typeof rawAssets === 'object') {
+    for (const [key, value] of Object.entries(rawAssets as Record<string, unknown>)) {
+      const normalizedKey = key.trim().toLowerCase();
+      if (!normalizedKey) continue;
+      const id = toPositiveAssetId(value);
+      if (id !== undefined) {
+        normalized[normalizedKey] = id;
       }
     }
   }
@@ -100,8 +131,12 @@ function toAssetUrl(rawValue: unknown): string {
 
 export function getArchiveAssetId(source: ArchiveAssetSource, key: string = 'cover'): number | undefined {
   if (!source) return undefined;
+  const wanted = String(key || '').trim().toLowerCase();
+  if (!wanted) return undefined;
   const assets = normalizeArchiveAssets(source.assets);
-  return assets[key];
+  if (assets[wanted] !== undefined) return assets[wanted];
+  const fallback = readMetadataAssetValue(source.assets, wanted) || readMetadataAssetValue(source, wanted);
+  return toPositiveAssetId(fallback);
 }
 
 export function getCoverAssetId(source: CoverAssetSource): number | undefined {

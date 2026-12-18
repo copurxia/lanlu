@@ -16,6 +16,7 @@ export type ReaderNextArchiveCandidate = {
   id: string;
   title: string;
   coverAssetId?: number;
+  coverUrl?: string;
   source: 'tankoubon' | 'archive_related';
 };
 

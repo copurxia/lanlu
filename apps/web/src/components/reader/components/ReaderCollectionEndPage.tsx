@@ -8,9 +8,11 @@ export function ReaderCollectionEndPage(props: {
   finishedId: string | null;
   finishedTitle: string;
   finishedCoverAssetId?: number;
+  finishedCoverUrl?: string;
   nextId: string | null;
   nextTitle: string | null;
   nextCoverAssetId?: number;
+  nextCoverUrl?: string;
   nextMode?: 'chapter' | 'related';
   onOpenNextDetails?: () => void;
   onOpenNextReader?: () => void;
@@ -18,8 +20,8 @@ export function ReaderCollectionEndPage(props: {
 }) {
   const mode = () => props.mode ?? 'overlay';
   const nextMode = () => props.nextMode ?? 'chapter';
-  const finishedCoverUrl = () => ArchiveService.getAssetUrl(props.finishedCoverAssetId);
-  const nextCoverUrl = () => ArchiveService.getAssetUrl(props.nextCoverAssetId);
+  const finishedCoverUrl = () => props.finishedCoverUrl || ArchiveService.getAssetUrl(props.finishedCoverAssetId);
+  const nextCoverUrl = () => props.nextCoverUrl || ArchiveService.getAssetUrl(props.nextCoverAssetId);
   const finishedHeading = () => props.finishedTitle || '';
   const nextHeading = () =>
     props.nextTitle

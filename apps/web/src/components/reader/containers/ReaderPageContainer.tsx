@@ -71,7 +71,7 @@ import { TankoubonService } from '@/lib/services/tankoubon-service';
 import type { Tankoubon } from '@/types/tankoubon';
 import { toast } from '@/lib/ui/feedback';
 import { getStoredPath } from '@/lib/utils/navigation';
-import { getArchiveAssetId } from '@/lib/utils/archive-assets';
+import { getArchiveAssetId, resolveArchiveAssetUrl } from '@/lib/utils/archive-assets';
 import { logger } from '@/lib/utils/logger';
 import { buildReaderStream } from '@/features/reader/application/use-cases/build-reader-stream';
 import { computeReaderAdjacentPage } from '@/features/reader/application/use-cases/compute-reader-adjacent-page';
@@ -516,6 +516,7 @@ function ReaderContent() {
         existing?.id === next?.id &&
         existing?.title === next?.title &&
         existing?.coverAssetId === next?.coverAssetId &&
+        existing?.coverUrl === next?.coverUrl &&
         existing?.source === next?.source
       ) {
         return prev;
@@ -739,6 +740,7 @@ function ReaderContent() {
               id: nextId,
               title: nextTitle,
               coverAssetId: getArchiveAssetId(meta, 'cover'),
+              coverUrl: resolveArchiveAssetUrl(meta, 'cover', meta.cover) || undefined,
               source: 'tankoubon',
             };
           } catch (metaErr) {
@@ -770,10 +772,12 @@ function ReaderContent() {
     const relatedTitle = (relatedCandidate.title && relatedCandidate.title.trim())
       ? relatedCandidate.title
       : relatedCandidate.filename || relatedCandidate.arcid;
+    const relatedCoverFallback = (relatedCandidate as { cover?: unknown }).cover;
     return {
       id: relatedCandidate.arcid,
       title: relatedTitle,
       coverAssetId: getArchiveAssetId(relatedCandidate, 'cover'),
+      coverUrl: resolveArchiveAssetUrl(relatedCandidate, 'cover', relatedCoverFallback) || undefined,
       source: 'archive_related',
     };
   };
@@ -887,6 +891,7 @@ function ReaderContent() {
             id: nextId,
             title: nextTitle,
             coverAssetId: getArchiveAssetId(meta, 'cover'),
+            coverUrl: resolveArchiveAssetUrl(meta, 'cover', meta.cover) || undefined,
             source: 'tankoubon',
           });
         } catch (metaErr) {
@@ -2585,9 +2590,11 @@ function ReaderContent() {
               finishedId={activeArchiveId()}
               finishedTitle={displayArchiveTitle()}
               finishedCoverAssetId={getArchiveAssetId(archive.archiveMetadata, 'cover')}
+              finishedCoverUrl={resolveArchiveAssetUrl(archive.archiveMetadata, 'cover', archive.archiveMetadata?.cover)}
               nextId={nextArchive()?.id ?? null}
               nextTitle={nextArchive()?.title ?? null}
               nextCoverAssetId={nextArchive()?.coverAssetId}
+              nextCoverUrl={nextArchive()?.coverUrl}
               nextMode={endPageIsRelatedNext() ? 'related' : 'chapter'}
               onOpenNextDetails={handleOpenRelatedNextDetails}
               onOpenNextReader={handleOpenRelatedNextReader}
@@ -2620,9 +2627,11 @@ function ReaderContent() {
               finishedId={activeArchiveId()}
               finishedTitle={displayArchiveTitle()}
               finishedCoverAssetId={getArchiveAssetId(archive.archiveMetadata, 'cover')}
+              finishedCoverUrl={resolveArchiveAssetUrl(archive.archiveMetadata, 'cover', archive.archiveMetadata?.cover)}
               nextId={nextArchive()?.id ?? null}
               nextTitle={nextArchive()?.title ?? null}
               nextCoverAssetId={nextArchive()?.coverAssetId}
+              nextCoverUrl={nextArchive()?.coverUrl}
               nextMode={endPageIsRelatedNext() ? 'related' : 'chapter'}
               onOpenNextDetails={handleOpenRelatedNextDetails}
               onOpenNextReader={handleOpenRelatedNextReader}
