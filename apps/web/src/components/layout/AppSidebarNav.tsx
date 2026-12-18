@@ -223,7 +223,7 @@ export function AppSidebarNav(props: AppSidebarNavProps) {
             >
               <FolderOpen class="h-4 w-4" />
               <span class="min-w-0 flex-1 truncate">{t('settings.all')}</span>
-              <span class="text-xs opacity-80">{totalCategoryCount()}</span>
+              <span class="text-xs tabular-nums">{totalCategoryCount()}</span>
             </a>
 
             <Show when={!categoriesLoading()} fallback={<SidebarSkeleton lines={4} />}>
@@ -251,7 +251,7 @@ export function AppSidebarNav(props: AppSidebarNavProps) {
                     >
                       <Folder class="h-4 w-4" />
                       <span class="min-w-0 flex-1 truncate">{category.name}</span>
-                      <span class="text-xs opacity-80">{category.archive_count || 0}</span>
+                      <span class="text-xs tabular-nums">{category.archive_count || 0}</span>
                     </a>
                   )}
                 </For>
