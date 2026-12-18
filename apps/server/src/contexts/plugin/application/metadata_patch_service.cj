@@ -766,6 +766,7 @@ public class MetadataPatchService {
         w.writeName("file_size").writeValue(archive.file_size)
         w.writeName("pagecount").writeValue(archive.pagecount)
         w.writeName("progress").writeValue(progress)
+        w.writeName("completed").writeValue(ReadingProgressUtils.isCompleted(progress, archive.pagecount))
         w.writeName("isnew").writeValue(isNew)
         w.writeName("isfavorite").writeValue(isFavorite)
         w.writeName("lastreadtime").writeValue(lastReadTime)

@@ -268,6 +268,7 @@ public class RecommendationController {
                     w.writeName("lastreadtime").writeValue(lastReadTime)
                     w.writeName("pagecount").writeValue(archive.pagecount)
                     w.writeName("progress").writeValue(progress)
+                    w.writeName("completed").writeValue(ReadingProgressUtils.isCompleted(progress, archive.pagecount))
                     w.writeName("size").writeValue(archive.size())
                     writeArchiveAssetsJson(w, assetsRaw)
                     w.writeName("description").writeValue(archive.summary)

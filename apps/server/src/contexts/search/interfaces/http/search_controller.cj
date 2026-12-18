@@ -5,6 +5,7 @@ import lanlu.contexts.tag.infrastructure.persistence.*
 import ignite.*
 import lanlu.contexts.archive.domain.*
 import lanlu.contexts.plugin.application.SourceArchiveReadService
+import lanlu.shared.utils.*
 import lanlu.shared.views.*
 import lanlu.contexts.archive.infrastructure.persistence.*
 import lanlu.contexts.user.infrastructure.persistence.*
@@ -342,6 +343,7 @@ public class SearchController {
                     w.writeName("lastreadtime").writeValue(lastReadTime)
                     w.writeName("pagecount").writeValue(archive.pagecount)
                     w.writeName("progress").writeValue(progress)
+                    w.writeName("completed").writeValue(ReadingProgressUtils.isCompleted(progress, archive.pagecount))
                     w.writeName("size").writeValue(archive.size())
                     let assetsRaw = match (archiveAssetsMap.get(archive.id)) {
                         case Some(raw) => raw

@@ -526,6 +526,7 @@ public class ArchiveController {
                 w.writeName("pagecount").writeValue(detail.pageCount)
                 w.writeName("page_count").writeValue(detail.pageCount)
                 w.writeName("progress").writeValue(progress)
+                w.writeName("completed").writeValue(ReadingProgressUtils.isCompleted(progress, detail.pageCount))
                 w.writeName("isnew").writeValue(isNew)
                 w.writeName("isfavorite").writeValue(isFavorite)
                 w.writeName("archivetype").writeValue(detail.mediaType)
@@ -2450,9 +2451,12 @@ public class ArchiveController {
                 // Source: 复合 ID — 真实持久化
                 match (SourceRequestResolver.parseFromCompositeId(id)) {
                     case Some(_) =>
+                        let detail = SourceArchiveReadService.fetchDetail(id)
+                        let completed = ReadingProgressUtils.isCompleted(progress, detail.pageCount)
+                        let completedJson = ReadingProgressUtils.encodeCompletedJson(completed)
                         let ok = UserTargetStatusDao.updateProgress(userId, "source_archive", id, progress)
                         if (ok) {
-                            let result = "{\"operation\":\"update_progress\",\"progress\":${progress},\"success\":1}"
+                            let result = "{\"operation\":\"update_progress\",\"progress\":${progress},\"completed\":${completedJson},\"success\":1}"
                             ResponseView.json(ctx, result)
                         } else {
                             let errorResponse = "{\"operation\":\"update_progress\",\"error\":\"Failed to update progress\",\"success\":0}"
@@ -2490,10 +2494,12 @@ public class ArchiveController {
                 }
 
                 // 更新进度并自动标记为已读
+                let completed = ReadingProgressUtils.isCompleted(progress, archive.pagecount)
+                let completedJson = ReadingProgressUtils.encodeCompletedJson(completed)
                 let updateSuccess = UserArchiveStatusDao.updateProgress(userId, archiveIdInt, progress)
 
                 if (updateSuccess) {
-                    let result = "{\"operation\":\"update_progress\",\"progress\":${progress},\"success\":1}"
+                    let result = "{\"operation\":\"update_progress\",\"progress\":${progress},\"completed\":${completedJson},\"success\":1}"
                     ResponseView.json(ctx, result)
                 } else {
                     let errorResponse = "{\"operation\":\"update_progress\",\"error\":\"Failed to update progress\",\"success\":0}"
@@ -2717,6 +2723,7 @@ public class ArchiveController {
                     w.writeName("isfavorite").writeValue(true)
                     w.writeName("pagecount").writeValue(archive.pagecount)
                     w.writeName("progress").writeValue(archive.progress)
+                    w.writeName("completed").writeValue(ReadingProgressUtils.isCompleted(archive.progress, archive.pagecount))
                     w.writeName("file_size").writeValue(archive.file_size)
                     let assetsRaw = match (assetsMap.get(archive.id)) {
                         case Some(raw) => raw
@@ -2805,6 +2812,7 @@ public class ArchiveController {
                     w.writeName("isfavorite").writeValue(isFavorite)
                     w.writeName("pagecount").writeValue(archive.pagecount)
                     w.writeName("progress").writeValue(archive.progress)
+                    w.writeName("completed").writeValue(ReadingProgressUtils.isCompleted(archive.progress, archive.pagecount))
                     w.writeName("file_size").writeValue(archive.file_size)
                     let assetsRaw = match (assetsMap.get(archive.id)) {
                         case Some(raw) => raw
