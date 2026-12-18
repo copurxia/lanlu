@@ -1,12 +1,17 @@
 import { omit, createContext, createSignal, createTrackedEffect, onSettled, Show, useContext } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { cn } from '@/lib/utils/utils';
+import { applyRef } from '@/lib/utils/apply-ref';
+import { useFloatingPosition } from '@/hooks/use-floating-position';
+import { isFloatingPoint, type FloatingAnchor } from '@/lib/utils/floating-position';
 
 type PopoverContextValue = {
   open: () => boolean;
   setOpen: (open: boolean) => void;
   rect: () => DOMRect | undefined;
   setRect: (rect: DOMRect | undefined) => void;
+  triggerEl: () => HTMLElement | undefined;
+  setTriggerEl: (el: HTMLElement | undefined) => void;
 };
 
 const PopoverContext = createContext<PopoverContextValue | null>(null);
@@ -15,13 +20,14 @@ export function Popover(props: Record<string, any>) {
   const rest = omit(props, 'open', 'defaultOpen', 'onOpenChange', 'children');
   const [internal, setInternal] = createSignal(!!props.defaultOpen);
   const [rect, setRect] = createSignal<DOMRect | undefined>();
+  const [triggerEl, setTriggerEl] = createSignal<HTMLElement | undefined>();
   const open = () => (props.open !== undefined ? !!props.open : internal());
   const setOpen = (next: boolean) => {
     if (props.open === undefined) setInternal(next);
     props.onOpenChange?.(next);
   };
   return (
-    <PopoverContext value={{ open, setOpen, rect, setRect }}>
+    <PopoverContext value={{ open, setOpen, rect, setRect, triggerEl, setTriggerEl }}>
       <div style={{ display: 'contents' }} {...rest}>{props.children}</div>
     </PopoverContext>
   );
@@ -33,6 +39,7 @@ export function PopoverTrigger(props: Record<string, any>) {
     props.onClick?.(e);
     if (e?.defaultPrevented) return;
     const target = (e.currentTarget?.getBoundingClientRect?.().width ? e.currentTarget : e.target?.closest?.('button, [role="button"], a')) ?? e.target;
+    ctx?.setTriggerEl(target ?? undefined);
     ctx?.setRect(target?.getBoundingClientRect?.() ?? e.currentTarget?.getBoundingClientRect?.());
     ctx?.setOpen(!ctx.open());
   };
@@ -60,6 +67,7 @@ export function PopoverAnchor(props: Record<string, any>) {
     if (!el) return;
     const measure = () => {
       const target = (el.firstElementChild as HTMLElement | null) ?? el;
+      ctx?.setTriggerEl(target);
       const rect = target.getBoundingClientRect();
       if (rect.width > 0 || rect.height > 0) ctx.setRect(rect);
     };
@@ -81,8 +89,44 @@ export function PopoverAnchor(props: Record<string, any>) {
 
 export function PopoverContent(props: Record<string, any>) {
   const ctx = useContext(PopoverContext);
-  const rest = omit(props, 'class', 'children', 'align', 'sideOffset');
+  const rest = omit(props, 'class', 'children', 'align', 'side', 'sideOffset', 'style', 'anchorPoint', 'collisionPadding', 'ref');
   let contentRef: HTMLDivElement | undefined;
+
+  const anchor = (): FloatingAnchor | undefined => {
+    const point = props.anchorPoint;
+    if (point) return point;
+    const triggerEl = ctx?.triggerEl();
+    if (triggerEl && triggerEl.isConnected) {
+      const rect = triggerEl.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) return rect;
+    }
+    return ctx?.rect();
+  };
+
+  const floating = useFloatingPosition({
+    open: () => !!ctx?.open(),
+    anchor,
+    align: () => props.align ?? 'start',
+    side: () => props.side ?? 'bottom',
+    sideOffset: () => props.sideOffset ?? 4,
+    margin: () => props.collisionPadding ?? 8,
+  });
+
+  const setRef = (el: HTMLDivElement) => {
+    contentRef = el;
+    floating.setContentEl(el);
+    applyRef(props.ref, el);
+  };
+
+  const contentStyle = () => {
+    const anchorValue = floating.anchor;
+    const anchorWidth = anchorValue && !isFloatingPoint(anchorValue) ? anchorValue.width : undefined;
+    return {
+      ...(props.style ?? {}),
+      ...floating.style,
+      ...(anchorWidth && anchorWidth > 0 ? { '--radix-popover-trigger-width': `${anchorWidth}px` } : {}),
+    };
+  };
 
   onSettled(() => {
     const onDocMouseDown = (e: MouseEvent) => {
@@ -105,16 +149,13 @@ export function PopoverContent(props: Record<string, any>) {
     <Show when={ctx?.open()}>
       <Portal>
         <div
-          ref={contentRef}
+          ref={(el) => setRef(el)}
           data-state="open"
           class={cn(
             'fixed z-tooltip w-72 rounded-md border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl p-4 text-popover-foreground shadow-[0_18px_45px_rgba(15,23,42,0.18)] outline-hidden',
             props.class
           )}
-          style={{
-            top: ((ctx?.rect()?.bottom ?? 0) + (props.sideOffset ?? 4)) + 'px',
-            left: (ctx?.rect()?.left ?? 0) + 'px',
-          }}
+          style={contentStyle()}
           {...rest}
         >
           {props.children}

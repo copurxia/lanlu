@@ -3,7 +3,7 @@
  * @module desktop-menu-renderer
  */
 
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -139,75 +139,49 @@ function MenuItemGroupRenderer(props: {
  * 桌面端菜单渲染器组件
  */
 export function DesktopMenuRenderer(props: DesktopMenuRendererProps) {
-  const [triggerRect, setTriggerRect] = createSignal<DOMRect | undefined>()
-
   const contentStyle = createMemo(() => {
     const width = typeof props.width === "number" ? `${props.width}px` : props.width
-    if (props.trigger === "context-menu") {
-      return {
-        width,
-        position: "fixed",
-        left: `${props.menuPosition.x}px`,
-        top: `${props.menuPosition.y}px`,
-      } as Record<string, string>
-    }
-    const rect = triggerRect()
-    if (!rect) return { width } as Record<string, string>
-    let left = rect.left
-    if (props.align === "center") {
-      left = rect.left + rect.width / 2
-    } else if (props.align === "end") {
-      left = rect.right
-    }
-    return {
-      width,
-      position: "fixed",
-      left: `${left}px`,
-      top: `${rect.bottom + 4}px`,
-    } as Record<string, string>
+    return (width ? { width } : {}) as Record<string, string>
   })
 
-  const captureTriggerRect = (event: MouseEvent) => {
-    const currentTarget = event.currentTarget as HTMLElement | null
-    const target =
-      (event.target as HTMLElement | null)?.closest?.('button, [role="button"], a') ??
-      currentTarget
-    if (target && typeof target.getBoundingClientRect === "function") {
-      setTriggerRect(target.getBoundingClientRect())
-    }
-  }
+  const menuContent = () => (
+    <>
+      {props.title && (
+        <div class="flex items-center justify-start gap-2 p-2">
+          <div class="flex flex-col space-y-1 leading-none">
+            <p class="font-medium">{props.title}</p>
+            {props.subtitle && (
+              <p class="w-[200px] truncate text-sm text-muted-foreground">
+                {props.subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      <For each={props.items}>
+        {(group, groupIndex) => (
+          <MenuItemGroupRenderer
+            group={group}
+            onSelect={props.onSelect}
+            isLastGroup={groupIndex() === props.items.length - 1}
+          />
+        )}
+      </For>
+    </>
+  )
 
-  // 对于右键菜单，使用虚拟锚点定位
+  // 对于右键菜单，使用鼠标坐标作为虚拟锚点定位
   if (props.trigger === "context-menu") {
     return (
       <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
         <DropdownMenuContent
-          align={props.align}
+          align="start"
           side="bottom"
+          sideOffset={0}
+          anchorPoint={props.menuPosition}
           style={contentStyle()}
         >
-          {/* 用户信息头部 */}
-          {props.title && (
-            <div class="flex items-center justify-start gap-2 p-2">
-              <div class="flex flex-col space-y-1 leading-none">
-                <p class="font-medium">{props.title}</p>
-                {props.subtitle && (
-                  <p class="w-[200px] truncate text-sm text-muted-foreground">
-                    {props.subtitle}
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-          <For each={props.items}>
-            {(group, groupIndex) => (
-              <MenuItemGroupRenderer
-                group={group}
-                onSelect={props.onSelect}
-                isLastGroup={groupIndex() === props.items.length - 1}
-              />
-            )}
-          </For>
+          {menuContent()}
         </DropdownMenuContent>
       </DropdownMenu>
     )
@@ -217,39 +191,16 @@ export function DesktopMenuRenderer(props: DesktopMenuRendererProps) {
   return (
     <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
       <DropdownMenuTrigger asChild>
-        <span style={{ display: "contents" }} onClick={captureTriggerRect}>
-          {props.triggerElement ?? props.children ?? (
-            <button class="sr-only" style={{ width: "0px", height: "0px", padding: "0px", margin: "0px", overflow: "hidden", clip: "rect(0, 0, 0, 0)", "white-space": "nowrap", border: "0" }} />
-          )}
-        </span>
+        {props.triggerElement ?? props.children ?? (
+          <button class="sr-only" style={{ width: "0px", height: "0px", padding: "0px", margin: "0px", overflow: "hidden", clip: "rect(0, 0, 0, 0)", "white-space": "nowrap", border: "0" }} />
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={props.align}
         side="bottom"
         style={contentStyle()}
       >
-        {/* 用户信息头部 */}
-        {props.title && (
-          <div class="flex items-center justify-start gap-2 p-2">
-            <div class="flex flex-col space-y-1 leading-none">
-              <p class="font-medium">{props.title}</p>
-              {props.subtitle && (
-                <p class="w-[200px] truncate text-sm text-muted-foreground">
-                  {props.subtitle}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-        <For each={props.items}>
-          {(group, groupIndex) => (
-            <MenuItemGroupRenderer
-              group={group}
-              onSelect={props.onSelect}
-              isLastGroup={groupIndex() === props.items.length - 1}
-            />
-          )}
-        </For>
+        {menuContent()}
       </DropdownMenuContent>
     </DropdownMenu>
   )

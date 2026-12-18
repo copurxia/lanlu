@@ -266,12 +266,9 @@ export function HomeMediaItemMenu(props: Props) {
         <DropdownMenuContent
           align="start"
           side="bottom"
+          sideOffset={0}
+          anchorPoint={menuPosition()}
           class="w-52"
-          style={{
-            position: 'fixed',
-            left: menuPosition().x,
-            top: menuPosition().y,
-          }}
         >
           {props.selectable && !props.selectionMode ? (
             <>

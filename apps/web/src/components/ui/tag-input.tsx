@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils/utils"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { useAutocomplete, TagSuggestion } from "@/hooks/use-autocomplete"
+import { useFloatingPosition } from "@/hooks/use-floating-position"
+import { isFloatingPoint } from "@/lib/utils/floating-position"
 import { useLanguage } from "@/contexts/LanguageContext"
 interface TagInputProps {
   value: string[]
@@ -23,7 +25,6 @@ export function TagInput(props: TagInputProps) {
   const hasAutocomplete = () => props.enableAutocomplete ?? true
   const allowEmpty = () => props.allowEmpty ?? false
   const [inputValue, setInputValue] = createSignal("")
-  const [dropdownPosition, setDropdownPosition] = createSignal({ top: 0, left: 0, width: 0 })
   let inputEl: HTMLInputElement | undefined
   let containerEl: HTMLDivElement | undefined
   let suggestionsEl: HTMLDivElement | undefined
@@ -38,38 +39,29 @@ export function TagInput(props: TagInputProps) {
     },
   })
 
-  const updateDropdownPosition = () => {
-    if (containerEl) {
-      const rect = containerEl.getBoundingClientRect()
-      setDropdownPosition({
-        top: rect.bottom + window.scrollY + 4,
-        left: rect.left + window.scrollX,
-        width: rect.width
-      })
+  const dropdownOpen = () => autocomplete.showSuggestions && autocomplete.suggestions.length > 0
+  const floating = useFloatingPosition({
+    open: dropdownOpen,
+    anchor: () => containerEl?.getBoundingClientRect(),
+    align: () => 'start',
+    side: () => 'bottom',
+    sideOffset: () => 4,
+  })
+
+  const dropdownStyle = () => {
+    const anchorValue = floating.anchor
+    const width = anchorValue && !isFloatingPoint(anchorValue) ? anchorValue.width : undefined
+    return {
+      ...(width && width > 0 ? { width: `${width}px` } : {}),
+      ...floating.style,
     }
   }
-
-  createEffect(
-    () => autocomplete.showSuggestions,
-    (show) => {
-      if (!show) return
-      const handleScroll = () => updateDropdownPosition()
-      const handleResize = () => updateDropdownPosition()
-      window.addEventListener('scroll', handleScroll, true)
-      window.addEventListener('resize', handleResize)
-      return () => {
-        window.removeEventListener('scroll', handleScroll, true)
-        window.removeEventListener('resize', handleResize)
-      }
-    }
-  )
 
   const handleInputChange = (e: any) => {
     const newValue = e.target.value
     setInputValue(newValue)
     if (hasAutocomplete()) {
       autocomplete.fetchSuggestions(newValue)
-      updateDropdownPosition()
     }
   }
 
@@ -120,7 +112,6 @@ export function TagInput(props: TagInputProps) {
 
   const handleInputFocus = () => {
     if (inputValue() && autocomplete.suggestions.length > 0) {
-      updateDropdownPosition()
       autocomplete.setShowSuggestions(true)
     }
   }
@@ -136,15 +127,11 @@ export function TagInput(props: TagInputProps) {
   )
 
   const dropdownContent = () => (
-    <Show when={autocomplete.showSuggestions && autocomplete.suggestions.length > 0}>
+    <Show when={dropdownOpen()}>
       <div
-        ref={(el: HTMLDivElement) => { suggestionsEl = el }}
+        ref={(el: HTMLDivElement) => { suggestionsEl = el; floating.setContentEl(el) }}
         class="fixed z-9999 max-h-60 overflow-auto rounded-md border border-input bg-popover shadow-lg"
-        style={{
-          top: `${dropdownPosition().top}px`,
-          left: `${dropdownPosition().left}px`,
-          width: `${dropdownPosition().width}px`,
-        }}
+        style={dropdownStyle()}
       >
         <For each={autocomplete.suggestions}>{(suggestion, index) => (
           <div

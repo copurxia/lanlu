@@ -2,12 +2,17 @@ import { omit, createContext, createSignal, onSettled, Show, useContext } from '
 import { Portal } from '@solidjs/web';
 import { Check, ChevronRight, Circle } from '@lucide/solid';
 import { cn } from '@/lib/utils/utils';
+import { applyRef } from '@/lib/utils/apply-ref';
+import { useFloatingPosition } from '@/hooks/use-floating-position';
+import type { FloatingAnchor } from '@/lib/utils/floating-position';
 
 type DropdownContextValue = {
   open: () => boolean;
   setOpen: (open: boolean) => void;
   rect: () => DOMRect | undefined;
   setRect: (rect: DOMRect | undefined) => void;
+  triggerEl: () => HTMLElement | undefined;
+  setTriggerEl: (el: HTMLElement | undefined) => void;
 };
 
 const DropdownContext = createContext<DropdownContextValue | null>(null);
@@ -16,13 +21,14 @@ export function DropdownMenu(props: Record<string, any>) {
   const rest = omit(props, 'open', 'defaultOpen', 'onOpenChange', 'children');
   const [internal, setInternal] = createSignal(!!props.defaultOpen);
   const [rect, setRect] = createSignal<DOMRect | undefined>();
+  const [triggerEl, setTriggerEl] = createSignal<HTMLElement | undefined>();
   const open = () => (props.open !== undefined ? !!props.open : internal());
   const setOpen = (next: boolean) => {
     if (props.open === undefined) setInternal(next);
     props.onOpenChange?.(next);
   };
   return (
-    <DropdownContext value={{ open, setOpen, rect, setRect }}>
+    <DropdownContext value={{ open, setOpen, rect, setRect, triggerEl, setTriggerEl }}>
       <div style={{ display: 'contents' }} {...rest}>{props.children}</div>
     </DropdownContext>
   );
@@ -34,6 +40,7 @@ export function DropdownMenuTrigger(props: Record<string, any>) {
     props.onClick?.(e);
     if (e?.defaultPrevented) return;
     const target = (e.currentTarget?.getBoundingClientRect?.().width ? e.currentTarget : e.target?.closest?.('button, [role="button"], a')) ?? e.target;
+    ctx?.setTriggerEl(target ?? undefined);
     ctx?.setRect(target?.getBoundingClientRect?.() ?? e.currentTarget?.getBoundingClientRect?.());
     ctx?.setOpen(!ctx.open());
   };
@@ -61,8 +68,39 @@ export function DropdownMenuPortal(props: { children?: any }) {
 
 export function DropdownMenuContent(props: Record<string, any>) {
   const ctx = useContext(DropdownContext);
-  const rest = omit(props, 'class', 'children', 'sideOffset', 'align');
+  const rest = omit(props, 'class', 'children', 'sideOffset', 'align', 'side', 'style', 'anchorPoint', 'collisionPadding', 'ref');
   let contentRef: HTMLDivElement | undefined;
+
+  const anchor = (): FloatingAnchor | undefined => {
+    const point = props.anchorPoint;
+    if (point) return point;
+    const triggerEl = ctx?.triggerEl();
+    if (triggerEl && triggerEl.isConnected) {
+      const rect = triggerEl.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) return rect;
+    }
+    return ctx?.rect();
+  };
+
+  const floating = useFloatingPosition({
+    open: () => !!ctx?.open(),
+    anchor,
+    align: () => props.align ?? 'start',
+    side: () => props.side ?? 'bottom',
+    sideOffset: () => props.sideOffset ?? 4,
+    margin: () => props.collisionPadding ?? 8,
+  });
+
+  const setRef = (el: HTMLDivElement) => {
+    contentRef = el;
+    floating.setContentEl(el);
+    applyRef(props.ref, el);
+  };
+
+  const contentStyle = () => ({
+    ...(props.style ?? {}),
+    ...floating.style,
+  });
 
   onSettled(() => {
     const onDocMouseDown = (e: MouseEvent) => {
@@ -85,17 +123,14 @@ export function DropdownMenuContent(props: Record<string, any>) {
     <Show when={ctx?.open()}>
       <Portal>
         <div
-          ref={contentRef}
+          ref={(el) => setRef(el)}
           role="menu"
           data-state="open"
           class={cn(
             'fixed z-50 min-w-32 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
             props.class
           )}
-          style={{
-            top: ((ctx?.rect()?.bottom ?? 0) + (props.sideOffset ?? 4)) + 'px',
-            left: (ctx?.rect()?.left ?? 0) + 'px',
-          }}
+          style={contentStyle()}
           {...rest}
         >
           {props.children}

@@ -2,6 +2,9 @@ import { omit, createContext, createSignal, createTrackedEffect, onSettled, useC
 import { Portal } from '@solidjs/web';
 import { Check, ChevronDown, ChevronUp } from '@lucide/solid';
 import { cn } from '@/lib/utils/utils';
+import { applyRef } from '@/lib/utils/apply-ref';
+import { useFloatingPosition } from '@/hooks/use-floating-position';
+import { isFloatingPoint, type FloatingAnchor } from '@/lib/utils/floating-position';
 
 type SelectContextValue = {
   value: () => string | undefined;
@@ -11,6 +14,8 @@ type SelectContextValue = {
   disabled: () => boolean;
   rect: () => DOMRect | undefined;
   setRect: (rect: DOMRect | undefined) => void;
+  triggerEl: () => HTMLElement | undefined;
+  setTriggerEl: (el: HTMLElement | undefined) => void;
   label: () => string | undefined;
   setLabel: (label: string | undefined) => void;
   labels: () => Record<string, string>;
@@ -25,6 +30,7 @@ export function Select(props: Record<string, any>) {
   const [internal, setInternal] = createSignal<string | undefined>(props.defaultValue);
   const [openInternal, setOpenInternal] = createSignal(false);
   const [rect, setRect] = createSignal<DOMRect | undefined>();
+  const [triggerEl, setTriggerEl] = createSignal<HTMLElement | undefined>();
   const [label, setLabel] = createSignal<string | undefined>();
   const [labelMap, setLabelMap] = createSignal<Record<string, string>>({});
   const value = () => (props.value !== undefined ? props.value : internal());
@@ -59,6 +65,8 @@ export function Select(props: Record<string, any>) {
         disabled,
         rect,
         setRect,
+        triggerEl,
+        setTriggerEl,
         label,
         setLabel,
         labels: labelMap,
@@ -132,6 +140,7 @@ export function SelectTrigger(props: Record<string, any>) {
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         if (props.disabled ?? ctx?.disabled()) return;
+        ctx?.setTriggerEl(e.currentTarget);
         ctx?.setRect(e.currentTarget.getBoundingClientRect());
         ctx?.setOpen(!ctx.open());
       }}
@@ -145,8 +154,42 @@ export function SelectTrigger(props: Record<string, any>) {
 
 export function SelectContent(props: Record<string, any>) {
   const ctx = useContext(SelectContext);
-  const rest = omit(props, 'class', 'children', 'position');
+  const rest = omit(props, 'class', 'children', 'position', 'style', 'ref');
   let contentRef: HTMLDivElement | undefined;
+
+  const anchor = (): FloatingAnchor | undefined => {
+    const triggerEl = ctx?.triggerEl();
+    if (triggerEl && triggerEl.isConnected) {
+      const rect = triggerEl.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) return rect;
+    }
+    return ctx?.rect();
+  };
+
+  const floating = useFloatingPosition({
+    open: () => !!ctx?.open(),
+    anchor,
+    align: () => 'start',
+    side: () => 'bottom',
+    sideOffset: () => 4,
+  });
+
+  const setRef = (el: HTMLDivElement) => {
+    contentRef = el;
+    floating.setContentEl(el);
+    applyRef(props.ref, el);
+  };
+
+  const contentStyle = () => {
+    const anchorValue = floating.anchor;
+    const width = anchorValue && !isFloatingPoint(anchorValue) ? anchorValue.width : undefined;
+    return {
+      ...(props.style ?? {}),
+      display: ctx?.open() ? undefined : 'none',
+      ...(width && width > 0 ? { width: `${width}px` } : {}),
+      ...floating.style,
+    };
+  };
 
   onSettled(() => {
     const onDocMouseDown = (e: MouseEvent) => {
@@ -168,19 +211,14 @@ export function SelectContent(props: Record<string, any>) {
   return (
     <Portal>
       <div
-        ref={contentRef}
+        ref={(el) => setRef(el)}
         role="listbox"
         aria-hidden={ctx?.open() ? undefined : 'true'}
         class={cn(
           'fixed z-tooltip max-h-96 min-w-32 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
           props.class
         )}
-        style={{
-          display: ctx?.open() ? undefined : 'none',
-          top: ((ctx?.rect()?.bottom ?? 0) + 4) + 'px',
-          left: (ctx?.rect()?.left ?? 0) + 'px',
-          width: (ctx?.rect()?.width ?? undefined) ? (ctx!.rect()!.width + 'px') : undefined,
-        }}
+        style={contentStyle()}
         {...rest}
       >
         {props.children}
