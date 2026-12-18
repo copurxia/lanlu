@@ -14,6 +14,12 @@ import { RecommendationService } from '@/lib/services/recommendation-service';
 import { Archive, type SearchParams } from '@/types/archive';
 import { Tankoubon } from '@/types/tankoubon';
 import { appEvents, AppEvents } from '@/lib/utils/events';
+import {
+  clearHomeRandomRecommendationsCache,
+  getCachedHomeRandomRecommendations,
+  getHomeRandomRecommendationsCacheGeneration,
+  setCachedHomeRandomRecommendations,
+} from '@/lib/utils/home-random-cache';
 import { ChevronRight, RefreshCw } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useGridColumnCount, useWindowSize } from '@/hooks/common-hooks';
@@ -34,9 +40,6 @@ import {
   normalizeSearchSortBy,
 } from '@/lib/utils/constants';
 import type { RecommendationItemType } from '@/types/recommendation';
-
-// In-memory cache so random recommendations don't change when navigating away and back.
-const randomArchivesCache = new Map<string, Array<Archive | Tankoubon>>();
 
 function isAbortLikeError(err: unknown) {
   if (typeof err !== 'object' || err === null) {
@@ -175,6 +178,7 @@ function HomePageContent() {
   let archivesAbortController: AbortController | null = null;
   let archivesRequestId = 0;
   let categoryRowsRequestId = 0;
+  let randomRequestId = 0;
 
   // --- URL params ---
   const urlQuery = createMemo(() => searchParams().get('q') || '');
@@ -207,7 +211,7 @@ function HomePageContent() {
   // --- Data state ---
   const [archives, setArchives] = createSignal<Array<Archive | Tankoubon>>([]);
   const cachedRandomArchives =
-    typeof window !== 'undefined' ? randomArchivesCache.get(initialRandomKey) : undefined;
+    typeof window !== 'undefined' ? getCachedHomeRandomRecommendations(initialRandomKey) : undefined;
   const [randomArchives, setRandomArchives] = createSignal<Array<Archive | Tankoubon>>(cachedRandomArchives ?? []);
   const [loading, setLoading] = createSignal(true);
   const [autoLoadingMore, setAutoLoadingMore] = createSignal(false);
@@ -342,24 +346,29 @@ function HomePageContent() {
     const rowSize = categoryRowSize();
     const langValue = language();
     if (typeof window !== 'undefined' && !options?.force) {
-      const cached = randomArchivesCache.get(key);
+      const cached = getCachedHomeRandomRecommendations(key);
       if (cached) {
         setRandomArchives(cached);
         setRandomLoading(false);
         return;
       }
     }
+    const requestId = (randomRequestId += 1);
+    const cacheGeneration = getHomeRandomRecommendationsCacheGeneration();
     try {
       setRandomLoading(true);
       const discovered = await RecommendationService.getDiscover({ count: rowSize, lang: langValue });
+      if (requestId !== randomRequestId) return;
       setRandomArchives(discovered);
-      if (typeof window !== 'undefined') randomArchivesCache.set(key, discovered);
+      if (typeof window !== 'undefined' && cacheGeneration === getHomeRandomRecommendationsCacheGeneration()) {
+        setCachedHomeRandomRecommendations(key, discovered);
+      }
     } catch (error) {
       logger.apiError('fetch random archives', error);
+      if (requestId !== randomRequestId) return;
       setRandomArchives([]);
-      if (typeof window !== 'undefined') randomArchivesCache.set(key, []);
     } finally {
-      setRandomLoading(false);
+      if (requestId === randomRequestId) setRandomLoading(false);
     }
   };
 
@@ -563,7 +572,7 @@ function HomePageContent() {
     const key = randomKey();
     if (lastRandomKey === key) return;
     lastRandomKey = key;
-    const cached = randomArchivesCache.get(key);
+    const cached = getCachedHomeRandomRecommendations(key);
     if (cached) {
       setRandomArchives(cached);
       setRandomLoading(false);
@@ -617,22 +626,38 @@ function HomePageContent() {
   });
 
   // Load categories
+  let categoriesRequestId = 0;
+  const loadCategories = async () => {
+    if (typeof window === 'undefined') return;
+    const requestId = (categoriesRequestId += 1);
+    try {
+      setCategoriesLoading(true);
+      const cats = await CategoryService.getAllCategories();
+      if (requestId !== categoriesRequestId) return;
+      setCategories(cats);
+    } catch (error) {
+      if (requestId === categoriesRequestId) logger.apiError('fetch categories', error);
+    } finally {
+      if (requestId === categoriesRequestId) setCategoriesLoading(false);
+    }
+  };
   onSettled(() => {
-    let cancelled = false;
-    const loadCategories = async () => {
-      try {
-        setCategoriesLoading(true);
-        const cats = await CategoryService.getAllCategories();
-        if (cancelled) return;
-        setCategories(cats);
-      } catch (error) {
-        if (!cancelled) logger.apiError('fetch categories', error);
-      } finally {
-        if (!cancelled) setCategoriesLoading(false);
+    void loadCategories();
+  });
+
+  // Category mutations invalidate cached recommendations and home rows.
+  onSettled(() => {
+    const handleCategoriesChanged = () => {
+      clearHomeRandomRecommendationsCache();
+      lastRandomKey = null;
+      void loadCategories();
+      setCategoryRowsRefreshKey((prev) => prev + 1);
+      if (!searchQuery() && homeViewMode() === 'category-rows') {
+        void fetchRandomArchives({ force: true });
       }
     };
-    if (typeof window !== 'undefined') loadCategories();
-    return () => { cancelled = true; };
+    appEvents.on(AppEvents.CATEGORIES_CHANGED, handleCategoriesChanged);
+    return () => appEvents.off(AppEvents.CATEGORIES_CHANGED, handleCategoriesChanged);
   });
 
   // Filter dialog

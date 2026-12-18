@@ -62,6 +62,10 @@ public class RecommendationPushdownDao {
                             CROSS JOIN seed s
                             WHERE aws.arcid <> $2
                               AND mt.tag IN (SELECT tag FROM seed_tag_list)
+                              AND EXISTS (
+                                  SELECT 1 FROM categories c
+                                  WHERE c.id = aws.category_id AND c.enabled = true
+                              )
                             GROUP BY aws.arcid, aws.id, aws.category_id, aws.title, aws.filename,
                                      aws.summary, aws.tags, aws.pagecount, aws.cover_asset_id,
                                      aws.created_at, aws.updated_at, aws.release_at

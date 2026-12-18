@@ -1,4 +1,6 @@
 import { apiClient } from '@/lib/api';
+import { appEvents, AppEvents } from '@/lib/utils/events';
+import { clearHomeRandomRecommendationsCache } from '@/lib/utils/home-random-cache';
 import { isSuccessResponse, extractApiError, normalizeArrayResponse } from '@/lib/utils/api-utils';
 
 export interface Category {
@@ -49,6 +51,11 @@ interface CategoryResponse {
 export class CategoryService {
   private static baseUrl = '/api/categories';
 
+  private static notifyCategoriesChanged(): void {
+    clearHomeRandomRecommendationsCache();
+    appEvents.emit(AppEvents.CATEGORIES_CHANGED);
+  }
+
   /**
    * Get all enabled categories (user-facing; disabled categories are not returned)
    */
@@ -78,6 +85,7 @@ export class CategoryService {
     try {
       const response = await apiClient.post<CategoryResponse>(this.baseUrl, data);
       if (isSuccessResponse(response.data.success)) {
+        this.notifyCategoriesChanged();
         return { success: true, category: normalizeArrayResponse(response.data.data)[0] };
       }
       return { success: false, error: response.data.error || response.data.message || 'Failed to create category' };
@@ -92,8 +100,10 @@ export class CategoryService {
   static async updateCategory(catid: string, data: CategoryUpdateRequest): Promise<{ success: boolean; error?: string }> {
     try {
       const response = await apiClient.put<{ success: number; error?: string; message?: string }>(`${this.baseUrl}/${catid}`, data);
+      const success = isSuccessResponse(response.data.success);
+      if (success) this.notifyCategoriesChanged();
       return {
-        success: isSuccessResponse(response.data.success),
+        success,
         error: response.data.error || response.data.message
       };
     } catch (error: unknown) {
@@ -107,7 +117,9 @@ export class CategoryService {
   static async deleteCategory(catid: string): Promise<{ success: boolean; error?: string }> {
     try {
       const response = await apiClient.delete<{ success: number; error?: string; message?: string }>(`${this.baseUrl}/${catid}`);
-      return { success: isSuccessResponse(response.data.success), error: response.data.error || response.data.message };
+      const success = isSuccessResponse(response.data.success);
+      if (success) this.notifyCategoriesChanged();
+      return { success, error: response.data.error || response.data.message };
     } catch (error: unknown) {
       return { success: false, error: extractApiError(error, 'Failed to delete category') };
     }

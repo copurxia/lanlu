@@ -42,4 +42,5 @@ export const AppEvents = {
   SEARCH_RESET: 'search:reset',
   FILTER_OPEN: 'filter:open',
   HOME_VIEW_MODE_CHANGE: 'home:view-mode-change',
+  CATEGORIES_CHANGED: 'categories:changed',
 } as const;

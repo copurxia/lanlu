@@ -376,6 +376,10 @@ public class RecommendationDao {
                         JOIN metadata_objects mo ON mo.entity_type = 'archive' AND mo.entity_id = aws.arcid
                         JOIN metadata_tags mt ON mt.metadata_id = mo.id
                         WHERE mt.tag IN (${tagInClause})
+                          AND EXISTS (
+                              SELECT 1 FROM categories c
+                              WHERE c.id = aws.category_id AND c.enabled = true
+                          )
                     """
                     if (categoryId > 0) {
                         idx += 1
@@ -444,6 +448,10 @@ public class RecommendationDao {
                         CROSS JOIN seed s
                         WHERE aws.arcid <> $3
                           AND EXISTS (
+                              SELECT 1 FROM categories c
+                              WHERE c.id = aws.category_id AND c.enabled = true
+                          )
+                          AND EXISTS (
                               SELECT 1
                               FROM seed_tags st
                               WHERE st.tag = mt.tag
@@ -502,6 +510,10 @@ public class RecommendationDao {
                         JOIN metadata_objects mo ON mo.entity_type = 'archive' AND mo.entity_id = aws.arcid
                         JOIN metadata_tags mt ON mt.metadata_id = mo.id
                         WHERE mt.tag = ANY($1::text[])
+                          AND EXISTS (
+                              SELECT 1 FROM categories c
+                              WHERE c.id = aws.category_id AND c.enabled = true
+                          )
                         GROUP BY
                             aws.arcid, aws.id, aws.category_id, aws.title, aws.filename,
                             aws.summary, aws.tags, aws.pagecount, aws.cover_asset_id,
@@ -583,6 +595,10 @@ public class RecommendationDao {
                             JOIN metadata_objects mo ON mo.entity_type = 'archive' AND mo.entity_id = a.arcid
                             JOIN metadata_tags mt ON mt.metadata_id = mo.id
                             WHERE t.tankoubon_id = $2
+                              AND EXISTS (
+                                  SELECT 1 FROM categories c
+                                  WHERE c.id = a.category_id AND c.enabled = true
+                              )
                         ),
                         candidate_tags AS (
                             SELECT
@@ -596,6 +612,10 @@ public class RecommendationDao {
                             LEFT JOIN metadata_objects mo_archive ON mo_archive.entity_type = 'archive' AND mo_archive.entity_id = a.arcid
                             LEFT JOIN metadata_tags mt ON mt.metadata_id = mo_archive.id
                             WHERE t.tankoubon_id <> $3
+                              AND EXISTS (
+                                  SELECT 1 FROM categories c
+                                  WHERE c.id = a.category_id AND c.enabled = true
+                              )
                             GROUP BY t.tankoubon_id
                         )
                         SELECT
@@ -627,6 +647,10 @@ public class RecommendationDao {
                               AND mo.entity_id = t.tankoubon_id
                         JOIN tankoubon_archives ta ON ta.tankoubon_id = t.id
                         JOIN archives a ON a.id = ta.archive_id
+                              AND EXISTS (
+                                  SELECT 1 FROM categories c
+                                  WHERE c.id = a.category_id AND c.enabled = true
+                              )
                         LEFT JOIN metadata_assets ma ON ma.metadata_id = mo.id
                         JOIN candidate_tags ct ON ct.tankoubon_id = t.tankoubon_id
                         WHERE t.tankoubon_id <> $4
