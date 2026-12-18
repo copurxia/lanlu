@@ -30,6 +30,30 @@ function getYAxisTicks(maxValue: number): number[] {
   return ticks;
 }
 
+function parseDateParts(dateStr: string): { year: number; month: number; day: number } | null {
+  const trimmed = String(dateStr || '').trim();
+  if (!trimmed) return null;
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(trimmed);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+    return null;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return { year: parsed.getFullYear(), month: parsed.getMonth() + 1, day: parsed.getDate() };
+}
+
+function dateSortKey(dateStr: string): number {
+  const parts = parseDateParts(dateStr);
+  if (!parts) return Number.MAX_SAFE_INTEGER;
+  return parts.year * 10000 + parts.month * 100 + parts.day;
+}
+
 function buildMonotonePath(points: Array<[number, number]>): string {
   if (points.length === 0) return '';
   if (points.length === 1) return `M ${points[0][0]} ${points[0][1]}`;
@@ -76,6 +100,12 @@ export function ReadingTrendChart(props: ReadingTrendChartProps) {
   const { t } = useLanguage();
   const loading = () => props.loading ?? false;
   const data = () => props.data ?? [];
+  // 接口按日期倒序返回，图表按时间从左到右（旧 -> 新）展示
+  const sortedData = createMemo(() =>
+    data()
+      .slice()
+      .sort((a, b) => dateSortKey(a.date) - dateSortKey(b.date))
+  );
 
   const [chartWidth, setChartWidth] = createSignal(600);
   const [activeIndex, setActiveIndex] = createSignal<number | null>(null);
@@ -100,37 +130,41 @@ export function ReadingTrendChart(props: ReadingTrendChartProps) {
 
   // 格式化日期显示
   const formatDate = (dateStr: string) => {
-    if (!dateStr) return '';
-    const date = new Date(dateStr);
+    const parts = parseDateParts(dateStr);
+    if (!parts) return '';
+    const date = new Date(parts.year, parts.month - 1, parts.day);
     return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
   };
 
   // 格式化X轴标签（稀疏显示，避免拥挤）
   const formatXAxisTick = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return `${date.getMonth() + 1}/${date.getDate()}`;
+    const parts = parseDateParts(dateStr);
+    if (!parts) return '';
+    return `${parts.month}/${parts.day}`;
   };
 
   // 计算总阅读量
-  const totalReads = createMemo(() => data().reduce((sum, item) => sum + item.count, 0));
+  const totalReads = createMemo(() => sortedData().reduce((sum, item) => sum + item.count, 0));
 
   // 计算平均阅读量
   const avgReads = createMemo(() => {
-    const list = data();
+    const list = sortedData();
     return list.length > 0 ? Math.round((totalReads() / list.length) * 10) / 10 : 0;
   });
 
   const mostActiveDay = createMemo(() =>
-    data().reduce(
-      (max, item) => (item.count > max.count ? item : max),
+    sortedData().reduce(
+      (max, item) => (item.count >= max.count ? item : max),
       { date: '', count: 0 } as ReadingTrendItem
     )
   );
 
-  const maxCount = createMemo(() => Math.max(...data().map((item) => item.count)));
+  const maxCount = createMemo(() =>
+    sortedData().length > 0 ? Math.max(...sortedData().map((item) => item.count)) : 0
+  );
 
   const chart = createMemo(() => {
-    const list = data();
+    const list = sortedData();
     const width = Math.max(1, chartWidth());
     const plotWidth = Math.max(0, width - MARGIN.left - MARGIN.right);
     const plotHeight = Math.max(0, CHART_HEIGHT - MARGIN.top - MARGIN.bottom);
@@ -181,7 +215,7 @@ export function ReadingTrendChart(props: ReadingTrendChartProps) {
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const count = data().length;
+    const count = sortedData().length;
     if (count === 0) return;
     const nextIndex = count <= 1 ? 0 : Math.round(ratio * (count - 1));
     setActiveIndex(nextIndex);
@@ -210,14 +244,14 @@ export function ReadingTrendChart(props: ReadingTrendChartProps) {
             <TrendingUp class="w-5 h-5" />
             {t('dashboard.readingTrend')}
           </CardTitle>
-          {data().length > 0 && (
+          {sortedData().length > 0 && (
             <div class="text-sm text-muted-foreground">
-              {t('dashboard.lastNDays', { days: data().length })} · {t('dashboard.totalRead')}: {totalReads()} · {t('dashboard.avgRead')}: {avgReads()}
+              {t('dashboard.lastNDays', { days: sortedData().length })} · {t('dashboard.totalRead')}: {totalReads()} · {t('dashboard.avgRead')}: {avgReads()}
             </div>
           )}
         </CardHeader>
         <CardContent>
-          {data().length > 0 ? (
+          {sortedData().length > 0 ? (
             <>
               <div ref={(el) => { chartRef = el; }} class="relative w-full" style={{ height: `${CHART_HEIGHT}px` }}>
                 <svg
@@ -384,7 +418,7 @@ export function ReadingTrendChart(props: ReadingTrendChartProps) {
                 {/* 趋势分析 */}
                 <div class="text-xs text-muted-foreground">
                   <span>{t('dashboard.mostActiveDay')}: {mostActiveDay().count > 0 ? formatDate(mostActiveDay().date) : t('dashboard.none')}</span>
-                  <span class="ml-3">{t('dashboard.daysWithReads')}: {data().filter(item => item.count > 0).length}/{data().length}</span>
+                  <span class="ml-3">{t('dashboard.daysWithReads')}: {sortedData().filter(item => item.count > 0).length}/{sortedData().length}</span>
                 </div>
 
                 {/* 最高阅读量 */}
