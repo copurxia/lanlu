@@ -17,6 +17,7 @@ interface ArchiveCardProps {
   selected?: boolean;
   onToggleSelect?: (selected: boolean) => void;
   onRequestEnterSelection?: () => void;
+  onFavoriteChange?: () => void;
   extraMenuItems?: MenuItem[];
   detailPath?: string;
   readerPath?: string;
@@ -35,7 +36,9 @@ export function ArchiveCard(props: ArchiveCardProps) {
   const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
 
   const handleFavoriteToggle = async (id: string, isFavorite: boolean) => {
-    return await FavoriteService.setFavorite('archive', id, !isFavorite);
+    const success = await FavoriteService.setFavorite('archive', id, !isFavorite);
+    if (success) props.onFavoriteChange?.();
+    return success;
   };
 
   return (

@@ -19,6 +19,7 @@ interface TankoubonCardProps {
   selected?: boolean;
   onToggleSelect?: (selected: boolean) => void;
   onRequestEnterSelection?: () => void;
+  onFavoriteChange?: () => void;
   onCoverAspectRatioChange?: (aspectRatio: number) => void;
   recommendationContext?: {
     scene: RecommendationScene;
@@ -36,7 +37,9 @@ export function TankoubonCard(props: TankoubonCardProps) {
   const coverAssetId = createMemo(() => getCoverAssetId(props.tankoubon) ?? 0);
 
   const handleFavoriteToggle = async (id: string, isFavorite: boolean) => {
-    return await FavoriteService.setFavorite('tankoubon', id, !isFavorite);
+    const success = await FavoriteService.setFavorite('tankoubon', id, !isFavorite);
+    if (success) props.onFavoriteChange?.();
+    return success;
   };
 
   return (

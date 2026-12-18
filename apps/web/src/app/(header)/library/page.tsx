@@ -187,6 +187,12 @@ function LibraryPageContent() {
   const historyCountLabel = () =>
     historyLoadedLanguage() === langCtx.language ? String(historyArchives().length) : '...';
 
+  const handleFavoriteChange = () => {
+    if (activeTab() === 'favorites') {
+      void loadFavorites(true);
+    }
+  };
+
   const renderSkeletons = () => (
     <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 3xl:grid-cols-8 4xl:grid-cols-10 5xl:grid-cols-11 gap-4">
       <For each={Array.from({ length: 10 })}>
@@ -323,7 +329,11 @@ function LibraryPageContent() {
                           <h3 class="text-base font-semibold md:text-lg">{group.label}</h3>
                           <Badge variant="secondary">{group.archives.length}</Badge>
                         </div>
-                        <MediaMasonryGrid items={group.archives} virtualized={false} />
+                        <MediaMasonryGrid
+                          items={group.archives}
+                          virtualized={false}
+                          onFavoriteChange={handleFavoriteChange}
+                        />
                       </div>
                     )}
                   </For>
@@ -355,7 +365,11 @@ function LibraryPageContent() {
                           <h3 class="text-base font-semibold md:text-lg">{group.label}</h3>
                           <Badge variant="secondary">{group.archives.length}</Badge>
                         </div>
-                        <MediaMasonryGrid items={group.archives} virtualized={false} />
+                        <MediaMasonryGrid
+                          items={group.archives}
+                          virtualized={false}
+                          onFavoriteChange={handleFavoriteChange}
+                        />
                       </div>
                     )}
                   </For>

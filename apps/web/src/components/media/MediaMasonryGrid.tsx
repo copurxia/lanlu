@@ -21,6 +21,7 @@ type MediaMasonryGridProps = {
   onRequestEnterSelection?: () => void;
   onToggleArchiveSelect?: (id: string, selected: boolean) => void;
   onToggleTankoubonSelect?: (id: string, selected: boolean) => void;
+  onFavoriteChange?: () => void;
   scrollContainerRef?: { current: HTMLElement | null };
   priorityCount?: number;
   virtualized?: boolean;
@@ -50,6 +51,7 @@ function getColumnCount(containerWidth: number): number {
 
 function MediaTankoubonMasonryCard(props: {
   index: number;
+  onFavoriteChange?: () => void;
   onRequestEnterSelection: () => void;
   onToggleTankoubonSelect: (id: string, selected: boolean) => void;
   priorityCount: number;
@@ -66,6 +68,7 @@ function MediaTankoubonMasonryCard(props: {
       selectionMode={props.selectionMode}
       selected={props.selected}
       onRequestEnterSelection={props.onRequestEnterSelection}
+      onFavoriteChange={props.onFavoriteChange}
       onToggleSelect={(nextSelected) => props.onToggleTankoubonSelect(props.tankoubon.tankoubon_id, nextSelected)}
     />
   );
@@ -74,6 +77,7 @@ function MediaTankoubonMasonryCard(props: {
 function MediaArchiveMasonryCard(props: {
   archive: Archive;
   index: number;
+  onFavoriteChange?: () => void;
   onRequestEnterSelection: () => void;
   onToggleArchiveSelect: (id: string, selected: boolean) => void;
   priorityCount: number;
@@ -90,6 +94,7 @@ function MediaArchiveMasonryCard(props: {
       selectionMode={props.selectionMode}
       selected={props.selected}
       onRequestEnterSelection={props.onRequestEnterSelection}
+      onFavoriteChange={props.onFavoriteChange}
       onToggleSelect={(nextSelected) => props.onToggleArchiveSelect(props.archive.arcid, nextSelected)}
     />
   );
@@ -115,6 +120,7 @@ export function MediaMasonryGrid(props: MediaMasonryGridProps) {
   const handleRequestEnterSelection = () => props.onRequestEnterSelection?.();
   const handleToggleArchiveSelect = (id: string, selected: boolean) => props.onToggleArchiveSelect?.(id, selected);
   const handleToggleTankoubonSelect = (id: string, selected: boolean) => props.onToggleTankoubonSelect?.(id, selected);
+  const handleFavoriteChange = () => props.onFavoriteChange?.();
 
   const refreshViewportMetrics = () => {
     const container = containerEl;
@@ -255,6 +261,7 @@ export function MediaMasonryGrid(props: MediaMasonryGridProps) {
                   <MediaTankoubonMasonryCard
                     index={layoutItem().index}
                     onRequestEnterSelection={handleRequestEnterSelection}
+                    onFavoriteChange={handleFavoriteChange}
                     onToggleTankoubonSelect={handleToggleTankoubonSelect}
                     priorityCount={priorityCount()}
                     selectable={selectable()}
@@ -272,6 +279,7 @@ export function MediaMasonryGrid(props: MediaMasonryGridProps) {
                   archive={layoutItem().item as Archive}
                   index={layoutItem().index}
                   onRequestEnterSelection={handleRequestEnterSelection}
+                  onFavoriteChange={handleFavoriteChange}
                   onToggleArchiveSelect={handleToggleArchiveSelect}
                   priorityCount={priorityCount()}
                   selectable={selectable()}
