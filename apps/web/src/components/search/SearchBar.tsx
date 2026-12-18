@@ -4,6 +4,7 @@ import { SearchInput, type SearchInputHandle } from '@/components/ui/search-inpu
 import { Search } from '@lucide/solid';
 import { useNavigate, useLocation } from '@solidjs/router';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { applyRef } from '@/lib/utils/apply-ref';
 
 export type SearchBarHandle = {
   focus: () => void;
@@ -15,16 +16,6 @@ type SearchBarProps = {
   compact?: boolean;
   ref?: any;
 };
-
-function applyRef(ref: any, value: any) {
-  if (typeof ref === 'function') {
-    ref(value);
-  } else if (Array.isArray(ref)) {
-    ref.forEach((item) => applyRef(item, value));
-  } else if (ref && typeof ref === 'object') {
-    ref.current = value;
-  }
-}
 
 export function SearchBar(props: SearchBarProps) {
   const { t } = useLanguage();

@@ -1,9 +1,10 @@
-import { omit, createSignal, createEffect, onSettled, For, Show } from "solid-js"
+import { omit, createSignal, createEffect, For, Show } from "solid-js"
 import { Portal } from "@solidjs/web"
 import { ExternalLink, X } from '@lucide/solid'
 import { cn } from "@/lib/utils/utils"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import { SuggestionList } from "@/components/ui/suggestion-list"
 import { useAutocomplete, TagSuggestion } from "@/hooks/use-autocomplete"
 import { useFloatingPosition } from "@/hooks/use-floating-position"
 import { isFloatingPoint } from "@/lib/utils/floating-position"
@@ -133,23 +134,13 @@ export function TagInput(props: TagInputProps) {
         class="fixed z-9999 max-h-60 overflow-auto rounded-md border border-input bg-popover shadow-lg"
         style={dropdownStyle()}
       >
-        <For each={autocomplete.suggestions}>{(suggestion, index) => (
-          <div
-            class={cn(
-              "px-3 py-2 cursor-pointer text-sm",
-              index() === autocomplete.selectedIndex
-                ? "bg-accent text-accent-foreground"
-                : "hover:bg-accent hover:text-accent-foreground"
-            )}
-            onMouseDown={(e) => { e.preventDefault(); handleSelectSuggestion(suggestion) }}
-            onMouseEnter={() => autocomplete.setSelectedIndex(index())}
-          >
-            <span class="font-medium">{suggestion.display}</span>
-            <Show when={suggestion.display !== suggestion.value}>
-              <span class="ml-2 text-muted-foreground text-xs">({suggestion.value})</span>
-            </Show>
-          </div>
-        )}</For>
+        <SuggestionList
+          suggestions={autocomplete.suggestions}
+          selectedIndex={autocomplete.selectedIndex}
+          labelKey="display"
+          onSelect={handleSelectSuggestion}
+          onHover={(index) => autocomplete.setSelectedIndex(index)}
+        />
       </div>
     </Show>
   )

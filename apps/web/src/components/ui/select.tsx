@@ -2,20 +2,17 @@ import { omit, createContext, createSignal, createTrackedEffect, onSettled, useC
 import { Portal } from '@solidjs/web';
 import { Check, ChevronDown, ChevronUp } from '@lucide/solid';
 import { cn } from '@/lib/utils/utils';
-import { applyRef } from '@/lib/utils/apply-ref';
-import { useFloatingPosition } from '@/hooks/use-floating-position';
-import { isFloatingPoint, type FloatingAnchor } from '@/lib/utils/floating-position';
+import { isFloatingPoint } from '@/lib/utils/floating-position';
+import {
+  createFloatingTriggerState,
+  useFloatingPanel,
+  type FloatingTriggerState,
+} from '@/hooks/use-floating-panel';
 
-type SelectContextValue = {
+type SelectContextValue = FloatingTriggerState & {
   value: () => string | undefined;
   setValue: (value: string) => void;
-  open: () => boolean;
-  setOpen: (open: boolean) => void;
   disabled: () => boolean;
-  rect: () => DOMRect | undefined;
-  setRect: (rect: DOMRect | undefined) => void;
-  triggerEl: () => HTMLElement | undefined;
-  setTriggerEl: (el: HTMLElement | undefined) => void;
   label: () => string | undefined;
   setLabel: (label: string | undefined) => void;
   labels: () => Record<string, string>;
@@ -28,20 +25,13 @@ const SelectContext = createContext<SelectContextValue | null>(null);
 export function Select(props: Record<string, any>) {
   const rest = omit(props, 'value', 'defaultValue', 'onValueChange', 'disabled', 'children', 'open', 'onOpenChange');
   const [internal, setInternal] = createSignal<string | undefined>(props.defaultValue);
-  const [openInternal, setOpenInternal] = createSignal(false);
-  const [rect, setRect] = createSignal<DOMRect | undefined>();
-  const [triggerEl, setTriggerEl] = createSignal<HTMLElement | undefined>();
+  const triggerState = createFloatingTriggerState(props);
   const [label, setLabel] = createSignal<string | undefined>();
   const [labelMap, setLabelMap] = createSignal<Record<string, string>>({});
   const value = () => (props.value !== undefined ? props.value : internal());
   const setValue = (next: string) => {
     if (props.value === undefined) setInternal(next);
     props.onValueChange?.(next);
-  };
-  const open = () => (props.open !== undefined ? !!props.open : openInternal());
-  const setOpen = (next: boolean) => {
-    if (props.open === undefined) setOpenInternal(next);
-    props.onOpenChange?.(next);
   };
   const disabled = () => !!props.disabled;
   const registerLabel = (itemValue: string, itemLabel: string) => {
@@ -58,15 +48,10 @@ export function Select(props: Record<string, any>) {
   return (
     <SelectContext
       value={{
+        ...triggerState,
         value,
         setValue,
-        open,
-        setOpen,
         disabled,
-        rect,
-        setRect,
-        triggerEl,
-        setTriggerEl,
         label,
         setLabel,
         labels: labelMap,
@@ -140,8 +125,7 @@ export function SelectTrigger(props: Record<string, any>) {
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         if (props.disabled ?? ctx?.disabled()) return;
-        ctx?.setTriggerEl(e.currentTarget);
-        ctx?.setRect(e.currentTarget.getBoundingClientRect());
+        ctx?.captureTrigger(e);
         ctx?.setOpen(!ctx.open());
       }}
       {...rest}
@@ -155,63 +139,30 @@ export function SelectTrigger(props: Record<string, any>) {
 export function SelectContent(props: Record<string, any>) {
   const ctx = useContext(SelectContext);
   const rest = omit(props, 'class', 'children', 'position', 'style', 'ref');
-  let contentRef: HTMLDivElement | undefined;
 
-  const anchor = (): FloatingAnchor | undefined => {
-    const triggerEl = ctx?.triggerEl();
-    if (triggerEl && triggerEl.isConnected) {
-      const rect = triggerEl.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) return rect;
-    }
-    return ctx?.rect();
-  };
-
-  const floating = useFloatingPosition({
-    open: () => !!ctx?.open(),
-    anchor,
+  const panel = useFloatingPanel({
+    state: ctx,
     align: () => 'start',
     side: () => 'bottom',
     sideOffset: () => 4,
+    ref: () => props.ref,
   });
 
-  const setRef = (el: HTMLDivElement) => {
-    contentRef = el;
-    floating.setContentEl(el);
-    applyRef(props.ref, el);
-  };
-
   const contentStyle = () => {
-    const anchorValue = floating.anchor;
+    const anchorValue = panel.anchor;
     const width = anchorValue && !isFloatingPoint(anchorValue) ? anchorValue.width : undefined;
     return {
       ...(props.style ?? {}),
       display: ctx?.open() ? undefined : 'none',
       ...(width && width > 0 ? { width: `${width}px` } : {}),
-      ...floating.style,
+      ...panel.style,
     };
   };
-
-  onSettled(() => {
-    const onDocMouseDown = (e: MouseEvent) => {
-      if (!ctx?.open()) return;
-      if (contentRef && e.target instanceof Node && contentRef.contains(e.target)) return;
-      ctx?.setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && ctx?.open()) ctx.setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocMouseDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocMouseDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  });
 
   return (
     <Portal>
       <div
-        ref={(el) => setRef(el)}
+        ref={(el) => panel.setContentRef(el)}
         role="listbox"
         aria-hidden={ctx?.open() ? undefined : 'true'}
         class={cn(

@@ -1,34 +1,22 @@
-import { omit, createContext, createSignal, onSettled, Show, useContext } from 'solid-js';
+import { omit, createContext, Show, useContext } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { Check, ChevronRight, Circle } from '@lucide/solid';
 import { cn } from '@/lib/utils/utils';
-import { applyRef } from '@/lib/utils/apply-ref';
-import { useFloatingPosition } from '@/hooks/use-floating-position';
-import type { FloatingAnchor } from '@/lib/utils/floating-position';
+import {
+  createFloatingTriggerState,
+  useFloatingPanel,
+  type FloatingTriggerState,
+} from '@/hooks/use-floating-panel';
 
-type DropdownContextValue = {
-  open: () => boolean;
-  setOpen: (open: boolean) => void;
-  rect: () => DOMRect | undefined;
-  setRect: (rect: DOMRect | undefined) => void;
-  triggerEl: () => HTMLElement | undefined;
-  setTriggerEl: (el: HTMLElement | undefined) => void;
-};
+type DropdownContextValue = FloatingTriggerState;
 
 const DropdownContext = createContext<DropdownContextValue | null>(null);
 
 export function DropdownMenu(props: Record<string, any>) {
   const rest = omit(props, 'open', 'defaultOpen', 'onOpenChange', 'children');
-  const [internal, setInternal] = createSignal(!!props.defaultOpen);
-  const [rect, setRect] = createSignal<DOMRect | undefined>();
-  const [triggerEl, setTriggerEl] = createSignal<HTMLElement | undefined>();
-  const open = () => (props.open !== undefined ? !!props.open : internal());
-  const setOpen = (next: boolean) => {
-    if (props.open === undefined) setInternal(next);
-    props.onOpenChange?.(next);
-  };
+  const state = createFloatingTriggerState(props);
   return (
-    <DropdownContext value={{ open, setOpen, rect, setRect, triggerEl, setTriggerEl }}>
+    <DropdownContext value={state}>
       <div style={{ display: 'contents' }} {...rest}>{props.children}</div>
     </DropdownContext>
   );
@@ -39,9 +27,7 @@ export function DropdownMenuTrigger(props: Record<string, any>) {
   const handleClick = (e: any) => {
     props.onClick?.(e);
     if (e?.defaultPrevented) return;
-    const target = (e.currentTarget?.getBoundingClientRect?.().width ? e.currentTarget : e.target?.closest?.('button, [role="button"], a')) ?? e.target;
-    ctx?.setTriggerEl(target ?? undefined);
-    ctx?.setRect(target?.getBoundingClientRect?.() ?? e.currentTarget?.getBoundingClientRect?.());
+    ctx?.captureTrigger(e);
     ctx?.setOpen(!ctx.open());
   };
   if (props.asChild) {
@@ -69,61 +55,27 @@ export function DropdownMenuPortal(props: { children?: any }) {
 export function DropdownMenuContent(props: Record<string, any>) {
   const ctx = useContext(DropdownContext);
   const rest = omit(props, 'class', 'children', 'sideOffset', 'align', 'side', 'style', 'anchorPoint', 'collisionPadding', 'ref');
-  let contentRef: HTMLDivElement | undefined;
 
-  const anchor = (): FloatingAnchor | undefined => {
-    const point = props.anchorPoint;
-    if (point) return point;
-    const triggerEl = ctx?.triggerEl();
-    if (triggerEl && triggerEl.isConnected) {
-      const rect = triggerEl.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) return rect;
-    }
-    return ctx?.rect();
-  };
-
-  const floating = useFloatingPosition({
-    open: () => !!ctx?.open(),
-    anchor,
+  const panel = useFloatingPanel({
+    state: ctx,
+    anchorPoint: () => props.anchorPoint,
     align: () => props.align ?? 'start',
     side: () => props.side ?? 'bottom',
     sideOffset: () => props.sideOffset ?? 4,
     margin: () => props.collisionPadding ?? 8,
+    ref: () => props.ref,
   });
-
-  const setRef = (el: HTMLDivElement) => {
-    contentRef = el;
-    floating.setContentEl(el);
-    applyRef(props.ref, el);
-  };
 
   const contentStyle = () => ({
     ...(props.style ?? {}),
-    ...floating.style,
-  });
-
-  onSettled(() => {
-    const onDocMouseDown = (e: MouseEvent) => {
-      if (!ctx?.open()) return;
-      if (contentRef && e.target instanceof Node && contentRef.contains(e.target)) return;
-      ctx?.setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && ctx?.open()) ctx.setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocMouseDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocMouseDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    ...panel.style,
   });
 
   return (
     <Show when={ctx?.open()}>
       <Portal>
         <div
-          ref={(el) => setRef(el)}
+          ref={(el) => panel.setContentRef(el)}
           role="menu"
           data-state="open"
           class={cn(

@@ -1,7 +1,9 @@
-import { omit, createSignal, createEffect, onSettled, For, Show, untrack } from "solid-js"
+import { omit, createSignal, createEffect, onSettled, untrack } from "solid-js"
 import { cn } from "@/lib/utils/utils"
+import { applyRef } from "@/lib/utils/apply-ref"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
+import { SuggestionList } from "@/components/ui/suggestion-list"
 import { useAutocomplete, TagSuggestion } from "@/hooks/use-autocomplete"
 import { useLanguage } from "@/contexts/LanguageContext"
 export type SearchInputHandle = {
@@ -18,16 +20,6 @@ interface SearchInputProps {
   compact?: boolean
   ref?: any
   [key: string]: any
-}
-
-function applyRef(ref: any, value: any) {
-  if (typeof ref === "function") {
-    ref(value)
-  } else if (Array.isArray(ref)) {
-    ref.forEach((item) => applyRef(item, value))
-  } else if (ref && typeof ref === "object") {
-    ref.current = value
-  }
 }
 
 export function SearchInput(props: SearchInputProps) {
@@ -168,23 +160,13 @@ export function SearchInput(props: SearchInputProps) {
         onOpenAutoFocus={(e: Event) => e.preventDefault()}
         class="z-9999 w-(--radix-popover-trigger-width) max-h-60 overflow-auto rounded-md border border-input dark:border-input bg-popover dark:bg-popover p-0 shadow-lg backdrop-blur-none"
       >
-        <For each={autocomplete.suggestions}>{(suggestion, index) => (
-          <div
-            class={cn(
-              "px-3 py-2 cursor-pointer text-sm",
-              index() === autocomplete.selectedIndex
-                ? "bg-accent text-accent-foreground"
-                : "hover:bg-accent hover:text-accent-foreground"
-            )}
-            onMouseDown={(e) => { e.preventDefault(); handleSelectSuggestion(suggestion) }}
-            onMouseEnter={() => autocomplete.setSelectedIndex(index())}
-          >
-            <span class="font-medium">{suggestion.label}</span>
-            <Show when={suggestion.label !== suggestion.value}>
-              <span class="ml-2 text-muted-foreground text-xs">({suggestion.value})</span>
-            </Show>
-          </div>
-        )}</For>
+        <SuggestionList
+          suggestions={autocomplete.suggestions}
+          selectedIndex={autocomplete.selectedIndex}
+          labelKey="label"
+          onSelect={handleSelectSuggestion}
+          onHover={(index) => autocomplete.setSelectedIndex(index)}
+        />
       </PopoverContent>
     </Popover>
   )

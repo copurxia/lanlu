@@ -68,6 +68,19 @@ export function toFloatingRect(anchor: FloatingAnchor): FloatingRect {
   return anchor;
 }
 
+export function resolveFloatingAnchor(
+  triggerEl: HTMLElement | undefined,
+  fallbackRect: DOMRect | undefined,
+  anchorPoint?: FloatingAnchor | null
+): FloatingAnchor | undefined {
+  if (anchorPoint) return anchorPoint;
+  if (triggerEl && triggerEl.isConnected) {
+    const rect = triggerEl.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) return rect;
+  }
+  return fallbackRect;
+}
+
 export function getViewportSize(): FloatingViewport {
   if (typeof window === 'undefined') return { width: 0, height: 0 };
   const docEl = typeof document !== 'undefined' ? document.documentElement : undefined;
