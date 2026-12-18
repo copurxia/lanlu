@@ -654,7 +654,6 @@ public class RecommendationDao {
                         LEFT JOIN metadata_assets ma ON ma.metadata_id = mo.id
                         JOIN candidate_tags ct ON ct.tankoubon_id = t.tankoubon_id
                         WHERE t.tankoubon_id <> $4
-                          AND ct.overlap_count > 0
                         GROUP BY
                             t.tankoubon_id, mo.title, mo.description, ct.tags, ct.category_id,
                             mo.created_at, mo.updated_at, mo.release_at, ct.overlap_count

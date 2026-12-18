@@ -365,6 +365,14 @@ public class RecommendationService {
                 candidatesById[candidate.arcid] = candidate
             }
         }
+        if (candidatesById.size == 0) {
+            // 小分类/全部已读时至少回退到已读归档，避免发现推荐整块空白。
+            for (candidate in RecommendationDao.getDiscoverRandomArchiveCandidates(categoryId, 0, safeCount * 14i32)) {
+                if (candidate.arcid.size > 0) {
+                    candidatesById[candidate.arcid] = candidate
+                }
+            }
+        }
         if (userTagWeights.orderedTags.size > 0) {
             for (candidate in RecommendationDao.getDiscoverArchiveCandidatesByTags(categoryId, userTagWeights.orderedTags, safeCount * 10i32)) {
                 if (candidate.arcid.size == 0) { continue }

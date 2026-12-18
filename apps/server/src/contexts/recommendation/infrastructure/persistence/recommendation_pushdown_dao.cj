@@ -31,13 +31,22 @@ public class RecommendationPushdownDao {
                 try {
                     let sql = """
                         WITH seed AS (
-                            SELECT d.arcid, d.category_id, d.tags AS seed_tags
-                            FROM archive_search_docs d
-                            WHERE d.arcid = $1
+                            SELECT
+                                a.arcid,
+                                a.category_id,
+                                COALESCE((
+                                    SELECT string_agg(mt.tag, ',' ORDER BY mt.tag)
+                                    FROM metadata_objects mo
+                                    JOIN metadata_tags mt ON mt.metadata_id = mo.id
+                                    WHERE mo.entity_type = 'archive' AND mo.entity_id = a.arcid
+                                ), '') AS seed_tags
+                            FROM archives a
+                            WHERE a.arcid = $1
                         ),
                         seed_tag_list AS (
                             SELECT DISTINCT btrim(t) AS tag
-                            FROM seed s, string_to_array(s.seed_tags, ',') AS t
+                            FROM seed s
+                            CROSS JOIN LATERAL unnest(string_to_array(s.seed_tags, ',')) AS t
                             WHERE btrim(t) <> ''
                         ),
                         candidates AS (
@@ -54,14 +63,13 @@ public class RecommendationPushdownDao {
                                 aws.created_at,
                                 aws.updated_at,
                                 aws.release_at,
-                                COUNT(DISTINCT mt.tag)::INT AS overlap_count,
+                                COUNT(DISTINCT CASE WHEN mt.tag IN (SELECT tag FROM seed_tag_list) THEN mt.tag END)::INT AS overlap_count,
                                 COUNT(*) OVER() AS pool_size
                             FROM archive_search_docs aws
-                            JOIN metadata_objects mo ON mo.entity_type = 'archive' AND mo.entity_id = aws.arcid
-                            JOIN metadata_tags mt ON mt.metadata_id = mo.id
                             CROSS JOIN seed s
+                            LEFT JOIN metadata_objects mo ON mo.entity_type = 'archive' AND mo.entity_id = aws.arcid
+                            LEFT JOIN metadata_tags mt ON mt.metadata_id = mo.id
                             WHERE aws.arcid <> $2
-                              AND mt.tag IN (SELECT tag FROM seed_tag_list)
                               AND EXISTS (
                                   SELECT 1 FROM categories c
                                   WHERE c.id = aws.category_id AND c.enabled = true
