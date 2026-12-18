@@ -1,13 +1,6 @@
 import { clientOnly } from '@solidjs/web';
-import { For, createMemo, createSignal, createTrackedEffect, onSettled, untrack } from 'solid-js';
-import { HomeScrollableCardRow } from '@/components/home/HomeScrollableCardRow';
-import { Pagination } from '@/components/ui/pagination';
+import { For, Show, createMemo, createSignal, createTrackedEffect, onSettled, untrack } from 'solid-js';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Spinner } from '@/components/ui/spinner';
-import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { ChannelFeedSkeleton, TweetFeedSkeleton } from '@/components/home/HomeFeedLoading';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { CategoryService, type Category } from '@/lib/services/category-service';
 import { RecommendationService } from '@/lib/services/recommendation-service';
@@ -20,17 +13,11 @@ import {
   getHomeRandomRecommendationsCacheGeneration,
   setCachedHomeRandomRecommendations,
 } from '@/lib/utils/home-random-cache';
-import { ChevronRight, RefreshCw } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useGridColumnCount, useWindowSize } from '@/hooks/common-hooks';
 import { useHomeSelection } from '@/hooks/use-home-selection';
-import {
-  DEFAULT_SCROLLABLE_CARD_COVER_ASPECT_RATIO,
-  getScrollableCardWidth,
-} from '@/hooks/use-scrollable-card-cover-height';
 import { useNavigate, useLocation } from '@solidjs/router';
 import { logger } from '@/lib/utils/logger';
-import { cn } from '@/lib/utils/utils';
 import {
   DEFAULT_HOME_VIEW_MODE,
   DEFAULT_SEARCH_SORT_BY,
@@ -40,36 +27,19 @@ import {
   normalizeSearchSortBy,
 } from '@/lib/utils/constants';
 import type { RecommendationItemType } from '@/types/recommendation';
-
-function isAbortLikeError(err: unknown) {
-  if (typeof err !== 'object' || err === null) {
-    return false;
-  }
-
-  const record = err as { name?: unknown; code?: unknown; message?: unknown };
-  return (
-    record.name === 'AbortError' ||
-    record.name === 'CanceledError' ||
-    record.code === 'ERR_CANCELED' ||
-    record.message === 'canceled'
-  );
-}
-
-type HomeViewSurface = 'archive-feed-continuous' | 'archive-feed-paged' | 'home-category-rows';
-
-function resolveHomeViewSurface(mode: HomeViewMode, isHomeLanding: boolean): HomeViewSurface {
-  if (mode === 'category-rows' && isHomeLanding) return 'home-category-rows';
-  if (mode === 'masonry' || mode === 'tweet' || mode === 'channel') return 'archive-feed-continuous';
-  return 'archive-feed-paged';
-}
-
-function getStoredHomeViewMode(): HomeViewMode {
-  if (typeof window === 'undefined') {
-    return DEFAULT_HOME_VIEW_MODE;
-  }
-
-  return normalizeHomeViewMode(window.localStorage.getItem(HOME_VIEW_MODE_STORAGE_KEY));
-}
+import { HomeFilterDialog, type HomeSearchFormParams } from '@/components/home/HomeFilterDialog';
+import { HomeRandomSection } from '@/components/home/HomeRandomSection';
+import { HomeCategoryRowsSection } from '@/components/home/HomeCategoryRowsSection';
+import { HomeArchiveFeedSection } from '@/components/home/HomeArchiveFeedSection';
+import {
+  buildHomeUrl,
+  computeHomeSkeletonMetrics,
+  getStoredHomeViewMode,
+  isAbortLikeError,
+  mergeHomeArchiveItems,
+  resolveHomeViewSurface,
+  type HomeViewSurface,
+} from '@/components/home/home-page-utils';
 
 function HomeSidebarNavFallback() {
   return (
@@ -86,23 +56,8 @@ function HomeSidebarNavFallback() {
   );
 }
 
-function SearchSidebarFallback() {
-  return (
-    <div class="space-y-4 p-4">
-      <Skeleton class="h-10 w-full" />
-      <Skeleton class="h-10 w-full" />
-      <Skeleton class="h-24 w-full" />
-    </div>
-  );
-}
-
 const AppSidebarNav = clientOnly(() => import('@/components/layout/AppSidebarNav'), {
   export: 'AppSidebarNav',
-  lazy: true,
-});
-
-const SearchSidebar = clientOnly(() => import('@/components/layout/SearchSidebar'), {
-  export: 'SearchSidebar',
   lazy: true,
 });
 
@@ -111,36 +66,10 @@ const HomeBatchActionBar = clientOnly(() => import('@/components/home/HomeBatchA
   lazy: true,
 });
 
-const HomeMediaList = clientOnly(() => import('@/components/home/HomeMediaList'), {
-  export: 'HomeMediaList',
-  lazy: true,
-});
-
-const HomeMediaMasonry = clientOnly(() => import('@/components/home/HomeMediaMasonry'), {
-  export: 'HomeMediaMasonry',
-  lazy: true,
-});
-
-const HomeMediaChannel = clientOnly(() => import('@/components/home/HomeMediaChannel'), {
-  export: 'HomeMediaChannel',
-  lazy: true,
-});
-
-const HomeMediaTweet = clientOnly(() => import('@/components/home/HomeMediaTweet'), {
-  export: 'HomeMediaTweet',
-  lazy: true,
-});
-
 const MobileBottomNav = clientOnly(() => import('@/components/layout/MobileBottomNav'), {
   export: 'MobileBottomNav',
   lazy: true,
 });
-
-const CATEGORY_ROWS_PLACEHOLDER_COUNT = 3;
-const CARD_TEXT_PLACEHOLDER_HEIGHT = 52;
-const CATEGORY_ROW_HEADER_HEIGHT = 40;
-const RANDOM_SECTION_HEADER_HEIGHT = 56;
-const ROW_SECTION_GAP_HEIGHT = 24;
 
 type HomeFetchInput = {
   page: number;
@@ -308,26 +237,7 @@ function HomePageContent() {
       const totalRecordsAdjusted = result.recordsTotal;
 
       if (requestId !== archivesRequestId) return;
-      setArchives((current) => {
-        if (!append) return data;
-        const merged = [...current];
-        const keySet = new Set(
-          current.map((item) => (
-            item && 'tankoubon_id' in item
-              ? `tankoubon:${item.tankoubon_id}`
-              : `archive:${item.arcid}`
-          ))
-        );
-        for (const item of data) {
-          const key = item && 'tankoubon_id' in item
-            ? `tankoubon:${item.tankoubon_id}`
-            : `archive:${item.arcid}`;
-          if (keySet.has(key)) continue;
-          keySet.add(key);
-          merged.push(item);
-        }
-        return merged;
-      });
+      setArchives((current) => (append ? mergeHomeArchiveItems(current, data) : data));
       setTotalRecords(totalRecordsAdjusted);
       setTotalPages(Math.ceil(totalRecordsAdjusted / pageSize));
     } catch (error) {
@@ -518,21 +428,20 @@ function HomePageContent() {
       pageValue === urlPageValue;
     if (urlStateSynced) return;
 
-    const params = new URLSearchParams();
-    if (query) params.set('q', query);
-    if (sortByValue !== DEFAULT_SEARCH_SORT_BY) params.set('sortby', sortByValue);
-    if (sortOrderValue !== 'desc') params.set('order', sortOrderValue);
-    if (newonlyValue) params.set('newonly', 'true');
-    if (untaggedonlyValue) params.set('untaggedonly', 'true');
-    if (favoriteonlyValue) params.set('favoriteonly', 'true');
-    if (dateFromValue) params.set('date_from', dateFromValue);
-    if (dateToValue) params.set('date_to', dateToValue);
-    if (!query && categoryIdValue && categoryIdValue !== 'all') params.set('category_id', categoryIdValue);
-    params.set('groupby_tanks', groupByTanksValue ? 'true' : 'false');
-    if (!continuous && pageValue > 0) params.set('page', pageValue.toString());
-
-    const queryString = params.toString();
-    const newUrl = queryString ? `/?${queryString}` : '/';
+    const newUrl = buildHomeUrl({
+      query,
+      sortBy: sortByValue,
+      sortOrder: sortOrderValue,
+      newonly: newonlyValue,
+      untaggedonly: untaggedonlyValue,
+      favoriteonly: favoriteonlyValue,
+      dateFrom: dateFromValue,
+      dateTo: dateToValue,
+      groupByTanks: groupByTanksValue,
+      categoryId: categoryIdValue,
+      page: pageValue,
+      continuous,
+    });
     if (typeof window !== 'undefined') {
       const currentUrl = `${window.location.pathname}${window.location.search}`;
       if (currentUrl !== newUrl) navigate(newUrl, { replace: true });
@@ -667,18 +576,7 @@ function HomePageContent() {
     return () => appEvents.off(AppEvents.FILTER_OPEN, handleFilterOpen);
   });
 
-  const handleSearch = (params: {
-    query?: string;
-    sortBy?: string;
-    sortOrder?: string;
-    dateFrom?: string;
-    dateTo?: string;
-    newonly?: boolean;
-    untaggedonly?: boolean;
-    favoriteonly?: boolean;
-    groupby_tanks?: boolean;
-    category_id?: string;
-  }) => {
+  const handleSearch = (params: HomeSearchFormParams) => {
     const hasQueryParam = typeof params.query === 'string';
     if (hasQueryParam) {
       setSearchQuery(params.query ?? '');
@@ -774,28 +672,23 @@ function HomePageContent() {
   });
 
   const buildCategoryUrl = (nextCategoryId: string) => {
-    const params = new URLSearchParams();
-    const query = searchQuery();
-    const sortByValue = sortBy();
-    const sortOrderValue = sortOrder();
-    const newonlyValue = newonly();
-    const untaggedonlyValue = untaggedonly();
-    const favoriteonlyValue = favoriteonly();
-    const dateFromValue = dateFrom();
-    const dateToValue = dateTo();
-    const groupByTanksValue = groupByTanks();
-    if (query) params.set('q', query);
-    if (sortByValue !== DEFAULT_SEARCH_SORT_BY) params.set('sortby', sortByValue);
-    if (sortOrderValue !== 'desc') params.set('order', sortOrderValue);
-    if (newonlyValue) params.set('newonly', 'true');
-    if (untaggedonlyValue) params.set('untaggedonly', 'true');
-    if (favoriteonlyValue) params.set('favoriteonly', 'true');
-    if (dateFromValue) params.set('date_from', dateFromValue);
-    if (dateToValue) params.set('date_to', dateToValue);
-    if (!query && nextCategoryId && nextCategoryId !== 'all') params.set('category_id', nextCategoryId);
-    params.set('groupby_tanks', groupByTanksValue ? 'true' : 'false');
-    const queryString = params.toString();
-    return queryString ? `/?${queryString}` : '/';
+    return buildHomeUrl(
+      {
+        query: searchQuery(),
+        sortBy: sortBy(),
+        sortOrder: sortOrder(),
+        newonly: newonly(),
+        untaggedonly: untaggedonly(),
+        favoriteonly: favoriteonly(),
+        dateFrom: dateFrom(),
+        dateTo: dateTo(),
+        groupByTanks: groupByTanks(),
+        categoryId: categoryId(),
+        page: 0,
+        continuous: false,
+      },
+      nextCategoryId
+    );
   };
 
   // Clear selection on filter/view change
@@ -843,19 +736,14 @@ function HomePageContent() {
     .replace('{page}', String(currentPage() + 1))
     .replace('{totalPages}', String(totalPages())));
   const categoryRowSkeletonCount = createMemo(() => Math.min(6, categoryRowSize()));
-  const skeletonCardWidth = createMemo(() => getScrollableCardWidth(windowSize.width || 1280));
-  const skeletonCoverHeight = createMemo(() => Math.round(skeletonCardWidth() / DEFAULT_SCROLLABLE_CARD_COVER_ASPECT_RATIO));
-  const skeletonRowHeight = createMemo(() => skeletonCoverHeight() + CARD_TEXT_PLACEHOLDER_HEIGHT);
-  const categoryRowPlaceholderMinHeight = createMemo(() => `${CATEGORY_ROW_HEADER_HEIGHT + skeletonRowHeight()}px`);
-  const categoryRowsPlaceholderMinHeight = createMemo(() => `${CATEGORY_ROWS_PLACEHOLDER_COUNT * (CATEGORY_ROW_HEADER_HEIGHT + skeletonRowHeight() + ROW_SECTION_GAP_HEIGHT)}px`);
-  const randomRecommendationsPlaceholderMinHeight = createMemo(() => `${RANDOM_SECTION_HEADER_HEIGHT + skeletonRowHeight()}px`);
+  const skeletonMetrics = createMemo(() => computeHomeSkeletonMetrics(windowSize.width || 1280));
 
   // Infinite scroll observer
   createTrackedEffect(() => {
     const continuous = isContinuousFeed();
     const loadingValue = loading();
     const autoLoading = autoLoadingMore();
-    const pageValue = currentPage();
+    void currentPage();
     const hasMore = hasMoreFeedPages();
     if (!continuous) return;
     const sentinel = masonrySentinelEl();
@@ -899,357 +787,80 @@ function HomePageContent() {
           <div class="px-4 pt-4 pb-2">
 
           {/* Random recommendations */}
-          {showCategoryRowsView() && (
-          <section
-            class="mb-8"
-            style={randomLoading() && randomArchives().length === 0 ? { 'min-height': randomRecommendationsPlaceholderMinHeight() } : undefined}
-          >
-            <div class="flex items-center justify-between mb-4">
-              <h2 class="text-2xl font-semibold">{t('home.randomRecommendations')}</h2>
-              <div class="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fetchRandomArchives({ force: true })}
-                  disabled={randomLoading()}
-                  class="border-border bg-background hover:bg-accent hover:text-accent-foreground"
-                >
-                  <RefreshCw class={`w-4 h-4 mr-2 ${randomLoading() ? 'animate-spin' : ''}`} />
-                  {t('common.refresh')}
-                </Button>
-              </div>
-            </div>
-            {randomArchives().length > 0 ? (
-              <HomeScrollableCardRow
-                items={randomArchives()}
-                selectionMode={selection.selectionMode}
-                selectedArchiveIds={selection.selectedArchiveIds}
-                selectedTankoubonIds={selection.selectedTankoubonIds}
-                onRequestEnterSelection={selection.enterSelectionMode}
-                onToggleArchiveSelect={selection.toggleArchiveSelect}
-                onToggleTankoubonSelect={selection.toggleTankoubonSelect}
-                onRecommendationOpenReader={trackDiscoverOpenReader}
-                onRecommendationFavorite={trackDiscoverFavorite}
-              />
-            ) : randomLoading() ? (
-              <div
-                class="flex items-start gap-4 overflow-x-auto pb-2 pr-2"
-                style={{ 'min-height': `${skeletonRowHeight()}px` }}
-              >
-                <For each={Array.from({ length: categoryRowSkeletonCount() })}>
-                  {() => (
-                    <div class="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0 space-y-2">
-                      <Skeleton class="aspect-3/4 w-full" />
-                      <Skeleton class="h-4 w-full" />
-                      <Skeleton class="h-4 w-2/3" />
-                    </div>
-                  )}
-                </For>
-              </div>
-            ) : !randomLoading() ? (
-              <div class="text-center py-12">
-                <p class="text-muted-foreground">{t('home.noRecommendations')}</p>
-              </div>
-            ) : null}
-          </section>
-          )}
+          <Show when={showCategoryRowsView()}>
+            <HomeRandomSection
+              randomArchives={randomArchives()}
+              randomLoading={randomLoading()}
+              onRefresh={() => fetchRandomArchives({ force: true })}
+              selection={selection}
+              onRecommendationOpenReader={trackDiscoverOpenReader}
+              onRecommendationFavorite={trackDiscoverFavorite}
+              metrics={skeletonMetrics()}
+              skeletonCount={categoryRowSkeletonCount()}
+              t={t}
+            />
+          </Show>
 
           {/* Filter dialog */}
-          <Dialog open={filterDialogOpen()} onOpenChange={(open) => setFilterDialogOpen(open)}>
-            <DialogContent class="w-full">
-              <DialogHeader class="px-4 py-3 border-b">
-                <DialogTitle>{t('home.advancedFilter')}</DialogTitle>
-              </DialogHeader>
-              <DialogBody>
-                {filterDialogOpen() ? (
-                  <SearchSidebar
-                    fallback={<SearchSidebarFallback />}
-                    noPadding
-                    onSearch={handleSearch}
-                    loading={loading()}
-                    filters={{
-                      sortBy: sortBy(),
-                      sortOrder: sortOrder(),
-                      dateFrom: dateFrom(),
-                      dateTo: dateTo(),
-                      newonly: newonly(),
-                      untaggedonly: untaggedonly(),
-                      favoriteonly: favoriteonly(),
-                      groupByTanks: groupByTanks(),
-                      categoryId: categoryId(),
-                    }}
-                  />
-                ) : null}
-              </DialogBody>
-            </DialogContent>
-          </Dialog>
+          <HomeFilterDialog
+            open={filterDialogOpen()}
+            onOpenChange={(open) => setFilterDialogOpen(open)}
+            loading={loading()}
+            filters={{
+              sortBy: sortBy(),
+              sortOrder: sortOrder(),
+              dateFrom: dateFrom(),
+              dateTo: dateTo(),
+              newonly: newonly(),
+              untaggedonly: untaggedonly(),
+              favoriteonly: favoriteonly(),
+              groupByTanks: groupByTanks(),
+              categoryId: categoryId(),
+            }}
+            onSearch={handleSearch}
+            t={t}
+          />
 
           {/* Category rows view */}
-          {showCategoryRowsView() && (
-            <section
-              class="mb-10 space-y-8"
-              style={categoriesLoading() || categoryRowsLoading() ? { 'min-height': categoryRowsPlaceholderMinHeight() } : undefined}
-            >
-              {categoriesLoading() || (categoryRowsLoading() && enabledCategories().length === 0) ? (
-                <div class="space-y-6">
-                  <For each={Array.from({ length: CATEGORY_ROWS_PLACEHOLDER_COUNT })}>
-                    {() => (
-                      <div class="space-y-3" style={{ 'min-height': categoryRowPlaceholderMinHeight() }}>
-                        <Skeleton class="h-6 w-32" />
-                        <div
-                          class="flex items-start gap-4 overflow-x-auto pb-2 pr-2"
-                          style={{ 'min-height': `${skeletonRowHeight()}px` }}
-                        >
-                          <For each={Array.from({ length: categoryRowSkeletonCount() })}>
-                            {() => (
-                              <div class="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0 space-y-2">
-                                <Skeleton class="aspect-3/4 w-full" />
-                                <Skeleton class="h-4 w-full" />
-                                <Skeleton class="h-4 w-2/3" />
-                              </div>
-                            )}
-                          </For>
-                        </div>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              ) : enabledCategories().length > 0 ? (
-                <For each={enabledCategories()}>
-                  {(category) => {
-                    const rowItems = () => categoryRows()[String(category.id)] || [];
-                    const rowLoading = () => categoryRowsLoading() && rowItems().length === 0;
-                    return (
-                      <div
-                        class="space-y-3"
-                        style={rowLoading() ? { 'min-height': categoryRowPlaceholderMinHeight() } : undefined}
-                      >
-                        <div class="flex items-center justify-between gap-3">
-                          <a href={buildCategoryUrl(category.catid)} class="flex items-center gap-2 text-lg font-semibold hover:text-foreground">
-                            {category.icon ? <span class="text-lg">{category.icon}</span> : null}
-                            <span class="truncate">{category.name}</span>
-                            <ChevronRight class="h-4 w-4 text-muted-foreground" />
-                          </a>
-                          <Button variant="ghost" size="sm" class="gap-1" asChild>
-                            <a href={buildCategoryUrl(category.catid)}>
-                              {t('home.viewMore')}
-                              <ChevronRight class="h-4 w-4" />
-                            </a>
-                          </Button>
-                        </div>
-                        {rowLoading() ? (
-                          <div
-                            class="flex items-start gap-4 overflow-x-auto pb-2 pr-2"
-                            style={{ 'min-height': `${skeletonRowHeight()}px` }}
-                          >
-                            <For each={Array.from({ length: categoryRowSkeletonCount() })}>
-                              {() => (
-                                <div class="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0 space-y-2">
-                                  <Skeleton class="aspect-3/4 w-full" />
-                                  <Skeleton class="h-4 w-full" />
-                                  <Skeleton class="h-4 w-2/3" />
-                                </div>
-                              )}
-                            </For>
-                          </div>
-                        ) : rowItems().length > 0 ? (
-                          <HomeScrollableCardRow
-                            items={rowItems()}
-                            selectionMode={selection.selectionMode}
-                            selectedArchiveIds={selection.selectedArchiveIds}
-                            selectedTankoubonIds={selection.selectedTankoubonIds}
-                            onRequestEnterSelection={selection.enterSelectionMode}
-                            onToggleArchiveSelect={selection.toggleArchiveSelect}
-                            onToggleTankoubonSelect={selection.toggleTankoubonSelect}
-                          />
-                        ) : (
-                          <div class="text-sm text-muted-foreground">{t('home.noArchives')}</div>
-                        )}
-                      </div>
-                    );
-                  }}
-                </For>
-              ) : (
-                <div class="text-sm text-muted-foreground">{t('home.noCategories')}</div>
-              )}
-            </section>
-          )}
+          <Show when={showCategoryRowsView()}>
+            <HomeCategoryRowsSection
+              categoriesLoading={categoriesLoading()}
+              categoryRowsLoading={categoryRowsLoading()}
+              categories={enabledCategories()}
+              categoryRows={categoryRows()}
+              selection={selection}
+              metrics={skeletonMetrics()}
+              skeletonCount={categoryRowSkeletonCount()}
+              buildCategoryUrl={buildCategoryUrl}
+              t={t}
+            />
+          </Show>
 
           {/* Archive feed (search/filter mode) */}
-          {showArchiveFeed() && (
-            <section>
-              <div class="flex flex-col gap-3 mb-4">
-                <div class="flex items-center justify-between gap-3">
-                  <h2 class="text-2xl font-semibold min-w-0 flex-1 truncate">
-                    {searchQuery() ? t('home.searchResults') : t('home.allArchives')}
-                  </h2>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <span class="hidden sm:inline text-sm text-muted-foreground">{t('home.sortBy')}</span>
-                    <Select value={sortBy()} onValueChange={(value: string) => setSortBy(value)}>
-                      <SelectTrigger class="w-[120px] sm:w-[140px] h-8">
-                        <SelectValue>
-                          {sortBy() === 'lastread' && t('home.lastRead')}
-                          {sortBy() === 'created_at' && t('home.createdAt')}
-                          {sortBy() === 'release_at' && t('home.releaseAt')}
-                          {sortBy() === 'updated_at' && t('home.updatedAt')}
-                          {sortBy() === 'title' && t('home.titleSort')}
-                          {sortBy() === 'relevance' && t('home.relevance')}
-                          {sortBy() === 'pagecount' && t('home.pageCount')}
-                          {sortBy() === '_default' && t('settings.smartFilterDefault')}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="relevance">{t('home.relevance')}</SelectItem>
-                        <SelectItem value="lastread">{t('home.lastRead')}</SelectItem>
-                        <SelectItem value="created_at">{t('home.createdAt')}</SelectItem>
-                        <SelectItem value="release_at">{t('home.releaseAt')}</SelectItem>
-                        <SelectItem value="updated_at">{t('home.updatedAt')}</SelectItem>
-                        <SelectItem value="title">{t('home.titleSort')}</SelectItem>
-                        <SelectItem value="pagecount">{t('home.pageCount')}</SelectItem>
-                        <SelectItem value="_default">{t('settings.smartFilterDefault')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Select value={sortOrder()} onValueChange={(value: string) => setSortOrder(value)}>
-                      <SelectTrigger class="w-[88px] sm:w-[100px] h-8">
-                        <SelectValue>
-                          {sortOrder() === 'asc' && t('common.asc')}
-                          {sortOrder() === 'desc' && t('common.desc')}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="asc">{t('common.asc')}</SelectItem>
-                        <SelectItem value="desc">{t('common.desc')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              {loading() && archives().length > 0 && (
-                <div class="flex items-center gap-2 mb-3 text-sm text-muted-foreground">
-                  <Spinner size="sm" />
-                  <span>{t('common.loading')}</span>
-                </div>
-              )}
-
-              {archives().length > 0 ? (
-                <>
-                  <div class={centeredFeedClassName() || undefined}>
-                    {homeViewMode() === 'list' ? (
-                      <HomeMediaList
-                        items={archives()}
-                        selectionMode={selection.selectionMode}
-                        selectedArchiveIds={selection.selectedArchiveIds}
-                        selectedTankoubonIds={selection.selectedTankoubonIds}
-                        onRequestEnterSelection={selection.enterSelectionMode}
-                        onToggleArchiveSelect={selection.toggleArchiveSelect}
-                        onToggleTankoubonSelect={selection.toggleTankoubonSelect}
-                      />
-                    ) : homeViewMode() === 'tweet' ? (
-                      <HomeMediaTweet
-                        fallback={<TweetFeedSkeleton />}
-                        items={archives()}
-                        selectionMode={selection.selectionMode}
-                        selectedArchiveIds={selection.selectedArchiveIds}
-                        selectedTankoubonIds={selection.selectedTankoubonIds}
-                        onRequestEnterSelection={selection.enterSelectionMode}
-                        onToggleArchiveSelect={selection.toggleArchiveSelect}
-                        onToggleTankoubonSelect={selection.toggleTankoubonSelect}
-                      />
-                    ) : homeViewMode() === 'channel' ? (
-                      <HomeMediaChannel
-                        fallback={<ChannelFeedSkeleton />}
-                        items={archives()}
-                        selectionMode={selection.selectionMode}
-                        selectedArchiveIds={selection.selectedArchiveIds}
-                        selectedTankoubonIds={selection.selectedTankoubonIds}
-                        onRequestEnterSelection={selection.enterSelectionMode}
-                        onToggleArchiveSelect={selection.toggleArchiveSelect}
-                        onToggleTankoubonSelect={selection.toggleTankoubonSelect}
-                      />
-                    ) : (
-                      <HomeMediaMasonry
-                        items={archives()}
-                        scrollContainerRef={mainScrollRef}
-                        selectionMode={selection.selectionMode}
-                        selectedArchiveIds={selection.selectedArchiveIds}
-                        selectedTankoubonIds={selection.selectedTankoubonIds}
-                        onRequestEnterSelection={selection.enterSelectionMode}
-                        onToggleArchiveSelect={selection.toggleArchiveSelect}
-                        onToggleTankoubonSelect={selection.toggleTankoubonSelect}
-                      />
-                    )}
-                  </div>
-                  <div class={cn('mt-4 flex items-center justify-between gap-3', centeredFeedClassName())}>
-                    <div class="text-xs sm:text-sm text-muted-foreground min-w-0 flex-1 truncate" title={statsText()}>
-                      {statsText()}
-                    </div>
-                    {showArchiveFeed() && !isContinuousFeed() && totalPages() > 1 && (
-                      <Pagination
-                        currentPage={currentPage()}
-                        totalPages={totalPages()}
-                        onPageChange={(page) => setCurrentPage(page)}
-                        {...({ class: 'justify-end py-0' } as any)}
-                      />
-                    )}
-                  </div>
-                  {isContinuousFeed() && hasMoreFeedPages() && (
-                    <div class={cn('mt-6 flex flex-col items-center justify-center gap-3', centeredFeedClassName())}>
-                      <div ref={(node) => setMasonrySentinelEl(node)} class="h-1 w-full" />
-                      {homeViewMode() === 'tweet' && (loading() || autoLoadingMore()) ? (
-                        <TweetFeedSkeleton count={2} append />
-                      ) : homeViewMode() === 'channel' && (loading() || autoLoadingMore()) ? (
-                        <ChannelFeedSkeleton count={2} append />
-                      ) : (loading() || autoLoadingMore()) && (
-                        <div class="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Spinner size="sm" />
-                          <span>{t('common.loading')}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              ) : !loading() ? (
-                <div class="text-center py-12">
-                  <p class="text-muted-foreground">
-                    {searchQuery() ? t('home.noMatchingArchives') : t('home.noArchives')}
-                  </p>
-                </div>
-              ) : homeViewMode() === 'tweet' ? (
-                <div class={centeredFeedClassName() || undefined}><TweetFeedSkeleton /></div>
-              ) : homeViewMode() === 'channel' ? (
-                <div class={centeredFeedClassName() || undefined}><ChannelFeedSkeleton /></div>
-              ) : homeViewMode() === 'list' ? (
-                <div class={cn('space-y-3', centeredFeedClassName())}>
-                  <For each={Array.from({ length: 4 })}>
-                    {() => (
-                      <div class="rounded-lg border bg-card p-3 sm:p-4">
-                        <div class="flex gap-3 sm:gap-4">
-                          <Skeleton class="h-24 w-16 shrink-0 rounded-md sm:h-28 sm:w-20" />
-                          <div class="min-w-0 flex-1 space-y-2">
-                            <Skeleton class="h-5 w-2/3" />
-                            <Skeleton class="h-4 w-1/3" />
-                            <Skeleton class="h-4 w-full" />
-                            <Skeleton class="h-4 w-5/6" />
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              ) : (
-                <div class="columns-2 gap-4 sm:columns-3 md:columns-4 lg:columns-5 xl:columns-6 2xl:columns-7 3xl:columns-8 4xl:columns-10 5xl:columns-11">
-                  <For each={Array.from({ length: 10 })}>
-                    {() => (
-                      <div class="mb-4 break-inside-avoid">
-                        <Skeleton class="aspect-3/4 w-full rounded-lg" />
-                      </div>
-                    )}
-                  </For>
-                </div>
-              )}
-            </section>
-          )}
+          <Show when={showArchiveFeed()}>
+            <HomeArchiveFeedSection
+              archives={archives()}
+              loading={loading()}
+              autoLoadingMore={autoLoadingMore()}
+              homeViewMode={homeViewMode()}
+              centeredFeedClassName={centeredFeedClassName()}
+              searchQuery={searchQuery()}
+              sortBy={sortBy()}
+              onSortByChange={setSortBy}
+              sortOrder={sortOrder()}
+              onSortOrderChange={setSortOrder}
+              selection={selection}
+              statsText={statsText()}
+              currentPage={currentPage()}
+              totalPages={totalPages()}
+              onPageChange={(page) => setCurrentPage(page)}
+              continuous={isContinuousFeed()}
+              hasMore={hasMoreFeedPages()}
+              mainScrollRef={mainScrollRef}
+              setSentinelEl={setMasonrySentinelEl}
+              t={t}
+            />
+          </Show>
           </div>
         </main>
       </div>

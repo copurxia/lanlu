@@ -34,6 +34,8 @@ async function loadPluginService() {
   return (await import('@/lib/services/plugin-service')).PluginService;
 }
 
+export type HomeSelection = ReturnType<typeof useHomeSelection>;
+
 export function useHomeSelection(
   visibleItems: UseHomeSelectionVisibleItems,
 ) {
