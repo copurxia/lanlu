@@ -1,4 +1,4 @@
-import { omit, createContext, createSignal, onSettled, Show, useContext } from 'solid-js';
+import { omit, createContext, createSignal, createTrackedEffect, onSettled, Show, useContext } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { cn } from '@/lib/utils/utils';
 
@@ -51,7 +51,32 @@ export function PopoverTrigger(props: Record<string, any>) {
 }
 
 export function PopoverAnchor(props: Record<string, any>) {
-  return <div style={{ display: 'contents' }}>{props.children}</div>;
+  const ctx = useContext(PopoverContext);
+  const [anchorEl, setAnchorEl] = createSignal<HTMLElement | null>(null);
+
+  createTrackedEffect(() => {
+    if (!ctx?.open()) return;
+    const el = anchorEl();
+    if (!el) return;
+    const measure = () => {
+      const target = (el.firstElementChild as HTMLElement | null) ?? el;
+      const rect = target.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) ctx.setRect(rect);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  });
+
+  return (
+    <div ref={setAnchorEl} style={{ display: 'contents' }}>
+      {props.children}
+    </div>
+  );
 }
 
 export function PopoverContent(props: Record<string, any>) {
