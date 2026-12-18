@@ -4,10 +4,7 @@
  * @module use-long-press
  */
 
-"use client"
-
-import { useRef, useCallback } from "react"
-import type { TouchEvent } from "react"
+import { onSettled } from "solid-js"
 
 /**
  * 长按检测Hook配置
@@ -43,23 +40,24 @@ interface UseLongPressReturn {
  */
 export function useLongPress(
   callback: () => void,
-  { threshold = 500 }: UseLongPressOptions = {}
+  options: UseLongPressOptions = {}
 ): UseLongPressReturn {
-  const timerRef = useRef<NodeJS.Timeout | undefined>(undefined)
+  const threshold = options.threshold ?? 500
+  let timer: ReturnType<typeof setTimeout> | undefined
 
-  const start = useCallback(
-    (_event: TouchEvent) => {
-      void _event
-      timerRef.current = setTimeout(callback, threshold)
-    },
-    [callback, threshold]
-  )
+  const start = (_event: TouchEvent) => {
+    void _event
+    timer = setTimeout(callback, threshold)
+  }
 
-  const stop = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
+  const stop = () => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
     }
-  }, [])
+  }
+
+  onSettled(() => () => stop())
 
   return {
     onTouchStart: start,

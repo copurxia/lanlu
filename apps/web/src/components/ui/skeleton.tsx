@@ -1,15 +1,7 @@
-import { cn } from "@/lib/utils/utils"
+import { cn } from '@/lib/utils/utils';
+import { omit } from 'solid-js';
 
-function Skeleton({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={cn("animate-pulse rounded-md bg-muted", className)}
-      {...props}
-    />
-  )
+export function Skeleton(props: Record<string, any>) {
+  const rest = omit(props, 'class');
+  return <div class={cn('animate-pulse rounded-md bg-muted', props.class)} {...rest} />;
 }
-
-export { Skeleton }

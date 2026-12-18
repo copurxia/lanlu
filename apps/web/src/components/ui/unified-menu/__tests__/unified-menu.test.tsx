@@ -3,14 +3,15 @@
  * @module unified-menu.test
  */
 
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
-import { Pencil, Trash2 } from 'lucide-react'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import { cleanup, render } from '@solidjs/testing-library'
+import { screen, fireEvent } from '@testing-library/dom'
+import { Pencil, Trash2 } from '@lucide/solid'
 import { UnifiedMenu } from '../unified-menu'
 import type { MenuItem } from '../unified-menu.types'
 
 function openMenu(trigger: HTMLElement) {
-  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+  fireEvent.click(trigger)
 }
 
 function expectLucideIcon(menuItem: HTMLElement) {
@@ -26,6 +27,26 @@ vi.mock('../hooks/use-media-query', () => ({
   useMediaQuery: () => true, // 默认返回桌面端
 }))
 
+// lucide-solid@1.94 imports the removed 'solid-js/web' subpath, which cannot be
+// resolved by the current vitest config. Mock the presentational icons so the
+// menu behaviour can be tested independently.
+vi.mock('@lucide/solid', () => {
+  const Icon = (props: any) => <svg class={props.class} aria-hidden="true" />
+  return {
+    Pencil: Icon,
+    Trash2: Icon,
+    Check: Icon,
+    ChevronRight: Icon,
+    ChevronLeft: Icon,
+    Circle: Icon,
+    X: Icon,
+  }
+})
+
+afterEach(() => {
+  cleanup()
+})
+
 describe('UnifiedMenu', () => {
   const mockItems: MenuItem[] = [
     { id: 'edit', label: 'Edit' },
@@ -33,11 +54,11 @@ describe('UnifiedMenu', () => {
   ]
 
   it('should render trigger element', () => {
-    render(
+    render(() => (
       <UnifiedMenu items={mockItems}>
         <button>Open Menu</button>
       </UnifiedMenu>
-    )
+    ))
 
     expect(screen.getByText('Open Menu')).toBeInTheDocument()
   })
@@ -45,11 +66,11 @@ describe('UnifiedMenu', () => {
   it('should call onSelect when menu item is selected', async () => {
     const onSelect = vi.fn()
 
-    render(
+    render(() => (
       <UnifiedMenu items={mockItems} onSelect={onSelect}>
         <button>Open Menu</button>
       </UnifiedMenu>
-    )
+    ))
 
     // 点击打开菜单
     const triggerButton = screen.getByText('Open Menu')
@@ -64,75 +85,75 @@ describe('UnifiedMenu', () => {
     expect(onSelect).toHaveBeenCalledWith('edit')
   })
 
-  it('should render menu items with icons', () => {
+  it('should render menu items with icons', async () => {
     const itemsWithIcons: MenuItem[] = [
       { id: 'edit', label: 'Edit', icon: Pencil },
       { id: 'delete', label: 'Delete', icon: Trash2 },
     ]
 
-    render(
+    render(() => (
       <UnifiedMenu items={itemsWithIcons}>
         <button>Open Menu</button>
       </UnifiedMenu>
-    )
+    ))
 
     const triggerButton = screen.getByText('Open Menu')
     openMenu(triggerButton)
 
-    expectLucideIcon(screen.getByRole('menuitem', { name: 'Edit' }))
+    expectLucideIcon(await screen.findByRole('menuitem', { name: 'Edit' }))
     expectLucideIcon(screen.getByRole('menuitem', { name: 'Delete' }))
   })
 
-  it('should render disabled menu items', () => {
+  it('should render disabled menu items', async () => {
     const itemsWithDisabled: MenuItem[] = [
       { id: 'edit', label: 'Edit', disabled: true },
       { id: 'delete', label: 'Delete' },
     ]
 
-    render(
+    render(() => (
       <UnifiedMenu items={itemsWithDisabled}>
         <button>Open Menu</button>
       </UnifiedMenu>
-    )
+    ))
 
     const triggerButton = screen.getByText('Open Menu')
     openMenu(triggerButton)
 
-    const editItem = screen.getByRole('menuitem', { name: 'Edit' })
+    const editItem = await screen.findByRole('menuitem', { name: 'Edit' })
     expect(editItem).toHaveAttribute('data-disabled', '')
   })
 
-  it('should render danger menu items with correct styles', () => {
-    render(
+  it('should render danger menu items with correct styles', async () => {
+    render(() => (
       <UnifiedMenu items={mockItems}>
         <button>Open Menu</button>
       </UnifiedMenu>
-    )
+    ))
 
     const triggerButton = screen.getByText('Open Menu')
     openMenu(triggerButton)
 
-    const deleteItem = screen.getByRole('menuitem', { name: 'Delete' })
+    const deleteItem = await screen.findByRole('menuitem', { name: 'Delete' })
     expect(deleteItem).toHaveClass('text-destructive')
   })
 
   it('should support custom trigger element', () => {
-    render(
+    render(() => (
       <UnifiedMenu
         items={mockItems}
         triggerElement={<button>Custom Trigger</button>}
       />
-    )
+    ))
 
     expect(screen.getByText('Custom Trigger')).toBeInTheDocument()
   })
 
   it('should support menu title for mobile', () => {
-    render(
+    render(() => (
       <UnifiedMenu items={mockItems} title="Menu Title">
         <button>Open Menu</button>
       </UnifiedMenu>
-    )
+    ))
 
     // 标题只在移动端显示，桌面端不显示
     expect(screen.queryByText('Menu Title')).not.toBeInTheDocument()

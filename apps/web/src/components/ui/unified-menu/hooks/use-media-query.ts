@@ -4,23 +4,29 @@
  * @module use-media-query
  */
 
-"use client"
-
-import { useState, useEffect } from "react"
+import { createSignal, createTrackedEffect, type Accessor } from "solid-js"
 
 /**
  * 媒体查询Hook
  * @param query - 媒体查询字符串
- * @returns 是否匹配的布尔值
+ * @returns 是否匹配的只读访问器
  * @example
  * const isDesktop = useMediaQuery('(min-width: 768px)')
+ * // isDesktop()
  */
-export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(false)
+export function useMediaQuery(query: string): Accessor<boolean> {
+  const getInitialMatches = () => {
+    if (typeof window === "undefined") return false
+    if (typeof window.matchMedia !== "function") return false
+    return window.matchMedia(query).matches
+  }
 
-  useEffect(() => {
+  const [matches, setMatches] = createSignal(getInitialMatches())
+
+  createTrackedEffect(() => {
     // SSR环境检查
     if (typeof window === "undefined") return
+    if (typeof window.matchMedia !== "function") return
 
     const media = window.matchMedia(query)
     setMatches(media.matches)
@@ -31,7 +37,7 @@ export function useMediaQuery(query: string): boolean {
 
     media.addEventListener("change", listener)
     return () => media.removeEventListener("change", listener)
-  }, [query])
+  })
 
   return matches
 }

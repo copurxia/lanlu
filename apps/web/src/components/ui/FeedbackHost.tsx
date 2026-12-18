@@ -1,27 +1,18 @@
-'use client';
-
-import * as React from 'react';
-import { Toaster } from 'sonner';
+import { onSettled } from 'solid-js';
+import { Toaster } from 'solid-sonner';
 import { useConfirm } from '@/hooks/use-confirm';
 import { setConfirmHandler } from '@/lib/ui/feedback-runtime';
 
-export function FeedbackHost({
-  onReady,
-}: {
-  onReady?: () => void;
-}) {
+export function FeedbackHost(props: { onReady?: () => void }) {
   const { confirm, ConfirmComponent } = useConfirm();
 
-  React.useEffect(() => {
+  onSettled(() => {
     setConfirmHandler(confirm);
+    props.onReady?.();
     return () => {
       setConfirmHandler(null);
     };
-  }, [confirm]);
-
-  React.useEffect(() => {
-    onReady?.();
-  }, [onReady]);
+  });
 
   return (
     <>

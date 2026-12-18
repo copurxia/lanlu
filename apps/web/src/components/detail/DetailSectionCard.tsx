@@ -1,61 +1,52 @@
-'use client';
-
+import { Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cn } from '@/lib/utils/utils';
-import type { ReactNode } from 'react';
 
 type DetailSectionCardProps = {
-  title: ReactNode;
-  subtitle?: ReactNode;
-  children: ReactNode;
+  title: JSX.Element;
+  subtitle?: JSX.Element;
+  children: JSX.Element;
   variant?: 'transparent' | 'glass';
-  className?: string;
+  class?: string;
   headerClassName?: string;
   titleClassName?: string;
 };
 
-export function DetailSectionCard({
-  title,
-  subtitle,
-  children,
-  variant = 'transparent',
-  className,
-  headerClassName,
-  titleClassName,
-}: DetailSectionCardProps) {
-  const isGlass = variant === 'glass';
+export function DetailSectionCard(props: DetailSectionCardProps) {
+  const isGlass = () => (props.variant ?? 'transparent') === 'glass';
 
   return (
     <article
-      className={cn(
-        isGlass
+      class={cn(
+        isGlass()
           ? 'glass-card'
           : 'border-none bg-transparent shadow-none dark:bg-transparent',
-        className
+        props.class
       )}
     >
       <header
-        className={cn(
+        class={cn(
           'flex items-start justify-between gap-3',
-          isGlass ? 'mx-4 mt-4 pb-3' : 'pb-3',
+          isGlass() ? 'mx-4 mt-4 pb-3' : 'pb-3',
           'border-b border-border/50',
-          headerClassName
+          props.headerClassName
         )}
       >
-        <div className="flex-1 min-w-0">
+        <div class="flex-1 min-w-0">
           <h2
-            className={cn(
+            class={cn(
               'text-base font-semibold tracking-tight lg:text-lg',
-              titleClassName
+              props.titleClassName
             )}
           >
-            {title}
+            {props.title}
           </h2>
-          {subtitle ? (
-            <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
-          ) : null}
+          <Show when={props.subtitle}>
+            <p class="mt-1 text-sm text-muted-foreground">{props.subtitle}</p>
+          </Show>
         </div>
       </header>
-      <div className={cn('pt-4', isGlass && 'px-4 pb-4')}>{children}</div>
+      <div class={cn('pt-4', isGlass() && 'px-4 pb-4')}>{props.children}</div>
     </article>
   );
 }

@@ -31,28 +31,8 @@ interface ArchiveCardProps {
   onRecommendationFavorite?: (itemType: RecommendationItemType, itemId: string) => void;
 }
 
-export function ArchiveCard({
-  archive,
-  index = 0,
-  priority = false,
-  disableContentVisibility = false,
-  coverHeight,
-  surfaceClassName,
-  selectable = false,
-  selectionMode = false,
-  selected = false,
-  onToggleSelect,
-  onRequestEnterSelection,
-  extraMenuItems,
-  detailPath,
-  readerPath,
-  onCoverAspectRatioChange,
-  recommendationContext,
-  onRecommendationOpenReader,
-  onRecommendationOpenDetails,
-  onRecommendationFavorite,
-}: ArchiveCardProps) {
-  const coverAssetId = getArchiveAssetId(archive, 'cover');
+export function ArchiveCard(props: ArchiveCardProps) {
+  const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
 
   const handleFavoriteToggle = async (id: string, isFavorite: boolean) => {
     return await FavoriteService.setFavorite('archive', id, !isFavorite);
@@ -60,36 +40,36 @@ export function ArchiveCard({
 
   return (
     <BaseMediaCard
-      id={archive.arcid}
-      title={archive.title}
-      thumbnailId={archive.arcid}
-      thumbnailAssetId={coverAssetId}
-      tags={archive.tags}
-      summary={archive.description}
-      pagecount={archive.pagecount}
-      progress={archive.progress}
-      isnew={archive.isnew}
-      isfavorite={archive.isfavorite}
+      id={props.archive.arcid}
+      title={props.archive.title}
+      thumbnailId={props.archive.arcid}
+      thumbnailAssetId={coverAssetId()}
+      tags={props.archive.tags}
+      summary={props.archive.description}
+      pagecount={props.archive.pagecount}
+      progress={props.archive.progress}
+      isnew={props.archive.isnew}
+      isfavorite={props.archive.isfavorite}
       type="archive"
-      index={index}
-      priority={priority}
-      disableContentVisibility={disableContentVisibility}
-      coverHeight={coverHeight}
-      surfaceClassName={surfaceClassName}
-      detailPath={detailPath}
-      readerPath={readerPath}
+      index={props.index ?? 0}
+      priority={props.priority ?? false}
+      disableContentVisibility={props.disableContentVisibility ?? false}
+      coverHeight={props.coverHeight}
+      surfaceClassName={props.surfaceClassName}
+      detailPath={props.detailPath}
+      readerPath={props.readerPath}
       onFavoriteToggle={handleFavoriteToggle}
-      selectable={selectable}
-      selectionMode={selectionMode}
-      selected={selected}
-      onToggleSelect={onToggleSelect}
-      onRequestEnterSelection={onRequestEnterSelection}
-      extraMenuItems={extraMenuItems}
-      onCoverAspectRatioChange={onCoverAspectRatioChange}
-      recommendationContext={recommendationContext}
-      onRecommendationOpenReader={onRecommendationOpenReader}
-      onRecommendationOpenDetails={onRecommendationOpenDetails}
-      onRecommendationFavorite={onRecommendationFavorite}
+      selectable={props.selectable ?? false}
+      selectionMode={props.selectionMode ?? false}
+      selected={props.selected ?? false}
+      onToggleSelect={props.onToggleSelect}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      extraMenuItems={props.extraMenuItems}
+      onCoverAspectRatioChange={props.onCoverAspectRatioChange}
+      recommendationContext={props.recommendationContext}
+      onRecommendationOpenReader={props.onRecommendationOpenReader}
+      onRecommendationOpenDetails={props.onRecommendationOpenDetails}
+      onRecommendationFavorite={props.onRecommendationFavorite}
     />
   );
 }

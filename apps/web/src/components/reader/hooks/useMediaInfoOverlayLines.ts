@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { createMemo } from 'solid-js';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 import {
   formatKiB,
@@ -13,71 +13,76 @@ import {
 } from '@/components/reader/utils/media-info';
 
 type ReadingMode = 'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon';
+type MaybeAccessor<T> = T | (() => T);
 
-export function useMediaInfoOverlayLines({
-  enabled,
-  tick,
-  pages,
-  currentPage,
-  readingMode,
-  doublePageMode,
-  splitCoverMode,
-  isHtmlSpreadView,
-  cachedPages,
-  htmlContents,
-  scale,
-  translateX,
-  translateY,
-  isFullscreen,
-  showToolbar,
-  sidebarOpen,
-  autoHideEnabled,
-  tapTurnPageEnabled,
-  doubleTapZoom,
-  autoPlayMode,
-  autoPlayInterval,
-  imagesLoading,
-  loadedImages,
-  visibleRange,
-  imageRefs,
-  videoRefs,
-  htmlContainerRefs,
-  imageRequestUrls,
-}: {
-  enabled: boolean;
-  tick: number;
-  pages: PageInfo[];
-  currentPage: number;
-  readingMode: ReadingMode;
-  doublePageMode: boolean;
-  splitCoverMode: boolean;
-  isHtmlSpreadView: boolean;
-  cachedPages: string[];
-  htmlContents: Record<number, string>;
-  scale: number;
-  translateX: number;
-  translateY: number;
-  isFullscreen: boolean;
-  showToolbar: boolean;
-  sidebarOpen: boolean;
-  autoHideEnabled: boolean;
-  tapTurnPageEnabled: boolean;
-  doubleTapZoom: boolean;
-  autoPlayMode: boolean;
-  autoPlayInterval: number;
-  imagesLoading: Set<number>;
-  loadedImages: Set<number>;
-  visibleRange: { start: number; end: number };
-  imageRefs: React.MutableRefObject<(HTMLImageElement | null)[]>;
-  videoRefs: React.MutableRefObject<(HTMLMediaElement | null)[]>;
-  htmlContainerRefs: React.MutableRefObject<(HTMLDivElement | null)[]>;
-  imageRequestUrls: React.MutableRefObject<(string | null)[]>;
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
+
+export function useMediaInfoOverlayLines(input: {
+  enabled: MaybeAccessor<boolean>;
+  tick: MaybeAccessor<number>;
+  pages: MaybeAccessor<PageInfo[]>;
+  currentPage: MaybeAccessor<number>;
+  readingMode: MaybeAccessor<ReadingMode>;
+  doublePageMode: MaybeAccessor<boolean>;
+  splitCoverMode: MaybeAccessor<boolean>;
+  isHtmlSpreadView: MaybeAccessor<boolean>;
+  cachedPages: MaybeAccessor<string[]>;
+  htmlContents: MaybeAccessor<Record<number, string>>;
+  scale: MaybeAccessor<number>;
+  translateX: MaybeAccessor<number>;
+  translateY: MaybeAccessor<number>;
+  isFullscreen: MaybeAccessor<boolean>;
+  showToolbar: MaybeAccessor<boolean>;
+  sidebarOpen: MaybeAccessor<boolean>;
+  autoHideEnabled: MaybeAccessor<boolean>;
+  tapTurnPageEnabled: MaybeAccessor<boolean>;
+  doubleTapZoom: MaybeAccessor<boolean>;
+  autoPlayMode: MaybeAccessor<boolean>;
+  autoPlayInterval: MaybeAccessor<number>;
+  imagesLoading: MaybeAccessor<Set<number>>;
+  loadedImages: MaybeAccessor<Set<number>>;
+  visibleRange: MaybeAccessor<{ start: number; end: number }>;
+  imageRefs: { current: (HTMLImageElement | null)[] };
+  videoRefs: { current: (HTMLMediaElement | null)[] };
+  htmlContainerRefs: { current: (HTMLDivElement | null)[] };
+  imageRequestUrls: { current: (string | null)[] };
 }) {
-  const htmlTitleCacheRef = useRef<Record<number, { len: number; title: string | null }>>({});
+  const {
+    imageRefs,
+    videoRefs,
+    htmlContainerRefs,
+    imageRequestUrls,
+  } = input;
+  const htmlTitleCacheRef: { current: Record<number, { len: number; title: string | null }> } = { current: {} };
 
-  return useMemo(() => {
-    if (!enabled) return [];
-    void tick;
+  return createMemo(() => {
+    if (!readValue(input.enabled)) return [];
+    void readValue(input.tick);
+    const pages = readValue(input.pages);
+    const currentPage = readValue(input.currentPage);
+    const readingMode = readValue(input.readingMode);
+    const doublePageMode = readValue(input.doublePageMode);
+    const splitCoverMode = readValue(input.splitCoverMode);
+    const isHtmlSpreadView = readValue(input.isHtmlSpreadView);
+    const cachedPages = readValue(input.cachedPages);
+    const htmlContents = readValue(input.htmlContents);
+    const scale = readValue(input.scale);
+    const translateX = readValue(input.translateX);
+    const translateY = readValue(input.translateY);
+    const isFullscreen = readValue(input.isFullscreen);
+    const showToolbar = readValue(input.showToolbar);
+    const sidebarOpen = readValue(input.sidebarOpen);
+    const autoHideEnabled = readValue(input.autoHideEnabled);
+    const tapTurnPageEnabled = readValue(input.tapTurnPageEnabled);
+    const doubleTapZoom = readValue(input.doubleTapZoom);
+    const autoPlayMode = readValue(input.autoPlayMode);
+    const autoPlayInterval = readValue(input.autoPlayInterval);
+    const imagesLoading = readValue(input.imagesLoading);
+    const loadedImages = readValue(input.loadedImages);
+    const visibleRange = readValue(input.visibleRange);
+
     const page = pages[currentPage];
     if (!page) return [];
 
@@ -270,35 +275,5 @@ export function useMediaInfoOverlayLines({
     });
 
     return lines;
-  }, [
-    enabled,
-    tick,
-    pages,
-    currentPage,
-    readingMode,
-    doublePageMode,
-    splitCoverMode,
-    isHtmlSpreadView,
-    cachedPages,
-    htmlContents,
-    scale,
-    translateX,
-    translateY,
-    isFullscreen,
-    showToolbar,
-    sidebarOpen,
-    autoHideEnabled,
-    tapTurnPageEnabled,
-    doubleTapZoom,
-    autoPlayMode,
-    autoPlayInterval,
-    imagesLoading,
-    loadedImages,
-    visibleRange.start,
-    visibleRange.end,
-    htmlContainerRefs,
-    imageRefs,
-    imageRequestUrls,
-    videoRefs,
-  ]);
+  });
 }

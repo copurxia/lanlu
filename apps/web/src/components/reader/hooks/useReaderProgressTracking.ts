@@ -1,10 +1,14 @@
-'use client';
-
-import { useCallback, useEffect, useRef } from 'react';
+import { createTrackedEffect } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
 import type { ReaderItemType } from '@/features/reader/domain/models/reader-item';
 import { computeProgressPage } from '@/features/reader/application/use-cases/compute-progress-page';
+
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 export function useReaderProgressTracking({
   id,
@@ -14,49 +18,49 @@ export function useReaderProgressTracking({
   splitCoverMode,
   currentItemType,
 }: {
-  id: string | null;
-  currentPage: number;
-  pagesLength: number;
-  doublePageMode: boolean;
-  splitCoverMode: boolean;
-  currentItemType?: ReaderItemType | null;
+  id: MaybeAccessor<string | null>;
+  currentPage: MaybeAccessor<number>;
+  pagesLength: MaybeAccessor<number>;
+  doublePageMode: MaybeAccessor<boolean>;
+  splitCoverMode: MaybeAccessor<boolean>;
+  currentItemType?: MaybeAccessor<ReaderItemType | null>;
 }) {
-  const imageLoadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const currentPageRef = useRef<number>(0);
+  const imageLoadTimeoutRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
+  const currentPageRef: { current: number } = { current: 0 };
 
-  const updateReadingProgress = useCallback(
-    async (page: number) => {
-      if (!id) return;
+  const updateReadingProgress = async (page: number) => {
+    const archiveId = readValue(id);
+    if (!archiveId) return;
 
-      try {
-        const actualPage = computeProgressPage({
-          currentPage: page,
-          pagesLength,
-          doublePageMode,
-          splitCoverMode,
-          currentItemType,
-        });
+    try {
+      const actualPage = computeProgressPage({
+        currentPage: page,
+        pagesLength: readValue(pagesLength),
+        doublePageMode: readValue(doublePageMode),
+        splitCoverMode: readValue(splitCoverMode),
+        currentItemType: currentItemType !== undefined ? readValue(currentItemType) : undefined,
+      });
 
-        await ArchiveService.updateProgress(id, actualPage + 1);
-      } catch (err) {
-        logger.operationFailed('update reading progress', err);
-      }
-    },
-    [id, pagesLength, doublePageMode, splitCoverMode, currentItemType]
-  );
+      await ArchiveService.updateProgress(archiveId, actualPage + 1);
+    } catch (err) {
+      logger.operationFailed('update reading progress', err);
+    }
+  };
 
-  useEffect(() => {
-    currentPageRef.current = currentPage;
-  }, [currentPage]);
+  createTrackedEffect(() => {
+    currentPageRef.current = readValue(currentPage);
+  });
 
-  useEffect(() => {
-    if (pagesLength > 0 && currentPage >= 0) {
+  createTrackedEffect(() => {
+    const page = readValue(currentPage);
+    const length = readValue(pagesLength);
+    if (length > 0 && page >= 0) {
       if (imageLoadTimeoutRef.current) {
         clearTimeout(imageLoadTimeoutRef.current);
       }
 
       imageLoadTimeoutRef.current = setTimeout(() => {
-        updateReadingProgress(currentPage);
+        void updateReadingProgress(page);
       }, 500);
 
       return () => {
@@ -65,13 +69,21 @@ export function useReaderProgressTracking({
         }
       };
     }
-  }, [currentPage, pagesLength, updateReadingProgress]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    // Track the same reactive inputs the original cleanup dependency list watched.
+    readValue(pagesLength);
+    readValue(id);
+    readValue(doublePageMode);
+    readValue(splitCoverMode);
+    if (currentItemType !== undefined) readValue(currentItemType);
+
     return () => {
-      if (pagesLength > 0 && currentPageRef.current >= 0) {
-        updateReadingProgress(currentPageRef.current);
+      const length = readValue(pagesLength);
+      if (length > 0 && currentPageRef.current >= 0) {
+        void updateReadingProgress(currentPageRef.current);
       }
     };
-  }, [pagesLength, updateReadingProgress]);
+  });
 }

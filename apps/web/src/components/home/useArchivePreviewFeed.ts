@@ -1,6 +1,4 @@
-'use client';
-
-import { useEffect, useRef, useState } from 'react';
+import { createSignal, createTrackedEffect } from 'solid-js';
 
 type PreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -62,37 +60,46 @@ function enqueuePreviewRequest<TItem>(cacheKey: string, loadItems: () => Promise
   return request;
 }
 
-export function useArchivePreviewFeed<TItem, TElement extends HTMLElement = HTMLDivElement>({
-  archiveId,
-  eager = false,
-  enabled = true,
-  loaderKey,
-  loadItems,
-  rootMargin = '320px 0px',
-}: UseArchivePreviewFeedOptions<TItem>) {
-  const targetRef = useRef<TElement | null>(null);
-  const [shouldLoad, setShouldLoad] = useState(Boolean(eager));
-  const [items, setItems] = useState<TItem[]>([]);
-  const [status, setStatus] = useState<PreviewStatus>('idle');
+export function useArchivePreviewFeed<TItem, TElement extends HTMLElement = HTMLDivElement>(
+  options: UseArchivePreviewFeedOptions<TItem>,
+) {
+  const [targetEl, setTargetEl] = createSignal<TElement | null>(null);
+  const [shouldLoad, setShouldLoad] = createSignal(Boolean(options.eager));
+  const [items, setItems] = createSignal<TItem[]>([]);
+  const [status, setStatus] = createSignal<PreviewStatus>('idle');
 
-  useEffect(() => {
-    if (!enabled || !archiveId) {
+  const enabled = () => options.enabled ?? true;
+  const eager = () => options.eager ?? false;
+  const archiveId = () => options.archiveId;
+  const loaderKey = () => options.loaderKey;
+  const rootMargin = () => options.rootMargin ?? '320px 0px';
+
+  const targetRef = (node: TElement | null | undefined) => {
+    setTargetEl(() => node ?? null);
+  };
+
+  createTrackedEffect(() => {
+    const isEnabled = enabled();
+    const id = archiveId();
+    const eagerMode = eager();
+    const key = loaderKey();
+    if (!isEnabled || !id) {
       setItems([]);
       setStatus('idle');
-      setShouldLoad(Boolean(eager));
+      setShouldLoad(eagerMode);
       return;
     }
 
-    const cacheKey = buildPreviewCacheKey(loaderKey, archiveId);
+    const cacheKey = buildPreviewCacheKey(key, id);
     const cachedItems = previewCache.get(cacheKey) as TItem[] | undefined;
     setItems(cachedItems ?? []);
-    setStatus(cachedItems ? 'ready' : eager ? 'loading' : 'idle');
-    setShouldLoad(Boolean(eager || cachedItems));
-  }, [archiveId, eager, enabled, loaderKey]);
+    setStatus(cachedItems ? 'ready' : eagerMode ? 'loading' : 'idle');
+    setShouldLoad(Boolean(eagerMode || cachedItems));
+  });
 
-  useEffect(() => {
-    if (!enabled || !archiveId || shouldLoad) return;
-    const target = targetRef.current;
+  createTrackedEffect(() => {
+    if (!enabled() || !archiveId() || shouldLoad()) return;
+    const target = targetEl();
     if (!target) return;
 
     const observer = new IntersectionObserver(
@@ -101,19 +108,24 @@ export function useArchivePreviewFeed<TItem, TElement extends HTMLElement = HTML
         setShouldLoad(true);
       },
       {
-        rootMargin,
+        rootMargin: rootMargin(),
         threshold: 0.01,
-      }
+      },
     );
 
     observer.observe(target);
     return () => observer.disconnect();
-  }, [archiveId, enabled, rootMargin, shouldLoad]);
+  });
 
-  useEffect(() => {
-    if (!enabled || !archiveId || !shouldLoad) return;
+  createTrackedEffect(() => {
+    const isEnabled = enabled();
+    const id = archiveId();
+    const load = shouldLoad();
+    const key = loaderKey();
+    const loadItems = options.loadItems;
+    if (!isEnabled || !id || !load) return;
 
-    const cacheKey = buildPreviewCacheKey(loaderKey, archiveId);
+    const cacheKey = buildPreviewCacheKey(key, id);
     const cachedItems = previewCache.get(cacheKey) as TItem[] | undefined;
     if (cachedItems) {
       setItems(cachedItems);
@@ -124,7 +136,7 @@ export function useArchivePreviewFeed<TItem, TElement extends HTMLElement = HTML
     let cancelled = false;
     setStatus('loading');
 
-    void enqueuePreviewRequest(cacheKey, () => loadItems(archiveId))
+    void enqueuePreviewRequest(cacheKey, () => loadItems(id))
       .then((nextItems) => {
         if (cancelled) return;
         setItems(nextItems);
@@ -139,12 +151,12 @@ export function useArchivePreviewFeed<TItem, TElement extends HTMLElement = HTML
     return () => {
       cancelled = true;
     };
-  }, [archiveId, enabled, loadItems, loaderKey, shouldLoad]);
+  });
 
   return {
     items,
-    loading: status === 'loading',
-    ready: status === 'ready',
+    loading: () => status() === 'loading',
+    ready: () => status() === 'ready',
     shouldLoad,
     targetRef,
   };

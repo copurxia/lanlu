@@ -1,6 +1,10 @@
-'use client';
+import { createTrackedEffect } from 'solid-js';
 
-import { useEffect } from 'react';
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 export function useReaderAutoPlay({
   autoPlayMode,
@@ -15,24 +19,32 @@ export function useReaderAutoPlay({
   onNextPage,
   setAutoPlayMode,
 }: {
-  autoPlayMode: boolean;
-  autoPlayInterval: number;
-  readingMode: 'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon';
-  webtoonContainerRef: React.RefObject<HTMLDivElement | null>;
-  imageHeights: number[];
-  currentPage: number;
-  pagesLength: number;
-  doublePageMode: boolean;
-  splitCoverMode: boolean;
+  autoPlayMode: MaybeAccessor<boolean>;
+  autoPlayInterval: MaybeAccessor<number>;
+  readingMode: MaybeAccessor<'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon'>;
+  webtoonContainerRef: { current: HTMLDivElement | null };
+  imageHeights: MaybeAccessor<number[]>;
+  currentPage: MaybeAccessor<number>;
+  pagesLength: MaybeAccessor<number>;
+  doublePageMode: MaybeAccessor<boolean>;
+  splitCoverMode: MaybeAccessor<boolean>;
   onNextPage: () => void;
   setAutoPlayMode: (value: boolean) => void;
 }) {
-  useEffect(() => {
-    let intervalId: NodeJS.Timeout | null = null;
+  createTrackedEffect(() => {
+    const enabled = readValue(autoPlayMode);
+    const intervalSec = readValue(autoPlayInterval);
+    const mode = readValue(readingMode);
+    const heights = readValue(imageHeights);
+    const page = readValue(currentPage);
+    const length = readValue(pagesLength);
+    const doublePage = readValue(doublePageMode);
+    const splitCover = readValue(splitCoverMode);
+    let intervalId: ReturnType<typeof setInterval> | null = null;
 
-    if (autoPlayMode && pagesLength > 0) {
+    if (enabled && length > 0) {
       intervalId = setInterval(() => {
-        if (readingMode === 'webtoon') {
+        if (mode === 'webtoon') {
           const container = webtoonContainerRef.current;
           if (!container) return;
 
@@ -48,8 +60,8 @@ export function useReaderAutoPlay({
           let accumulatedHeight = 0;
           let nextImagePosition = 0;
 
-          for (let i = 0; i < imageHeights.length; i++) {
-            const imageHeight = imageHeights[i] || containerHeight;
+          for (let i = 0; i < heights.length; i++) {
+            const imageHeight = heights[i] || containerHeight;
             accumulatedHeight += imageHeight;
             if (accumulatedHeight > currentScrollTop + containerHeight * 0.3) {
               nextImagePosition = accumulatedHeight - imageHeight;
@@ -65,35 +77,22 @@ export function useReaderAutoPlay({
           return;
         }
 
-        if (doublePageMode) {
-          if (currentPage >= pagesLength - (splitCoverMode && currentPage === 0 ? 1 : 2)) {
+        if (doublePage) {
+          if (page >= length - (splitCover && page === 0 ? 1 : 2)) {
             setAutoPlayMode(false);
             return;
           }
-        } else if (currentPage >= pagesLength - 1) {
+        } else if (page >= length - 1) {
           setAutoPlayMode(false);
           return;
         }
 
         onNextPage();
-      }, autoPlayInterval * 1000);
+      }, intervalSec * 1000);
     }
 
     return () => {
       if (intervalId) clearInterval(intervalId);
     };
-  }, [
-    autoPlayMode,
-    autoPlayInterval,
-    currentPage,
-    pagesLength,
-    doublePageMode,
-    splitCoverMode,
-    onNextPage,
-    readingMode,
-    imageHeights,
-    setAutoPlayMode,
-    webtoonContainerRef,
-  ]);
+  });
 }
-

@@ -1,7 +1,8 @@
+import { createMemo } from 'solid-js';
 import { Tankoubon } from '@/types/tankoubon';
 import { BaseMediaCard } from '@/components/ui/base-media-card';
 import { Badge } from '@/components/ui/badge';
-import { BookOpen } from 'lucide-react';
+import { BookOpen } from '@lucide/solid';
 import { FavoriteService } from '@/lib/services/favorite-service';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getCoverAssetId } from '@/lib/utils/archive-assets';
@@ -29,26 +30,10 @@ interface TankoubonCardProps {
   onRecommendationFavorite?: (itemType: RecommendationItemType, itemId: string) => void;
 }
 
-export function TankoubonCard({
-  tankoubon,
-  priority = false,
-  disableContentVisibility = false,
-  coverHeight,
-  surfaceClassName,
-  selectable = false,
-  selectionMode = false,
-  selected = false,
-  onToggleSelect,
-  onRequestEnterSelection,
-  onCoverAspectRatioChange,
-  recommendationContext,
-  onRecommendationOpenReader,
-  onRecommendationOpenDetails,
-  onRecommendationFavorite,
-}: TankoubonCardProps) {
+export function TankoubonCard(props: TankoubonCardProps) {
   const { t } = useLanguage();
-  const firstArchiveId = tankoubon.children?.[0];
-  const coverAssetId = getCoverAssetId(tankoubon) ?? 0;
+  const firstArchiveId = createMemo(() => props.tankoubon.children?.[0]);
+  const coverAssetId = createMemo(() => getCoverAssetId(props.tankoubon) ?? 0);
 
   const handleFavoriteToggle = async (id: string, isFavorite: boolean) => {
     return await FavoriteService.setFavorite('tankoubon', id, !isFavorite);
@@ -56,45 +41,45 @@ export function TankoubonCard({
 
   return (
     <BaseMediaCard
-      id={tankoubon.tankoubon_id}
-      title={tankoubon.title}
-      thumbnailId={firstArchiveId || ''}
-      thumbnailAssetId={coverAssetId}
-      tags={tankoubon.tags}
-      summary={tankoubon.description}
-      pagecount={tankoubon.pagecount || 0}
-      progress={tankoubon.progress}
-      isnew={tankoubon.isnew}
-      isfavorite={tankoubon.isfavorite}
+      id={props.tankoubon.tankoubon_id}
+      title={props.tankoubon.title}
+      thumbnailId={firstArchiveId() || ''}
+      thumbnailAssetId={coverAssetId()}
+      tags={props.tankoubon.tags}
+      summary={props.tankoubon.description}
+      pagecount={props.tankoubon.pagecount || 0}
+      progress={props.tankoubon.progress}
+      isnew={props.tankoubon.isnew}
+      isfavorite={props.tankoubon.isfavorite}
       type="tankoubon"
-      priority={priority}
-      disableContentVisibility={disableContentVisibility}
-      coverHeight={coverHeight}
-      surfaceClassName={surfaceClassName}
+      priority={props.priority ?? false}
+      disableContentVisibility={props.disableContentVisibility ?? false}
+      coverHeight={props.coverHeight}
+      surfaceClassName={props.surfaceClassName}
       detailsLabel={t('common.details')}
-      pagesLabel={t('tankoubon.totalPages').replace('{count}', String(tankoubon.pagecount || 0))}
+      pagesLabel={t('tankoubon.totalPages').replace('{count}', String(props.tankoubon.pagecount || 0))}
       badge={
-        <Badge className="bg-primary">
-          <BookOpen className="w-3 h-3 mr-1" />
+        <Badge class="bg-primary">
+          <BookOpen class="w-3 h-3 mr-1" />
           {t('tankoubon.collection')}
         </Badge>
       }
       extraBadge={
-        <Badge className="bg-black/70 text-white">
-          {tankoubon.archive_count || 0} {t('tankoubon.archives')}
+        <Badge class="bg-black/70 text-white">
+          {props.tankoubon.archive_count || 0} {t('tankoubon.archives')}
         </Badge>
       }
       onFavoriteToggle={handleFavoriteToggle}
-      selectable={selectable}
-      selectionMode={selectionMode}
-      selected={selected}
-      onToggleSelect={onToggleSelect}
-      onRequestEnterSelection={onRequestEnterSelection}
-      onCoverAspectRatioChange={onCoverAspectRatioChange}
-      recommendationContext={recommendationContext}
-      onRecommendationOpenReader={onRecommendationOpenReader}
-      onRecommendationOpenDetails={onRecommendationOpenDetails}
-      onRecommendationFavorite={onRecommendationFavorite}
+      selectable={props.selectable ?? false}
+      selectionMode={props.selectionMode ?? false}
+      selected={props.selected ?? false}
+      onToggleSelect={props.onToggleSelect}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      onCoverAspectRatioChange={props.onCoverAspectRatioChange}
+      recommendationContext={props.recommendationContext}
+      onRecommendationOpenReader={props.onRecommendationOpenReader}
+      onRecommendationOpenDetails={props.onRecommendationOpenDetails}
+      onRecommendationFavorite={props.onRecommendationFavorite}
     />
   );
 }

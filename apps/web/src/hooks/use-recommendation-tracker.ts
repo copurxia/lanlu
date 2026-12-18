@@ -1,4 +1,3 @@
-import * as React from 'react'
 import type { MediaCardRecommendationContext } from '@/components/ui/base-media-card.types'
 import type { RecommendationItemType } from '@/types/recommendation'
 
@@ -13,33 +12,28 @@ type UseRecommendationTrackerOptions = {
   onFavorite?: RecommendationHandler
 }
 
-export function useRecommendationTracker({
-  id,
-  type,
-  recommendationContext,
-  onOpenReader,
-  onOpenDetails,
-  onFavorite,
-}: UseRecommendationTrackerOptions) {
-  const trackingEnabled = Boolean(recommendationContext)
+export function useRecommendationTracker(options: UseRecommendationTrackerOptions) {
+  const trackingEnabled = () => Boolean(options.recommendationContext)
 
-  const trackOpenReader = React.useCallback(() => {
-    if (!trackingEnabled) return
-    onOpenReader?.(type, id)
-  }, [id, onOpenReader, trackingEnabled, type])
+  const trackOpenReader = () => {
+    if (!trackingEnabled()) return
+    options.onOpenReader?.(options.type, options.id)
+  }
 
-  const trackOpenDetails = React.useCallback(() => {
-    if (!trackingEnabled) return
-    onOpenDetails?.(type, id)
-  }, [id, onOpenDetails, trackingEnabled, type])
+  const trackOpenDetails = () => {
+    if (!trackingEnabled()) return
+    options.onOpenDetails?.(options.type, options.id)
+  }
 
-  const trackFavorite = React.useCallback(() => {
-    if (!trackingEnabled) return
-    onFavorite?.(type, id)
-  }, [id, onFavorite, trackingEnabled, type])
+  const trackFavorite = () => {
+    if (!trackingEnabled()) return
+    options.onFavorite?.(options.type, options.id)
+  }
 
   return {
-    trackingEnabled,
+    get trackingEnabled() {
+      return trackingEnabled()
+    },
     trackOpenReader,
     trackOpenDetails,
     trackFavorite,

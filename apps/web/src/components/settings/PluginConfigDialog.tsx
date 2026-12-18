@@ -1,6 +1,4 @@
-'use client';
-
-import { useEffect, useState } from 'react';
+import { createSignal, createTrackedEffect, For, Show } from 'solid-js';
 import { Plugin } from '@/lib/services/plugin-service';
 import { PluginParameter, PluginSchemaService } from '@/lib/services/plugin-schema-service';
 import { Dialog, DialogBody, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -12,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Switch } from '@/components/ui/switch';
 import { TagInput } from '@/components/ui/tag-input';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle } from '@lucide/solid';
 
 interface PluginConfigDialogProps {
   open: boolean;
@@ -105,7 +103,6 @@ function toIntegerFieldValue(value: unknown): string | number {
   if (typeof value === 'number' || typeof value === 'string') {
     return value;
   }
-
   return '';
 }
 
@@ -139,30 +136,27 @@ function getPersistedFieldValue(param: PluginParameter, value: PluginFormValue):
   }
 }
 
-
-
-export function PluginConfigDialog({
-  open,
-  onOpenChange,
-  plugin,
-  onConfigSaved
-}: PluginConfigDialogProps) {
+export function PluginConfigDialog(props: PluginConfigDialogProps) {
   const { t } = useLanguage();
-  const [saving, setSaving] = useState(false);
-  const [parameters, setParameters] = useState<PluginParameter[]>([]);
-  const [formValues, setFormValues] = useState<Record<string, PluginFormValue>>({});
-  const [loadingSchema, setLoadingSchema] = useState(false);
-  const [schemaError, setSchemaError] = useState<string>('');
+  const [saving, setSaving] = createSignal(false);
+  const [parameters, setParameters] = createSignal<PluginParameter[]>([]);
+  const [formValues, setFormValues] = createSignal<Record<string, PluginFormValue>>({});
+  const [loadingSchema, setLoadingSchema] = createSignal(false);
+  const [schemaError, setSchemaError] = createSignal('');
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const plugin = props.plugin;
+    if (!plugin) return;
+
+    let cancelled = false;
+
     const loadPluginSchema = async () => {
-      if (!plugin) return;
-
       setLoadingSchema(true);
       setSchemaError('');
 
       try {
         const schemaResponse = await PluginSchemaService.getPluginSchema(plugin.namespace);
+        if (cancelled) return;
 
         if (schemaResponse.has_schema && schemaResponse.parameters) {
           let pluginParameters: PluginParameter[] = [];
@@ -181,7 +175,7 @@ export function PluginConfigDialog({
 
           const initialValues: Record<string, PluginFormValue> = {};
           pluginParameters.forEach((param: PluginParameter, index: number) => {
-            initialValues[`param${index}`] = getInitialFieldValue(param);
+            initialValues['param' + index] = getInitialFieldValue(param);
           });
 
           setFormValues(initialValues);
@@ -192,27 +186,31 @@ export function PluginConfigDialog({
         }
       } catch (error) {
         console.error('Failed to load plugin schema:', error);
-        setSchemaError('加载插件参数失败');
+        if (!cancelled) setSchemaError('加载插件参数失败');
       } finally {
-        setLoadingSchema(false);
+        if (!cancelled) setLoadingSchema(false);
       }
     };
 
-    if (plugin) {
-      loadPluginSchema();
-    }
-  }, [plugin]);
+    void loadPluginSchema();
+
+    return () => {
+      cancelled = true;
+    };
+  });
 
   const handleSave = async () => {
+    const plugin = props.plugin;
     if (!plugin) return;
 
     try {
       setSaving(true);
       setSchemaError('');
 
-      const updatedParameters = parameters.map((param, index) => {
-        const paramName = `param${index}`;
-        const value = formValues[paramName];
+      const values = formValues();
+      const updatedParameters = parameters().map((param, index) => {
+        const paramName = 'param' + index;
+        const value = values[paramName];
 
         return {
           name: param.name,
@@ -225,8 +223,8 @@ export function PluginConfigDialog({
 
       await PluginSchemaService.updatePluginConfigWithValidation(plugin.namespace, { parameters: updatedParameters });
 
-      onOpenChange(false);
-      onConfigSaved?.();
+      props.onOpenChange(false);
+      props.onConfigSaved?.();
     } catch (error) {
       console.error('Failed to save config:', error);
       setSchemaError(error instanceof Error ? error.message : '保存插件参数失败');
@@ -236,7 +234,7 @@ export function PluginConfigDialog({
   };
 
   const handleCancel = () => {
-    onOpenChange(false);
+    props.onOpenChange(false);
   };
 
   const handleFieldChange = (paramName: string, value: PluginFormValue) => {
@@ -246,136 +244,147 @@ export function PluginConfigDialog({
     }));
   };
 
-  if (!plugin) return null;
+  const getValue = (paramName: string): PluginFormValue => formValues()[paramName];
+
+  const renderParameterField = (param: PluginParameter, paramName: string) => {
+    switch (param.type) {
+      case 'string':
+        if (param.desc.includes('description') || param.desc.includes('comment')) {
+          return (
+            <Textarea
+              value={toTextFieldValue(getValue(paramName))}
+              onChange={(e: any) => handleFieldChange(paramName, e.target.value)}
+              rows={2}
+              class="resize-none"
+              placeholder={toTextFieldValue(param.default_value)}
+            />
+          );
+        }
+        return (
+          <Input
+            type="text"
+            value={toTextFieldValue(getValue(paramName))}
+            onChange={(e: any) => handleFieldChange(paramName, e.target.value)}
+            placeholder={toTextFieldValue(param.default_value)}
+          />
+        );
+
+      case 'int':
+        return (
+          <Input
+            type="number"
+            value={toIntegerFieldValue(getValue(paramName))}
+            onChange={(e: any) => handleFieldChange(paramName, e.target.value)}
+            placeholder={toTextFieldValue(param.default_value)}
+          />
+        );
+
+      case 'bool':
+        return (
+          <div class="flex items-center gap-2">
+            <Switch
+              checked={parseBooleanValue(getValue(paramName))}
+              onCheckedChange={(checked: boolean) => handleFieldChange(paramName, checked)}
+            />
+            <span class="text-sm text-muted-foreground">
+              {parseBooleanValue(getValue(paramName)) ? t('settings.enabled') : t('settings.disabled')}
+            </span>
+          </div>
+        );
+
+      case 'array': {
+        const arrayValue = () => parseArrayItems(getValue(paramName));
+        return (
+          <div class="space-y-2">
+            <TagInput
+              value={arrayValue()}
+              onChange={(nextTags: string[]) => handleFieldChange(paramName, nextTags)}
+              placeholder="输入后按回车添加；直接回车添加空项"
+              enableAutocomplete={false}
+              allowEmpty={true}
+              disabled={saving()}
+            />
+            <span class="text-xs text-muted-foreground">
+              按回车添加项目，输入内容后回车添加普通项，直接回车添加空项。点击标签上的 × 删除。
+            </span>
+          </div>
+        );
+      }
+
+      default:
+        return (
+          <Input
+            type="text"
+            value={toTextFieldValue(getValue(paramName))}
+            onChange={(e: any) => handleFieldChange(paramName, e.target.value)}
+            placeholder={toTextFieldValue(param.default_value)}
+          />
+        );
+    }
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl">
-        <DialogBody className="space-y-4">
-          {schemaError && (
-            <Alert variant="destructive">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{schemaError}</AlertDescription>
-            </Alert>
-          )}
+    <Show when={props.plugin}>
+      <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+        <DialogContent size="xl">
+          <DialogBody class="space-y-4">
+            <Show when={schemaError()}>
+              <Alert variant="destructive">
+                <AlertCircle class="h-4 w-4" />
+                <AlertDescription>{schemaError()}</AlertDescription>
+              </Alert>
+            </Show>
 
-          {loadingSchema ? (
-            <div className="flex items-center justify-center py-16">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-            </div>
-          ) : parameters.length > 0 ? (
-            <div className="space-y-4">
-              {parameters.map((param, index) => {
-                const paramName = `param${index}`;
-                const value = formValues[paramName];
-
-                return (
-                  <div key={paramName} className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <label className="text-sm font-medium">{param.desc}</label>
-                      <Badge variant="secondary" className="text-xs px-1 py-0">
-                        {param.type}
-                      </Badge>
-                    </div>
-                    <div>
-                      {(() => {
-                        switch (param.type) {
-                          case 'string':
-                            if (param.desc.includes('description') || param.desc.includes('comment')) {
-                              return (
-                                <Textarea
-                                  value={toTextFieldValue(value)}
-                                  onChange={(e) => handleFieldChange(paramName, e.target.value)}
-                                  rows={2}
-                                  className="resize-none"
-                                  placeholder={toTextFieldValue(param.default_value)}
-                                />
-                              );
-                            }
-                            return (
-                              <Input
-                                type="text"
-                                value={toTextFieldValue(value)}
-                                onChange={(e) => handleFieldChange(paramName, e.target.value)}
-                                placeholder={toTextFieldValue(param.default_value)}
-                              />
-                            );
-
-                          case 'int':
-                            return (
-                              <Input
-                                type="number"
-                                value={toIntegerFieldValue(value)}
-                                onChange={(e) => handleFieldChange(paramName, e.target.value)}
-                                placeholder={toTextFieldValue(param.default_value)}
-                              />
-                            );
-
-                          case 'bool':
-                            return (
-                              <div className="flex items-center gap-2">
-                                <Switch
-                                  checked={parseBooleanValue(value)}
-                                  onCheckedChange={(checked) => handleFieldChange(paramName, checked)}
-                                />
-                                <span className="text-sm text-muted-foreground">
-                                  {parseBooleanValue(value) ? t('settings.enabled') : t('settings.disabled')}
-                                </span>
-                              </div>
-                            );
-
-                          case 'array': {
-                            const arrayValue = parseArrayItems(value);
-
-                            return (
-                              <div className="space-y-2">
-                                <TagInput
-                                  value={arrayValue}
-                                  onChange={(nextTags) => handleFieldChange(paramName, nextTags)}
-                                  placeholder="输入后按回车添加；直接回车添加空项"
-                                  enableAutocomplete={false}
-                                  allowEmpty={true}
-                                  disabled={saving}
-                                />
-                                <span className="text-xs text-muted-foreground">
-                                  按回车添加项目，输入内容后回车添加普通项，直接回车添加空项。点击标签上的 × 删除。
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          default:
-                            return (
-                              <Input
-                                type="text"
-                                value={toTextFieldValue(value)}
-                                onChange={(e) => handleFieldChange(paramName, e.target.value)}
-                                placeholder={toTextFieldValue(param.default_value)}
-                              />
-                            );
-                        }
-                      })()}
-                    </div>
+            <Show
+              when={!loadingSchema()}
+              fallback={
+                <div class="flex items-center justify-center py-16">
+                  <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                </div>
+              }
+            >
+              <Show
+                when={parameters().length > 0}
+                fallback={
+                  <div class="text-center py-8 text-muted-foreground">
+                    {t('settings.noConfigurationRequired')}
                   </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-muted-foreground">
-              {t('settings.noConfigurationRequired')}
-            </div>
-          )}
-        </DialogBody>
+                }
+              >
+                <div class="space-y-4">
+                  <For each={parameters()}>
+                    {(param, index) => {
+                      const paramName = () => 'param' + index();
+                      return (
+                        <div class="space-y-2">
+                          <div class="flex items-center gap-2">
+                            <label class="text-sm font-medium">{param.desc}</label>
+                            <Badge variant="secondary" class="text-xs px-1 py-0">
+                              {param.type}
+                            </Badge>
+                          </div>
+                          <div>
+                            {renderParameterField(param, paramName())}
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
+            </Show>
+          </DialogBody>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={handleCancel} disabled={saving}>
-            {t('common.cancel')}
-          </Button>
-          <Button onClick={handleSave} disabled={saving || parameters.length === 0}>
-            {saving ? t('common.saving') : t('common.save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <DialogFooter>
+            <Button variant="outline" onClick={handleCancel} disabled={saving()}>
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={handleSave} disabled={saving() || parameters().length === 0}>
+              {saving() ? t('common.saving') : t('common.save')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Show>
   );
 }

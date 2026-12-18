@@ -1,11 +1,9 @@
-'use client';
-
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, createSignal, createTrackedEffect, useContext, type ParentComponent } from 'solid-js';
 
 type Theme = 'dark' | 'light' | 'system';
 
 type ThemeProviderProps = {
-  children: React.ReactNode;
+  children?: any;
   defaultTheme?: Theme;
   storageKey?: string;
 };
@@ -23,71 +21,51 @@ const initialState: ThemeProviderState = {
 const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
 
 function applyTheme(theme: Theme) {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
+  if (typeof window === 'undefined') return;
   const root = window.document.documentElement;
   root.classList.remove('light', 'dark');
   root.style.colorScheme = 'light dark';
-
   if (theme === 'system') {
     const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     root.classList.add(systemTheme);
     return;
   }
-
   root.classList.add(theme);
 }
 
-export function ThemeProvider({
-  children,
-  defaultTheme = 'system',
-  storageKey = 'lanlu-ui-theme',
-  ...props
-}: ThemeProviderProps) {
-  const [theme, setThemeState] = useState<Theme>(defaultTheme);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    const savedTheme = localStorage.getItem(storageKey) as Theme | null;
+export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
+  const defaultTheme = () => props.defaultTheme ?? 'system';
+  const storageKey = () => props.storageKey ?? 'lanlu-ui-theme';
+  const initialTheme = (): Theme => {
+    const savedTheme = typeof window !== 'undefined' ? (localStorage.getItem(storageKey()) as Theme | null) : null;
     if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
-      setThemeState(savedTheme);
-      return;
+      return savedTheme;
     }
+    return defaultTheme();
+  };
+  const [theme, setThemeState] = createSignal<Theme>(() => initialTheme());
 
-    applyTheme(defaultTheme);
-  }, [defaultTheme, storageKey]);
+  createTrackedEffect(() => {
+    applyTheme(theme());
+  });
 
-  useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
-
-  const value = {
-    theme,
-    setTheme: (theme: Theme) => {
+  const value: ThemeProviderState = {
+    get theme() {
+      return theme();
+    },
+    setTheme: (next: Theme) => {
       if (typeof window !== 'undefined') {
-        localStorage.setItem(storageKey, theme);
+        localStorage.setItem(storageKey(), next);
       }
-      setThemeState(theme);
+      setThemeState(next);
     },
   };
 
-  return (
-    <ThemeProviderContext.Provider {...props} value={value}>
-      {children}
-    </ThemeProviderContext.Provider>
-  );
-}
+  return <ThemeProviderContext value={value}>{props.children}</ThemeProviderContext>;
+};
 
 export const useTheme = () => {
   const context = useContext(ThemeProviderContext);
-
-  if (context === undefined)
-    throw new Error('useTheme must be used within a ThemeProvider');
-
+  if (context === undefined) throw new Error('useTheme must be used within a ThemeProvider');
   return context;
 };

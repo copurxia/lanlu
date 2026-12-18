@@ -1,30 +1,28 @@
-'use client';
-
 import { Button } from '@/components/ui/button';
-import { Languages } from 'lucide-react';
+import { Languages } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 
 export function LanguageButton() {
-  const { language, setLanguage } = useLanguage();
+  const languageCtx = useLanguage();
 
   const toggleLanguage = () => {
-    setLanguage(language === 'zh' ? 'en' : 'zh');
+    languageCtx.setLanguage(languageCtx.language === 'zh' ? 'en' : 'zh');
   };
 
   return (
     <Button
       variant="ghost"
       size="icon"
-      onClick={(e) => {
+      onClick={(e: MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
         toggleLanguage();
       }}
-      className="h-9 w-9 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
-      title={language === 'zh' ? '切换到英文' : 'Switch to Chinese'}
+      class="h-9 w-9 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+      title={languageCtx.language === 'zh' ? '切换到英文' : 'Switch to Chinese'}
     >
-      <Languages className="h-4 w-4" />
-      <span className="sr-only">{language === 'zh' ? '切换到英文' : 'Switch to Chinese'}</span>
+      <Languages class="h-4 w-4" />
+      <span class="sr-only">{languageCtx.language === 'zh' ? '切换到英文' : 'Switch to Chinese'}</span>
     </Button>
   );
 }

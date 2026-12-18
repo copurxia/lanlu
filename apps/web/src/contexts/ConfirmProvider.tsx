@@ -1,13 +1,11 @@
-'use client';
-
-import * as React from 'react';
+import type { ParentComponent } from 'solid-js';
 import { confirm } from '@/lib/ui/feedback';
 export type { ConfirmOptions } from '@/lib/ui/feedback-runtime';
 
-export function ConfirmProvider({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
-}
+export const ConfirmProvider: ParentComponent = (props) => {
+  return <>{props.children}</>;
+};
 
 export function useConfirmContext() {
-  return React.useMemo(() => ({ confirm }), []);
+  return { confirm };
 }

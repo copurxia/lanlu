@@ -1,12 +1,14 @@
-'use client';
-
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type React from 'react';
+import { createMemo, createSignal, createTrackedEffect, onSettled, untrack } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import type { PageInfo } from '@/lib/services/archive-service';
 import type { ReadingMode } from '@/hooks/use-reader-settings';
 
 type VisibleRange = { start: number; end: number };
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 const MAX_RETRIES = 5;
 const BASE_RETRY_DELAY_MS = 500;
@@ -28,47 +30,47 @@ export function useReaderImageLoading({
   resetKey,
   imageRefs,
   sourceId,
-  sourceParentRemoteId,
+  sourceParentRemoteId: _sourceParentRemoteId,
 }: {
-  pages: PageInfo[];
-  readingMode: ReadingMode;
-  currentPage: number;
-  priorityIndices?: number[];
-  visibleRange: VisibleRange;
-  resetKey?: string | null;
-  imageRefs: React.MutableRefObject<(HTMLImageElement | null)[]>;
-  sourceId?: string | null;
-  sourceParentRemoteId?: string | null;
+  pages: MaybeAccessor<PageInfo[]>;
+  readingMode: MaybeAccessor<ReadingMode>;
+  currentPage: MaybeAccessor<number>;
+  priorityIndices?: MaybeAccessor<number[]>;
+  visibleRange: MaybeAccessor<VisibleRange>;
+  resetKey?: MaybeAccessor<string | null>;
+  imageRefs: { current: (HTMLImageElement | null)[] };
+  sourceId?: MaybeAccessor<string | null>;
+  sourceParentRemoteId?: MaybeAccessor<string | null>;
 }) {
-  const [cachedPages, setCachedPages] = useState<string[]>([]);
-  const [imagesLoading, setImagesLoading] = useState<Set<number>>(new Set());
-  const [loadedImages, setLoadedImages] = useState<Set<number>>(new Set());
+  const [cachedPages, setCachedPages] = createSignal<string[]>([]);
+  const [imagesLoading, setImagesLoading] = createSignal<Set<number>>(new Set());
+  const [loadedImages, setLoadedImages] = createSignal<Set<number>>(new Set());
 
-  const observerRef = useRef<IntersectionObserver | null>(null);
-  const pagesRef = useRef<PageInfo[]>(pages);
-  const loadedImagesRef = useRef<Set<number>>(loadedImages);
-  const imagesLoadingRef = useRef<Set<number>>(imagesLoading);
-  const retryStateRef = useRef<Map<number, { attempts: number; nextRetryAt: number }>>(new Map());
-  const retryTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
-  const mountedRef = useRef(true);
-  const currentPageRef = useRef(currentPage);
-  const visibleRangeRef = useRef(visibleRange);
-  const readingModeRef = useRef(readingMode);
-  const pagesLengthRef = useRef(pages.length);
+  const observerRef: { current: IntersectionObserver | null } = { current: null };
+  const pagesRef: { current: PageInfo[] } = { current: untrack(() => readValue(pages)) };
+  const loadedImagesRef: { current: Set<number> } = { current: untrack(loadedImages) };
+  const imagesLoadingRef: { current: Set<number> } = { current: untrack(imagesLoading) };
+  const retryStateRef = { current: new Map<number, { attempts: number; nextRetryAt: number }>() };
+  const retryTimersRef = { current: new Map<number, ReturnType<typeof setTimeout>>() };
+  const mountedRef = { current: true };
+  const currentPageRef = { current: untrack(() => readValue(currentPage)) };
+  const visibleRangeRef: { current: VisibleRange } = { current: untrack(() => readValue(visibleRange)) };
+  const readingModeRef: { current: ReadingMode } = { current: untrack(() => readValue(readingMode)) };
+  const pagesLengthRef = { current: untrack(() => readValue(pages).length) };
 
-  useEffect(() => {
-    pagesRef.current = pages;
-  }, [pages]);
+  createTrackedEffect(() => {
+    pagesRef.current = readValue(pages);
+  });
 
-  useEffect(() => {
-    loadedImagesRef.current = loadedImages;
-  }, [loadedImages]);
+  createTrackedEffect(() => {
+    loadedImagesRef.current = loadedImages();
+  });
 
-  useEffect(() => {
-    imagesLoadingRef.current = imagesLoading;
-  }, [imagesLoading]);
+  createTrackedEffect(() => {
+    imagesLoadingRef.current = imagesLoading();
+  });
 
-  useEffect(() => {
+  onSettled(() => {
     mountedRef.current = true;
     const retryTimers = retryTimersRef.current;
     return () => {
@@ -76,35 +78,35 @@ export function useReaderImageLoading({
       retryTimers.forEach((timerId) => clearTimeout(timerId));
       retryTimers.clear();
     };
-  }, []);
+  });
 
-  useEffect(() => {
-    setCachedPages([]);
-    setImagesLoading(new Set());
-    setLoadedImages(new Set());
+  createTrackedEffect(() => {
+    readValue(resetKey);
+    setCachedPages(() => []);
+    setImagesLoading(() => new Set<number>());
+    setLoadedImages(() => new Set<number>());
     retryStateRef.current.clear();
     retryTimersRef.current.forEach((timerId) => clearTimeout(timerId));
     retryTimersRef.current.clear();
-  }, [resetKey]);
+  });
 
-  useEffect(() => {
-    currentPageRef.current = currentPage;
-  }, [currentPage]);
+  createTrackedEffect(() => {
+    currentPageRef.current = readValue(currentPage);
+  });
 
-  useEffect(() => {
-    visibleRangeRef.current = visibleRange;
-  }, [visibleRange]);
+  createTrackedEffect(() => {
+    visibleRangeRef.current = readValue(visibleRange);
+  });
 
-  useEffect(() => {
-    readingModeRef.current = readingMode;
-  }, [readingMode]);
+  createTrackedEffect(() => {
+    readingModeRef.current = readValue(readingMode);
+  });
 
-  useEffect(() => {
-    pagesLengthRef.current = pages.length;
-  }, [pages.length]);
-
-  useEffect(() => {
-    if (pages.length === 0) {
+  const pagesLength = createMemo(() => readValue(pages).length);
+  createTrackedEffect(() => {
+    pagesLengthRef.current = pagesLength();
+    const length = pagesLength();
+    if (length === 0) {
       retryStateRef.current.clear();
       retryTimersRef.current.forEach((timerId) => clearTimeout(timerId));
       retryTimersRef.current.clear();
@@ -113,25 +115,25 @@ export function useReaderImageLoading({
 
     // Prune retry state/timers for indexes that no longer exist.
     retryStateRef.current.forEach((_, index) => {
-      if (index >= pages.length) retryStateRef.current.delete(index);
+      if (index >= length) retryStateRef.current.delete(index);
     });
     retryTimersRef.current.forEach((timerId, index) => {
-      if (index >= pages.length) {
+      if (index >= length) {
         clearTimeout(timerId);
         retryTimersRef.current.delete(index);
       }
     });
-  }, [pages.length]);
+  });
 
-  const shouldLoadIndexNow = useCallback((pageIndex: number) => {
+  const shouldLoadIndexNow = (pageIndex: number) => {
     const now = Date.now();
     const state = retryStateRef.current.get(pageIndex);
     if (!state) return true;
     if (state.attempts >= MAX_RETRIES) return false;
     return now >= state.nextRetryAt;
-  }, []);
+  };
 
-  const isIndexDesiredNow = useCallback((pageIndex: number) => {
+  const isIndexDesiredNow = (pageIndex: number) => {
     const length = pagesLengthRef.current;
     if (pageIndex < 0 || pageIndex >= length) return false;
     if (loadedImagesRef.current.has(pageIndex)) return false;
@@ -154,9 +156,9 @@ export function useReaderImageLoading({
     const preloadBefore = 1;
     const preloadAfter = 5;
     return pageIndex >= Math.max(0, cp - preloadBefore) && pageIndex <= Math.min(length - 1, cp + preloadAfter);
-  }, []);
+  };
 
-  const handleImageError = useCallback((pageIndex: number) => {
+  const handleImageError = (pageIndex: number) => {
     setImagesLoading((prev) => {
       const newSet = new Set(prev);
       newSet.delete(pageIndex);
@@ -197,17 +199,17 @@ export function useReaderImageLoading({
       });
     }, delayMs);
     retryTimersRef.current.set(pageIndex, timerId);
-  }, [isIndexDesiredNow, shouldLoadIndexNow]);
+  };
 
-  const cacheImage = useCallback(async (url: string, index: number) => {
+  const cacheImage = async (url: string, index: number) => {
     setCachedPages((prev) => {
       const newCachedPages = [...prev];
       newCachedPages[index] = url;
       return newCachedPages;
     });
-  }, []);
+  };
 
-  const handleImageLoad = useCallback((pageIndex: number) => {
+  const handleImageLoad = (pageIndex: number) => {
     setImagesLoading((prev) => {
       const newSet = new Set(prev);
       newSet.delete(pageIndex);
@@ -226,10 +228,11 @@ export function useReaderImageLoading({
       retryTimersRef.current.delete(pageIndex);
     }
 
-    if (readingMode === 'webtoon') {
+    if (readValue(readingMode) === 'webtoon') {
       const preloadAdjacent = (index: number) => {
+        const pageList = readValue(pages);
         [index - 1, index + 1].forEach((adjacentIndex) => {
-          if (adjacentIndex < 0 || adjacentIndex >= pages.length) return;
+          if (adjacentIndex < 0 || adjacentIndex >= pageList.length) return;
           if (loadedImagesRef.current.has(adjacentIndex)) return;
           if (imagesLoadingRef.current.has(adjacentIndex)) return;
           if (!shouldLoadIndexNow(adjacentIndex)) return;
@@ -243,40 +246,45 @@ export function useReaderImageLoading({
 
       setTimeout(() => preloadAdjacent(pageIndex), 100);
     }
-  }, [pages.length, readingMode, shouldLoadIndexNow]);
+  };
 
-  useEffect(() => {
-    if (pages.length === 0) return;
+  createTrackedEffect(() => {
+    const pageList = readValue(pages);
+    if (pageList.length === 0) return;
 
-    const prioritySet = new Set(priorityIndices ?? [currentPage]);
+    const current = readValue(currentPage);
+    const mode = readValue(readingMode);
+    const loaded = loadedImages();
+    const prioritySet = new Set(readValue(priorityIndices ?? [current]));
+    const visible = readValue(visibleRange);
     const isPriorityReady = () => {
       for (const idx of prioritySet) {
-        if (idx < 0 || idx >= pages.length) continue;
-        const page = pages[idx];
+        if (idx < 0 || idx >= pageList.length) continue;
+        const page = pageList[idx];
         // HTML pages are handled by useReaderHtmlPages; don't block image/video preloading on them.
         if (page?.type === 'html') continue;
-        if (!loadedImages.has(idx)) return false;
+        if (!loaded.has(idx)) return false;
       }
       return true;
     };
 
-    if (readingMode === 'webtoon') {
+    if (mode === 'webtoon') {
       const preloadRange = 2;
       setImagesLoading((prev) => {
         const updated = new Set(prev);
         const priorityReady = isPriorityReady();
 
-        for (let i = Math.max(0, currentPage - preloadRange); i <= Math.min(pages.length - 1, currentPage + preloadRange); i++) {
-          if (!loadedImages.has(i)) {
+        for (let i = Math.max(0, current - preloadRange); i <= Math.min(pageList.length - 1, current + preloadRange); i++) {
+          if (!loaded.has(i)) {
             if (!shouldLoadIndexNow(i)) continue;
-            if (pages[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
+            if (pageList[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
           }
         }
 
-        for (let i = visibleRange.start; i <= visibleRange.end; i++) {
-          if (i >= 0 && i < pages.length && !loadedImages.has(i)) {
+        for (let i = visible.start; i <= visible.end; i++) {
+          if (i >= 0 && i < pageList.length && !loaded.has(i)) {
             if (!shouldLoadIndexNow(i)) continue;
-            if (pages[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
+            if (pageList[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
           }
         }
 
@@ -301,13 +309,13 @@ export function useReaderImageLoading({
         const priorityReady = isPriorityReady();
 
         for (
-          let i = Math.max(0, currentPage - preloadBefore);
-          i <= Math.min(pages.length - 1, currentPage + preloadAfter);
+          let i = Math.max(0, current - preloadBefore);
+          i <= Math.min(pageList.length - 1, current + preloadAfter);
           i++
         ) {
-          if (!loadedImages.has(i)) {
+          if (!loaded.has(i)) {
             if (!shouldLoadIndexNow(i)) continue;
-            if (pages[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
+            if (pageList[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
           }
         }
 
@@ -324,20 +332,13 @@ export function useReaderImageLoading({
         return updated;
       });
     }
-  }, [
-    currentPage,
-    priorityIndices,
-    readingMode,
-    pages,
-    loadedImages,
-    visibleRange.start,
-    visibleRange.end,
-    shouldLoadIndexNow,
-    isIndexDesiredNow,
-  ]);
+  });
 
-  useEffect(() => {
-    if (readingMode !== 'webtoon') return;
+  createTrackedEffect(() => {
+    const mode = readValue(readingMode);
+    if (mode !== 'webtoon') return;
+    const length = pagesLength();
+    const visible = readValue(visibleRange);
 
     observerRef.current = new IntersectionObserver(
       (entries) => {
@@ -354,8 +355,9 @@ export function useReaderImageLoading({
               return updated;
             });
 
+            const pageList = pagesRef.current;
             [index - 1, index + 1].forEach((adjacentIndex) => {
-              if (adjacentIndex < 0 || adjacentIndex >= pages.length) return;
+              if (adjacentIndex < 0 || adjacentIndex >= pageList.length) return;
               if (loadedImagesRef.current.has(adjacentIndex)) return;
               if (imagesLoadingRef.current.has(adjacentIndex)) return;
               if (!shouldLoadIndexNow(adjacentIndex)) return;
@@ -375,7 +377,7 @@ export function useReaderImageLoading({
 
     imageRefs.current.forEach((img, index) => {
       if (!img) return;
-      if (index < visibleRange.start || index > visibleRange.end) return;
+      if (index < visible.start || index > visible.end) return;
       img.dataset.index = index.toString();
       observerRef.current?.observe(img);
     });
@@ -383,35 +385,42 @@ export function useReaderImageLoading({
     return () => {
       observerRef.current?.disconnect();
     };
-  }, [readingMode, pages.length, visibleRange.end, visibleRange.start, imageRefs, shouldLoadIndexNow]);
+  });
 
   // Resolve source pages on-demand via page URL (backend uses path as resource key)
-  const resolvingPagesRef = useRef<Set<number>>(new Set());
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const resolvingPagesRef = { current: new Set<number>() };
+  const abortControllerRef: { current: AbortController | null } = { current: null };
 
   // Create/re-create AbortController on each render cycle (covers all in-flight resolutions)
-  useEffect(() => {
+  createTrackedEffect(() => {
+    readValue(sourceId);
     abortControllerRef.current = new AbortController();
     const controller = abortControllerRef.current;
     return () => {
       controller.abort();
       abortControllerRef.current = null;
     };
-  }, [sourceId]);
+  });
 
-  useEffect(() => {
-    if (!sourceId || !ArchiveService.isSourceId(sourceId)) return;
-    if (pages.length === 0) return;
+  createTrackedEffect(() => {
+    const currentSourceId = readValue(sourceId);
+    if (!currentSourceId || !ArchiveService.isSourceId(currentSourceId)) return;
+    const pageList = readValue(pages);
+    if (pageList.length === 0) return;
+    const loadingSet = imagesLoading();
+    const cached = cachedPages();
+    const loaded = loadedImages();
+    void loaded;
 
     const controller = abortControllerRef.current;
-    const signal = controller?.signal;
+    void controller;
 
-    for (const pageIndex of Array.from(imagesLoading)) {
+    for (const pageIndex of Array.from(loadingSet)) {
       if (resolvingPagesRef.current.has(pageIndex)) continue;
-      if (loadedImages.has(pageIndex)) continue;
-      if (cachedPages[pageIndex]) continue;
+      if (loaded.has(pageIndex)) continue;
+      if (cached[pageIndex]) continue;
 
-      const page = pages[pageIndex];
+      const page = pageList[pageIndex];
       if (!page) continue;
       const source = ArchiveService.getPageSource(page);
       if (!source) continue;
@@ -426,7 +435,7 @@ export function useReaderImageLoading({
 
       resolvingPagesRef.current.add(pageIndex);
 
-      const resolvedUrl = `/api/archives/${encodeURIComponent(sourceId)}/page?path=${encodeURIComponent(pagePath)}`;
+      const resolvedUrl = `/api/archives/${encodeURIComponent(currentSourceId)}/page?path=${encodeURIComponent(pagePath)}`;
       setCachedPages((prev) => {
         const next = [...prev];
         next[pageIndex] = resolvedUrl;
@@ -439,14 +448,20 @@ export function useReaderImageLoading({
       });
       resolvingPagesRef.current.delete(pageIndex);
     }
-  }, [imagesLoading, pages, cachedPages, loadedImages, sourceId, handleImageError]);
+  });
 
   return {
-    cachedPages,
+    get cachedPages() {
+      return cachedPages();
+    },
     setCachedPages,
-    imagesLoading,
+    get imagesLoading() {
+      return imagesLoading();
+    },
     setImagesLoading,
-    loadedImages,
+    get loadedImages() {
+      return loadedImages();
+    },
     setLoadedImages,
     handleImageLoad,
     handleImageError,

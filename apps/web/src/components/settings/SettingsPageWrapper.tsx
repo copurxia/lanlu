@@ -1,182 +1,166 @@
-'use client';
-
-import { ReactNode, useEffect } from 'react';
+import { Show, createTrackedEffect } from 'solid-js';
 import { Card, CardContent } from '@/components/ui/card';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw } from '@lucide/solid';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 
 interface SettingsPageWrapperProps {
   title: string;
   description?: string;
-  icon?: ReactNode;
+  icon?: any;
   loading?: boolean;
   requireAuth?: boolean;
   requireAdmin?: boolean;
-  children: ReactNode;
-  actions?: ReactNode;
+  children: any;
+  actions?: any;
   empty?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
-  emptyIcon?: ReactNode;
+  emptyIcon?: any;
 }
 
-export function SettingsPageWrapper({
-  title,
-  description,
-  icon,
-  loading = false,
-  requireAuth = true,
-  requireAdmin = false,
-  children,
-  actions,
-  empty = false,
-  emptyTitle,
-  emptyDescription,
-  emptyIcon
-}: SettingsPageWrapperProps) {
+export function SettingsPageWrapper(props: SettingsPageWrapperProps) {
   const { t } = useLanguage();
-  const { isAuthenticated, user, userStatus, ensureMe } = useAuth();
+  const auth = useAuth();
 
-  useEffect(() => {
-    if (!requireAdmin || !isAuthenticated) {
+  createTrackedEffect(() => {
+    if (!props.requireAdmin || !auth.isAuthenticated) {
       return;
     }
-    if (userStatus === 'loading' || userStatus === 'error') {
-      void ensureMe().catch(() => {});
+    if (auth.userStatus === 'loading' || auth.userStatus === 'error') {
+      void auth.ensureMe().catch(() => {});
     }
-  }, [ensureMe, isAuthenticated, requireAdmin, userStatus]);
+  });
 
-  // 未登录且需要认证
-  if (requireAuth && !isAuthenticated) {
-    return (
-      <div className="space-y-6">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            {icon}
-            {title}
-          </h2>
-          {description && <p className="text-sm text-muted-foreground">{t('auth.loginToManageTokens')}</p>}
-        </div>
-        <Card>
-          <CardContent className="pt-6 space-y-4">
-            <div className="text-center text-muted-foreground">
-              {t('common.unauthorized')}
-            </div>
-          </CardContent>
-        </Card>
+  const Header = (headerProps: { showActions?: boolean }) => (
+    <div class="flex items-center justify-between">
+      <div class="space-y-1">
+        <h2 class="text-xl font-semibold flex items-center gap-2">
+          {props.icon}
+          {props.title}
+        </h2>
+        <Show when={props.description}>
+          <p class="text-sm text-muted-foreground">{props.description}</p>
+        </Show>
       </div>
-    );
-  }
-
-  if (requireAdmin && (userStatus === 'loading')) {
-    return (
-      <div className="space-y-6">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            {icon}
-            {title}
-          </h2>
-          {description && <p className="text-sm text-muted-foreground">{description}</p>}
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-center h-64">
-              <RefreshCw className="w-8 h-8 animate-spin text-muted-foreground" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  // 需要管理员权限但用户不是管理员
-  if (requireAdmin && !user?.isAdmin) {
-    return (
-      <div className="space-y-6">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            {icon}
-            {title}
-          </h2>
-          {description && <p className="text-sm text-muted-foreground">{description}</p>}
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-center text-muted-foreground">
-              {t('common.accessDenied')}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  // 加载中
-  if (loading) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              {icon}
-              {title}
-            </h2>
-            {description && <p className="text-sm text-muted-foreground">{description}</p>}
-          </div>
-          {actions}
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-center h-64">
-              <RefreshCw className="w-8 h-8 animate-spin text-muted-foreground" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  // 空状态
-  if (empty) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              {icon}
-              {title}
-            </h2>
-            {description && <p className="text-sm text-muted-foreground">{description}</p>}
-          </div>
-          {actions}
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-center py-12">
-              {emptyIcon}
-              {emptyTitle && <p className="mt-4 text-muted-foreground">{emptyTitle}</p>}
-              {emptyDescription && <p className="text-sm text-muted-foreground mt-2">{emptyDescription}</p>}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+      <Show when={headerProps.showActions}>{props.actions}</Show>
+    </div>
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            {icon}
-            {title}
-          </h2>
-          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+    <Show
+      when={!props.requireAuth || auth.isAuthenticated}
+      fallback={
+        <div class="space-y-6">
+          <div class="space-y-1">
+            <h2 class="text-xl font-semibold flex items-center gap-2">
+              {props.icon}
+              {props.title}
+            </h2>
+            <Show when={props.description}>
+              <p class="text-sm text-muted-foreground">{t('auth.loginToManageTokens')}</p>
+            </Show>
+          </div>
+          <Card>
+            <CardContent class="pt-6 space-y-4">
+              <div class="text-center text-muted-foreground">
+                {t('common.unauthorized')}
+              </div>
+            </CardContent>
+          </Card>
         </div>
-        {actions}
-      </div>
-      {children}
-    </div>
+      }
+    >
+      <Show
+        when={!(props.requireAdmin && auth.userStatus === 'loading')}
+        fallback={
+          <div class="space-y-6">
+            <div class="space-y-1">
+              <h2 class="text-xl font-semibold flex items-center gap-2">
+                {props.icon}
+                {props.title}
+              </h2>
+              <Show when={props.description}>
+                <p class="text-sm text-muted-foreground">{props.description}</p>
+              </Show>
+            </div>
+            <Card>
+              <CardContent class="pt-6">
+                <div class="flex items-center justify-center h-64">
+                  <RefreshCw class="w-8 h-8 animate-spin text-muted-foreground" />
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        }
+      >
+        <Show
+          when={!(props.requireAdmin && !auth.user?.isAdmin)}
+          fallback={
+            <div class="space-y-6">
+              <div class="space-y-1">
+                <h2 class="text-xl font-semibold flex items-center gap-2">
+                  {props.icon}
+                  {props.title}
+                </h2>
+                <Show when={props.description}>
+                  <p class="text-sm text-muted-foreground">{props.description}</p>
+                </Show>
+              </div>
+              <Card>
+                <CardContent class="pt-6">
+                  <div class="text-center text-muted-foreground">
+                    {t('common.accessDenied')}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          }
+        >
+          <Show
+            when={!props.loading}
+            fallback={
+              <div class="space-y-6">
+                <Header showActions />
+                <Card>
+                  <CardContent class="pt-6">
+                    <div class="flex items-center justify-center h-64">
+                      <RefreshCw class="w-8 h-8 animate-spin text-muted-foreground" />
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            }
+          >
+            <Show
+              when={!props.empty}
+              fallback={
+                <div class="space-y-6">
+                  <Header showActions />
+                  <Card>
+                    <CardContent class="pt-6">
+                      <div class="text-center py-12">
+                        {props.emptyIcon}
+                        <Show when={props.emptyTitle}>
+                          <p class="mt-4 text-muted-foreground">{props.emptyTitle}</p>
+                        </Show>
+                        <Show when={props.emptyDescription}>
+                          <p class="text-sm text-muted-foreground mt-2">{props.emptyDescription}</p>
+                        </Show>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+              }
+            >
+              <div class="space-y-6">
+                <Header showActions />
+                {props.children}
+              </div>
+            </Show>
+          </Show>
+        </Show>
+      </Show>
+    </Show>
   );
 }

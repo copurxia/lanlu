@@ -1,6 +1,4 @@
-"use client"
-
-import * as React from 'react'
+import { createSignal, createTrackedEffect, onSettled, Show } from 'solid-js'
 import { ArchiveMetadataEditDialog } from '@/components/archive/ArchiveMetadataEditDialog'
 import type { BaseMediaCardType } from '@/components/ui/base-media-card.types'
 import { useConfirmContext } from '@/contexts/ConfirmProvider'
@@ -45,63 +43,51 @@ type BaseMediaCardEditControllerProps = {
   isRemovingArchiveId?: string | null
 }
 
-export function BaseMediaCardEditController({
-  id,
-  initialSummary,
-  initialTags,
-  initialTitle,
-  onOpenChange,
-  onSaved,
-  thumbnailAssetId,
-  type,
-  archives,
-  onArchiveEdit,
-  onArchiveRemove,
-  isRemovingArchiveId,
-}: BaseMediaCardEditControllerProps) {
-  const { t, language } = useLanguage()
+export function BaseMediaCardEditController(props: BaseMediaCardEditControllerProps) {
+  const languageContext = useLanguage()
+  const t = languageContext.t
   const { error: showError } = useToast()
   const { confirm } = useConfirmContext()
-  const [editSaving, setEditSaving] = React.useState(false)
-  const [editTitle, setEditTitle] = React.useState(initialTitle)
-  const [editSummary, setEditSummary] = React.useState(initialSummary)
-  const [editTags, setEditTags] = React.useState<string[]>(() => splitMetadataTagList(initialTags))
-  const [editCover, setEditCover] = React.useState('')
-  const [editBackdrop, setEditBackdrop] = React.useState('')
-  const [editClearlogo, setEditClearlogo] = React.useState('')
-  const [editAssetCoverId, setEditAssetCoverId] = React.useState('')
-  const [editAssetBackdropId, setEditAssetBackdropId] = React.useState('')
-  const [editAssetClearlogoId, setEditAssetClearlogoId] = React.useState('')
-  const [coverUploading, setCoverUploading] = React.useState(false)
-  const [backdropUploading, setBackdropUploading] = React.useState(false)
-  const [clearlogoUploading, setClearlogoUploading] = React.useState(false)
-  const [metadataPlugins, setMetadataPlugins] = React.useState<Plugin[]>([])
-  const [selectedMetadataPlugin, setSelectedMetadataPlugin] = React.useState('')
-  const [metadataPluginParam, setMetadataPluginParam] = React.useState('')
-  const [isMetadataPluginRunning, setIsMetadataPluginRunning] = React.useState(false)
-  const [metadataPluginProgress, setMetadataPluginProgress] = React.useState<number | null>(null)
-  const [metadataPluginMessage, setMetadataPluginMessage] = React.useState('')
-  const [metadataArchivePatches, setMetadataArchivePatches] = React.useState<TankoubonMemberMetadataPatch[]>([])
-  const [metadataPreviewPages, setMetadataPreviewPages] = React.useState<MetadataPagePatch[]>([])
-  const [archivePages, setArchivePages] = React.useState<MetadataPagePatch[]>([])
-  const [rpcSelectTaskId, setRpcSelectTaskId] = React.useState<number | null>(null)
-  const [rpcSelectRequest, setRpcSelectRequest] = React.useState<RpcSelectRequest | null>(null)
-  const [rpcSelectSelectedIndex, setRpcSelectSelectedIndex] = React.useState<number | null>(null)
-  const [rpcSelectRemainingSeconds, setRpcSelectRemainingSeconds] = React.useState<number | null>(null)
-  const resolvedRpcSelectRequestIdsRef = React.useRef<Set<string>>(new Set())
-  const [internalArchives, setInternalArchives] = React.useState<Archive[]>([])
-  const [editingArchive, setEditingArchive] = React.useState<Archive | null>(null)
-  const [internalRemovingArchiveId, setInternalRemovingArchiveId] = React.useState<string | null>(null)
-  const isArchivesControlled = archives !== undefined
+  const [editSaving, setEditSaving] = createSignal(false)
+  const [editTitle, setEditTitle] = createSignal(props.initialTitle)
+  const [editSummary, setEditSummary] = createSignal(props.initialSummary)
+  const [editTags, setEditTags] = createSignal<string[]>(splitMetadataTagList(props.initialTags))
+  const [editCover, setEditCover] = createSignal('')
+  const [editBackdrop, setEditBackdrop] = createSignal('')
+  const [editClearlogo, setEditClearlogo] = createSignal('')
+  const [editAssetCoverId, setEditAssetCoverId] = createSignal('')
+  const [editAssetBackdropId, setEditAssetBackdropId] = createSignal('')
+  const [editAssetClearlogoId, setEditAssetClearlogoId] = createSignal('')
+  const [coverUploading, setCoverUploading] = createSignal(false)
+  const [backdropUploading, setBackdropUploading] = createSignal(false)
+  const [clearlogoUploading, setClearlogoUploading] = createSignal(false)
+  const [metadataPlugins, setMetadataPlugins] = createSignal<Plugin[]>([])
+  const [selectedMetadataPlugin, setSelectedMetadataPlugin] = createSignal('')
+  const [metadataPluginParam, setMetadataPluginParam] = createSignal('')
+  const [isMetadataPluginRunning, setIsMetadataPluginRunning] = createSignal(false)
+  const [metadataPluginProgress, setMetadataPluginProgress] = createSignal<number | null>(null)
+  const [metadataPluginMessage, setMetadataPluginMessage] = createSignal('')
+  const [metadataArchivePatches, setMetadataArchivePatches] = createSignal<TankoubonMemberMetadataPatch[]>([])
+  const [metadataPreviewPages, setMetadataPreviewPages] = createSignal<MetadataPagePatch[]>([])
+  const [archivePages, setArchivePages] = createSignal<MetadataPagePatch[]>([])
+  const [rpcSelectTaskId, setRpcSelectTaskId] = createSignal<number | null>(null)
+  const [rpcSelectRequest, setRpcSelectRequest] = createSignal<RpcSelectRequest | null>(null)
+  const [rpcSelectSelectedIndex, setRpcSelectSelectedIndex] = createSignal<number | null>(null)
+  const [rpcSelectRemainingSeconds, setRpcSelectRemainingSeconds] = createSignal<number | null>(null)
+  const resolvedRpcSelectRequestIds = new Set<string>()
+  const [internalArchives, setInternalArchives] = createSignal<Archive[]>([])
+  const [editingArchive, setEditingArchive] = createSignal<Archive | null>(null)
+  const [internalRemovingArchiveId, setInternalRemovingArchiveId] = createSignal<string | null>(null)
+  const isArchivesControlled = () => props.archives !== undefined
 
-  const clearRpcSelectState = React.useCallback(() => {
+  const clearRpcSelectState = () => {
     setRpcSelectRequest(null)
     setRpcSelectTaskId(null)
     setRpcSelectSelectedIndex(null)
     setRpcSelectRemainingSeconds(null)
-  }, [])
+  }
 
-  React.useEffect(() => {
+  onSettled(() => {
     let cancelled = false
 
     ;(async () => {
@@ -120,11 +106,11 @@ export function BaseMediaCardEditController({
     return () => {
       cancelled = true
     }
-  }, [])
+  })
 
-  React.useEffect(() => {
-    if (!rpcSelectRequest || rpcSelectRemainingSeconds == null) return
-    if (rpcSelectRemainingSeconds <= 0) {
+  createTrackedEffect(() => {
+    if (!rpcSelectRequest() || rpcSelectRemainingSeconds() == null) return
+    if ((rpcSelectRemainingSeconds() as number) <= 0) {
       clearRpcSelectState()
       return
     }
@@ -137,9 +123,14 @@ export function BaseMediaCardEditController({
     }, 1000)
 
     return () => window.clearTimeout(timer)
-  }, [clearRpcSelectState, rpcSelectRemainingSeconds, rpcSelectRequest])
+  })
 
-  React.useEffect(() => {
+  createTrackedEffect(() => {
+    const id = props.id
+    const thumbnailAssetId = props.thumbnailAssetId
+    const type = props.type
+    const language = languageContext.language
+    const archivesControlled = props.archives !== undefined
     const fallbackCoverId =
       typeof thumbnailAssetId === 'number' && Number.isFinite(thumbnailAssetId) && thumbnailAssetId > 0
         ? String(Math.trunc(thumbnailAssetId))
@@ -189,7 +180,7 @@ export function BaseMediaCardEditController({
         setEditAssetBackdropId(String(tank.assets?.backdrop || ''))
         setEditAssetClearlogoId(String(tank.assets?.clearlogo || ''))
 
-        if (!isArchivesControlled) {
+        if (!archivesControlled) {
           try {
             const result = await ArchiveService.search({
               tankoubon_id: id,
@@ -217,13 +208,13 @@ export function BaseMediaCardEditController({
     return () => {
       cancelled = true
     }
-  }, [id, thumbnailAssetId, type, language, isArchivesControlled])
+  })
 
-  const emitRefresh = React.useCallback(() => {
+  const emitRefresh = () => {
     appEvents.emit(AppEvents.ARCHIVES_REFRESH)
-  }, [])
+  }
 
-  const handleInternalArchiveRemove = React.useCallback(async (archive: Archive) => {
+  const handleInternalArchiveRemove = async (archive: Archive) => {
     if (!archive.arcid) return
     const confirmed = await confirm({
       title: t('tankoubon.removeArchiveConfirmTitle'),
@@ -236,45 +227,50 @@ export function BaseMediaCardEditController({
 
     setInternalRemovingArchiveId(archive.arcid)
     try {
-      await TankoubonService.removeArchiveFromTankoubon(id, archive.arcid)
+      await TankoubonService.removeArchiveFromTankoubon(props.id, archive.arcid)
       setInternalArchives((prev) => prev.filter((a) => a.arcid !== archive.arcid))
       emitRefresh()
     } catch (error) {
-      logger.operationFailed('remove archive from tankoubon', error, { id, archiveId: archive.arcid })
+      logger.operationFailed('remove archive from tankoubon', error, { id: props.id, archiveId: archive.arcid })
       showError(extractApiError(error, t('common.error')))
     } finally {
       setInternalRemovingArchiveId(null)
     }
-  }, [confirm, emitRefresh, id, showError, t])
+  }
 
-  const submitRpcSelect = React.useCallback(async () => {
-    if (rpcSelectTaskId == null || !rpcSelectRequest || rpcSelectSelectedIndex == null) return
-    const requestId = rpcSelectRequest.request_id
-    const ok = await TaskPoolService.respondRpcSelect(rpcSelectTaskId, requestId, rpcSelectSelectedIndex)
-    resolvedRpcSelectRequestIdsRef.current.add(requestId)
+  const submitRpcSelect = async () => {
+    const taskId = rpcSelectTaskId()
+    const request = rpcSelectRequest()
+    const selectedIndex = rpcSelectSelectedIndex()
+    if (taskId == null || !request || selectedIndex == null) return
+    const requestId = request.request_id
+    const ok = await TaskPoolService.respondRpcSelect(taskId, requestId, selectedIndex)
+    resolvedRpcSelectRequestIds.add(requestId)
     if (!ok) {
       showError('提交选择失败，可能请求已过期')
       clearRpcSelectState()
       return
     }
     clearRpcSelectState()
-  }, [clearRpcSelectState, rpcSelectRequest, rpcSelectSelectedIndex, rpcSelectTaskId, showError])
+  }
 
-  const abortRpcSelect = React.useCallback(async () => {
-    if (rpcSelectTaskId == null || !rpcSelectRequest) return
-    const requestId = rpcSelectRequest.request_id
-    const ok = await TaskPoolService.abortRpcSelect(rpcSelectTaskId, requestId)
-    resolvedRpcSelectRequestIdsRef.current.add(requestId)
+  const abortRpcSelect = async () => {
+    const taskId = rpcSelectTaskId()
+    const request = rpcSelectRequest()
+    if (taskId == null || !request) return
+    const requestId = request.request_id
+    const ok = await TaskPoolService.abortRpcSelect(taskId, requestId)
+    resolvedRpcSelectRequestIds.add(requestId)
     if (!ok) {
       showError('放弃选择失败，可能请求已过期')
       clearRpcSelectState()
       return
     }
     clearRpcSelectState()
-  }, [clearRpcSelectState, rpcSelectRequest, rpcSelectTaskId, showError])
+  }
 
-  const uploadMetadataAsset = React.useCallback((slot: 'cover' | 'backdrop' | 'clearlogo') => {
-    if (editSaving || isMetadataPluginRunning) return
+  const uploadMetadataAsset = (slot: 'cover' | 'backdrop' | 'clearlogo') => {
+    if (editSaving() || isMetadataPluginRunning()) return
 
     const input = document.createElement('input')
     input.type = 'file'
@@ -294,8 +290,8 @@ export function BaseMediaCardEditController({
     }
 
     input.onchange = async (event) => {
-      const nativeEvent = event as unknown as React.ChangeEvent<HTMLInputElement>
-      const file = nativeEvent.target.files?.[0]
+      const target = event.target as HTMLInputElement | null
+      const file = target?.files?.[0]
       if (!file) {
         document.body.removeChild(input)
         return
@@ -337,7 +333,7 @@ export function BaseMediaCardEditController({
           setEditClearlogo('')
         }
       } catch (error) {
-        logger.operationFailed('upload metadata asset from card', error, { id, slot, type })
+        logger.operationFailed('upload metadata asset from card', error, { id: props.id, slot, type: props.type })
         showError(extractApiError(error, t('archive.assetUploadFailed')))
       } finally {
         setUploading(false)
@@ -347,73 +343,88 @@ export function BaseMediaCardEditController({
 
     document.body.appendChild(input)
     input.click()
-  }, [editSaving, id, isMetadataPluginRunning, showError, t, type])
+  }
 
-  const runMetadataPlugin = React.useCallback(async () => {
-    if (!selectedMetadataPlugin) {
+  const runMetadataPlugin = async () => {
+    const plugin = selectedMetadataPlugin()
+    if (!plugin) {
       showError(t('archive.metadataPluginSelectRequired'))
       return
     }
 
+    const currentId = props.id
+    const currentType = props.type
+    const initialTitleValue = props.initialTitle
+    const tags = editTags()
+    const title = editTitle()
+    const summary = editSummary()
+    const cover = editCover()
+    const backdrop = editBackdrop()
+    const clearlogo = editClearlogo()
+    const coverId = editAssetCoverId()
+    const backdropId = editAssetBackdropId()
+    const clearlogoId = editAssetClearlogoId()
+    const param = metadataPluginParam()
+    const patches = metadataArchivePatches()
+
     setIsMetadataPluginRunning(true)
     setMetadataPluginProgress(0)
     setMetadataPluginMessage(t('archive.metadataPluginEnqueued'))
-    resolvedRpcSelectRequestIdsRef.current.clear()
+    resolvedRpcSelectRequestIds.clear()
     clearRpcSelectState()
 
     try {
-      const metadataTags = normalizeMetadataPluginTags(editTags)
-      const targetType = type === 'archive' ? 'archive' : 'tankoubon'
+      const metadataTags = normalizeMetadataPluginTags(tags)
+      const targetType = currentType === 'archive' ? 'archive' : 'tankoubon'
       const rootAssets = buildMetadataAssetInputs(
         {
-          cover: editCover || undefined,
-          backdrop: editBackdrop || undefined,
-          clearlogo: editClearlogo || undefined,
+          cover: cover || undefined,
+          backdrop: backdrop || undefined,
+          clearlogo: clearlogo || undefined,
         },
         {
-          cover: parseMetadataAssetId(editAssetCoverId),
-          backdrop: parseMetadataAssetId(editAssetBackdropId),
-          clearlogo: parseMetadataAssetId(editAssetClearlogoId),
+          cover: parseMetadataAssetId(coverId),
+          backdrop: parseMetadataAssetId(backdropId),
+          clearlogo: parseMetadataAssetId(clearlogoId),
         }
       ) || []
       const finalTask = await ArchiveService.runMetadataPluginForTarget(
         targetType,
-        id,
-        selectedMetadataPlugin,
-        metadataPluginParam,
+        currentId,
+        plugin,
+        param,
         {
           onUpdate: (task) => {
             setMetadataPluginProgress(typeof task.progress === 'number' ? task.progress : 0)
             setMetadataPluginMessage(task.message || '')
 
             const request = parseMetadataPluginRpcSelectRequest(task.message || '')
-            if (!request || resolvedRpcSelectRequestIdsRef.current.has(request.request_id)) return
+            if (!request || resolvedRpcSelectRequestIds.has(request.request_id)) return
 
             setRpcSelectTaskId(task.id)
-            setRpcSelectRequest((current) => {
-              if (current?.request_id === request.request_id) return current
-              const defaultIndex = typeof request.default_index === 'number' ? request.default_index : 0
-              setRpcSelectSelectedIndex(defaultIndex >= 0 && defaultIndex < request.options.length ? defaultIndex : 0)
-              const timeout =
-                typeof request.timeout_seconds === 'number' && request.timeout_seconds > 0
-                  ? Math.floor(request.timeout_seconds)
-                  : 90
-              setRpcSelectRemainingSeconds(timeout)
-              return request
-            })
+            const currentRequest = rpcSelectRequest()
+            if (currentRequest?.request_id === request.request_id) return
+            const defaultIndex = typeof request.default_index === 'number' ? request.default_index : 0
+            setRpcSelectSelectedIndex(defaultIndex >= 0 && defaultIndex < request.options.length ? defaultIndex : 0)
+            const timeout =
+              typeof request.timeout_seconds === 'number' && request.timeout_seconds > 0
+                ? Math.floor(request.timeout_seconds)
+                : 90
+            setRpcSelectRemainingSeconds(timeout)
+            setRpcSelectRequest(request)
           },
         },
         {
           writeBack: false,
           metadata: {
-            title: editTitle.trim() || initialTitle,
+            title: title.trim() || initialTitleValue,
             type: targetType === 'tankoubon' ? 1 : 0,
-            description: editSummary.trim(),
+            description: summary.trim(),
             tags: metadataTags,
             assets: rootAssets,
             children:
-              type === 'tankoubon'
-                ? metadataArchivePatches.map((item) => ({
+              currentType === 'tankoubon'
+                ? patches.map((item) => ({
                     title: String(item.title || '').trim(),
                     type: 0,
                     description: String(item.summary || item.description || '').trim(),
@@ -450,99 +461,97 @@ export function BaseMediaCardEditController({
       if (nextData.title.trim()) setEditTitle(nextData.title.trim())
       setEditSummary(nextData.summary)
       setEditTags(nextData.tags)
-      applyAssetPreviewValue(nextData.cover, setEditCover, setEditAssetCoverId)
-      applyAssetPreviewValue(nextData.backdrop, setEditBackdrop, setEditAssetBackdropId)
-      applyAssetPreviewValue(nextData.clearlogo, setEditClearlogo, setEditAssetClearlogoId)
+      applyAssetPreviewValue(nextData.cover, (value) => setEditCover(value), (value) => setEditAssetCoverId(value))
+      applyAssetPreviewValue(nextData.backdrop, (value) => setEditBackdrop(value), (value) => setEditAssetBackdropId(value))
+      applyAssetPreviewValue(nextData.clearlogo, (value) => setEditClearlogo(value), (value) => setEditAssetClearlogoId(value))
 
-      if (type === 'archive') {
+      if (currentType === 'archive') {
         setMetadataPreviewPages(nextData.pages)
       }
-      if (type === 'tankoubon') {
+      if (currentType === 'tankoubon') {
         setMetadataArchivePatches(normalizeMetadataPluginChildren(nextData.children))
       }
 
       setMetadataPluginMessage(t('archive.metadataPluginCompleted'))
       setMetadataPluginProgress(100)
     } catch (error) {
-      logger.operationFailed('run metadata plugin (card)', error, { id, type })
+      logger.operationFailed('run metadata plugin (card)', error, { id: currentId, type: currentType })
       showError(extractApiError(error, t('archive.metadataPluginFailed')))
     } finally {
       setIsMetadataPluginRunning(false)
       clearRpcSelectState()
     }
-  }, [
-    clearRpcSelectState,
-    editAssetBackdropId,
-    editAssetClearlogoId,
-    editAssetCoverId,
-    editBackdrop,
-    editClearlogo,
-    editCover,
-    editSummary,
-    editTags,
-    editTitle,
-    id,
-    initialTitle,
-    metadataArchivePatches,
-    metadataPluginParam,
-    selectedMetadataPlugin,
-    showError,
-    t,
-    type,
-  ])
+  }
 
-  const handleSaveEdit = React.useCallback(async () => {
-    if (editSaving) return
+  const handleSaveEdit = async () => {
+    if (editSaving()) return
 
-    const nextTitle = editTitle.trim()
-    if (type === 'tankoubon' && !nextTitle) {
+    const currentId = props.id
+    const currentType = props.type
+    const initialTitleValue = props.initialTitle
+    const nextTitle = editTitle().trim()
+    if (currentType === 'tankoubon' && !nextTitle) {
       showError(t('tankoubon.nameRequired'))
       return
     }
 
+    const tags = editTags()
+    const summary = editSummary()
+    const cover = editCover()
+    const backdrop = editBackdrop()
+    const clearlogo = editClearlogo()
+    const coverId = editAssetCoverId()
+    const backdropId = editAssetBackdropId()
+    const clearlogoId = editAssetClearlogoId()
+    const previewPages = metadataPreviewPages()
+    const patches = metadataArchivePatches()
+    const plugin = selectedMetadataPlugin()
+    const savedHandler = props.onSaved
+    const openChangeHandler = props.onOpenChange
+
     setEditSaving(true)
     try {
-      const nextTags = normalizeMetadataPluginTags(editTags)
-      const nextSummary = editSummary.trim()
+      const nextTags = normalizeMetadataPluginTags(tags)
+      const nextSummary = summary.trim()
       const assetIds = {
-        cover: parseMetadataAssetId(editAssetCoverId),
-        backdrop: parseMetadataAssetId(editAssetBackdropId),
-        clearlogo: parseMetadataAssetId(editAssetClearlogoId),
+        cover: parseMetadataAssetId(coverId),
+        backdrop: parseMetadataAssetId(backdropId),
+        clearlogo: parseMetadataAssetId(clearlogoId),
       }
 
-      if (type === 'archive') {
-        await ArchiveService.updateMetadata(id, {
-          title: nextTitle || initialTitle,
+      if (currentType === 'archive') {
+        await ArchiveService.updateMetadata(currentId, {
+          title: nextTitle || initialTitleValue,
           type: 0,
           description: nextSummary,
           tags: nextTags,
           assets: buildMetadataAssetInputs(
             {
-              cover: editCover || undefined,
-              backdrop: editBackdrop || undefined,
-              clearlogo: editClearlogo || undefined,
+              cover: cover || undefined,
+              backdrop: backdrop || undefined,
+              clearlogo: clearlogo || undefined,
             },
             assetIds
           ),
-          pages: metadataPreviewPages.length > 0 ? metadataPreviewPages : undefined,
-          metadata_namespace: selectedMetadataPlugin || undefined,
+          pages: previewPages.length > 0 ? previewPages : undefined,
+          metadata_namespace: plugin || undefined,
         })
       } else {
-        await TankoubonService.updateMetadata(id, {
+        await TankoubonService.updateMetadata(currentId, {
           title: nextTitle,
           type: 1,
           description: nextSummary,
           tags: nextTags,
           assets: buildMetadataAssetInputs(
             {
-              cover: editCover || undefined,
-              backdrop: editBackdrop || undefined,
-              clearlogo: editClearlogo || undefined,
+              cover: cover || undefined,
+              backdrop: backdrop || undefined,
+              clearlogo: clearlogo || undefined,
             },
             assetIds
           ),
-          metadata_namespace: selectedMetadataPlugin || undefined,
-          children: metadataArchivePatches.map((item) => ({
+          metadata_namespace: plugin || undefined,
+          children: patches.map((item) => ({
             title: String(item.title || '').trim(),
             type: 0,
             description: String(item.summary || item.description || '').trim(),
@@ -560,136 +569,122 @@ export function BaseMediaCardEditController({
         })
       }
 
-      onSaved({
-        title: nextTitle || initialTitle,
+      savedHandler({
+        title: nextTitle || initialTitleValue,
         summary: nextSummary,
         tags: nextTags.join(', '),
       })
-      onOpenChange(false)
+      openChangeHandler(false)
       emitRefresh()
     } catch (error) {
-      logger.operationFailed('save card edit', error, { id, type })
-      showError(type === 'archive' ? t('archive.updateFailed') : t('common.error'))
+      logger.operationFailed('save card edit', error, { id: currentId, type: currentType })
+      showError(currentType === 'archive' ? t('archive.updateFailed') : t('common.error'))
     } finally {
       setEditSaving(false)
     }
-  }, [
-    editAssetBackdropId,
-    editAssetClearlogoId,
-    editAssetCoverId,
-    editBackdrop,
-    editClearlogo,
-    editCover,
-    editSaving,
-    editSummary,
-    editTags,
-    editTitle,
-    emitRefresh,
-    id,
-    initialTitle,
-    metadataArchivePatches,
-    metadataPreviewPages,
-    onOpenChange,
-    onSaved,
-    selectedMetadataPlugin,
-    showError,
-    t,
-    type,
-  ])
+  }
 
-  const effectiveArchives = isArchivesControlled ? archives : internalArchives
-  const effectiveOnArchiveEdit = isArchivesControlled ? onArchiveEdit : setEditingArchive
-  const effectiveOnArchiveRemove = isArchivesControlled ? onArchiveRemove : handleInternalArchiveRemove
-  const effectiveIsRemovingArchiveId = isArchivesControlled ? isRemovingArchiveId : internalRemovingArchiveId
+  const effectiveArchives = () => (isArchivesControlled() ? props.archives : internalArchives())
+  const effectiveOnArchiveEdit = () =>
+    isArchivesControlled()
+      ? props.onArchiveEdit
+      : (archive: Archive) => setEditingArchive(archive)
+  const effectiveOnArchiveRemove = () =>
+    isArchivesControlled() ? props.onArchiveRemove : handleInternalArchiveRemove
+  const effectiveIsRemovingArchiveId = () =>
+    isArchivesControlled() ? props.isRemovingArchiveId : internalRemovingArchiveId()
 
   return (
     <>
       <ArchiveMetadataEditDialog
         open
-        onOpenChange={onOpenChange}
+        onOpenChange={props.onOpenChange}
         t={t}
-        titleLabel={type === 'archive' ? t('archive.titleField') : t('tankoubon.name')}
-        summaryLabel={type === 'archive' ? t('archive.summary') : t('tankoubon.summary')}
-        tagsLabel={type === 'archive' ? t('archive.tags') : t('tankoubon.tags')}
-        summaryPlaceholder={type === 'archive' ? t('archive.summaryPlaceholder') : t('tankoubon.summaryPlaceholder')}
-        tagsPlaceholder={type === 'archive' ? t('archive.tagsPlaceholder') : t('tankoubon.tagsPlaceholder')}
-        title={editTitle}
-        onTitleChange={setEditTitle}
-        summary={editSummary}
-        onSummaryChange={setEditSummary}
-        assetCoverId={editAssetCoverId}
-        onAssetCoverIdChange={setEditAssetCoverId}
-        assetBackdropId={editAssetBackdropId}
-        onAssetBackdropIdChange={setEditAssetBackdropId}
-        assetClearlogoId={editAssetClearlogoId}
-        onAssetClearlogoIdChange={setEditAssetClearlogoId}
-        assetCoverValue={editCover}
-        assetBackdropValue={editBackdrop}
-        assetClearlogoValue={editClearlogo}
+        titleLabel={props.type === 'archive' ? t('archive.titleField') : t('tankoubon.name')}
+        summaryLabel={props.type === 'archive' ? t('archive.summary') : t('tankoubon.summary')}
+        tagsLabel={props.type === 'archive' ? t('archive.tags') : t('tankoubon.tags')}
+        summaryPlaceholder={props.type === 'archive' ? t('archive.summaryPlaceholder') : t('tankoubon.summaryPlaceholder')}
+        tagsPlaceholder={props.type === 'archive' ? t('archive.tagsPlaceholder') : t('tankoubon.tagsPlaceholder')}
+        title={editTitle()}
+        onTitleChange={(next) => setEditTitle(next)}
+        summary={editSummary()}
+        onSummaryChange={(next) => setEditSummary(next)}
+        assetCoverId={editAssetCoverId()}
+        onAssetCoverIdChange={(next) => setEditAssetCoverId(next)}
+        assetBackdropId={editAssetBackdropId()}
+        onAssetBackdropIdChange={(next) => setEditAssetBackdropId(next)}
+        assetClearlogoId={editAssetClearlogoId()}
+        onAssetClearlogoIdChange={(next) => setEditAssetClearlogoId(next)}
+        assetCoverValue={editCover()}
+        assetBackdropValue={editBackdrop()}
+        assetClearlogoValue={editClearlogo()}
         onUploadAssetCover={() => uploadMetadataAsset('cover')}
         onUploadAssetBackdrop={() => uploadMetadataAsset('backdrop')}
         onUploadAssetClearlogo={() => uploadMetadataAsset('clearlogo')}
-        uploadingAssetCover={coverUploading}
-        uploadingAssetBackdrop={backdropUploading}
-        uploadingAssetClearlogo={clearlogoUploading}
-        tags={editTags}
-        onTagsChange={setEditTags}
-        isSaving={editSaving}
-        saveDisabled={type === 'tankoubon' ? !editTitle.trim() : false}
+        uploadingAssetCover={coverUploading()}
+        uploadingAssetBackdrop={backdropUploading()}
+        uploadingAssetClearlogo={clearlogoUploading()}
+        tags={editTags()}
+        onTagsChange={(next) => setEditTags(next)}
+        isSaving={editSaving()}
+        saveDisabled={props.type === 'tankoubon' ? !editTitle().trim() : false}
         onSave={handleSaveEdit}
         showMetadataPlugin
-        metadataPlugins={metadataPlugins}
-        selectedMetadataPlugin={selectedMetadataPlugin}
-        onSelectedMetadataPluginChange={setSelectedMetadataPlugin}
-        metadataPluginParam={metadataPluginParam}
-        onMetadataPluginParamChange={setMetadataPluginParam}
-        isMetadataPluginRunning={isMetadataPluginRunning}
-        metadataPluginProgress={metadataPluginProgress}
-        metadataPluginMessage={metadataPluginMessage}
+        metadataPlugins={metadataPlugins()}
+        selectedMetadataPlugin={selectedMetadataPlugin()}
+        onSelectedMetadataPluginChange={(next) => setSelectedMetadataPlugin(next)}
+        metadataPluginParam={metadataPluginParam()}
+        onMetadataPluginParamChange={(next) => setMetadataPluginParam(next)}
+        isMetadataPluginRunning={isMetadataPluginRunning()}
+        metadataPluginProgress={metadataPluginProgress()}
+        metadataPluginMessage={metadataPluginMessage()}
         onRunMetadataPlugin={runMetadataPlugin}
         rpcSelect={{
-          request: rpcSelectRequest,
-          selectedIndex: rpcSelectSelectedIndex,
-          remainingSeconds: rpcSelectRemainingSeconds,
-          onSelectIndex: setRpcSelectSelectedIndex,
+          request: rpcSelectRequest(),
+          selectedIndex: rpcSelectSelectedIndex(),
+          remainingSeconds: rpcSelectRemainingSeconds(),
+          onSelectIndex: (index) => setRpcSelectSelectedIndex(index),
           onAbort: abortRpcSelect,
           onSubmit: submitRpcSelect,
         }}
-        pages={type === 'archive' ? archivePages : undefined}
-        previewPages={type === 'archive' ? metadataPreviewPages : undefined}
+        pages={props.type === 'archive' ? archivePages() : undefined}
+        previewPages={props.type === 'archive' ? metadataPreviewPages() : undefined}
         onPageEdit={undefined}
-        onPageRemove={type === 'archive' ? (page) => {
+        onPageRemove={props.type === 'archive' ? (page) => {
           setMetadataPreviewPages((prev) => prev.filter((p) => p.page_number !== page.page_number && p.title !== page.title))
         } : undefined}
-        archives={type === 'tankoubon' ? effectiveArchives : undefined}
-        onArchiveEdit={type === 'tankoubon' ? effectiveOnArchiveEdit : undefined}
-        onArchiveRemove={type === 'tankoubon' ? effectiveOnArchiveRemove : undefined}
-        isRemovingArchiveId={type === 'tankoubon' ? effectiveIsRemovingArchiveId : undefined}
-        archiveMetadataPatches={type === 'tankoubon' ? metadataArchivePatches : undefined}
+        archives={props.type === 'tankoubon' ? effectiveArchives() : undefined}
+        onArchiveEdit={props.type === 'tankoubon' ? effectiveOnArchiveEdit() : undefined}
+        onArchiveRemove={props.type === 'tankoubon' ? effectiveOnArchiveRemove() : undefined}
+        isRemovingArchiveId={props.type === 'tankoubon' ? effectiveIsRemovingArchiveId() : undefined}
+        archiveMetadataPatches={props.type === 'tankoubon' ? metadataArchivePatches() : undefined}
       />
-      {!isArchivesControlled && editingArchive ? (
-        <BaseMediaCardEditController
-          id={editingArchive.arcid}
-          type="archive"
-          initialTitle={editingArchive.title || ''}
-          initialSummary={editingArchive.description || ''}
-          initialTags={editingArchive.tags || ''}
-          thumbnailAssetId={getCoverAssetId(editingArchive)}
-          onOpenChange={(open) => {
-            if (!open) setEditingArchive(null)
-          }}
-          onSaved={(next) => {
-            setEditingArchive(null)
-            setInternalArchives((prev) =>
-              prev.map((a) =>
-                a.arcid === editingArchive.arcid
-                  ? { ...a, title: next.title, description: next.summary, tags: next.tags }
-                  : a
+      <Show when={!isArchivesControlled() ? editingArchive() : null}>
+        {(archive) => (
+          <BaseMediaCardEditController
+            id={archive().arcid}
+            type="archive"
+            initialTitle={archive().title || ''}
+            initialSummary={archive().description || ''}
+            initialTags={archive().tags || ''}
+            thumbnailAssetId={getCoverAssetId(archive())}
+            onOpenChange={(open) => {
+              if (!open) setEditingArchive(null)
+            }}
+            onSaved={(next) => {
+              const currentArchive = archive()
+              setEditingArchive(null)
+              setInternalArchives((prev) =>
+                prev.map((a) =>
+                  a.arcid === currentArchive.arcid
+                    ? { ...a, title: next.title, description: next.summary, tags: next.tags }
+                    : a
+                )
               )
-            )
-          }}
-        />
-      ) : null}
+            }}
+          />
+        )}
+      </Show>
     </>
   )
 }

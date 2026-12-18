@@ -43,10 +43,10 @@
 
 | 技术 | 说明 |
 |------|------|
-| Next.js 16 | React 框架 |
+| SolidJS 2 | 响应式 UI 框架 |
+| Vite 8 | 构建工具 |
 | TypeScript | 类型安全 |
 | Tailwind CSS | 样式框架 |
-| Radix UI | 组件库 |
 | Axios | HTTP 客户端 |
 
 ## 项目结构（DDD）
@@ -60,7 +60,7 @@ lanlu/
 │   ├── mcp/                          # MCP 服务器（Rust, stdio）
 │   ├── mobile/                       # React Native 移动端
 │   ├── desktop/                      # 仓颉原生桌面客户端（CangjieGUI + SDL3）
-│   ├── web/                          # Next.js 前端
+│   ├── web/                          # SolidJS 2 + Vite 前端
 │   │   ├── src/
 │   │   │   ├── app/
 │   │   │   ├── components/

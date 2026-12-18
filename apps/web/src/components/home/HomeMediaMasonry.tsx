@@ -1,6 +1,3 @@
-'use client';
-
-import { memo, type RefObject } from 'react';
 import { MediaMasonryGrid } from '@/components/media/MediaMasonryGrid';
 import type { Archive } from '@/types/archive';
 import type { Tankoubon } from '@/types/tankoubon';
@@ -13,29 +10,20 @@ type HomeMediaMasonryProps = {
   onRequestEnterSelection: () => void;
   onToggleArchiveSelect: (id: string, selected: boolean) => void;
   onToggleTankoubonSelect: (id: string, selected: boolean) => void;
-  scrollContainerRef?: RefObject<HTMLElement | null>;
+  scrollContainerRef?: { current: HTMLElement | null };
 };
 
-export const HomeMediaMasonry = memo(function HomeMediaMasonry({
-  items,
-  selectionMode,
-  selectedArchiveIds,
-  selectedTankoubonIds,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  onToggleTankoubonSelect,
-  scrollContainerRef,
-}: HomeMediaMasonryProps) {
+export function HomeMediaMasonry(props: HomeMediaMasonryProps) {
   return (
     <MediaMasonryGrid
-      items={items}
-      selectionMode={selectionMode}
-      selectedArchiveIds={selectedArchiveIds}
-      selectedTankoubonIds={selectedTankoubonIds}
-      onRequestEnterSelection={onRequestEnterSelection}
-      onToggleArchiveSelect={onToggleArchiveSelect}
-      onToggleTankoubonSelect={onToggleTankoubonSelect}
-      scrollContainerRef={scrollContainerRef}
+      items={props.items}
+      selectionMode={props.selectionMode}
+      selectedArchiveIds={props.selectedArchiveIds}
+      selectedTankoubonIds={props.selectedTankoubonIds}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      onToggleArchiveSelect={props.onToggleArchiveSelect}
+      onToggleTankoubonSelect={props.onToggleTankoubonSelect}
+      scrollContainerRef={props.scrollContainerRef}
     />
   );
-});
+}

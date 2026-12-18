@@ -1,3 +1,4 @@
+import { createMemo, createSignal, createTrackedEffect, Match, Show, Switch } from 'solid-js';
 import { HtmlRenderer } from '@/components/ui/html-renderer';
 import { Spinner } from '@/components/ui/spinner';
 import { MemoizedImage } from '@/components/reader/components/MemoizedMedia';
@@ -6,48 +7,21 @@ import { ReaderVideoStage } from '@/components/reader/components/ReaderVideoStag
 import { getTapTurnAction } from '@/components/reader/hooks/useReaderInteractionHandlers';
 import { getHtmlSpreadMetrics, getHtmlSpreadSlotOffset } from '@/components/reader/utils/html-spread';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type React from 'react';
 
 const LONG_PAGE_ASPECT_RATIO = 2.2;
 const DRAG_SCROLL_THRESHOLD_PX = 6;
 
-export function ReaderSingleModeView({
-  enabled,
-  sidebarOpen,
-  readerAreaRef,
-  tapTurnPageEnabled,
-  longPageEnabled,
-  pages,
-  currentSubtitleIndexByPageIndex,
-  currentLyricsIndexByPageIndex,
-  cachedPages,
-  currentPage,
-  doublePageMode,
-  splitCoverMode,
-  imagesLoading,
-  loadedImages,
-  scale,
-  translateX,
-  translateY,
-  htmlContents,
-  imageRefs,
-  videoRefs,
-  htmlContainerRefs,
-  imageRequestUrls,
-  onImageLoaded,
-  onImageError,
-  onCacheImage,
-  onDoubleClick,
-  onImageDragStart,
-  onVideoClick,
-  onVideoEnded,
-  showToolbar,
-  t,
-}: {
+type SpreadLayout = {
+  leftW: number;
+  rightW: number;
+  groupH: number;
+  groupW: number;
+};
+
+export function ReaderSingleModeView(props: {
   enabled: boolean;
   sidebarOpen: boolean;
-  readerAreaRef: React.RefObject<HTMLDivElement | null>;
+  readerAreaRef: { current: HTMLDivElement | null };
   tapTurnPageEnabled: boolean;
   longPageEnabled: boolean;
   pages: PageInfo[];
@@ -63,26 +37,26 @@ export function ReaderSingleModeView({
   translateX: number;
   translateY: number;
   htmlContents: Record<number, string>;
-  imageRefs: React.MutableRefObject<(HTMLImageElement | null)[]>;
-  videoRefs: React.MutableRefObject<(HTMLMediaElement | null)[]>;
-  htmlContainerRefs: React.MutableRefObject<(HTMLDivElement | null)[]>;
-  imageRequestUrls: React.MutableRefObject<(string | null)[]>;
+  imageRefs: { current: (HTMLImageElement | null)[] };
+  videoRefs: { current: (HTMLMediaElement | null)[] };
+  htmlContainerRefs: { current: (HTMLDivElement | null)[] };
+  imageRequestUrls: { current: (string | null)[] };
   onImageLoaded: (pageIndex: number) => void;
   onImageError: (pageIndex: number) => void;
   onCacheImage: (url: string, pageIndex: number) => void;
-  onDoubleClick: (e: React.MouseEvent) => void;
-  onImageDragStart: (e: React.DragEvent) => void;
+  onDoubleClick: (e: MouseEvent) => void;
+  onImageDragStart: (e: DragEvent) => void;
   onVideoClick?: () => void;
   onVideoEnded?: (pageIndex: number) => void;
   showToolbar?: boolean;
   t: (key: string) => string;
 }) {
-  const [imageMeta, setImageMeta] = useState<Record<number, { w: number; h: number; isLong: boolean }>>({});
-  const spreadViewportRef = useRef<HTMLDivElement | null>(null);
-  const [spreadViewportSize, setSpreadViewportSize] = useState({ w: 0, h: 0 });
-  const htmlSpreadSnapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [imageMeta, setImageMeta] = createSignal<Record<number, { w: number; h: number; isLong: boolean }>>({});
+  const spreadViewportRef: { current: HTMLDivElement | null } = { current: null };
+  const [spreadViewportSize, setSpreadViewportSize] = createSignal({ w: 0, h: 0 });
+  const htmlSpreadSnapTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
 
-  const registerImageMeta = useCallback((pageIndex: number, img: HTMLImageElement) => {
+  const registerImageMeta = (pageIndex: number, img: HTMLImageElement) => {
     const w = img.naturalWidth || img.width;
     const h = img.naturalHeight || img.height;
     if (!w || !h) return;
@@ -93,59 +67,61 @@ export function ReaderSingleModeView({
       if (existing && existing.w === w && existing.h === h && existing.isLong === isLong) return prev;
       return { ...prev, [pageIndex]: { w, h, isLong } };
     });
-  }, []);
+  };
 
-  const currentPageType = pages[currentPage]?.type;
-  const isHtmlSpreadView = doublePageMode && currentPageType === 'html';
-  const isSingleImageLayout =
-    !doublePageMode || isHtmlSpreadView || (doublePageMode && splitCoverMode && currentPage === 0);
-  const currentMeta = imageMeta[currentPage];
-  const useLongPageScroll = Boolean(longPageEnabled && isSingleImageLayout && currentMeta?.isLong);
-  const shouldTransform = scale !== 1 || translateX !== 0 || translateY !== 0;
-  const isDoubleSpread =
-    doublePageMode &&
-    !isHtmlSpreadView &&
-    !(splitCoverMode && currentPage === 0) &&
-    currentPage + 1 < pages.length;
+  const currentPageType = () => props.pages[props.currentPage]?.type;
+  const isHtmlSpreadView = () => props.doublePageMode && currentPageType() === 'html';
+  const isSingleImageLayout = () =>
+    !props.doublePageMode || isHtmlSpreadView() || (props.doublePageMode && props.splitCoverMode && props.currentPage === 0);
+  const currentMeta = () => imageMeta()[props.currentPage];
+  const useLongPageScroll = () => Boolean(props.longPageEnabled && isSingleImageLayout() && currentMeta()?.isLong);
+  const shouldTransform = () => props.scale !== 1 || props.translateX !== 0 || props.translateY !== 0;
+  const isDoubleSpread = () =>
+    props.doublePageMode &&
+    !isHtmlSpreadView() &&
+    !(props.splitCoverMode && props.currentPage === 0) &&
+    props.currentPage + 1 < props.pages.length;
 
-  const getSubtitleAttachments = useCallback((pageIndex: number) => {
-    const metadata = ArchiveService.getPageDisplayMetadata(pages[pageIndex]);
+  const getSubtitleAttachments = (pageIndex: number) => {
+    const metadata = ArchiveService.getPageDisplayMetadata(props.pages[pageIndex]);
     const allAttachments = ArchiveService.getSubtitleAttachments(metadata);
-    const currentIndexes = currentSubtitleIndexByPageIndex[pageIndex] ?? [];
+    const currentIndexes = props.currentSubtitleIndexByPageIndex[pageIndex] ?? [];
     return currentIndexes
       .filter((idx) => idx >= 0 && idx < allAttachments.length)
       .map((idx) => allAttachments[idx]);
-  }, [currentSubtitleIndexByPageIndex, pages]);
+  };
 
-  const getLyricsAttachmentsForPage = useCallback((pageIndex: number) => {
-    const metadata = ArchiveService.getPageDisplayMetadata(pages[pageIndex]);
+  const getLyricsAttachmentsForPage = (pageIndex: number) => {
+    const metadata = ArchiveService.getPageDisplayMetadata(props.pages[pageIndex]);
     const allAttachments = ArchiveService.getLyricsAttachments(metadata);
-    const currentIndexes = currentLyricsIndexByPageIndex[pageIndex] ?? [];
+    const currentIndexes = props.currentLyricsIndexByPageIndex[pageIndex] ?? [];
     return currentIndexes
       .filter((idx) => idx >= 0 && idx < allAttachments.length)
       .map((idx) => allAttachments[idx]);
-  }, [currentLyricsIndexByPageIndex, pages]);
+  };
 
-  const getSubtitleAssetIds = useCallback((pageIndex: number) => {
+  const getSubtitleAssetIds = (pageIndex: number) => {
     return getSubtitleAttachments(pageIndex)
       .map((att) => att.asset_id)
       .filter((id): id is number => id !== undefined);
-  }, [getSubtitleAttachments]);
+  };
 
-  const getSubtitleKinds = useCallback((pageIndex: number) => {
+  const getSubtitleKinds = (pageIndex: number) => {
     return getSubtitleAttachments(pageIndex)
       .map((att) => att.kind)
       .filter((kind): kind is string => kind !== undefined);
-  }, [getSubtitleAttachments]);
+  };
 
-  const getPageTitle = useCallback((pageIndex: number, fallbackPageNumber: number): string => {
+  const getPageTitle = (pageIndex: number, fallbackPageNumber: number): string => {
     return (
-      ArchiveService.getPageDisplayTitle(pages[pageIndex]) ||
-      t('reader.pageAlt').replace('{page}', String(fallbackPageNumber))
+      ArchiveService.getPageDisplayTitle(props.pages[pageIndex]) ||
+      props.t('reader.pageAlt').replace('{page}', String(fallbackPageNumber))
     );
-  }, [pages, t]);
+  };
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const sidebarOpen = props.sidebarOpen;
+    void sidebarOpen;
     const el = spreadViewportRef.current;
     if (!el) return;
 
@@ -170,22 +146,26 @@ export function ReaderSingleModeView({
       ro.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [sidebarOpen]);
+  });
 
-  useEffect(() => {
-    const current = htmlContainerRefs.current[currentPage];
+  createTrackedEffect(() => {
+    const currentPage = props.currentPage;
+    const doublePageMode = props.doublePageMode;
+    const current = props.htmlContainerRefs.current[currentPage];
     if (!current) return;
-    if (pages[currentPage]?.type !== 'html') return;
+    if (props.pages[currentPage]?.type !== 'html') return;
 
     current.scrollTop = 0;
     if (doublePageMode) {
       current.scrollLeft = 0;
     }
-  }, [currentPage, doublePageMode, htmlContainerRefs, pages]);
+  });
 
-  useEffect(() => {
-    if (!isHtmlSpreadView) return;
-    const container = htmlContainerRefs.current[currentPage];
+  createTrackedEffect(() => {
+    const htmlSpread = isHtmlSpreadView();
+    const currentPage = props.currentPage;
+    if (!htmlSpread) return;
+    const container = props.htmlContainerRefs.current[currentPage];
     if (!container) return;
 
     const snapToSpread = () => {
@@ -209,19 +189,22 @@ export function ReaderSingleModeView({
         htmlSpreadSnapTimerRef.current = null;
       }
     };
-  }, [currentPage, htmlContainerRefs, isHtmlSpreadView]);
+  });
 
-  const spreadLayout = useMemo(() => {
-    if (!isDoubleSpread) return null;
-    if (pages[currentPage]?.type !== 'image' || pages[currentPage + 1]?.type !== 'image') return null;
-    const left = imageMeta[currentPage];
-    const right = imageMeta[currentPage + 1];
+  const spreadLayout = createMemo((): SpreadLayout | null => {
+    if (!isDoubleSpread()) return null;
+    const currentPage = props.currentPage;
+    if (props.pages[currentPage]?.type !== 'image' || props.pages[currentPage + 1]?.type !== 'image') return null;
+    const meta = imageMeta();
+    const left = meta[currentPage];
+    const right = meta[currentPage + 1];
     if (!left || !right) return null;
-    if (spreadViewportSize.w <= 0 || spreadViewportSize.h <= 0) return null;
+    const size = spreadViewportSize();
+    if (size.w <= 0 || size.h <= 0) return null;
 
     // Fit both pages into the available viewport. Prefer fitting by height to create side margins.
-    const scaleByHeight = Math.min(spreadViewportSize.h / left.h, spreadViewportSize.h / right.h);
-    const scaleByWidth = spreadViewportSize.w / (left.w + right.w);
+    const scaleByHeight = Math.min(size.h / left.h, size.h / right.h);
+    const scaleByWidth = size.w / (left.w + right.w);
     const s = Math.min(scaleByHeight, scaleByWidth);
 
     const leftW = Math.max(1, Math.floor(left.w * s));
@@ -237,37 +220,39 @@ export function ReaderSingleModeView({
       // Keep the wrapper width exact so there is no seam between pages.
       groupW: leftW + rightW,
     };
-  }, [imageMeta, isDoubleSpread, pages, currentPage, spreadViewportSize.h, spreadViewportSize.w]);
-
-  const dragStateRef = useRef<{
-    active: boolean;
-    dragging: boolean;
-    pointerId: number | null;
-    startX: number;
-    startY: number;
-    startScrollTop: number;
-    startScrollLeft: number;
-    suppressClick: boolean;
-  }>({
-    active: false,
-    dragging: false,
-    pointerId: null,
-    startX: 0,
-    startY: 0,
-    startScrollTop: 0,
-    startScrollLeft: 0,
-    suppressClick: false,
   });
 
-  if (!enabled) return null;
+  const dragStateRef: {
+    current: {
+      active: boolean;
+      dragging: boolean;
+      pointerId: number | null;
+      startX: number;
+      startY: number;
+      startScrollTop: number;
+      startScrollLeft: number;
+      suppressClick: boolean;
+    };
+  } = {
+    current: {
+      active: false,
+      dragging: false,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      startScrollTop: 0,
+      startScrollLeft: 0,
+      suppressClick: false,
+    },
+  };
 
-  const handleLongPagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!useLongPageScroll) return;
+  const handleLongPagePointerDown = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    if (!useLongPageScroll()) return;
     if (e.pointerType === 'touch') return; // touch uses native scrolling; don't fight it
     if (e.button !== 0) return;
 
-    if (tapTurnPageEnabled) {
-      const action = getTapTurnAction(readerAreaRef.current, e.clientX, e.clientY);
+    if (props.tapTurnPageEnabled) {
+      const action = getTapTurnAction(props.readerAreaRef.current, e.clientX, e.clientY);
       if (action === 'prev' || action === 'next') return; // edges are reserved for page turning
     }
 
@@ -285,8 +270,8 @@ export function ReaderSingleModeView({
     el.setPointerCapture(e.pointerId);
   };
 
-  const handleLongPagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!useLongPageScroll) return;
+  const handleLongPagePointerMove = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    if (!useLongPageScroll()) return;
     const state = dragStateRef.current;
     if (!state.active || state.pointerId !== e.pointerId) return;
 
@@ -307,8 +292,8 @@ export function ReaderSingleModeView({
     el.scrollLeft = state.startScrollLeft - dx;
   };
 
-  const finishLongPageDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!useLongPageScroll) return;
+  const finishLongPageDrag = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    if (!useLongPageScroll()) return;
     const state = dragStateRef.current;
     if (!state.active || state.pointerId !== e.pointerId) return;
 
@@ -323,431 +308,453 @@ export function ReaderSingleModeView({
     state.pointerId = null;
   };
 
-  const handleLongPageClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!useLongPageScroll) return;
+  const handleLongPageClickCapture = (e: MouseEvent & { currentTarget: HTMLDivElement }) => {
+    if (!useLongPageScroll()) return;
     if (!dragStateRef.current.suppressClick) return;
     dragStateRef.current.suppressClick = false;
     e.preventDefault();
     e.stopPropagation();
   };
 
-  return (
-    <div
-      className={`w-full h-full transition-all duration-300 ${
-        sidebarOpen ? 'pl-0 md:pl-[280px] lg:pl-[320px]' : 'pl-0'
-      }`}
-    >
-      <div ref={spreadViewportRef} className="flex items-center justify-center w-full h-full relative">
-        {doublePageMode &&
-          !isHtmlSpreadView &&
-          ((imagesLoading.has(currentPage) && !loadedImages.has(currentPage)) ||
-            (currentPage + 1 < pages.length &&
-              imagesLoading.has(currentPage + 1) &&
-              !loadedImages.has(currentPage + 1))) &&
-          !loadedImages.has(currentPage) && (
-            <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none">
-              <Spinner size="lg" className="drop-shadow-md" />
-            </div>
-          )}
-
-        <div
-          data-reader-zoom-surface="true"
-          className="relative flex items-center justify-center w-full h-full"
-          style={{
-            maxHeight: '100%',
-            height: '100%',
-            transform:
-              doublePageMode && !useLongPageScroll && shouldTransform
-                ? `scale(${scale}) translate(${translateX}px, ${translateY}px)`
-                : 'none',
-            transition: doublePageMode && !useLongPageScroll && shouldTransform ? 'transform 300ms ease-in-out' : 'none',
-            cursor: doublePageMode && !useLongPageScroll && scale > 1 ? 'grab' : 'default',
+  const renderSinglePageMedia = (page: number) => (
+    <Switch fallback={null}>
+      <Match when={props.pages[page]?.type === 'video'}>
+        <ReaderVideoStage
+          src={ArchiveService.getResolvedPageUrl(props.pages[page])}
+          videoRef={(el) => {
+            props.videoRefs.current[page] = el;
           }}
-        >
-	          {spreadLayout ? (
-	            <div
-	              className="flex items-center justify-center h-full w-full"
-	              style={{ maxHeight: '100%' }}
-	            >
-	              <div
-	                className="flex items-stretch justify-center"
-	                style={{ width: spreadLayout.groupW, height: spreadLayout.groupH }}
-	              >
-	                <div className="relative" style={{ width: spreadLayout.leftW, height: spreadLayout.groupH }}>
-	                  <MemoizedImage
-	                    key={`page-${currentPage}`}
-	                    ref={(el) => {
-	                      imageRefs.current[currentPage] = el;
-	                    }}
-	                    src={cachedPages[currentPage] || ArchiveService.getResolvedPageUrl(pages[currentPage])}
-	                    alt={t('reader.pageAlt').replace('{page}', String(currentPage + 1))}
-	                    decoding="async"
-	                    loading="eager"
-	                    fetchPriority="high"
-	                    className="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
-	                    style={{
-	                      opacity: 1,
-	                      cursor: 'pointer',
-	                      maxHeight: '100%',
-	                      height: '100%',
-	                    }}
-	                    onLoad={(e) => {
-	                      const img = e.currentTarget;
-	                      imageRequestUrls.current[currentPage] = img.currentSrc || img.src;
-	                      registerImageMeta(currentPage, img);
-	                      onImageLoaded(currentPage);
-	                      const pageUrl = ArchiveService.getResolvedPageUrl(pages[currentPage]);
-	                      if (!cachedPages[currentPage] && pageUrl) {
-	                        onCacheImage(pageUrl, currentPage);
-	                      }
-	                    }}
-	                    onError={() => onImageError(currentPage)}
-	                    onDoubleClick={onDoubleClick}
-	                    onDragStart={onImageDragStart}
-	                    draggable={false}
-	                  />
-	                </div>
+          subtitleAssetIds={getSubtitleAssetIds(page)}
+          subtitleKinds={getSubtitleKinds(page)}
+          showToolbar={props.showToolbar}
+          class={`
+            ${
+              props.doublePageMode && !isHtmlSpreadView() && !(props.splitCoverMode && page === 0)
+                ? 'object-cover'
+                : 'object-contain'
+            } select-none touch-none
+            w-full h-full
+            transition-opacity duration-300 ease-in-out
+            ${props.doublePageMode && !isHtmlSpreadView() ? 'max-h-full' : ''}
+          `}
+          style={{
+            'max-height': '100%',
+            height: '100%',
+            opacity: 1,
+            transform: !props.doublePageMode && shouldTransform() ? `scale(${props.scale}) translate(${props.translateX}px, ${props.translateY}px)` : undefined,
+            transition: !props.doublePageMode && shouldTransform() ? 'transform 0.1s ease-out' : undefined,
+          }}
+          onLoadedData={() => props.onImageLoaded(page)}
+          onError={() => props.onImageError(page)}
+          onVideoClick={props.onVideoClick}
+          onEnded={() => props.onVideoEnded?.(page)}
+        />
+      </Match>
 
-	                <div className="relative" style={{ width: spreadLayout.rightW, height: spreadLayout.groupH }}>
-	                  <MemoizedImage
-	                    key={`page-${currentPage + 1}`}
-	                    ref={(el) => {
-	                      imageRefs.current[currentPage + 1] = el;
-	                    }}
-	                    src={cachedPages[currentPage + 1] || ArchiveService.getResolvedPageUrl(pages[currentPage + 1])}
-	                    alt={t('reader.pageAlt').replace('{page}', String(currentPage + 2))}
-	                    decoding="async"
-	                    loading="eager"
-	                    fetchPriority="high"
-	                    className="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
-	                    style={{
-	                      opacity: 1,
-	                      cursor: 'pointer',
-	                      maxHeight: '100%',
-	                      height: '100%',
-	                    }}
-	                    onLoad={(e) => {
-	                      const img = e.currentTarget;
-	                      imageRequestUrls.current[currentPage + 1] = img.currentSrc || img.src;
-	                      registerImageMeta(currentPage + 1, img);
-	                      onImageLoaded(currentPage + 1);
-	                      const pageUrl = ArchiveService.getResolvedPageUrl(pages[currentPage + 1]);
-	                      if (!cachedPages[currentPage + 1] && pageUrl) {
-	                        onCacheImage(pageUrl, currentPage + 1);
-	                      }
-	                    }}
-	                    onError={() => onImageError(currentPage + 1)}
-	                    onDoubleClick={onDoubleClick}
-	                    onDragStart={onImageDragStart}
-	                    draggable={false}
-	                  />
-	                </div>
-	              </div>
-	            </div>
-	          ) : (
-            <div className="relative w-full h-full flex">
-              <div
-                className={`relative ${
-                  doublePageMode && !isHtmlSpreadView && !(splitCoverMode && currentPage === 0) ? 'flex-1' : 'w-full'
-                } h-full min-w-0`}
-              >
-                {pages[currentPage]?.type === 'video' ? (
-                  <ReaderVideoStage
-                    key={`page-${currentPage}`}
-                    src={ArchiveService.getResolvedPageUrl(pages[currentPage])}
-                    videoRef={(el) => {
-                      videoRefs.current[currentPage] = el;
+      <Match when={props.pages[page]?.type === 'audio'}>
+        <ReaderAudioStage
+          title={getPageTitle(page, page + 1)}
+          description={ArchiveService.getPageDisplayMetadata(props.pages[page])?.description}
+          thumb={ArchiveService.getPageDisplayMetadata(props.pages[page])?.thumb}
+          lyricsAttachmentAssetId={getLyricsAttachmentsForPage(page)[0]?.asset_id}
+          subtitleAttachmentAssetId={getSubtitleAttachments(page)[0]?.asset_id}
+          audioUrl={ArchiveService.getResolvedPageUrl(props.pages[page])}
+          audioRef={(el) => {
+            props.videoRefs.current[page] = el;
+          }}
+          onLoadedData={() => props.onImageLoaded(page)}
+          onError={() => props.onImageError(page)}
+          t={props.t}
+        />
+      </Match>
+
+      <Match when={props.pages[page]?.type === 'html'}>
+        <div
+          ref={(el) => {
+            props.htmlContainerRefs.current[page] = el;
+          }}
+          class={
+            isHtmlSpreadView()
+              ? 'reader-html-page-container reader-html-spread-container w-full h-full overflow-x-auto overflow-y-hidden bg-white'
+              : 'reader-html-page-container w-full h-full overflow-auto bg-white'
+          }
+        >
+          <HtmlRenderer
+            html={props.htmlContents[page] || ''}
+            scrollable={false}
+            class={isHtmlSpreadView() ? 'reader-html-spread-content' : 'max-w-4xl mx-auto p-4'}
+            style={
+              isHtmlSpreadView()
+                ? {
+                    width: '100%',
+                    'max-width': '100%',
+                    height: '100%',
+                    'min-height': '100%',
+                    'column-count': 2,
+                    'column-width': 'calc((100% - 36px) / 2)',
+                    'column-gap': '36px',
+                    'column-rule': '1px solid hsl(var(--border) / 0.65)',
+                    'column-fill': 'auto',
+                    'box-sizing': 'border-box',
+                    padding: '20px 24px',
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </Match>
+    </Switch>
+  );
+
+  const renderSingleLayout = (page: number) => (
+    <div class="relative w-full h-full flex">
+      <div
+        class={`relative ${
+          props.doublePageMode && !isHtmlSpreadView() && !(props.splitCoverMode && page === 0) ? 'flex-1' : 'w-full'
+        } h-full min-w-0`}
+      >
+        {props.pages[page]?.type === 'video' || props.pages[page]?.type === 'audio' || props.pages[page]?.type === 'html' ? (
+          renderSinglePageMedia(page)
+        ) : (
+          <div
+            class={
+              useLongPageScroll()
+                ? 'long-page-scroll-container w-full h-full overflow-y-auto overflow-x-hidden flex justify-center cursor-grab active:cursor-grabbing'
+                : 'w-full h-full'
+            }
+            onPointerDown={handleLongPagePointerDown}
+            onPointerMove={handleLongPagePointerMove}
+            onPointerUp={finishLongPageDrag}
+            onPointerCancel={finishLongPageDrag}
+            onPointerLeave={finishLongPageDrag}
+            onClick={handleLongPageClickCapture}
+          >
+            <div class={useLongPageScroll() ? 'w-full lg:max-w-[800px] lg:px-4' : 'w-full h-full'}>
+              {useLongPageScroll() && currentMeta() ? (
+                <MemoizedImage
+                  ref={(el) => {
+                    props.imageRefs.current[page] = el;
+                  }}
+                  src={props.cachedPages[page] || ArchiveService.getResolvedPageUrl(props.pages[page])}
+                  alt={props.t('reader.pageAlt').replace('{page}', String(page + 1))}
+                  width={currentMeta()!.w}
+                  height={currentMeta()!.h}
+                  decoding="async"
+                  loading="eager"
+                  fetchPriority="high"
+                  class={`
+                    w-full h-auto
+                    select-none touch-pan-y
+                    transition-opacity duration-300 ease-in-out
+                  `}
+                  style={{
+                    opacity: 1,
+                    transform: shouldTransform() ? `scale(${props.scale})` : undefined,
+                    'transform-origin': 'top center',
+                    cursor: props.doublePageMode ? 'pointer' : props.scale > 1 ? 'grab' : 'default',
+                  }}
+                  onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
+                    const img = e.currentTarget;
+                    props.imageRequestUrls.current[page] = img.currentSrc || img.src;
+                    registerImageMeta(page, img);
+                    props.onImageLoaded(page);
+                    const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page]);
+                    if (!props.cachedPages[page] && pageUrl) {
+                      props.onCacheImage(pageUrl, page);
+                    }
+                  }}
+                  onError={() => props.onImageError(page)}
+                  onDoubleClick={props.onDoubleClick}
+                  onDragStart={props.onImageDragStart}
+                  draggable={false}
+                />
+              ) : (
+                <div class="relative w-full h-full">
+                  <MemoizedImage
+                    ref={(el) => {
+                      props.imageRefs.current[page] = el;
                     }}
-                    subtitleAssetIds={getSubtitleAssetIds(currentPage)}
-                    subtitleKinds={getSubtitleKinds(currentPage)}
-                    showToolbar={showToolbar}
-                    className={`
+                    src={props.cachedPages[page] || ArchiveService.getResolvedPageUrl(props.pages[page])}
+                    alt={props.t('reader.pageAlt').replace('{page}', String(page + 1))}
+                    decoding="async"
+                    loading="eager"
+                    fetchPriority="high"
+                    class={`
+                      absolute inset-0
                       ${
-                        doublePageMode && !isHtmlSpreadView && !(splitCoverMode && currentPage === 0)
+                        props.doublePageMode && !isHtmlSpreadView() && !(props.splitCoverMode && page === 0)
                           ? 'object-cover'
                           : 'object-contain'
-                      } select-none touch-none
-                      w-full h-full
+                      }
+                      select-none touch-none
                       transition-opacity duration-300 ease-in-out
-                      ${doublePageMode && !isHtmlSpreadView ? 'max-h-full' : ''}
+                      w-full h-full
+                      ${props.doublePageMode && !isHtmlSpreadView() ? 'max-h-full' : ''}
                     `}
                     style={{
-                      maxHeight: '100%',
+                      'max-height': '100%',
                       height: '100%',
                       opacity: 1,
-                      transform: !doublePageMode && shouldTransform ? `scale(${scale}) translate(${translateX}px, ${translateY}px)` : undefined,
-                      transition: !doublePageMode && shouldTransform ? 'transform 0.1s ease-out' : undefined,
+                      transform:
+                        !props.doublePageMode && shouldTransform()
+                          ? `scale(${props.scale}) translate(${props.translateX}px, ${props.translateY}px)`
+                          : undefined,
+                      transition: !props.doublePageMode && shouldTransform() ? 'transform 0.1s ease-out' : undefined,
+                      cursor: props.doublePageMode ? 'pointer' : props.scale > 1 ? 'grab' : 'default',
                     }}
-                    onLoadedData={() => onImageLoaded(currentPage)}
-                    onError={() => onImageError(currentPage)}
-                    onVideoClick={onVideoClick}
-                    onEnded={() => onVideoEnded?.(currentPage)}
-                  />
-                ) : pages[currentPage]?.type === 'audio' ? (
-                  <ReaderAudioStage
-                    title={
-                      getPageTitle(currentPage, currentPage + 1)
-                    }
-                    description={ArchiveService.getPageDisplayMetadata(pages[currentPage])?.description}
-                    thumb={ArchiveService.getPageDisplayMetadata(pages[currentPage])?.thumb}
-                    lyricsAttachmentAssetId={getLyricsAttachmentsForPage(currentPage)[0]?.asset_id}
-                    subtitleAttachmentAssetId={getSubtitleAttachments(currentPage)[0]?.asset_id}
-                    audioUrl={ArchiveService.getResolvedPageUrl(pages[currentPage])}
-                    audioRef={(el) => {
-                      videoRefs.current[currentPage] = el;
-                    }}
-                    onLoadedData={() => onImageLoaded(currentPage)}
-                    onError={() => onImageError(currentPage)}
-                    t={t}
-                  />
-                ) : pages[currentPage]?.type === 'html' ? (
-                  <div
-                    ref={(el) => {
-                      htmlContainerRefs.current[currentPage] = el;
-                    }}
-                    className={
-                      isHtmlSpreadView
-                        ? 'reader-html-page-container reader-html-spread-container w-full h-full overflow-x-auto overflow-y-hidden bg-white'
-                        : 'reader-html-page-container w-full h-full overflow-auto bg-white'
-                    }
-                  >
-                    <HtmlRenderer
-                      html={htmlContents[currentPage] || ''}
-                      scrollable={false}
-                      className={isHtmlSpreadView ? 'reader-html-spread-content' : 'max-w-4xl mx-auto p-4'}
-                      style={
-                        isHtmlSpreadView
-                          ? {
-                              width: '100%',
-                              maxWidth: '100%',
-                              height: '100%',
-                              minHeight: '100%',
-                              columnCount: 2,
-                              columnWidth: 'calc((100% - 36px) / 2)',
-                              columnGap: '36px',
-                              columnRule: '1px solid hsl(var(--border) / 0.65)',
-                              columnFill: 'auto',
-                              boxSizing: 'border-box',
-                              padding: '20px 24px',
-                            }
-                          : undefined
+                    onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
+                      const img = e.currentTarget;
+                      props.imageRequestUrls.current[page] = img.currentSrc || img.src;
+                      registerImageMeta(page, img);
+                      props.onImageLoaded(page);
+                      const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page]);
+                      if (!props.cachedPages[page] && pageUrl) {
+                        props.onCacheImage(pageUrl, page);
                       }
-                    />
-                  </div>
-                ) : (
-                  <div
-                    className={
-                      useLongPageScroll
-                        ? 'long-page-scroll-container w-full h-full overflow-y-auto overflow-x-hidden flex justify-center cursor-grab active:cursor-grabbing'
-                        : 'w-full h-full'
-                    }
-                    onPointerDown={handleLongPagePointerDown}
-                    onPointerMove={handleLongPagePointerMove}
-                    onPointerUp={finishLongPageDrag}
-                    onPointerCancel={finishLongPageDrag}
-	                    onPointerLeave={finishLongPageDrag}
-	                    onClickCapture={handleLongPageClickCapture}
-	                  >
-	                    <div className={useLongPageScroll ? 'w-full lg:max-w-[800px] lg:px-4' : 'w-full h-full'}>
-	                      {useLongPageScroll && currentMeta ? (
-	                        <MemoizedImage
-	                          key={`page-${currentPage}`}
-	                          ref={(el) => {
-	                            imageRefs.current[currentPage] = el;
-	                          }}
-	                          src={cachedPages[currentPage] || ArchiveService.getResolvedPageUrl(pages[currentPage])}
-	                          alt={t('reader.pageAlt').replace('{page}', String(currentPage + 1))}
-	                          width={currentMeta.w}
-	                          height={currentMeta.h}
-	                          decoding="async"
-	                          loading="eager"
-	                          fetchPriority="high"
-	                          className={`
-	                            w-full h-auto
-	                            select-none touch-pan-y
-	                            transition-opacity duration-300 ease-in-out
-	                          `}
-	                          style={{
-	                            opacity: 1,
-	                            transform: shouldTransform ? `scale(${scale})` : undefined,
-	                            transformOrigin: 'top center',
-	                            cursor: doublePageMode ? 'pointer' : scale > 1 ? 'grab' : 'default',
-	                          }}
-	                          onLoad={(e) => {
-	                            const img = e.currentTarget;
-	                            imageRequestUrls.current[currentPage] = img.currentSrc || img.src;
-	                            registerImageMeta(currentPage, img);
-	                            onImageLoaded(currentPage);
-	                            const pageUrl = ArchiveService.getResolvedPageUrl(pages[currentPage]);
-	                            if (!cachedPages[currentPage] && pageUrl) {
-	                              onCacheImage(pageUrl, currentPage);
-	                            }
-	                          }}
-	                          onError={() => onImageError(currentPage)}
-	                          onDoubleClick={onDoubleClick}
-	                          onDragStart={onImageDragStart}
-	                          draggable={false}
-	                        />
-	                      ) : (
-	                        <div className="relative w-full h-full">
-	                          <MemoizedImage
-	                            key={`page-${currentPage}`}
-	                            ref={(el) => {
-	                              imageRefs.current[currentPage] = el;
-	                            }}
-	                            src={cachedPages[currentPage] || ArchiveService.getResolvedPageUrl(pages[currentPage])}
-	                            alt={t('reader.pageAlt').replace('{page}', String(currentPage + 1))}
-	                            decoding="async"
-	                            loading="eager"
-	                            fetchPriority="high"
-	                            className={`
-	                              absolute inset-0
-	                              ${
-	                                doublePageMode && !isHtmlSpreadView && !(splitCoverMode && currentPage === 0)
-	                                  ? 'object-cover'
-	                                  : 'object-contain'
-	                              }
-	                              select-none touch-none
-	                              transition-opacity duration-300 ease-in-out
-	                              w-full h-full
-	                              ${doublePageMode && !isHtmlSpreadView ? 'max-h-full' : ''}
-	                            `}
-	                            style={{
-	                              maxHeight: '100%',
-	                              height: '100%',
-	                              opacity: 1,
-	                              transform:
-	                                !doublePageMode && shouldTransform
-	                                  ? `scale(${scale}) translate(${translateX}px, ${translateY}px)`
-	                                  : undefined,
-	                              transition: !doublePageMode && shouldTransform ? 'transform 0.1s ease-out' : undefined,
-	                              cursor: doublePageMode ? 'pointer' : scale > 1 ? 'grab' : 'default',
-	                            }}
-	                            onLoad={(e) => {
-	                              const img = e.currentTarget;
-	                              imageRequestUrls.current[currentPage] = img.currentSrc || img.src;
-	                              registerImageMeta(currentPage, img);
-	                              onImageLoaded(currentPage);
-	                              const pageUrl = ArchiveService.getResolvedPageUrl(pages[currentPage]);
-	                              if (!cachedPages[currentPage] && pageUrl) {
-	                                onCacheImage(pageUrl, currentPage);
-	                              }
-	                            }}
-	                            onError={() => onImageError(currentPage)}
-	                            onDoubleClick={onDoubleClick}
-	                            onDragStart={onImageDragStart}
-	                            draggable={false}
-	                          />
-	                        </div>
-	                      )}
-	                    </div>
-	                  </div>
-	                )}
-	              </div>
-
-              {doublePageMode &&
-                !isHtmlSpreadView &&
-                !(splitCoverMode && currentPage === 0) &&
-                currentPage + 1 < pages.length && (
-                <div className="relative flex-1 h-full min-w-0">
-                  {pages[currentPage + 1]?.type === 'video' ? (
-                    <ReaderVideoStage
-                      key={`page-${currentPage + 1}`}
-                      src={ArchiveService.getResolvedPageUrl(pages[currentPage + 1])}
-                      videoRef={(el) => {
-                        videoRefs.current[currentPage + 1] = el;
-                      }}
-                      subtitleAssetIds={getSubtitleAssetIds(currentPage + 1)}
-                      subtitleKinds={getSubtitleKinds(currentPage + 1)}
-                      showToolbar={showToolbar}
-                      className={`
-                        object-cover select-none touch-none
-                        w-full h-full
-                        transition-opacity duration-300 ease-in-out
-                        max-h-full
-                      `}
-                      style={{
-                        maxHeight: '100%',
-                        height: '100%',
-                        opacity: 1,
-                      }}
-                      onLoadedData={() => onImageLoaded(currentPage + 1)}
-                      onError={() => onImageError(currentPage + 1)}
-                      onVideoClick={onVideoClick}
-                      onEnded={() => onVideoEnded?.(currentPage + 1)}
-                    />
-                  ) : pages[currentPage + 1]?.type === 'audio' ? (
-                    <ReaderAudioStage
-                      title={
-                        getPageTitle(currentPage + 1, currentPage + 2)
-                      }
-                      description={ArchiveService.getPageDisplayMetadata(pages[currentPage + 1])?.description}
-                      thumb={ArchiveService.getPageDisplayMetadata(pages[currentPage + 1])?.thumb}
-                      lyricsAttachmentAssetId={getLyricsAttachmentsForPage(currentPage + 1)[0]?.asset_id}
-                      subtitleAttachmentAssetId={getSubtitleAttachments(currentPage + 1)[0]?.asset_id}
-                      audioUrl={ArchiveService.getResolvedPageUrl(pages[currentPage + 1])}
-                      audioRef={(el) => {
-                        videoRefs.current[currentPage + 1] = el;
-                      }}
-                      onLoadedData={() => onImageLoaded(currentPage + 1)}
-                      onError={() => onImageError(currentPage + 1)}
-                      t={t}
-                    />
-                  ) : pages[currentPage + 1]?.type === 'html' ? (
-                    <div
-                      ref={(el) => {
-                        htmlContainerRefs.current[currentPage + 1] = el;
-                      }}
-                      className="w-full h-full overflow-auto bg-white"
-                    >
-                      <HtmlRenderer html={htmlContents[currentPage + 1] || ''} scrollable={false} className="max-w-4xl mx-auto p-4" />
-                    </div>
-	                  ) : (
-	                    <MemoizedImage
-	                      key={`page-${currentPage + 1}`}
-	                      ref={(el) => {
-	                        imageRefs.current[currentPage + 1] = el;
-	                      }}
-	                      src={cachedPages[currentPage + 1] || ArchiveService.getResolvedPageUrl(pages[currentPage + 1])}
-	                      alt={t('reader.pageAlt').replace('{page}', String(currentPage + 2))}
-	                      decoding="async"
-	                      loading="eager"
-	                      fetchPriority="high"
-	                      className={`
-	                        absolute inset-0
-	                        object-cover select-none touch-none
-	                        w-full h-full
-	                        transition-opacity duration-300 ease-in-out
-	                        max-h-full
-	                      `}
-	                      style={{
-	                        maxHeight: '100%',
-	                        height: '100%',
-	                        opacity: 1,
-	                        cursor: 'pointer',
-	                      }}
-	                      onLoad={(e) => {
-	                        const img = e.currentTarget;
-	                        imageRequestUrls.current[currentPage + 1] = img.currentSrc || img.src;
-	                        registerImageMeta(currentPage + 1, img);
-	                        onImageLoaded(currentPage + 1);
-	                        const pageUrl = ArchiveService.getResolvedPageUrl(pages[currentPage + 1]);
-	                        if (!cachedPages[currentPage + 1] && pageUrl) {
-	                          onCacheImage(pageUrl, currentPage + 1);
-	                        }
-	                      }}
-	                      onError={() => onImageError(currentPage + 1)}
-	                      onDoubleClick={onDoubleClick}
-	                      onDragStart={onImageDragStart}
-	                      draggable={false}
-	                    />
-	                  )}
-	                </div>
-	              )}
+                    }}
+                    onError={() => props.onImageError(page)}
+                    onDoubleClick={props.onDoubleClick}
+                    onDragStart={props.onImageDragStart}
+                    draggable={false}
+                  />
+                </div>
+              )}
             </div>
+          </div>
+        )}
+      </div>
+
+      {props.doublePageMode &&
+        !isHtmlSpreadView() &&
+        !(props.splitCoverMode && page === 0) &&
+        page + 1 < props.pages.length && (
+        <div class="relative flex-1 h-full min-w-0">
+          {props.pages[page + 1]?.type === 'video' ? (
+            <ReaderVideoStage
+              src={ArchiveService.getResolvedPageUrl(props.pages[page + 1])}
+              videoRef={(el) => {
+                props.videoRefs.current[page + 1] = el;
+              }}
+              subtitleAssetIds={getSubtitleAssetIds(page + 1)}
+              subtitleKinds={getSubtitleKinds(page + 1)}
+              showToolbar={props.showToolbar}
+              class={`
+                object-cover select-none touch-none
+                w-full h-full
+                transition-opacity duration-300 ease-in-out
+                max-h-full
+              `}
+              style={{
+                'max-height': '100%',
+                height: '100%',
+                opacity: 1,
+              }}
+              onLoadedData={() => props.onImageLoaded(page + 1)}
+              onError={() => props.onImageError(page + 1)}
+              onVideoClick={props.onVideoClick}
+              onEnded={() => props.onVideoEnded?.(page + 1)}
+            />
+          ) : props.pages[page + 1]?.type === 'audio' ? (
+            <ReaderAudioStage
+              title={getPageTitle(page + 1, page + 2)}
+              description={ArchiveService.getPageDisplayMetadata(props.pages[page + 1])?.description}
+              thumb={ArchiveService.getPageDisplayMetadata(props.pages[page + 1])?.thumb}
+              lyricsAttachmentAssetId={getLyricsAttachmentsForPage(page + 1)[0]?.asset_id}
+              subtitleAttachmentAssetId={getSubtitleAttachments(page + 1)[0]?.asset_id}
+              audioUrl={ArchiveService.getResolvedPageUrl(props.pages[page + 1])}
+              audioRef={(el) => {
+                props.videoRefs.current[page + 1] = el;
+              }}
+              onLoadedData={() => props.onImageLoaded(page + 1)}
+              onError={() => props.onImageError(page + 1)}
+              t={props.t}
+            />
+          ) : props.pages[page + 1]?.type === 'html' ? (
+            <div
+              ref={(el) => {
+                props.htmlContainerRefs.current[page + 1] = el;
+              }}
+              class="w-full h-full overflow-auto bg-white"
+            >
+              <HtmlRenderer html={props.htmlContents[page + 1] || ''} scrollable={false} class="max-w-4xl mx-auto p-4" />
+            </div>
+          ) : (
+            <MemoizedImage
+              ref={(el) => {
+                props.imageRefs.current[page + 1] = el;
+              }}
+              src={props.cachedPages[page + 1] || ArchiveService.getResolvedPageUrl(props.pages[page + 1])}
+              alt={props.t('reader.pageAlt').replace('{page}', String(page + 2))}
+              decoding="async"
+              loading="eager"
+              fetchPriority="high"
+              class={`
+                absolute inset-0
+                object-cover select-none touch-none
+                w-full h-full
+                transition-opacity duration-300 ease-in-out
+                max-h-full
+              `}
+              style={{
+                'max-height': '100%',
+                height: '100%',
+                opacity: 1,
+                cursor: 'pointer',
+              }}
+              onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
+                const img = e.currentTarget;
+                props.imageRequestUrls.current[page + 1] = img.currentSrc || img.src;
+                registerImageMeta(page + 1, img);
+                props.onImageLoaded(page + 1);
+                const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page + 1]);
+                if (!props.cachedPages[page + 1] && pageUrl) {
+                  props.onCacheImage(pageUrl, page + 1);
+                }
+              }}
+              onError={() => props.onImageError(page + 1)}
+              onDoubleClick={props.onDoubleClick}
+              onDragStart={props.onImageDragStart}
+              draggable={false}
+            />
           )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderSpreadLayout = (layout: () => SpreadLayout, page: number) => (
+    <div class="flex items-center justify-center h-full w-full" style={{ 'max-height': '100%' }}>
+      <div
+        class="flex items-stretch justify-center"
+        style={{ width: layout().groupW + 'px', height: layout().groupH + 'px' }}
+      >
+        <div class="relative" style={{ width: layout().leftW + 'px', height: layout().groupH + 'px' }}>
+          <MemoizedImage
+            ref={(el) => {
+              props.imageRefs.current[page] = el;
+            }}
+            src={props.cachedPages[page] || ArchiveService.getResolvedPageUrl(props.pages[page])}
+            alt={props.t('reader.pageAlt').replace('{page}', String(page + 1))}
+            decoding="async"
+            loading="eager"
+            fetchPriority="high"
+            class="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
+            style={{
+              opacity: 1,
+              cursor: 'pointer',
+              'max-height': '100%',
+              height: '100%',
+            }}
+            onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
+              const img = e.currentTarget;
+              props.imageRequestUrls.current[page] = img.currentSrc || img.src;
+              registerImageMeta(page, img);
+              props.onImageLoaded(page);
+              const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page]);
+              if (!props.cachedPages[page] && pageUrl) {
+                props.onCacheImage(pageUrl, page);
+              }
+            }}
+            onError={() => props.onImageError(page)}
+            onDoubleClick={props.onDoubleClick}
+            onDragStart={props.onImageDragStart}
+            draggable={false}
+          />
+        </div>
+
+        <div class="relative" style={{ width: layout().rightW + 'px', height: layout().groupH + 'px' }}>
+          <MemoizedImage
+            ref={(el) => {
+              props.imageRefs.current[page + 1] = el;
+            }}
+            src={props.cachedPages[page + 1] || ArchiveService.getResolvedPageUrl(props.pages[page + 1])}
+            alt={props.t('reader.pageAlt').replace('{page}', String(page + 2))}
+            decoding="async"
+            loading="eager"
+            fetchPriority="high"
+            class="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
+            style={{
+              opacity: 1,
+              cursor: 'pointer',
+              'max-height': '100%',
+              height: '100%',
+            }}
+            onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
+              const img = e.currentTarget;
+              props.imageRequestUrls.current[page + 1] = img.currentSrc || img.src;
+              registerImageMeta(page + 1, img);
+              props.onImageLoaded(page + 1);
+              const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page + 1]);
+              if (!props.cachedPages[page + 1] && pageUrl) {
+                props.onCacheImage(pageUrl, page + 1);
+              }
+            }}
+            onError={() => props.onImageError(page + 1)}
+            onDoubleClick={props.onDoubleClick}
+            onDragStart={props.onImageDragStart}
+            draggable={false}
+          />
         </div>
       </div>
     </div>
+  );
+
+  return (
+    <Show when={props.enabled}>
+      <div
+        class={`w-full h-full transition-all duration-300 ${
+          props.sidebarOpen ? 'pl-0 md:pl-[280px] lg:pl-[320px]' : 'pl-0'
+        }`}
+      >
+        <div
+          ref={(el) => {
+            spreadViewportRef.current = el;
+          }}
+          class="flex items-center justify-center w-full h-full relative"
+        >
+          {props.doublePageMode &&
+            !isHtmlSpreadView() &&
+            ((props.imagesLoading.has(props.currentPage) && !props.loadedImages.has(props.currentPage)) ||
+              (props.currentPage + 1 < props.pages.length &&
+                props.imagesLoading.has(props.currentPage + 1) &&
+                !props.loadedImages.has(props.currentPage + 1))) &&
+            !props.loadedImages.has(props.currentPage) && (
+              <div class="absolute inset-0 flex items-center justify-center z-20 pointer-events-none">
+                <Spinner size="lg" class="drop-shadow-md" />
+              </div>
+            )}
+
+          <div
+            data-reader-zoom-surface="true"
+            class="relative flex items-center justify-center w-full h-full"
+            style={{
+              'max-height': '100%',
+              height: '100%',
+              transform:
+                props.doublePageMode && !useLongPageScroll() && shouldTransform()
+                  ? `scale(${props.scale}) translate(${props.translateX}px, ${props.translateY}px)`
+                  : 'none',
+              transition: props.doublePageMode && !useLongPageScroll() && shouldTransform() ? 'transform 300ms ease-in-out' : 'none',
+              cursor: props.doublePageMode && !useLongPageScroll() && props.scale > 1 ? 'grab' : 'default',
+            }}
+          >
+            <Show
+              when={spreadLayout()}
+              fallback={
+                <Show when={props.currentPage + 1} keyed>
+                  {(pagePlusOne) => renderSingleLayout(pagePlusOne - 1)}
+                </Show>
+              }
+            >
+              {(layout) => (
+                <Show when={props.currentPage + 1} keyed>
+                  {(pagePlusOne) => renderSpreadLayout(layout, pagePlusOne - 1)}
+                </Show>
+              )}
+            </Show>
+          </div>
+        </div>
+      </div>
+    </Show>
   );
 }

@@ -1,9 +1,8 @@
+import type { ParentComponent } from 'solid-js';
 import { ServerInfoProvider } from '@/contexts/ServerInfoContext';
 
-export default function LoginLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return <ServerInfoProvider>{children}</ServerInfoProvider>;
-}
+const LoginLayout: ParentComponent = (props) => {
+  return <ServerInfoProvider>{props.children}</ServerInfoProvider>;
+};
+
+export default LoginLayout;

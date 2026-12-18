@@ -1,6 +1,4 @@
-"use client"
-
-import { useState, useRef, useEffect, useMemo } from "react"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/contexts/LanguageContext"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
@@ -12,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ArchiveService, DownloadProgressCallback } from "@/lib/services/archive-service"
 import { CategoryService, type Category } from "@/lib/services/category-service"
-import { Upload, FileText, X, CheckCircle, AlertCircle, Plus, Download, FolderOpen, RefreshCw } from "lucide-react"
+import { Upload, FileText, X, CheckCircle, AlertCircle, Plus, Download, FolderOpen, RefreshCw } from '@lucide/solid'
 
 interface UploadFile {
   id: string
@@ -35,26 +33,34 @@ interface UploadDrawerProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onUploadComplete?: (archiveId: string) => void
-  trigger?: React.ReactNode
+  trigger?: any
 }
 
-export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadComplete, trigger }: UploadDrawerProps) {
+export function UploadDrawer(props: UploadDrawerProps) {
   const { t } = useLanguage()
   const { error: showError } = useToast()
-  const [internalOpen, setInternalOpen] = useState(false)
-  const open = controlledOpen !== undefined ? controlledOpen : internalOpen
-  const setOpen = onOpenChange || setInternalOpen
-  const [uploadFiles, setUploadFiles] = useState<UploadFile[]>([])
-  const [downloadTasks, setDownloadTasks] = useState<DownloadTask[]>([])
-  const [urlInput, setUrlInput] = useState("")
-  const [isDragging, setIsDragging] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [categories, setCategories] = useState<Category[]>([])
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("")
-  const [loadingCategories, setLoadingCategories] = useState(false)
-  const [hasCompletedTasks, setHasCompletedTasks] = useState(false)
-  const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({})
-  const selectedCategoryInternalId = categories.find(cat => cat.catid === selectedCategoryId)?.id
+  const [internalOpen, setInternalOpen] = createSignal(false)
+  const open = () => (props.open !== undefined ? props.open : internalOpen())
+  const setOpen = (next: boolean) => {
+    if (props.onOpenChange) {
+      props.onOpenChange(next)
+    } else {
+      setInternalOpen(next)
+    }
+  }
+  const [uploadFiles, setUploadFiles] = createSignal<UploadFile[]>([])
+  const [downloadTasks, setDownloadTasks] = createSignal<DownloadTask[]>([])
+  const [urlInput, setUrlInput] = createSignal("")
+  const [isDragging, setIsDragging] = createSignal(false)
+  let fileInputRef: HTMLInputElement | undefined
+  const [categories, setCategories] = createSignal<Category[]>([])
+  const [selectedCategoryId, setSelectedCategoryId] = createSignal<string>("")
+  const [loadingCategories, setLoadingCategories] = createSignal(false)
+  const [hasCompletedTasks, setHasCompletedTasks] = createSignal(false)
+  const [expandedLogs, setExpandedLogs] = createSignal<Record<string, boolean>>({})
+  const selectedCategoryInternalId = createMemo(() =>
+    categories().find(cat => cat.catid === selectedCategoryId())?.id
+  )
 
   const supportedFormats = [
     ".zip", ".rar", ".7z", ".tar", ".gz", ".pdf", ".epub", ".mobi", ".cbz", ".cbr",
@@ -62,8 +68,8 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
     ".001", ".z01", ".part1.rar", ".part01.rar", ".r00",
   ]
 
-  const sortedUploadFiles = useMemo(() => {
-    return [...uploadFiles].sort((a, b) => {
+  const sortedUploadFiles = createMemo(() => {
+    return [...uploadFiles()].sort((a, b) => {
       // "fileExists" 需要优先展示，便于用户尽快处理强制覆盖
       if (a.status === "fileExists" && b.status !== "fileExists") {
         return -1
@@ -85,10 +91,10 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
 
       return 0
     })
-  }, [uploadFiles])
+  })
 
-  const uploadStatusCounts = useMemo(() => {
-    return uploadFiles.reduce((counts, file) => {
+  const uploadStatusCounts = createMemo(() => {
+    return uploadFiles().reduce((counts, file) => {
       if (file.status === "success") {
         counts.success += 1
       }
@@ -102,10 +108,10 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
       failed: 0,
       total: 0
     })
-  }, [uploadFiles])
+  })
 
-  const sortedDownloadTasks = useMemo(() => {
-    return [...downloadTasks].sort((a, b) => {
+  const sortedDownloadTasks = createMemo(() => {
+    return [...downloadTasks()].sort((a, b) => {
       const aIsCompletedOrError = a.status === "success" || a.status === "error"
       const bIsCompletedOrError = b.status === "success" || b.status === "error"
 
@@ -119,73 +125,40 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
 
       return 0
     })
-  }, [downloadTasks])
+  })
 
   // 加载分类列表
-  useEffect(() => {
-    const loadCategories = async () => {
-      try {
-        setLoadingCategories(true)
-        const cats = await CategoryService.getAllCategories()
-        const enabledCats = cats.filter(cat => cat.enabled)
-        setCategories(enabledCats)
-        // 如果有可用的分类且当前未选择，自动选择第一个
-        if (enabledCats.length > 0) {
-          setSelectedCategoryId((prev) => prev || enabledCats[0].catid)
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (!isOpen) return
+      const loadCategories = async () => {
+        try {
+          setLoadingCategories(true)
+          const cats = await CategoryService.getAllCategories()
+          const enabledCats = cats.filter(cat => cat.enabled)
+          setCategories(enabledCats)
+          // 如果有可用的分类且当前未选择，自动选择第一个
+          if (enabledCats.length > 0) {
+            setSelectedCategoryId((prev) => prev || enabledCats[0].catid)
+          }
+        } catch (error) {
+          console.error("Failed to load categories:", error)
+        } finally {
+          setLoadingCategories(false)
         }
-      } catch (error) {
-        console.error("Failed to load categories:", error)
-      } finally {
-        setLoadingCategories(false)
       }
-    }
 
-    if (open) {
-      loadCategories()
+      void loadCategories()
     }
-  }, [open])
-
-  const handleFileSelect = (files: FileList | null) => {
-    if (!files) return
-
-    // 检查是否已选择分类
-    if (!selectedCategoryId) {
-      showError("请先选择要上传到的分类")
-      return
-    }
-    if (!selectedCategoryInternalId) {
-      showError("分类信息无效，请刷新后重试")
-      return
-    }
-
-    Array.from(files).forEach(file => {
-      const fileName = file.name.toLowerCase()
-      // 先用完整文件名后缀匹配（支持多段扩展名如 .zip.part.001）
-      const fullMatch = supportedFormats.some(ext => fileName.endsWith(ext))
-      // 再用最后一段扩展名匹配（单段如 .zip .rar）
-      const lastExt = fileName.split(".").pop() || ""
-      const extMatch = supportedFormats.includes("." + lastExt)
-      // 分卷后缀（.001-.999, .z01-.z99, .r00-.r99）
-      const volumeMatch = /\.(?:\d{2,3}|z\d{2}|r\d{2})$/.test(fileName)
-      if (fullMatch || extMatch || volumeMatch) {
-        const uploadFile: UploadFile = {
-          id: Math.random().toString(36).substr(2, 9),
-          file,
-          progress: 0,
-          status: "queued"
-        }
-        setUploadFiles(prev => [...prev, uploadFile])
-        // 立即开始上传
-        startUpload(uploadFile)
-      }
-    })
-  }
+  )
 
   const startUpload = async (uploadFile: UploadFile, overwrite: boolean = false) => {
+    const categoryId = selectedCategoryInternalId()
     try {
       const result = await ArchiveService.uploadArchiveWithChunks(uploadFile.file, {
         title: uploadFile.file.name.replace(/\.[^/.]+$/, ""),
-        categoryId: selectedCategoryInternalId,
+        categoryId,
         overwrite
       }, {
         onProgress: (progress) => {
@@ -215,7 +188,6 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
       setUploadFiles(prev => prev.map(f => {
         if (f.id === uploadFile.id) {
           if (result.success && result.taskId) {
-            setHasCompletedTasks(true)
             return { ...f, progress: 100, status: "success" }
           } else if (result.fileExists) {
             // 文件已存在，显示强制上传按钮
@@ -226,11 +198,50 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
         }
         return f
       }))
+      if (result.success && result.taskId) {
+        setHasCompletedTasks(true)
+      }
     } catch {
       setUploadFiles(prev => prev.map(f =>
         f.id === uploadFile.id ? { ...f, status: "error", error: t("upload.uploadFailed") } : f
       ))
     }
+  }
+
+  const handleFileSelect = (files: FileList | null) => {
+    if (!files) return
+
+    // 检查是否已选择分类
+    if (!selectedCategoryId()) {
+      showError("请先选择要上传到的分类")
+      return
+    }
+    if (!selectedCategoryInternalId()) {
+      showError("分类信息无效，请刷新后重试")
+      return
+    }
+
+    Array.from(files).forEach(file => {
+      const fileName = file.name.toLowerCase()
+      // 先用完整文件名后缀匹配（支持多段扩展名如 .zip.part.001）
+      const fullMatch = supportedFormats.some(ext => fileName.endsWith(ext))
+      // 再用最后一段扩展名匹配（单段如 .zip .rar）
+      const lastExt = fileName.split(".").pop() || ""
+      const extMatch = supportedFormats.includes("." + lastExt)
+      // 分卷后缀（.001-.999, .z01-.z99, .r00-.r99）
+      const volumeMatch = /\.(?:\d{2,3}|z\d{2}|r\d{2})$/.test(fileName)
+      if (fullMatch || extMatch || volumeMatch) {
+        const uploadFile: UploadFile = {
+          id: Math.random().toString(36).substr(2, 9),
+          file,
+          progress: 0,
+          status: "queued"
+        }
+        setUploadFiles(prev => [...prev, uploadFile])
+        // 立即开始上传
+        void startUpload(uploadFile)
+      }
+    })
   }
 
   // 强制上传（覆盖已存在的文件）
@@ -240,34 +251,35 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
       f.id === uploadFile.id ? { ...f, status: "queued", progress: 0, error: undefined } : f
     ))
     // 以 overwrite=true 重新上传
-    startUpload(uploadFile, true)
+    void startUpload(uploadFile, true)
   }
 
-  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    handleFileSelect(event.target.files)
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ""
+  const handleFileInputChange = (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement
+    handleFileSelect(input.files)
+    if (fileInputRef) {
+      fileInputRef.value = ""
     }
   }
 
-  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+  const handleDragOver = (event: DragEvent) => {
     event.preventDefault()
     event.stopPropagation()
     setIsDragging(true)
   }
 
-  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+  const handleDragLeave = (event: DragEvent) => {
     event.preventDefault()
     event.stopPropagation()
     setIsDragging(false)
   }
 
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent) => {
     event.preventDefault()
     event.stopPropagation()
     setIsDragging(false)
-    
-    handleFileSelect(event.dataTransfer.files)
+
+    handleFileSelect(event.dataTransfer?.files ?? null)
   }
 
   const removeFile = (id: string) => {
@@ -280,11 +292,12 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
 
   const startDownload = async (url: string) => {
     // 检查是否已选择分类
-    if (!selectedCategoryId) {
+    if (!selectedCategoryId()) {
       showError("请先选择要下载到的分类")
       return
     }
-    if (!selectedCategoryInternalId) {
+    const categoryId = selectedCategoryInternalId()
+    if (!categoryId) {
       showError("分类信息无效，请刷新后重试")
       return
     }
@@ -328,7 +341,7 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
         }
       }
 
-      await ArchiveService.downloadFromUrl(url, { categoryId: selectedCategoryInternalId }, callbacks)
+      await ArchiveService.downloadFromUrl(url, { categoryId }, callbacks)
     } catch {
       setDownloadTasks(prev => prev.map(t =>
         t.id === task.id ? { ...t, status: "error", error: "下载失败" } : t
@@ -337,9 +350,9 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
   }
 
   const handleAddDownloadUrls = () => {
-    const urlLines = urlInput.split('\n').filter(url => url.trim()).map(url => url.trim())
+    const urlLines = urlInput().split('\n').filter(url => url.trim()).map(url => url.trim())
     urlLines.forEach(url => {
-      startDownload(url)
+      void startDownload(url)
     })
     setUrlInput("")
   }
@@ -351,14 +364,14 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
   }
 
   const hasActiveTransfers = () => {
-    const uploadingFiles = uploadFiles.filter(file => file.status === "uploading" || file.status === "queued")
-    const downloadingTasks = downloadTasks.filter(task => task.status === "downloading")
+    const uploadingFiles = uploadFiles().filter(file => file.status === "uploading" || file.status === "queued")
+    const downloadingTasks = downloadTasks().filter(task => task.status === "downloading")
     return uploadingFiles.length > 0 || downloadingTasks.length > 0
   }
 
   const closeDrawerAndRefresh = () => {
-    if (hasCompletedTasks) {
-      onUploadComplete?.("")
+    if (hasCompletedTasks()) {
+      props.onUploadComplete?.("")
       setHasCompletedTasks(false)
     }
     setOpen(false)
@@ -377,109 +390,106 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
   }
 
   return (
-    <Sheet open={open} onOpenChange={handleSheetOpenChange}>
-      {trigger && <SheetTrigger asChild>{trigger}</SheetTrigger>}
+    <Sheet open={open()} onOpenChange={handleSheetOpenChange}>
+      {props.trigger && <SheetTrigger asChild>{props.trigger}</SheetTrigger>}
       <SheetContent
         side="right"
-        className="w-full sm:w-[600px] md:w-[700px] lg:w-[900px] xl:w-[1200px] overflow-y-auto flex flex-col"
-        onInteractOutside={(e) => {
-          if (hasActiveTransfers()) {
-            e.preventDefault()
-          }
-        }}
+        class="w-full sm:w-[600px] md:w-[700px] lg:w-[900px] xl:w-[1200px] overflow-y-auto flex flex-col"
       >
         <SheetHeader>
           <SheetTitle>{t("upload.title")}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 mt-6 min-h-0">
-          <Tabs defaultValue="upload" className="w-full h-full flex flex-col">
-            <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="upload" className="flex items-center space-x-2">
-                <Upload className="h-4 w-4" />
+        <div class="flex-1 mt-6 min-h-0">
+          <Tabs defaultValue="upload" class="w-full h-full flex flex-col">
+            <TabsList class="grid w-full grid-cols-2">
+              <TabsTrigger value="upload" class="flex items-center space-x-2">
+                <Upload class="h-4 w-4" />
                 <span>{t("upload.tabs.upload") || "上传档案"}</span>
               </TabsTrigger>
-              <TabsTrigger value="download" className="flex items-center space-x-2">
-                <Download className="h-4 w-4" />
+              <TabsTrigger value="download" class="flex items-center space-x-2">
+                <Download class="h-4 w-4" />
                 <span>{t("upload.tabs.download") || "在线下载"}</span>
               </TabsTrigger>
             </TabsList>
 
             {/* 上传档案标签页 */}
-            <TabsContent value="upload" className="flex-1 overflow-y-auto mt-6 space-y-6">
+            <TabsContent value="upload" class="flex-1 overflow-y-auto mt-6 space-y-6">
               {/* 分类选择 */}
-              <div className="space-y-2">
-                <Label htmlFor="category-select">选择分类 *</Label>
-                <Select value={selectedCategoryId} onValueChange={setSelectedCategoryId}>
+              <div class="space-y-2">
+                <Label for="category-select">选择分类 *</Label>
+                <Select value={selectedCategoryId()} onValueChange={setSelectedCategoryId}>
                   <SelectTrigger id="category-select">
                     <SelectValue placeholder="请选择要上传到的分类" />
                   </SelectTrigger>
                   <SelectContent>
-                    {loadingCategories ? (
+                    {loadingCategories() ? (
                       <SelectItem value="loading" disabled>加载中...</SelectItem>
-                    ) : categories.length === 0 ? (
+                    ) : categories().length === 0 ? (
                       <SelectItem value="no-categories" disabled>暂无可用分类</SelectItem>
                     ) : (
-                      categories.map((category) => (
-                        <SelectItem key={category.catid} value={category.catid}>
-                          <div className="flex items-center gap-2">
-                            <FolderOpen className="h-4 w-4" />
-                            <span>{category.name}</span>
-                          </div>
-                        </SelectItem>
-                      ))
+                      <For each={categories()}>
+                        {(category) => (
+                          <SelectItem value={category.catid}>
+                            <div class="flex items-center gap-2">
+                              <FolderOpen class="h-4 w-4" />
+                              <span>{category.name}</span>
+                            </div>
+                          </SelectItem>
+                        )}
+                      </For>
                     )}
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground">
+                <p class="text-xs text-muted-foreground">
                   {t("upload.categoryHint") || "请选择要上传档案的目标分类"}
                 </p>
               </div>
 
               {/* File Upload Area */}
               <div
-                className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
-                  isDragging ? "border-primary bg-primary/5" : "border-gray-300 hover:border-gray-400"
+                class={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
+                  isDragging() ? "border-primary bg-primary/5" : "border-gray-300 hover:border-gray-400"
                 }`}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
               >
-                <div className="space-y-2">
-                  <Upload className="mx-auto h-12 w-12 text-gray-400" />
-                  <p className="text-lg font-medium">{t("upload.dragOrClick")}</p>
-                  <p className="text-sm text-gray-500">
+                <div class="space-y-2">
+                  <Upload class="mx-auto h-12 w-12 text-gray-400" />
+                  <p class="text-lg font-medium">{t("upload.dragOrClick")}</p>
+                  <p class="text-sm text-gray-500">
                     {t("upload.supportedFormats")}: {supportedFormats.join(", ")}
                   </p>
                   <Button
                     variant="outline"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => fileInputRef?.click()}
                   >
-                    <Plus className="mr-2 h-4 w-4" />
+                    <Plus class="mr-2 h-4 w-4" />
                     {t("upload.browse")}
                   </Button>
                 </div>
                 <input
-                  ref={fileInputRef}
+                  ref={(el) => { fileInputRef = el }}
                   type="file"
-                  className="hidden"
+                  class="hidden"
                   onChange={handleFileInputChange}
                   multiple
                 />
               </div>
 
               {/* Upload List */}
-              {uploadFiles.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-medium">{t("upload.fileList")}</h3>
-                      <span className="text-sm text-muted-foreground whitespace-nowrap">
-                        （{uploadStatusCounts.success}/{uploadStatusCounts.failed}/{uploadStatusCounts.total}）
+              <Show when={uploadFiles().length > 0}>
+                <div class="space-y-4">
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                      <h3 class="text-lg font-medium">{t("upload.fileList")}</h3>
+                      <span class="text-sm text-muted-foreground whitespace-nowrap">
+                        （{uploadStatusCounts().success}/{uploadStatusCounts().failed}/{uploadStatusCounts().total}）
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {uploadFiles.some(file => file.status === "success") && (
+                    <div class="flex items-center gap-2">
+                      {uploadFiles().some(file => file.status === "success") && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -490,7 +500,7 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
                           {t("upload.clearCompleted")}
                         </Button>
                       )}
-                      {uploadFiles.length > 0 && (
+                      {uploadFiles().length > 0 && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -504,220 +514,231 @@ export function UploadDrawer({ open: controlledOpen, onOpenChange, onUploadCompl
                     </div>
                   </div>
 
-                  <div className="max-h-[60vh] overflow-y-auto pr-2 space-y-4">
-                    {sortedUploadFiles.map((uploadFile) => (
-                      <div key={uploadFile.id} className="border rounded-lg p-4 space-y-3">
-                        {/* File Header */}
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center space-x-2 flex-1 min-w-0">
-                            <FileText className="h-5 w-5 text-primary shrink-0" />
-                            <span className="font-medium truncate">{uploadFile.file.name}</span>
-                            <span className="text-sm text-gray-500 shrink-0">
-                              ({(uploadFile.file.size / 1024 / 1024).toFixed(2)} MB)
-                            </span>
-                          </div>
-                          <div className="flex items-center space-x-2">
-                            {uploadFile.status === "success" && (
-                              <CheckCircle className="h-5 w-5 text-green-600" />
-                            )}
-                            {uploadFile.status === "error" && (
-                              <AlertCircle className="h-5 w-5 text-red-600" />
-                            )}
-                            {uploadFile.status === "fileExists" && (
-                              <AlertCircle className="h-5 w-5 text-amber-500" />
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => removeFile(uploadFile.id)}
-                              disabled={uploadFile.status === "uploading" || uploadFile.status === "queued"}
-                              className="h-8 w-8 p-0"
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </div>
-
-                        {/* Progress Bar */}
-                        {(uploadFile.status === "uploading" || uploadFile.status === "queued") && (
-                          <div className="space-y-2">
-                            <div className="flex justify-between text-sm">
-                              <span>{uploadFile.status === "queued" ? "排队中" : t("upload.uploading")}</span>
-                              <span>{uploadFile.progress}%</span>
+                  <div class="max-h-[60vh] overflow-y-auto pr-2 space-y-4">
+                    <For each={sortedUploadFiles()}>
+                      {(uploadFile) => (
+                        <div class="border rounded-lg p-4 space-y-3">
+                          {/* File Header */}
+                          <div class="flex items-center justify-between">
+                            <div class="flex items-center space-x-2 flex-1 min-w-0">
+                              <FileText class="h-5 w-5 text-primary shrink-0" />
+                              <span class="font-medium truncate">{uploadFile.file.name}</span>
+                              <span class="text-sm text-gray-500 shrink-0">
+                                ({(uploadFile.file.size / 1024 / 1024).toFixed(2)} MB)
+                              </span>
                             </div>
-                            <Progress value={uploadFile.progress} className="w-full" />
+                            <div class="flex items-center space-x-2">
+                              {uploadFile.status === "success" && (
+                                <CheckCircle class="h-5 w-5 text-green-600" />
+                              )}
+                              {uploadFile.status === "error" && (
+                                <AlertCircle class="h-5 w-5 text-red-600" />
+                              )}
+                              {uploadFile.status === "fileExists" && (
+                                <AlertCircle class="h-5 w-5 text-amber-500" />
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => removeFile(uploadFile.id)}
+                                disabled={uploadFile.status === "uploading" || uploadFile.status === "queued"}
+                                class="h-8 w-8 p-0"
+                              >
+                                <X class="h-4 w-4" />
+                              </Button>
+                            </div>
                           </div>
-                        )}
 
-                        {/* Error Message */}
-                        {uploadFile.status === "error" && uploadFile.error && (
-                          <div className="text-sm text-red-600">{uploadFile.error}</div>
-                        )}
+                          {/* Progress Bar */}
+                          {(uploadFile.status === "uploading" || uploadFile.status === "queued") && (
+                            <div class="space-y-2">
+                              <div class="flex justify-between text-sm">
+                                <span>{uploadFile.status === "queued" ? "排队中" : t("upload.uploading")}</span>
+                                <span>{uploadFile.progress}%</span>
+                              </div>
+                              <Progress value={uploadFile.progress} class="w-full" />
+                            </div>
+                          )}
 
-                        {/* File Exists - 显示强制上传按钮 */}
-                        {uploadFile.status === "fileExists" && (
-                          <div className="flex items-center justify-between">
-                            <div className="text-sm text-amber-600">{uploadFile.error}</div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => forceUpload(uploadFile)}
-                              className="ml-2"
-                            >
-                              <RefreshCw className="mr-1 h-3 w-3" />
-                              强制覆盖
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                          {/* Error Message */}
+                          {uploadFile.status === "error" && uploadFile.error && (
+                            <div class="text-sm text-red-600">{uploadFile.error}</div>
+                          )}
+
+                          {/* File Exists - 显示强制上传按钮 */}
+                          {uploadFile.status === "fileExists" && (
+                            <div class="flex items-center justify-between">
+                              <div class="text-sm text-amber-600">{uploadFile.error}</div>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => forceUpload(uploadFile)}
+                                class="ml-2"
+                              >
+                                <RefreshCw class="mr-1 h-3 w-3" />
+                                强制覆盖
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </For>
                   </div>
                 </div>
-              )}
+              </Show>
             </TabsContent>
 
             {/* 在线下载标签页 */}
-            <TabsContent value="download" className="flex-1 overflow-y-auto mt-6 space-y-6">
+            <TabsContent value="download" class="flex-1 overflow-y-auto mt-6 space-y-6">
               {/* 分类选择 */}
-              <div className="space-y-2">
-                <Label htmlFor="download-category-select">选择分类 *</Label>
-                <Select value={selectedCategoryId} onValueChange={setSelectedCategoryId}>
+              <div class="space-y-2">
+                <Label for="download-category-select">选择分类 *</Label>
+                <Select value={selectedCategoryId()} onValueChange={setSelectedCategoryId}>
                   <SelectTrigger id="download-category-select">
                     <SelectValue placeholder="请选择要下载到的分类" />
                   </SelectTrigger>
                   <SelectContent>
-                    {loadingCategories ? (
+                    {loadingCategories() ? (
                       <SelectItem value="loading" disabled>加载中...</SelectItem>
-                    ) : categories.length === 0 ? (
+                    ) : categories().length === 0 ? (
                       <SelectItem value="no-categories" disabled>暂无可用分类</SelectItem>
                     ) : (
-                      categories.map((category) => (
-                        <SelectItem key={category.catid} value={category.catid}>
-                          <div className="flex items-center gap-2">
-                            <FolderOpen className="h-4 w-4" />
-                            <span>{category.name}</span>
-                          </div>
-                        </SelectItem>
-                      ))
+                      <For each={categories()}>
+                        {(category) => (
+                          <SelectItem value={category.catid}>
+                            <div class="flex items-center gap-2">
+                              <FolderOpen class="h-4 w-4" />
+                              <span>{category.name}</span>
+                            </div>
+                          </SelectItem>
+                        )}
+                      </For>
                     )}
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground">
+                <p class="text-xs text-muted-foreground">
                   {t("download.categoryHint") || "请选择要下载档案的目标分类"}
                 </p>
               </div>
 
-              <div className="space-y-4">
+              <div class="space-y-4">
                 <div>
-                  <Label htmlFor="url-input">{t("download.urlInput") || "下载链接（每行一个）"}</Label>
+                  <Label for="url-input">{t("download.urlInput") || "下载链接（每行一个）"}</Label>
                   <Textarea
                     id="url-input"
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
+                    value={urlInput()}
+                    onChange={(e: any) => setUrlInput(e.target.value)}
                     placeholder={t("download.urlPlaceholder") || "请输入下载链接，每行一个URL..."}
                     rows={6}
-                    className="mt-2"
+                    class="mt-2"
                   />
                 </div>
                 <Button
                   onClick={() => {
                     handleAddDownloadUrls()
                   }}
-                  disabled={!urlInput.trim() || !selectedCategoryId}
-                  className="w-full"
+                  disabled={!urlInput().trim() || !selectedCategoryId()}
+                  class="w-full"
                 >
-                  <Plus className="mr-2 h-4 w-4" />
+                  <Plus class="mr-2 h-4 w-4" />
                   {t("download.addUrls") || "添加下载任务"}
                 </Button>
               </div>
 
               {/* Download List */}
-              {downloadTasks.length > 0 && (
-                <div className="space-y-4">
-                  <h3 className="text-lg font-medium">{t("download.taskList") || "下载任务列表"}</h3>
+              <Show when={downloadTasks().length > 0}>
+                <div class="space-y-4">
+                  <h3 class="text-lg font-medium">{t("download.taskList") || "下载任务列表"}</h3>
 
-                  <div className="max-h-[60vh] overflow-y-auto pr-2 space-y-4">
-                    {sortedDownloadTasks.map((task) => {
-                      const logFull = task.message || ''
-                      const logLines = logFull ? logFull.split('\n') : []
-                      const recentLogLines = logLines.slice(-80)
-                      const hiddenLineCount = Math.max(0, logLines.length - recentLogLines.length)
-                      const logPreview = recentLogLines.join('\n').trim()
-                      const lastLogLine = [...logLines].reverse().find(l => l.trim().length > 0) ?? logLines[logLines.length - 1] ?? ''
-                      const isLogExpanded = expandedLogs[task.id] ?? false
+                  <div class="max-h-[60vh] overflow-y-auto pr-2 space-y-4">
+                    <For each={sortedDownloadTasks()}>
+                      {(task) => {
+                        const logLines = () => {
+                          const logFull = task.message || ''
+                          return logFull ? logFull.split('\n') : []
+                        }
+                        const recentLogLines = () => logLines().slice(-80)
+                        const hiddenLineCount = () => Math.max(0, logLines().length - recentLogLines().length)
+                        const logPreview = () => recentLogLines().join('\n').trim()
+                        const lastLogLine = () => {
+                          const lines = logLines()
+                          return [...lines].reverse().find(l => l.trim().length > 0) ?? lines[lines.length - 1] ?? ''
+                        }
+                        const isLogExpanded = () => expandedLogs()[task.id] ?? false
 
-                      return (
-                      <div key={task.id} className="border rounded-lg p-4 space-y-3">
-                        {/* Task Header */}
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center space-x-2 flex-1 min-w-0">
-                            <Download className="h-5 w-5 text-primary shrink-0" />
-                            <span className="font-medium truncate">{task.url}</span>
-                          </div>
-                          <div className="flex items-center space-x-2">
-                            {task.status === "success" && (
-                              <CheckCircle className="h-5 w-5 text-green-600" />
-                            )}
-                            {task.status === "error" && (
-                              <AlertCircle className="h-5 w-5 text-red-600" />
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => removeDownloadTask(task.id)}
-                              disabled={task.status === "downloading"}
-                              className="h-8 w-8 p-0"
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </div>
-
-                        {/* Progress Bar */}
-                        {task.status === "downloading" && (
-                          <div className="space-y-2">
-                            <div className="flex justify-between text-sm">
-                              <span>{t("download.downloading") || "下载中"}</span>
-                              <span>{task.progress}%</span>
-                            </div>
-                            <Progress value={task.progress} className="w-full" />
-                          </div>
-                        )}
-
-                        {/* Latest Log */}
-                        {!!task.message && (
-                          <div className="text-sm text-muted-foreground">
-                            <strong>{t("settings.taskManagement.latestLog") || "最新日志"}:</strong> {lastLogLine.length > 160 ? `${lastLogLine.slice(0, 160)}…` : lastLogLine}
-                            <div className="mt-1 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs max-h-28 overflow-y-auto whitespace-pre-wrap">
-                              {isLogExpanded ? logFull : logPreview}
-                            </div>
-                            {hiddenLineCount > 0 && (
-                              <div className="mt-2">
+                        return (
+                          <div class="border rounded-lg p-4 space-y-3">
+                            {/* Task Header */}
+                            <div class="flex items-center justify-between">
+                              <div class="flex items-center space-x-2 flex-1 min-w-0">
+                                <Download class="h-5 w-5 text-primary shrink-0" />
+                                <span class="font-medium truncate">{task.url}</span>
+                              </div>
+                              <div class="flex items-center space-x-2">
+                                {task.status === "success" && (
+                                  <CheckCircle class="h-5 w-5 text-green-600" />
+                                )}
+                                {task.status === "error" && (
+                                  <AlertCircle class="h-5 w-5 text-red-600" />
+                                )}
                                 <Button
-                                  size="sm"
                                   variant="ghost"
-                                  className="h-6 px-2 text-xs"
-                                  onClick={() => setExpandedLogs(prev => ({ ...prev, [task.id]: !isLogExpanded }))}
+                                  size="sm"
+                                  onClick={() => removeDownloadTask(task.id)}
+                                  disabled={task.status === "downloading"}
+                                  class="h-8 w-8 p-0"
                                 >
-                                  {isLogExpanded
-                                    ? (t("common.collapse") || "收起")
-                                    : `${t("common.expand") || "展开"} (${hiddenLineCount} lines hidden)`}
+                                  <X class="h-4 w-4" />
                                 </Button>
                               </div>
+                            </div>
+
+                            {/* Progress Bar */}
+                            {task.status === "downloading" && (
+                              <div class="space-y-2">
+                                <div class="flex justify-between text-sm">
+                                  <span>{t("download.downloading") || "下载中"}</span>
+                                  <span>{task.progress}%</span>
+                                </div>
+                                <Progress value={task.progress} class="w-full" />
+                              </div>
+                            )}
+
+                            {/* Latest Log */}
+                            {!!task.message && (
+                              <div class="text-sm text-muted-foreground">
+                                <strong>{t("settings.taskManagement.latestLog") || "最新日志"}:</strong> {lastLogLine().length > 160 ? `${lastLogLine().slice(0, 160)}…` : lastLogLine()}
+                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs max-h-28 overflow-y-auto whitespace-pre-wrap">
+                                  {isLogExpanded() ? (task.message || '') : logPreview()}
+                                </div>
+                                {hiddenLineCount() > 0 && (
+                                  <div class="mt-2">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      class="h-6 px-2 text-xs"
+                                      onClick={() => setExpandedLogs(prev => ({ ...prev, [task.id]: !isLogExpanded() }))}
+                                    >
+                                      {isLogExpanded()
+                                        ? (t("common.collapse") || "收起")
+                                        : `${t("common.expand") || "展开"} (${hiddenLineCount()} lines hidden)`}
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Error Message */}
+                            {task.status === "error" && task.error && (
+                              <div class="text-sm text-red-600">{task.error}</div>
                             )}
                           </div>
-                        )}
-
-                        {/* Error Message */}
-                        {task.status === "error" && task.error && (
-                          <div className="text-sm text-red-600">{task.error}</div>
-                        )}
-                      </div>
-                      )
-                    })}
+                        )
+                      }}
+                    </For>
                   </div>
                 </div>
-              )}
+              </Show>
             </TabsContent>
           </Tabs>
         </div>

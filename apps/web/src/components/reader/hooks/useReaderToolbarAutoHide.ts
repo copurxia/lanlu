@@ -1,89 +1,95 @@
-'use client';
+import { createSignal, createTrackedEffect } from 'solid-js';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 export function useReaderToolbarAutoHide({
   autoHideEnabled,
   delayMs = 3000,
   edgeThreshold = 80,
 }: {
-  autoHideEnabled: boolean;
-  delayMs?: number;
-  edgeThreshold?: number;
+  autoHideEnabled: MaybeAccessor<boolean>;
+  delayMs?: MaybeAccessor<number>;
+  edgeThreshold?: MaybeAccessor<number>;
 }) {
-  const [showToolbar, setShowToolbar] = useState(true);
-  const autoHideTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mouseMoveHandlerRef = useRef<((e: MouseEvent) => void) | null>(null);
+  const [showToolbar, setShowToolbar] = createSignal(true);
+  const autoHideTimeoutRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
+  const mouseMoveHandlerRef: { current: ((e: MouseEvent) => void) | null } = { current: null };
 
-  const clearAutoHideTimers = useCallback(() => {
+  const clearAutoHideTimers = () => {
     if (autoHideTimeoutRef.current) {
       clearTimeout(autoHideTimeoutRef.current);
       autoHideTimeoutRef.current = null;
     }
-  }, []);
+  };
 
-  const scheduleAutoHide = useCallback(() => {
-    if (!autoHideEnabled) return;
+  const scheduleAutoHide = () => {
+    if (!readValue(autoHideEnabled)) return;
     if (autoHideTimeoutRef.current) {
       clearTimeout(autoHideTimeoutRef.current);
     }
     autoHideTimeoutRef.current = setTimeout(() => {
       setShowToolbar(false);
-    }, delayMs);
-  }, [autoHideEnabled, delayMs]);
+    }, readValue(delayMs));
+  };
 
-  const hideToolbar = useCallback(() => {
+  const hideToolbar = () => {
     setShowToolbar(false);
     clearAutoHideTimers();
-  }, [clearAutoHideTimers]);
+  };
 
-  const showToolbarAndSchedule = useCallback(() => {
-    if (!autoHideEnabled) return;
+  const showToolbarAndSchedule = () => {
+    if (!readValue(autoHideEnabled)) return;
     setShowToolbar(true);
     scheduleAutoHide();
-  }, [autoHideEnabled, scheduleAutoHide]);
+  };
 
-  const toggleToolbar = useCallback(() => {
-    if (!autoHideEnabled) return;
-    setShowToolbar((prev) => {
-      const next = !prev;
-      if (next) {
-        scheduleAutoHide();
-      } else {
-        clearAutoHideTimers();
-      }
-      return next;
-    });
-  }, [autoHideEnabled, scheduleAutoHide, clearAutoHideTimers]);
+  const toggleToolbar = () => {
+    if (!readValue(autoHideEnabled)) return;
+    const next = !showToolbar();
+    setShowToolbar(next);
+    if (next) {
+      scheduleAutoHide();
+    } else {
+      clearAutoHideTimers();
+    }
+  };
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const enabled = readValue(autoHideEnabled);
+    const visible = showToolbar();
     clearAutoHideTimers();
 
-    if (!autoHideEnabled) {
+    if (!enabled) {
       setShowToolbar(true);
       return;
     }
 
-    if (showToolbar) {
+    if (visible) {
       scheduleAutoHide();
     }
 
     return () => {
       clearAutoHideTimers();
     };
-  }, [autoHideEnabled, showToolbar, scheduleAutoHide, clearAutoHideTimers]);
+  });
 
   // 鼠标靠近底部边缘时自动显示工具栏
-  useEffect(() => {
-    if (!autoHideEnabled || typeof window === 'undefined') return;
+  createTrackedEffect(() => {
+    const enabled = readValue(autoHideEnabled);
+    const edge = readValue(edgeThreshold);
+    if (!enabled || typeof window === 'undefined') return;
 
     const handleMouseMove = (e: MouseEvent) => {
       const windowHeight = window.innerHeight;
       const mouseY = e.clientY;
-      
+
       // 当鼠标靠近底部边缘时显示工具栏
-      if (mouseY >= windowHeight - edgeThreshold) {
-        if (!showToolbar) {
+      if (mouseY >= windowHeight - edge) {
+        if (!showToolbar()) {
           showToolbarAndSchedule();
         }
       }
@@ -97,8 +103,14 @@ export function useReaderToolbarAutoHide({
         document.removeEventListener('mousemove', mouseMoveHandlerRef.current);
       }
     };
-  }, [autoHideEnabled, showToolbar, edgeThreshold, showToolbarAndSchedule]);
+  });
 
-  return { showToolbar, setShowToolbar, hideToolbar, toggleToolbar } as const;
+  return {
+    get showToolbar() {
+      return showToolbar();
+    },
+    setShowToolbar,
+    hideToolbar,
+    toggleToolbar,
+  } as const;
 }
-

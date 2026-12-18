@@ -4,9 +4,8 @@
  * @module media-card-actions
  */
 
-"use client"
-
-import { BookOpen, CheckCircle, Download, Edit, Heart, RotateCcw, Square, Trash2 } from 'lucide-react'
+import { createMemo } from 'solid-js'
+import { BookOpen, CheckCircle, Download, Edit, Heart, RotateCcw, Square, Trash2 } from '@lucide/solid'
 import { UnifiedMenu, type MenuItem } from '@/components/ui/unified-menu'
 import type { BaseMediaCardType } from '@/components/ui/base-media-card.types'
 
@@ -43,48 +42,21 @@ type MediaCardActionsProps = {
   type: BaseMediaCardType
 }
 
-export function MediaCardActions({
-  canDelete,
-  canDownload,
-  canEdit,
-  canToggleFavorite,
-  deleting,
-  extraMenuItems,
-  favoriteLoading,
-  isFavorite,
-  isNew,
-  isNewStatusLoading,
-  menuOpen,
-  menuPosition,
-  onDelete,
-  onDownload,
-  onOpenChange,
-  onOpenEdit,
-  onToggleFavorite,
-  onToggleReadStatus,
-  onUseMultiSelect,
-  onStartReading,
-  readStatusText,
-  readerTargetId,
-  selectable,
-  selectionMode,
-  showDeleteAction = true,
-  showEditAction = true,
-  showFavoriteAction = true,
-  showReadStatusAction = true,
-  t,
-  type,
-}: MediaCardActionsProps) {
-  const menuActionDisabled = deleting
+export function MediaCardActions(props: MediaCardActionsProps) {
+  const menuActionDisabled = () => props.deleting
+  const showDeleteAction = () => props.showDeleteAction ?? true
+  const showEditAction = () => props.showEditAction ?? true
+  const showFavoriteAction = () => props.showFavoriteAction ?? true
+  const showReadStatusAction = () => props.showReadStatusAction ?? true
 
   // 构建菜单项配置
-  const menuItems: MenuItem[] = [
+  const menuItems = createMemo<MenuItem[]>(() => [
     // 多选模式
-    ...(selectable && !selectionMode
+    ...(props.selectable && !props.selectionMode
       ? [
           {
             id: 'use-multi-select',
-            label: t('home.useMultiSelect'),
+            label: props.t('home.useMultiSelect'),
             icon: Square,
           },
         ]
@@ -92,121 +64,120 @@ export function MediaCardActions({
     // 开始阅读
     {
       id: 'start-reading',
-      label: t('archive.startReading'),
+      label: props.t('archive.startReading'),
       icon: BookOpen,
-      disabled: !readerTargetId,
+      disabled: !props.readerTargetId,
       // 如果有"使用多选"，则在"开始阅读"前添加分割线
-      separator: selectable && !selectionMode,
+      separator: props.selectable && !props.selectionMode,
     },
     // Archive类型特有操作
-    ...(type === 'archive' || canDownload
+    ...(props.type === 'archive' || props.canDownload
       ? [
           {
             id: 'download',
-            label: t('archive.download'),
+            label: props.t('archive.download'),
             icon: Download,
-            disabled: !canDownload,
+            disabled: !props.canDownload,
           },
         ]
       : []),
-    ...(type === 'archive' && showReadStatusAction
+    ...(props.type === 'archive' && showReadStatusAction()
       ? [
           {
             id: 'toggle-read-status',
-            label: readStatusText,
-            icon: isNew ? CheckCircle : RotateCcw,
-            disabled: menuActionDisabled || isNewStatusLoading,
+            label: props.readStatusText,
+            icon: props.isNew ? CheckCircle : RotateCcw,
+            disabled: menuActionDisabled() || props.isNewStatusLoading,
           },
         ]
       : []),
-    ...(showFavoriteAction
+    ...(showFavoriteAction()
       ? [
           {
             id: 'toggle-favorite',
-            label: favoriteLoading
-              ? t('common.loading')
-              : isFavorite
-                ? t('common.unfavorite')
-                : t('common.favorite'),
+            label: props.favoriteLoading
+              ? props.t('common.loading')
+              : props.isFavorite
+                ? props.t('common.unfavorite')
+                : props.t('common.favorite'),
             icon: Heart,
-            disabled: menuActionDisabled || favoriteLoading || !canToggleFavorite,
+            disabled: menuActionDisabled() || props.favoriteLoading || !props.canToggleFavorite,
             customRender: (item: MenuItem, close: () => void) => (
               <button
-                key={item.id}
-                className="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden transition-colors focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+                class="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden transition-colors focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
                 disabled={item.disabled}
                 onClick={() => {
-                  void onToggleFavorite()
+                  void props.onToggleFavorite()
                   close()
                 }}
               >
-                <Heart className={`mr-2 h-4 w-4 ${isFavorite ? 'fill-current text-red-500' : ''}`} />
+                <Heart class={`mr-2 h-4 w-4 ${props.isFavorite ? 'fill-current text-red-500' : ''}`} />
                 <span>{item.label}</span>
               </button>
             ),
           },
         ]
       : []),
-    ...(showEditAction
+    ...(showEditAction()
       ? [
           {
             id: 'edit',
-            label: t('common.edit'),
+            label: props.t('common.edit'),
             icon: Edit,
-            disabled: menuActionDisabled || !canEdit,
+            disabled: menuActionDisabled() || !props.canEdit,
             separator: true,
           },
         ]
       : []),
-    ...(extraMenuItems ?? []),
-    ...(showDeleteAction
+    ...(props.extraMenuItems ?? []),
+    ...(showDeleteAction()
       ? [
           {
             id: 'delete',
-            label: deleting ? t('common.loading') : t('common.delete'),
+            label: props.deleting ? props.t('common.loading') : props.t('common.delete'),
             icon: Trash2,
             danger: true,
-            disabled: menuActionDisabled || !canDelete,
+            disabled: menuActionDisabled() || !props.canDelete,
             group: 'management',
           },
         ]
       : []),
-  ]
+  ])
 
   // 处理菜单选择
   const handleSelect = (id: string) => {
     switch (id) {
       case 'use-multi-select':
-        onUseMultiSelect()
+        props.onUseMultiSelect()
         break
       case 'start-reading':
-        onStartReading()
+        props.onStartReading()
         break
       case 'download':
-        onDownload()
+        props.onDownload()
         break
       case 'toggle-read-status':
-        void onToggleReadStatus()
+        void props.onToggleReadStatus()
         break
       case 'edit':
-        onOpenEdit()
+        props.onOpenEdit()
         break
       case 'delete':
-        void onDelete()
+        void props.onDelete()
         break
     }
   }
 
   return (
     <UnifiedMenu
-      items={menuItems}
+      items={menuItems()}
       trigger="context-menu"
       align="start"
       width={208}
-      open={menuOpen}
-      onOpenChange={onOpenChange}
+      open={props.menuOpen}
+      onOpenChange={props.onOpenChange}
       onSelect={handleSelect}
-      menuPosition={menuPosition}
+      menuPosition={props.menuPosition}
     />
   )
 }

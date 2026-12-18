@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
-import type React from 'react';
+import { For, createMemo, createSignal, createTrackedEffect } from 'solid-js';
 import { MemoizedVideo } from '@/components/reader/components/MemoizedMedia';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { apiClient } from '@/lib/api';
@@ -133,41 +132,29 @@ function getActiveSubtitle(cues: SubtitleCue[], currentTime: number): SubtitleCu
   return null;
 }
 
-export function ReaderVideoStage({
-  src,
-  subtitleAssetIds,
-  subtitleKinds,
-  showToolbar,
-  className,
-  style,
-  videoRef,
-  onLoadedData,
-  onError,
-  onVideoClick,
-  onEnded,
-}: {
+export function ReaderVideoStage(props: {
   src: string;
   subtitleAssetIds?: number[];
   subtitleKinds?: string[];
   showToolbar?: boolean;
-  className?: string;
-  style?: React.CSSProperties;
+  class?: string;
+  style?: any;
   videoRef: (el: HTMLVideoElement | null) => void;
   onLoadedData?: () => void;
   onError?: () => void;
   onVideoClick?: () => void;
   onEnded?: () => void;
 }) {
-  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [subtitleTexts, setSubtitleTexts] = useState<Map<number, string>>(new Map());
+  const [videoEl, setVideoEl] = createSignal<HTMLVideoElement | null>(null);
+  const [currentTime, setCurrentTime] = createSignal(0);
+  const [subtitleTexts, setSubtitleTexts] = createSignal<Map<number, string>>(new Map());
 
-  useEffect(() => {
+  createTrackedEffect(() => {
     let cancelled = false;
-    const assetIds = (subtitleAssetIds || []).filter((id) => id > 0);
-    
+    const assetIds = (props.subtitleAssetIds || []).filter((id) => id > 0);
+
     if (assetIds.length === 0) {
-      setSubtitleTexts(new Map());
+      setSubtitleTexts(() => new Map());
       return;
     }
 
@@ -183,93 +170,97 @@ export function ReaderVideoStage({
         results.forEach(({ assetId, text }) => {
           newMap.set(assetId, text);
         });
-        setSubtitleTexts(newMap);
+        setSubtitleTexts(() => newMap);
       }
     }).catch(() => {
-      if (!cancelled) setSubtitleTexts(new Map());
+      if (!cancelled) setSubtitleTexts(() => new Map());
     });
 
     return () => {
       cancelled = true;
     };
-  }, [subtitleAssetIds]);
+  });
 
-  useEffect(() => {
-    if (!videoEl) {
+  createTrackedEffect(() => {
+    const el = videoEl();
+    if (!el) {
       setCurrentTime(0);
       return;
     }
     const sync = () => {
-      setCurrentTime(Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0);
+      setCurrentTime(Number.isFinite(el.currentTime) ? el.currentTime : 0);
     };
     sync();
-    videoEl.addEventListener('timeupdate', sync);
-    videoEl.addEventListener('seeked', sync);
-    videoEl.addEventListener('loadedmetadata', sync);
+    el.addEventListener('timeupdate', sync);
+    el.addEventListener('seeked', sync);
+    el.addEventListener('loadedmetadata', sync);
     return () => {
-      videoEl.removeEventListener('timeupdate', sync);
-      videoEl.removeEventListener('seeked', sync);
-      videoEl.removeEventListener('loadedmetadata', sync);
+      el.removeEventListener('timeupdate', sync);
+      el.removeEventListener('seeked', sync);
+      el.removeEventListener('loadedmetadata', sync);
     };
-  }, [videoEl]);
+  });
 
-  const allCues = useMemo(() => {
-    if (subtitleTexts.size === 0) return [];
-    
+  const allCues = createMemo(() => {
+    const texts = subtitleTexts();
+    if (texts.size === 0) return [];
+
     const cuesBySubtitle: Array<{ assetId: number; cues: SubtitleCue[] }> = [];
-    
-    subtitleTexts.forEach((text, assetId) => {
+
+    texts.forEach((text, assetId) => {
       if (text.trim()) {
-        const kindIndex = (subtitleAssetIds || []).indexOf(assetId);
-        const kind = subtitleKinds?.[kindIndex];
+        const kindIndex = (props.subtitleAssetIds || []).indexOf(assetId);
+        const kind = props.subtitleKinds?.[kindIndex];
         const cues = parseSubtitleText(text, kind);
         cuesBySubtitle.push({ assetId, cues });
       }
     });
-    
-    return cuesBySubtitle;
-  }, [subtitleTexts, subtitleAssetIds, subtitleKinds]);
 
-  const activeCues = useMemo(() => {
+    return cuesBySubtitle;
+  });
+
+  const activeCues = createMemo(() => {
     const active: SubtitleCue[] = [];
-    for (const { cues } of allCues) {
-      const cue = getActiveSubtitle(cues, currentTime);
+    const time = currentTime();
+    for (const { cues } of allCues()) {
+      const cue = getActiveSubtitle(cues, time);
       if (cue) active.push(cue);
     }
     return active;
-  }, [allCues, currentTime]);
+  });
 
   return (
-    <div className="relative flex h-full w-full max-h-full max-w-full items-center justify-center">
+    <div class="relative flex h-full w-full max-h-full max-w-full items-center justify-center">
       <MemoizedVideo
-        src={src}
+        src={props.src}
         ref={(el) => {
           setVideoEl(el);
-          videoRef(el);
+          props.videoRef(el);
         }}
-        className={className}
-        style={style}
-        onLoadedData={onLoadedData}
-        onError={onError}
-        onVideoClick={onVideoClick}
-        onEnded={onEnded}
+        class={props.class}
+        style={props.style}
+        onLoadedData={props.onLoadedData}
+        onError={props.onError}
+        onVideoClick={props.onVideoClick}
+        onEnded={props.onEnded}
       />
-      {activeCues.length > 0 ? (
-        <div 
-          className={cn(
+      {activeCues().length > 0 ? (
+        <div
+          class={cn(
             "pointer-events-none absolute inset-x-4 flex justify-center transition-all duration-250 ease-out",
-            showToolbar ? "bottom-20" : "bottom-4"
+            props.showToolbar ? "bottom-20" : "bottom-4"
           )}
         >
-          <div className="max-w-[92%] space-y-1">
-            {activeCues.map((cue, index) => (
-              <div
-                key={`subtitle-${index}`}
-                className="rounded-xl bg-black/68 px-3 py-2 text-center text-sm font-medium leading-6 text-white shadow-lg backdrop-blur-sm whitespace-pre-line"
-              >
-                {cue.text}
-              </div>
-            ))}
+          <div class="max-w-[92%] space-y-1">
+            <For each={activeCues()}>
+              {(cue) => (
+                <div
+                  class="rounded-xl bg-black/68 px-3 py-2 text-center text-sm font-medium leading-6 text-white shadow-lg backdrop-blur-sm whitespace-pre-line"
+                >
+                  {cue.text}
+                </div>
+              )}
+            </For>
           </div>
         </div>
       ) : null}

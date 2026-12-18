@@ -1,92 +1,86 @@
-'use client';
-
-import Link from 'next/link';
+import { For, Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils/utils';
-import type { ReactNode } from 'react';
 
 export type DetailAction = {
   id: string;
-  icon?: ReactNode;
+  icon?: JSX.Element;
   title: string;
   onClick?: () => void;
   disabled?: boolean;
   destructive?: boolean;
-  className?: string;
-  dialog?: ReactNode;
+  class?: string;
+  dialog?: JSX.Element;
 };
 
 type DetailActionPanelProps = {
   primary: {
-    label: ReactNode;
-    icon?: ReactNode;
+    label: JSX.Element;
+    icon?: JSX.Element;
     onClick?: () => void;
     href?: string;
     disabled?: boolean;
-    className?: string;
+    class?: string;
   };
   actions: DetailAction[];
-  className?: string;
+  class?: string;
 };
 
-export function DetailActionPanel({
-  primary,
-  actions,
-  className,
-}: DetailActionPanelProps) {
-  const primaryButton = (
+export function DetailActionPanel(props: DetailActionPanelProps) {
+  const primaryButton = () => (
     <Button
       size="sm"
-      className={cn('h-10 w-full gap-2 rounded-xl font-semibold', primary.className)}
-      disabled={primary.disabled}
-      onClick={primary.onClick}
+      class={cn('h-10 w-full gap-2 rounded-xl font-semibold', props.primary.class)}
+      disabled={props.primary.disabled}
+      onClick={props.primary.onClick}
     >
-      {primary.icon}
-      {primary.label}
+      {props.primary.icon}
+      {props.primary.label}
     </Button>
   );
 
   return (
     <div
-      className={cn(
+      class={cn(
         'glass-card p-3.5',
         'flex flex-col gap-2.5',
-        className
+        props.class
       )}
     >
-      {primary.href ? (
-        <Link href={primary.href} className="w-full">
-          {primaryButton}
-        </Link>
-      ) : (
-        primaryButton
-      )}
+      <Show when={props.primary.href} fallback={primaryButton()}>
+        <a href={props.primary.href!} class="w-full">
+          {primaryButton()}
+        </a>
+      </Show>
 
-      <div className="grid grid-cols-4 gap-2">
-        {actions.map((action) =>
-          action.dialog ? (
-            <div key={action.id} className="contents">
-              {action.dialog}
-            </div>
-          ) : (
-            <Button
-              key={action.id}
-              type="button"
-              variant="outline"
-              size="icon"
-              className={cn(
-                'h-10 w-full rounded-xl',
-                action.destructive && 'text-destructive hover:text-destructive',
-                action.className
-              )}
-              title={action.title}
-              disabled={action.disabled}
-              onClick={action.onClick}
+      <div class="grid grid-cols-4 gap-2">
+        <For each={props.actions}>
+          {(action) => (
+            <Show
+              when={action.dialog}
+              fallback={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  class={cn(
+                    'h-10 w-full rounded-xl',
+                    action.destructive && 'text-destructive hover:text-destructive',
+                    action.class
+                  )}
+                  title={action.title}
+                  disabled={action.disabled}
+                  onClick={action.onClick}
+                >
+                  {action.icon}
+                </Button>
+              }
             >
-              {action.icon}
-            </Button>
-          )
-        )}
+              <div class="contents">{action.dialog}</div>
+            </Show>
+          )}
+        </For>
       </div>
     </div>
   );

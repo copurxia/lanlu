@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { JSX } from '@solidjs/web'
 import type { RecommendationItemType, RecommendationScene } from '@/types/recommendation'
 import type { MenuItem } from '@/components/ui/unified-menu'
 
@@ -24,8 +24,8 @@ export interface BaseMediaCardProps {
   isfavorite?: boolean
   type: BaseMediaCardType
   index?: number
-  badge?: ReactNode
-  extraBadge?: ReactNode
+  badge?: JSX.Element
+  extraBadge?: JSX.Element
   detailsLabel?: string
   pagesLabel?: string
   detailPath?: string

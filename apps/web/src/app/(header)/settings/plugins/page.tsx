@@ -1,6 +1,4 @@
-'use client';
-
-import { useEffect, useState, useCallback } from 'react';
+import { createSignal, For, onSettled, Show } from 'solid-js';
 import { PluginCard } from '@/components/settings/PluginCard';
 import { logger } from '@/lib/utils/logger';
 import { PluginConfigDialog } from '@/components/settings/PluginConfigDialog';
@@ -10,7 +8,7 @@ import { PluginService, Plugin, PluginCheckUpdateResult } from '@/lib/services/p
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Package, Download, Search } from 'lucide-react';
+import { Package, Download, Search } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useConfirmContext } from '@/contexts/ConfirmProvider';
 import { useToast } from '@/hooks/use-toast';
@@ -23,17 +21,17 @@ export default function SettingsPluginsPage() {
   const { confirm } = useConfirmContext();
   const { success, error: showError } = useToast();
 
-  const [plugins, setPlugins] = useState<Plugin[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedPlugin, setSelectedPlugin] = useState<Plugin | null>(null);
-  const [configDialogOpen, setConfigDialogOpen] = useState(false);
-  const [installDialogOpen, setInstallDialogOpen] = useState(false);
-  const [checkingAllUpdates, setCheckingAllUpdates] = useState(false);
-  const [activeType, setActiveType] = useState('all');
-  const [checkResults, setCheckResults] = useState<Record<string, PluginCheckUpdateResult | null>>({});
-  const [checkingNamespaces, setCheckingNamespaces] = useState<Record<string, boolean>>({});
+  const [plugins, setPlugins] = createSignal<Plugin[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [selectedPlugin, setSelectedPlugin] = createSignal<Plugin | null>(null);
+  const [configDialogOpen, setConfigDialogOpen] = createSignal(false);
+  const [installDialogOpen, setInstallDialogOpen] = createSignal(false);
+  const [checkingAllUpdates, setCheckingAllUpdates] = createSignal(false);
+  const [activeType, setActiveType] = createSignal('all');
+  const [checkResults, setCheckResults] = createSignal<Record<string, PluginCheckUpdateResult | null>>({});
+  const [checkingNamespaces, setCheckingNamespaces] = createSignal<Record<string, boolean>>({});
 
-  const fetchPlugins = useCallback(async () => {
+  const fetchPlugins = async () => {
     try {
       setLoading(true);
       const pluginsData = await PluginService.getAllPlugins();
@@ -45,13 +43,13 @@ export default function SettingsPluginsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
-  useEffect(() => {
+  onSettled(() => {
     if (typeof window !== 'undefined') {
-      fetchPlugins();
+      void fetchPlugins();
     }
-  }, [fetchPlugins]);
+  });
 
   const handleTogglePluginStatus = async (namespace: string, enabled: boolean) => {
     try {
@@ -73,7 +71,7 @@ export default function SettingsPluginsPage() {
   };
 
   const handleCheckAllUpdates = async () => {
-    const checkablePlugins = plugins.filter((plugin) => plugin.update_url?.trim());
+    const checkablePlugins = plugins().filter((plugin) => plugin.update_url?.trim());
 
     if (checkablePlugins.length === 0) {
       showError(t('settings.pluginNoCheckablePlugins'));
@@ -223,25 +221,26 @@ export default function SettingsPluginsPage() {
     await fetchPlugins();
   };
 
-  const availableTypes = Array.from(
-    new Set(
-      plugins
-        .map((p) => (p?.plugin_type ?? '').toString().trim().toLowerCase())
-        .filter((x) => x.length > 0)
-    )
-  ).sort((a, b) => {
-    const aIndex = TYPE_ORDER.indexOf(a);
-    const bIndex = TYPE_ORDER.indexOf(b);
-    if (aIndex === -1 && bIndex === -1) return a.localeCompare(b);
-    if (aIndex === -1) return 1;
-    if (bIndex === -1) return -1;
-    return aIndex - bIndex;
-  });
+  const availableTypes = () =>
+    Array.from(
+      new Set(
+        plugins()
+          .map((p) => (p?.plugin_type ?? '').toString().trim().toLowerCase())
+          .filter((x) => x.length > 0)
+      )
+    ).sort((a, b) => {
+      const aIndex = TYPE_ORDER.indexOf(a);
+      const bIndex = TYPE_ORDER.indexOf(b);
+      if (aIndex === -1 && bIndex === -1) return a.localeCompare(b);
+      if (aIndex === -1) return 1;
+      if (bIndex === -1) return -1;
+      return aIndex - bIndex;
+    });
 
-  const filteredPlugins =
-    activeType === 'all'
-      ? plugins
-      : plugins.filter((p) => (p?.plugin_type ?? '').toString().trim().toLowerCase() === activeType);
+  const filteredPlugins = () =>
+    activeType() === 'all'
+      ? plugins()
+      : plugins().filter((p) => (p?.plugin_type ?? '').toString().trim().toLowerCase() === activeType());
 
   const getPluginTypeColor = (type: string) => {
     switch (type.toLowerCase()) {
@@ -278,46 +277,46 @@ export default function SettingsPluginsPage() {
   };
 
   const actionButtons = (
-    <div className="flex items-center gap-2">
+    <div class="flex items-center gap-2">
       {/* Mobile: icon buttons */}
       <Button
         variant="default"
         size="icon"
         onClick={() => setInstallDialogOpen(true)}
-        className="sm:hidden shrink-0"
+        class="sm:hidden shrink-0"
         aria-label={t('settings.pluginInstall')}
         title={t('settings.pluginInstall')}
       >
-        <Download className="w-4 h-4" />
+        <Download class="w-4 h-4" />
       </Button>
       <Button
         variant="outline"
         size="icon"
         onClick={handleCheckAllUpdates}
-        disabled={checkingAllUpdates}
-        className="sm:hidden shrink-0"
+        disabled={checkingAllUpdates()}
+        class="sm:hidden shrink-0"
         aria-label={t('settings.pluginCheckUpdate')}
         title={t('settings.pluginCheckUpdate')}
       >
-        <Search className={`w-4 h-4 ${checkingAllUpdates ? 'animate-pulse' : ''}`} />
+        <Search class={`w-4 h-4 ${checkingAllUpdates() ? 'animate-pulse' : ''}`} />
       </Button>
 
       {/* Desktop: text buttons */}
       <Button
         variant="default"
         onClick={() => setInstallDialogOpen(true)}
-        className="hidden sm:inline-flex items-center space-x-2 shrink-0"
+        class="hidden sm:inline-flex items-center space-x-2 shrink-0"
       >
-        <Download className="w-4 h-4" />
+        <Download class="w-4 h-4" />
         <span>{t('settings.pluginInstall')}</span>
       </Button>
       <Button
         variant="outline"
         onClick={handleCheckAllUpdates}
-        disabled={checkingAllUpdates}
-        className="hidden sm:inline-flex items-center space-x-2 shrink-0"
+        disabled={checkingAllUpdates()}
+        class="hidden sm:inline-flex items-center space-x-2 shrink-0"
       >
-        <Search className={`w-4 h-4 ${checkingAllUpdates ? 'animate-pulse' : ''}`} />
+        <Search class={`w-4 h-4 ${checkingAllUpdates() ? 'animate-pulse' : ''}`} />
         <span>{t('settings.pluginCheckUpdate')}</span>
       </Button>
     </div>
@@ -327,60 +326,71 @@ export default function SettingsPluginsPage() {
     <SettingsPageWrapper
       title={t('settings.plugins')}
       description={t('settings.pluginsDescription')}
-      icon={<Package className="w-5 h-5" />}
+      icon={<Package class="w-5 h-5" />}
       requireAdmin
       actions={actionButtons}
     >
-      <Tabs value={activeType} onValueChange={setActiveType}>
-        <TabsList className="flex flex-wrap justify-start h-auto">
+      <Tabs value={activeType()} onValueChange={setActiveType}>
+        <TabsList class="flex flex-wrap justify-start h-auto">
           <TabsTrigger value="all">{t('settings.all')}</TabsTrigger>
-          {availableTypes.map((type) => (
-            <TabsTrigger key={type} value={type}>
-              {getPluginTypeLabel(type)}
-            </TabsTrigger>
-          ))}
+          <For each={availableTypes()}>
+            {(type) => (
+              <TabsTrigger value={type}>
+                {getPluginTypeLabel(type)}
+              </TabsTrigger>
+            )}
+          </For>
         </TabsList>
       </Tabs>
 
-      {loading ? (
-        <div className="text-center py-12">
-          <Spinner size="lg" />
-          <p className="text-muted-foreground mt-4">{t('common.loading')}</p>
-        </div>
-      ) : filteredPlugins.length > 0 ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {filteredPlugins.map((plugin) => (
-            <PluginCard
-              key={plugin.id}
-              plugin={plugin}
-              checkUpdateResult={checkResults[plugin.namespace] ?? null}
-              checkingUpdate={!!checkingNamespaces[plugin.namespace]}
-              onToggleStatus={handleTogglePluginStatus}
-              onOpenConfig={handleOpenConfig}
-              onDelete={handleDeletePlugin}
-              onUpdate={handleUpdatePlugin}
-              onCheckUpdate={handleCheckUpdatePlugin}
-              getPluginTypeColor={getPluginTypeColor}
-              getPluginTypeLabel={getPluginTypeLabel}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="text-center py-12">
-          <Package className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-          <p className="text-muted-foreground">{t('settings.noPlugins')}</p>
-        </div>
-      )}
+      <Show
+        when={!loading()}
+        fallback={
+          <div class="text-center py-12">
+            <Spinner size="lg" />
+            <p class="text-muted-foreground mt-4">{t('common.loading')}</p>
+          </div>
+        }
+      >
+        <Show
+          when={filteredPlugins().length > 0}
+          fallback={
+            <div class="text-center py-12">
+              <Package class="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+              <p class="text-muted-foreground">{t('settings.noPlugins')}</p>
+            </div>
+          }
+        >
+          <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <For each={filteredPlugins()}>
+              {(plugin) => (
+                <PluginCard
+                  plugin={plugin}
+                  checkUpdateResult={checkResults()[plugin.namespace] ?? null}
+                  checkingUpdate={!!checkingNamespaces()[plugin.namespace]}
+                  onToggleStatus={handleTogglePluginStatus}
+                  onOpenConfig={handleOpenConfig}
+                  onDelete={handleDeletePlugin}
+                  onUpdate={handleUpdatePlugin}
+                  onCheckUpdate={handleCheckUpdatePlugin}
+                  getPluginTypeColor={getPluginTypeColor}
+                  getPluginTypeLabel={getPluginTypeLabel}
+                />
+              )}
+            </For>
+          </div>
+        </Show>
+      </Show>
 
       <PluginConfigDialog
-        open={configDialogOpen}
+        open={configDialogOpen()}
         onOpenChange={setConfigDialogOpen}
-        plugin={selectedPlugin}
+        plugin={selectedPlugin()}
         onConfigSaved={handleConfigSaved}
       />
 
       <PluginInstallDialog
-        open={installDialogOpen}
+        open={installDialogOpen()}
         onOpenChange={setInstallDialogOpen}
         onInstalled={handleInstallSuccess}
       />

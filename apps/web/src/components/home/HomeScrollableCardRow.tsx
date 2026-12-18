@@ -1,6 +1,4 @@
-'use client';
-
-import { memo, useMemo } from 'react';
+import { For, createMemo } from 'solid-js';
 import { ArchiveCard } from '@/components/archive/ArchiveCard';
 import { TankoubonCard } from '@/components/tankoubon/TankoubonCard';
 import { useScrollableCardCoverHeight } from '@/hooks/use-scrollable-card-cover-height';
@@ -12,19 +10,7 @@ export function isTankoubonItem(item: Archive | Tankoubon): item is Tankoubon {
   return 'tankoubon_id' in item;
 }
 
-const HomeScrollableTankoubonCard = memo(function HomeScrollableTankoubonCard({
-  itemKey,
-  index,
-  coverHeight,
-  selectionMode,
-  selected,
-  enterSelectionMode,
-  toggleTankoubonSelect,
-  tankoubon,
-  reportAspectRatio,
-  onRecommendationOpenReader,
-  onRecommendationFavorite,
-}: {
+function HomeScrollableTankoubonCard(props: {
   itemKey: string;
   index: number;
   coverHeight?: number;
@@ -38,39 +24,27 @@ const HomeScrollableTankoubonCard = memo(function HomeScrollableTankoubonCard({
   onRecommendationFavorite?: (itemType: RecommendationItemType, itemId: string) => void;
 }) {
   return (
-    <div className="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0">
+    <div class="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0">
       <TankoubonCard
-        tankoubon={tankoubon}
-        priority={index < 2}
+        tankoubon={props.tankoubon}
+        priority={props.index < 2}
         disableContentVisibility
-        coverHeight={coverHeight}
+        coverHeight={props.coverHeight}
         selectable
-        selectionMode={selectionMode}
-        selected={selected}
-        onRequestEnterSelection={enterSelectionMode}
-        onToggleSelect={(nextSelected) => toggleTankoubonSelect(tankoubon.tankoubon_id, nextSelected)}
-        onCoverAspectRatioChange={(aspectRatio) => reportAspectRatio(itemKey, aspectRatio)}
+        selectionMode={props.selectionMode}
+        selected={props.selected}
+        onRequestEnterSelection={props.enterSelectionMode}
+        onToggleSelect={(nextSelected) => props.toggleTankoubonSelect(props.tankoubon.tankoubon_id, nextSelected)}
+        onCoverAspectRatioChange={(aspectRatio) => props.reportAspectRatio(props.itemKey, aspectRatio)}
         recommendationContext={{ scene: 'discover' }}
-        onRecommendationOpenReader={onRecommendationOpenReader}
-        onRecommendationFavorite={onRecommendationFavorite}
+        onRecommendationOpenReader={props.onRecommendationOpenReader}
+        onRecommendationFavorite={props.onRecommendationFavorite}
       />
     </div>
   );
-});
+}
 
-const HomeScrollableArchiveCard = memo(function HomeScrollableArchiveCard({
-  archive,
-  itemKey,
-  index,
-  coverHeight,
-  selectionMode,
-  selected,
-  enterSelectionMode,
-  toggleArchiveSelect,
-  reportAspectRatio,
-  onRecommendationOpenReader,
-  onRecommendationFavorite,
-}: {
+function HomeScrollableArchiveCard(props: {
   archive: Archive;
   itemKey: string;
   index: number;
@@ -84,41 +58,28 @@ const HomeScrollableArchiveCard = memo(function HomeScrollableArchiveCard({
   onRecommendationFavorite?: (itemType: RecommendationItemType, itemId: string) => void;
 }) {
   return (
-    <div className="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0">
+    <div class="w-32 sm:w-36 md:w-40 lg:w-44 xl:w-48 shrink-0">
       <ArchiveCard
-        archive={archive}
-        index={index}
-        priority={index < 2}
+        archive={props.archive}
+        index={props.index}
+        priority={props.index < 2}
         disableContentVisibility
-        coverHeight={coverHeight}
+        coverHeight={props.coverHeight}
         selectable
-        selectionMode={selectionMode}
-        selected={selected}
-        onRequestEnterSelection={enterSelectionMode}
-        onToggleSelect={(nextSelected) => toggleArchiveSelect(archive.arcid, nextSelected)}
-        onCoverAspectRatioChange={(aspectRatio) => reportAspectRatio(itemKey, aspectRatio)}
+        selectionMode={props.selectionMode}
+        selected={props.selected}
+        onRequestEnterSelection={props.enterSelectionMode}
+        onToggleSelect={(nextSelected) => props.toggleArchiveSelect(props.archive.arcid, nextSelected)}
+        onCoverAspectRatioChange={(aspectRatio) => props.reportAspectRatio(props.itemKey, aspectRatio)}
         recommendationContext={{ scene: 'discover' }}
-        onRecommendationOpenReader={onRecommendationOpenReader}
-        onRecommendationFavorite={onRecommendationFavorite}
+        onRecommendationOpenReader={props.onRecommendationOpenReader}
+        onRecommendationFavorite={props.onRecommendationFavorite}
       />
     </div>
   );
-});
+}
 
-export const HomeScrollableCardRow = memo(function HomeScrollableCardRow({
-  items,
-  selectionMode,
-  selectedArchiveIds,
-  selectedTankoubonIds,
-  enterSelectionMode: enterSelectionModeProp,
-  toggleArchiveSelect: toggleArchiveSelectProp,
-  toggleTankoubonSelect: toggleTankoubonSelectProp,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  onToggleTankoubonSelect,
-  onRecommendationOpenReader,
-  onRecommendationFavorite,
-}: {
+export function HomeScrollableCardRow(props: {
   items: (Archive | Tankoubon)[];
   selectionMode: boolean;
   selectedArchiveIds: Set<string>;
@@ -132,52 +93,52 @@ export const HomeScrollableCardRow = memo(function HomeScrollableCardRow({
   onRecommendationOpenReader?: (itemType: RecommendationItemType, itemId: string) => void;
   onRecommendationFavorite?: (itemType: RecommendationItemType, itemId: string) => void;
 }) {
-  const enterSelectionMode = enterSelectionModeProp ?? onRequestEnterSelection ?? (() => {});
-  const toggleArchiveSelect = toggleArchiveSelectProp ?? onToggleArchiveSelect ?? (() => {});
-  const toggleTankoubonSelect = toggleTankoubonSelectProp ?? onToggleTankoubonSelect ?? (() => {});
-  const itemKeys = useMemo(() => items.map((item) => (
+  const enterSelectionMode = () => props.enterSelectionMode ?? props.onRequestEnterSelection ?? (() => {});
+  const toggleArchiveSelect = () => props.toggleArchiveSelect ?? props.onToggleArchiveSelect ?? (() => {});
+  const toggleTankoubonSelect = () => props.toggleTankoubonSelect ?? props.onToggleTankoubonSelect ?? (() => {});
+  const itemKeys = createMemo(() => props.items.map((item) => (
     isTankoubonItem(item) ? `tankoubon:${item.tankoubon_id}` : `archive:${item.arcid}`
-  )), [items]);
-  const { reportAspectRatio, sharedCoverHeight } = useScrollableCardCoverHeight(itemKeys);
+  )));
+  const coverHeightState = useScrollableCardCoverHeight(itemKeys);
 
   return (
-    <div className="flex items-start gap-4 overflow-x-auto pb-2 pr-2">
-      {items.map((item, index) => {
-        const itemKey = isTankoubonItem(item) ? `tankoubon:${item.tankoubon_id}` : `archive:${item.arcid}`;
-        return (
-          isTankoubonItem(item) ? (
-            <HomeScrollableTankoubonCard
-              key={itemKey}
-              itemKey={itemKey}
-              index={index}
-              coverHeight={sharedCoverHeight}
-              selectionMode={selectionMode}
-              selected={selectedTankoubonIds.has(item.tankoubon_id)}
-              enterSelectionMode={enterSelectionMode}
-              toggleTankoubonSelect={toggleTankoubonSelect}
-              tankoubon={item}
-              reportAspectRatio={reportAspectRatio}
-              onRecommendationOpenReader={onRecommendationOpenReader}
-              onRecommendationFavorite={onRecommendationFavorite}
-            />
-          ) : (
-            <HomeScrollableArchiveCard
-              key={itemKey}
-              archive={item}
-              itemKey={itemKey}
-              index={index}
-              coverHeight={sharedCoverHeight}
-              selectionMode={selectionMode}
-              selected={selectedArchiveIds.has(item.arcid)}
-              enterSelectionMode={enterSelectionMode}
-              toggleArchiveSelect={toggleArchiveSelect}
-              reportAspectRatio={reportAspectRatio}
-              onRecommendationOpenReader={onRecommendationOpenReader}
-              onRecommendationFavorite={onRecommendationFavorite}
-            />
-          )
-        );
-      })}
+    <div class="flex items-start gap-4 overflow-x-auto pb-2 pr-2">
+      <For each={props.items}>
+        {(item, index) => {
+          const itemKey = isTankoubonItem(item) ? `tankoubon:${item.tankoubon_id}` : `archive:${item.arcid}`;
+          return (
+            isTankoubonItem(item) ? (
+              <HomeScrollableTankoubonCard
+                itemKey={itemKey}
+                index={index()}
+                coverHeight={coverHeightState.sharedCoverHeight}
+                selectionMode={props.selectionMode}
+                selected={props.selectedTankoubonIds.has(item.tankoubon_id)}
+                enterSelectionMode={enterSelectionMode()}
+                toggleTankoubonSelect={toggleTankoubonSelect()}
+                tankoubon={item}
+                reportAspectRatio={coverHeightState.reportAspectRatio}
+                onRecommendationOpenReader={props.onRecommendationOpenReader}
+                onRecommendationFavorite={props.onRecommendationFavorite}
+              />
+            ) : (
+              <HomeScrollableArchiveCard
+                archive={item}
+                itemKey={itemKey}
+                index={index()}
+                coverHeight={coverHeightState.sharedCoverHeight}
+                selectionMode={props.selectionMode}
+                selected={props.selectedArchiveIds.has(item.arcid)}
+                enterSelectionMode={enterSelectionMode()}
+                toggleArchiveSelect={toggleArchiveSelect()}
+                reportAspectRatio={coverHeightState.reportAspectRatio}
+                onRecommendationOpenReader={props.onRecommendationOpenReader}
+                onRecommendationFavorite={props.onRecommendationFavorite}
+              />
+            )
+          );
+        }}
+      </For>
     </div>
   );
-});
+}

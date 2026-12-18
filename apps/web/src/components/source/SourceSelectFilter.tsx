@@ -1,3 +1,4 @@
+import { For } from 'solid-js';
 import {
   Select,
   SelectContent,
@@ -18,28 +19,25 @@ interface SourceSelectFilterProps {
   onValueChange: (value: string) => void;
 }
 
-export function SourceSelectFilter({
-  filter,
-  value,
-  onValueChange,
-}: SourceSelectFilterProps) {
-  const selectedValue = toSelectFilterValue(value);
-  const selectItems = getSelectFilterItems(filter);
+export function SourceSelectFilter(props: SourceSelectFilterProps) {
+  const selectItems = () => getSelectFilterItems(props.filter);
 
   return (
     <Select
-      value={selectedValue}
-      onValueChange={(selectValue) => onValueChange(toSourceFilterValue(selectValue))}
+      value={toSelectFilterValue(props.value)}
+      onValueChange={(selectValue: string) => props.onValueChange(toSourceFilterValue(selectValue))}
     >
-      <SelectTrigger className="w-auto min-w-[120px]">
-        <SelectValue placeholder={filter.label} />
+      <SelectTrigger class="w-auto min-w-[120px]">
+        <SelectValue placeholder={props.filter.label} />
       </SelectTrigger>
       <SelectContent>
-        {selectItems.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
+        <For each={selectItems()}>
+          {(option) => (
+            <SelectItem value={option.value}>
+              {option.label}
+            </SelectItem>
+          )}
+        </For>
       </SelectContent>
     </Select>
   );

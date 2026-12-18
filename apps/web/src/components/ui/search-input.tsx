@@ -1,74 +1,78 @@
-"use client"
-
-import * as React from "react"
+import { omit, createSignal, createEffect, onSettled, For, Show, untrack } from "solid-js"
 import { cn } from "@/lib/utils/utils"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { useAutocomplete, TagSuggestion } from "@/hooks/use-autocomplete"
 import { useLanguage } from "@/contexts/LanguageContext"
-
 export type SearchInputHandle = {
   getInputValue: () => string
   focus: () => void
 }
 
-interface SearchInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
+interface SearchInputProps {
   value: string
   onChange: (value: string) => void
   onSuggestionSelected?: (value: string, suggestion: TagSuggestion) => void
   placeholder?: string
-  className?: string
+  class?: string
   compact?: boolean
+  ref?: any
+  [key: string]: any
 }
 
-export const SearchInput = React.forwardRef<SearchInputHandle, SearchInputProps>(({
-  value = "",
-  onChange,
-  onSuggestionSelected,
-  placeholder = "输入搜索关键词或标签",
-  className,
-  compact = false,
-  ...props
-}, ref) => {
-  const { language } = useLanguage()
-  const [inputValue, setInputValue] = React.useState("")
-  const [mounted, setMounted] = React.useState(false)
-  const inputRef = React.useRef<HTMLInputElement>(null)
-  const suggestionsRef = React.useRef<HTMLDivElement>(null)
-  const isProcessingRef = React.useRef(false)
+function applyRef(ref: any, value: any) {
+  if (typeof ref === "function") {
+    ref(value)
+  } else if (Array.isArray(ref)) {
+    ref.forEach((item) => applyRef(item, value))
+  } else if (ref && typeof ref === "object") {
+    ref.current = value
+  }
+}
 
-  const autocomplete = useAutocomplete({ language, maxResults: 10 })
+export function SearchInput(props: SearchInputProps) {
+  const rest = omit(props, 'value', 'onChange', 'onSuggestionSelected', 'placeholder', 'class', 'compact', 'ref')
+  const languageCtx = useLanguage()
+  const [inputValue, setInputValue] = createSignal<string>(() => props.value ?? "")
+  const [mounted, setMounted] = createSignal(false)
+  let inputEl: HTMLInputElement | undefined
+  let suggestionsEl: HTMLDivElement | undefined
+  let isProcessing = false
 
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
+  const autocomplete = useAutocomplete({
+    get language() { return languageCtx.language },
+    maxResults: 10,
+  })
 
-  React.useEffect(() => {
-    if (value !== inputValue) {
-      setInputValue(value)
+  createEffect(
+    () => props.value,
+    (value) => {
+      if (value !== untrack(() => inputValue())) {
+        setInputValue(value ?? "")
+      }
     }
-  }, [value, inputValue])
+  )
 
-  const dropdownOpen = mounted && autocomplete.showSuggestions && autocomplete.suggestions.length > 0
+  const dropdownOpen = () => mounted() && autocomplete.showSuggestions && autocomplete.suggestions.length > 0
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = (e: any) => {
     const newValue = e.target.value
     setInputValue(newValue)
-    onChange(newValue)
-    const words = newValue.split(/\s+/).filter(w => w.trim())
+    props.onChange(newValue)
+    const words = newValue.split(/\s+/).filter((w: string) => w.trim())
     const lastWord = words[words.length - 1] || ""
     autocomplete.fetchSuggestions(lastWord)
   }
 
   const handleSelectSuggestion = (suggestion: TagSuggestion) => {
-    if (isProcessingRef.current) return
-    isProcessingRef.current = true
+    if (isProcessing) return
+    isProcessing = true
 
     try {
-      const currentValue = inputValue.replace(/[+\s\t]+$/g, '')
+      const currentValue = inputValue().replace(/[+\s\t]+$/g, '')
       // `$` 后缀 = 后端搜索语法的精确标签匹配（走 metadata_tags 等值查询）
       const formattedValue = `${suggestion.value}$`
-      const words = currentValue.trim().split(/\s+/).filter(w => w.trim())
+      const words = currentValue.trim().split(/\s+/).filter((w: string) => w.trim())
 
       if (words.length > 0) {
         words[words.length - 1] = formattedValue
@@ -78,107 +82,110 @@ export const SearchInput = React.forwardRef<SearchInputHandle, SearchInputProps>
 
       const newValue = words.join(' ')
       setInputValue(newValue)
-      onChange(newValue)
+      props.onChange(newValue)
       autocomplete.clearSuggestions()
-      if (onSuggestionSelected) {
-        onSuggestionSelected(newValue, suggestion)
+      if (props.onSuggestionSelected) {
+        props.onSuggestionSelected(newValue, suggestion)
       } else {
-        inputRef.current?.focus()
+        inputEl?.focus()
       }
     } finally {
-      setTimeout(() => { isProcessingRef.current = false }, 0)
+      setTimeout(() => { isProcessing = false }, 0)
     }
   }
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleInputKeyDown = (e: KeyboardEvent) => {
     autocomplete.handleKeyDown(e, handleSelectSuggestion)
   }
 
   const handleInputBlur = () => {
-    if (!mounted) return
+    if (!mounted()) return
     setTimeout(() => { autocomplete.setShowSuggestions(false) }, 200)
   }
 
   const handleInputFocus = () => {
-    if (!mounted) return
-    if (inputValue && autocomplete.suggestions.length > 0) {
+    if (!mounted()) return
+    if (inputValue() && autocomplete.suggestions.length > 0) {
       autocomplete.setShowSuggestions(true)
     }
   }
 
-  React.useEffect(() => {
-    if (!mounted) return
-    if (autocomplete.selectedIndex >= 0 && suggestionsRef.current) {
-      const el = suggestionsRef.current.children[autocomplete.selectedIndex] as HTMLElement
-      el?.scrollIntoView({ block: 'nearest' })
+  createEffect(
+    () => autocomplete.selectedIndex,
+    (selectedIndex) => {
+      if (!untrack(() => mounted())) return
+      if (selectedIndex >= 0 && suggestionsEl) {
+        const el = suggestionsEl.children[selectedIndex] as HTMLElement
+        el?.scrollIntoView({ block: 'nearest' })
+      }
     }
-  }, [autocomplete.selectedIndex, mounted])
-
-  React.useImperativeHandle(
-    ref,
-    () => ({
-      getInputValue: () => inputValue,
-      focus: () => inputRef.current?.focus(),
-    }),
-    [inputValue]
   )
+
+  const handle: SearchInputHandle = {
+    getInputValue: () => inputValue(),
+    focus: () => inputEl?.focus(),
+  }
+  onSettled(() => {
+    setMounted(true)
+    applyRef(props.ref, handle)
+    return () => {
+      applyRef(props.ref, null)
+    }
+  })
 
   return (
     <Popover
-      open={dropdownOpen}
-      onOpenChange={(open) => {
+      open={dropdownOpen()}
+      onOpenChange={(open: boolean) => {
         if (!open) autocomplete.setShowSuggestions(false)
       }}
     >
       <PopoverAnchor asChild>
-        <div className="relative">
+        <div class="relative">
           <Input
-            ref={inputRef}
-            value={inputValue}
+            ref={(el: any) => { inputEl = el }}
+            value={inputValue()}
             onChange={handleInputChange}
             onKeyDown={handleInputKeyDown}
             onBlur={handleInputBlur}
             onFocus={handleInputFocus}
-            placeholder={placeholder}
-            className={cn(className, compact && "h-8 text-sm")}
-            autoComplete="off"
-            {...props}
+            placeholder={props.placeholder ?? "输入搜索关键词或标签"}
+            class={cn(props.class, props.compact && "h-8 text-sm")}
+            autocomplete="off"
+            {...rest}
           />
-          {autocomplete.loading && inputValue && (
-            <div className="absolute right-3 top-1/2 -translate-y-1/2">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          {autocomplete.loading && inputValue() && (
+            <div class="absolute right-3 top-1/2 -translate-y-1/2">
+              <div class="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
             </div>
           )}
         </div>
       </PopoverAnchor>
       <PopoverContent
-        ref={suggestionsRef}
+        ref={(el: any) => { suggestionsEl = el }}
         align="start"
         sideOffset={4}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        className="z-9999 w-(--radix-popover-trigger-width) max-h-60 overflow-auto rounded-md border border-input dark:border-input bg-popover dark:bg-popover p-0 shadow-lg backdrop-blur-none"
+        onOpenAutoFocus={(e: Event) => e.preventDefault()}
+        class="z-9999 w-(--radix-popover-trigger-width) max-h-60 overflow-auto rounded-md border border-input dark:border-input bg-popover dark:bg-popover p-0 shadow-lg backdrop-blur-none"
       >
-        {autocomplete.suggestions.map((suggestion, index) => (
+        <For each={autocomplete.suggestions}>{(suggestion, index) => (
           <div
-            key={suggestion.value}
-            className={cn(
+            class={cn(
               "px-3 py-2 cursor-pointer text-sm",
-              index === autocomplete.selectedIndex
+              index() === autocomplete.selectedIndex
                 ? "bg-accent text-accent-foreground"
                 : "hover:bg-accent hover:text-accent-foreground"
             )}
             onMouseDown={(e) => { e.preventDefault(); handleSelectSuggestion(suggestion) }}
-            onMouseEnter={() => autocomplete.setSelectedIndex(index)}
+            onMouseEnter={() => autocomplete.setSelectedIndex(index())}
           >
-            <span className="font-medium">{suggestion.label}</span>
-            {suggestion.label !== suggestion.value && (
-              <span className="ml-2 text-muted-foreground text-xs">({suggestion.value})</span>
-            )}
+            <span class="font-medium">{suggestion.label}</span>
+            <Show when={suggestion.label !== suggestion.value}>
+              <span class="ml-2 text-muted-foreground text-xs">({suggestion.value})</span>
+            </Show>
           </div>
-        ))}
+        )}</For>
       </PopoverContent>
     </Popover>
   )
-})
-
-SearchInput.displayName = "SearchInput"
+}

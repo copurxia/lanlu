@@ -1,61 +1,52 @@
 import { Button } from '@/components/ui/button';
 import { ThemeButton } from '@/components/theme/theme-toggle';
 import { LanguageButton } from '@/components/language/LanguageButton';
-import { ArrowLeft, Menu } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { ArrowLeft, Menu } from '@lucide/solid';
+import type { JSX } from '@solidjs/web';
 
-export function ReaderTopBar({
-  showToolbar,
-  archiveTitle,
-  onBack,
-  onToggleSidebar,
-  onToggleReadingMode,
-  readingModeIcon,
-  readingModeText,
-  t,
-}: {
+export function ReaderTopBar(props: {
   showToolbar: boolean;
   archiveTitle: string;
   onBack: () => void;
   onToggleSidebar: () => void;
   onToggleReadingMode: () => void;
-  readingModeIcon: ReactNode;
+  readingModeIcon: JSX.Element;
   readingModeText: string;
   t: (key: string) => string;
 }) {
   return (
     <div
-      className={`
+      class={`
         bg-background/95 backdrop-blur-xs border-b
         transition-all duration-250 ease-out
         will-change-transform will-change-opacity
-        ${showToolbar ? 'h-auto translate-y-0 opacity-100' : 'h-0! -translate-y-4 opacity-0 overflow-hidden'}
+        ${props.showToolbar ? 'h-auto translate-y-0 opacity-100' : 'h-0! -translate-y-4 opacity-0 overflow-hidden'}
       `}
     >
       <div
-        className={`
+        class={`
           transition-all duration-250 ease-out
-          ${showToolbar ? 'p-2 sm:p-3 opacity-100' : 'p-0 opacity-0'}
+          ${props.showToolbar ? 'p-2 sm:p-3 opacity-100' : 'p-0 opacity-0'}
         `}
       >
         <div
-          className={`flex items-center justify-between transition-all duration-250 ease-out ${
-            showToolbar ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+          class={`flex items-center justify-between transition-all duration-250 ease-out ${
+            props.showToolbar ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
           }`}
         >
           <div
-            className={`flex items-center space-x-2 transition-all duration-250 ease-out delay-50 ${
-              showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-4'
+            class={`flex items-center space-x-2 transition-all duration-250 ease-out delay-50 ${
+              props.showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-4'
             }`}
           >
             <Button
               variant="outline"
               size="sm"
-              className="border-border bg-background hover:bg-accent hover:text-accent-foreground pointer-events-auto relative z-50"
-              onClick={onBack}
+              class="border-border bg-background hover:bg-accent hover:text-accent-foreground pointer-events-auto relative z-50"
+              onClick={props.onBack}
             >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              <span className="hidden sm:inline">{t('reader.back')}</span>
+              <ArrowLeft class="w-4 h-4 mr-2" />
+              <span class="hidden sm:inline">{props.t('reader.back')}</span>
             </Button>
 
             <ThemeButton />
@@ -64,28 +55,28 @@ export function ReaderTopBar({
             <Button
               variant="ghost"
               size="icon"
-              onClick={onToggleSidebar}
-              className={`
+              onClick={props.onToggleSidebar}
+              class={`
                 transition-all duration-250 ease-out delay-50
-                ${showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4 pointer-events-none'}
+                ${props.showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4 pointer-events-none'}
               `}
-              title={t('reader.navigation')}
+              title={props.t('reader.navigation')}
             >
-              <Menu className="w-5 h-5" />
+              <Menu class="w-5 h-5" />
             </Button>
           </div>
 
-          {archiveTitle && (
+          {props.archiveTitle && (
             <div
-              className={`flex items-center justify-center flex-1 min-w-0 px-2 sm:px-4 transition-all duration-250 ease-out delay-75 ${
-                showToolbar ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+              class={`flex items-center justify-center flex-1 min-w-0 px-2 sm:px-4 transition-all duration-250 ease-out delay-75 ${
+                props.showToolbar ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
               }`}
             >
               <h1
-                className="text-xs sm:text-sm font-medium text-foreground truncate max-w-[42vw] sm:max-w-md text-center"
-                title={archiveTitle}
+                class="text-xs sm:text-sm font-medium text-foreground truncate max-w-[42vw] sm:max-w-md text-center"
+                title={props.archiveTitle}
               >
-                {archiveTitle}
+                {props.archiveTitle}
               </h1>
             </div>
           )}
@@ -93,13 +84,13 @@ export function ReaderTopBar({
           <Button
             variant="outline"
             size="sm"
-            onClick={onToggleReadingMode}
-            className={`border-border bg-background hover:bg-accent hover:text-accent-foreground transition-all duration-250 ease-out delay-50 ${
-              showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4'
+            onClick={props.onToggleReadingMode}
+            class={`border-border bg-background hover:bg-accent hover:text-accent-foreground transition-all duration-250 ease-out delay-50 ${
+              props.showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4'
             }`}
           >
-            {readingModeIcon}
-            <span className="ml-2 hidden sm:inline">{readingModeText}</span>
+            {props.readingModeIcon}
+            <span class="ml-2 hidden sm:inline">{props.readingModeText}</span>
           </Button>
         </div>
       </div>

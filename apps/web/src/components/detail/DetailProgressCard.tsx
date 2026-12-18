@@ -1,5 +1,3 @@
-'use client';
-
 import { Progress } from '@/components/ui/progress';
 import { DetailSectionCard } from './DetailSectionCard';
 
@@ -11,24 +9,18 @@ type DetailProgressCardProps = {
   percent: number;
 };
 
-export function DetailProgressCard({
-  title,
-  subtitle,
-  progress,
-  total,
-  percent,
-}: DetailProgressCardProps) {
+export function DetailProgressCard(props: DetailProgressCardProps) {
   return (
-    <DetailSectionCard title={title} subtitle={subtitle} variant="glass">
-      <div className="flex items-end gap-3 mb-3">
-        <strong className="text-4xl font-semibold tracking-tight leading-none">
-          {percent}%
+    <DetailSectionCard title={props.title} subtitle={props.subtitle} variant="glass">
+      <div class="flex items-end gap-3 mb-3">
+        <strong class="text-4xl font-semibold tracking-tight leading-none">
+          {props.percent}%
         </strong>
-        <span className="pb-1 text-sm text-muted-foreground">
-          {progress} / {total}
+        <span class="pb-1 text-sm text-muted-foreground">
+          {props.progress} / {props.total}
         </span>
       </div>
-      <Progress className="h-2" value={percent} />
+      <Progress class="h-2" value={props.percent} />
     </DetailSectionCard>
   );
 }

@@ -3,7 +3,8 @@
  * @module unified-menu.types
  */
 
-import type { LucideIcon } from "lucide-react"
+import type { JSX } from '@solidjs/web'
+import type { LucideIcon } from '@lucide/solid'
 
 /**
  * 触发方式类型
@@ -73,7 +74,7 @@ export interface MenuItem {
   /**
    * 自定义渲染函数
    */
-  customRender?: (item: MenuItem, close: () => void) => React.ReactNode
+  customRender?: (item: MenuItem, close: () => void) => JSX.Element
 
   /**
    * 点击回调（覆盖onSelect）
@@ -140,7 +141,7 @@ export interface UnifiedMenuProps {
   /**
    * 自定义触发元素
    */
-  triggerElement?: React.ReactNode
+  triggerElement?: JSX.Element
 
   /**
    * 菜单宽度（仅桌面端）
@@ -156,7 +157,7 @@ export interface UnifiedMenuProps {
   /**
    * 子元素（作为触发源）
    */
-  children?: React.ReactNode
+  children?: JSX.Element
 
   /**
    * 菜单打开状态（受控模式）
@@ -181,8 +182,8 @@ export interface DesktopMenuRendererProps {
   onOpenChange: (open: boolean) => void
   onSelect: (id: string) => void
   menuPosition: { x: number; y: number }
-  triggerElement?: React.ReactNode
-  children?: React.ReactNode
+  triggerElement?: JSX.Element
+  children?: JSX.Element
   title?: string
   subtitle?: string
 }
@@ -197,6 +198,6 @@ export interface MobileMenuRendererProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSelect: (id: string) => void
-  triggerElement?: React.ReactNode
-  children?: React.ReactNode
+  triggerElement?: JSX.Element
+  children?: JSX.Element
 }

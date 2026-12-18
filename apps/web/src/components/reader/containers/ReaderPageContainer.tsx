@@ -1,11 +1,12 @@
-'use client';
-
-import { useSearchParams, useRouter } from 'next/navigation';
-import { useState, useEffect, useCallback, useMemo, Suspense, useRef } from 'react';
-import type React from 'react';
-import dynamic from 'next/dynamic';
+import { createMemo, createSignal, createTrackedEffect, onSettled, Show, untrack } from 'solid-js';
+import { useNavigate, useLocation } from '@solidjs/router';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 import type { PageEditData } from '@/components/reader/components/ReaderPageEditDialog';
+import { ReaderPageEditDialog } from '@/components/reader/components/ReaderPageEditDialog';
+import { ReaderSidebar } from '@/components/reader/components/ReaderSidebar';
+import { ReaderCollectionEndPage } from '@/components/reader/components/ReaderCollectionEndPage';
+import { ReaderPreloadArea } from '@/components/reader/components/ReaderPreloadArea';
+import { ReaderWebtoonModeView } from '@/components/reader/components/ReaderWebtoonModeView';
 import { RecommendationService } from '@/lib/services/recommendation-service';
 import type { Archive } from '@/types/archive';
 import { Button } from '@/components/ui/button';
@@ -43,7 +44,7 @@ import {
   useMediaInfoEnabled,
   useLongPageEnabled,
   useSeamlessNextEnabled,
-  } from '@/hooks/use-reader-settings';
+} from '@/hooks/use-reader-settings';
 import {
   ArrowLeft,
   Book,
@@ -63,8 +64,7 @@ import {
   Film,
   Clapperboard,
   Music2,
-} from 'lucide-react';
-import Link from 'next/link';
+} from '@lucide/solid';
 import { TankoubonService } from '@/lib/services/tankoubon-service';
 import type { Tankoubon } from '@/types/tankoubon';
 import { toast } from '@/lib/ui/feedback';
@@ -81,24 +81,7 @@ import { useReaderSourceSession } from '@/features/reader/presentation/hooks/use
 import type { MetadataPageAttachment } from '@/types/archive';
 
 const loadReaderSidebar = () => import('@/components/reader/components/ReaderSidebar');
-
-const ReaderSidebar = dynamic(
-  () => loadReaderSidebar().then((m) => m.ReaderSidebar)
-);
-const ReaderCollectionEndPage = dynamic(
-  () => import('@/components/reader/components/ReaderCollectionEndPage').then((m) => m.ReaderCollectionEndPage)
-);
-const ReaderPreloadArea = dynamic(
-  () => import('@/components/reader/components/ReaderPreloadArea').then((m) => m.ReaderPreloadArea)
-);
 const loadReaderPageEditDialog = () => import('@/components/reader/components/ReaderPageEditDialog');
-const ReaderPageEditDialog = dynamic(
-  () => loadReaderPageEditDialog().then((m) => m.ReaderPageEditDialog),
-  { loading: () => null }
-);
-const ReaderWebtoonModeView = dynamic(
-  () => import('@/components/reader/components/ReaderWebtoonModeView').then((m) => m.ReaderWebtoonModeView)
-);
 
 function formatVideoClock(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
@@ -286,90 +269,98 @@ function ReaderContent() {
     source: 'tankoubon' | 'archive_related';
   };
 
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const queryArchiveId = searchParams?.get('id') ?? null;
-  const pageParam = searchParams?.get('page');
-  const tankoubonParam = searchParams?.get('tankoubon');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const searchParams = () => new URLSearchParams(location.search);
+  const queryArchiveId = () => searchParams().get('id') ?? null;
+  const pageParam = () => searchParams().get('page') ?? null;
+  const tankoubonParam = () => searchParams().get('tankoubon') ?? null;
   const sourceParentRemoteId = tankoubonParam;
-  const { t, language } = useLanguage();
-  
-  const [scale, setScale] = useState(1);
-  const [translateX, setTranslateX] = useState(0);
-  const [translateY, setTranslateY] = useState(0);
-  const readerAreaRef = useRef<HTMLDivElement | null>(null);
-  const webtoonContainerRef = useRef<HTMLDivElement>(null);
-  const webtoonPageElementRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const imageRefs = useRef<(HTMLImageElement | null)[]>([]);
-  const currentPageRef = useRef(0);
-  const pendingUrlPageIndexRef = useRef<number | null>(null);
-  const pendingUrlPageRawRef = useRef<number | null>(null);
-  const pendingUrlStateApplyRef = useRef<{ archiveId: string; pageIndex: number } | null>(null);
-  const appliedVirtualFromUrlForIdRef = useRef<string | null>(null);
-  const handledUrlPositionRef = useRef<string | null>(null);
-  const urlSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queryIdSuppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingWebtoonScrollToIndexRef = useRef<number | null>(null);
-  const pendingWebtoonScrollToEdgeRef = useRef<'top' | 'bottom' | null>(null);
-  const suppressNextQueryIdSyncRef = useRef<string | null>(null);
-  const pagesLengthRef = useRef(0);
-  const seamlessAppendInFlightRef = useRef(false);
-  const seamlessAppendTriggeredRef = useRef(false);
-  const virtualEndEnteredAtRef = useRef(0);
-  const wasCollectionEndPageRef = useRef(false);
-  const webtoonVirtualPageSeenRef = useRef(false);
-  const appendedArchiveIdsRef = useRef<Set<string>>(new Set());
-  const currentArchiveIdRef = useRef<string | null>(queryArchiveId);
-  const nextArchiveCandidateCacheRef = useRef<Map<string, EndPageNextArchive>>(new Map());
-  const nextArchiveCandidateRequestRef = useRef<Map<string, Promise<EndPageNextArchive | null>>>(new Map());
+  const lang = useLanguage();
+  const t = (key: string, params?: any): string => lang.t(key, params);
+  const language = () => lang.language;
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [expandedProgressLaneId, setExpandedProgressLaneId] = useState<string | null>(null);
-  const [currentSourceIndexByPageIndex, setCurrentSourceIndexByPageIndex] = useState<Record<number, number>>({});
-  const [currentSubtitleIndexBySourceKey, setCurrentSubtitleIndexBySourceKey] = useState<Record<string, number[]>>({});
-  const subtitlePreferenceRef = useRef<{ language: string; name: string } | null>(null);
-  const [currentLyricsIndexBySourceKey, setCurrentLyricsIndexBySourceKey] = useState<Record<string, number[]>>({});
-  const [videoTimelineByPageIndex, setVideoTimelineByPageIndex] = useState<
+  const [scale, setScale] = createSignal(1);
+  const [translateX, setTranslateX] = createSignal(0);
+  const [translateY, setTranslateY] = createSignal(0);
+  const readerAreaRef: { current: HTMLDivElement | null } = { current: null };
+  const webtoonContainerRef: { current: HTMLDivElement | null } = { current: null };
+  const webtoonPageElementRefs: { current: (HTMLDivElement | null)[] } = { current: [] };
+  const imageRefs: { current: (HTMLImageElement | null)[] } = { current: [] };
+  const currentPageRef = { current: 0 };
+  const pendingUrlPageIndexRef: { current: number | null } = { current: null };
+  const pendingUrlPageRawRef: { current: number | null } = { current: null };
+  const pendingUrlStateApplyRef: { current: { archiveId: string; pageIndex: number } | null } = { current: null };
+  const appliedVirtualFromUrlForIdRef: { current: string | null } = { current: null };
+  const handledUrlPositionRef: { current: string | null } = { current: null };
+  const urlSyncTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
+  const queryIdSuppressTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
+  const pendingWebtoonScrollToIndexRef: { current: number | null } = { current: null };
+  const pendingWebtoonScrollToEdgeRef: { current: 'top' | 'bottom' | null } = { current: null };
+  const suppressNextQueryIdSyncRef: { current: string | null } = { current: null };
+  const pagesLengthRef = { current: 0 };
+  const seamlessAppendInFlightRef = { current: false };
+  const seamlessAppendTriggeredRef = { current: false };
+  const virtualEndEnteredAtRef = { current: 0 };
+  const wasCollectionEndPageRef = { current: false };
+  const webtoonVirtualPageSeenRef = { current: false };
+  const appendedArchiveIdsRef: { current: Set<string> } = { current: new Set() };
+  const currentArchiveIdRef: { current: string | null } = { current: untrack(queryArchiveId) };
+  const nextArchiveCandidateCacheRef = { current: new Map<string, EndPageNextArchive>() };
+  const nextArchiveCandidateRequestRef = { current: new Map<string, Promise<EndPageNextArchive | null>>() };
+
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [expandedProgressLaneId, setExpandedProgressLaneId] = createSignal<string | null>(null);
+  const [currentSourceIndexByPageIndex, setCurrentSourceIndexByPageIndex] = createSignal<Record<number, number>>({});
+  const [currentSubtitleIndexBySourceKey, setCurrentSubtitleIndexBySourceKey] = createSignal<Record<string, number[]>>({});
+  const subtitlePreferenceRef: { current: { language: string; name: string } | null } = { current: null };
+  const [currentLyricsIndexBySourceKey, setCurrentLyricsIndexBySourceKey] = createSignal<Record<string, number[]>>({});
+  const [videoTimelineByPageIndex, setVideoTimelineByPageIndex] = createSignal<
     Record<number, { currentTime: number; duration: number; paused: boolean; muted: boolean; volume: number; buffered: number }>
   >({});
-  const pendingSourceRestoreRef = useRef<Record<number, { currentTime: number; paused: boolean; muted: boolean; volume: number }>>({});
-  const [tankoubonContext, setTankoubonContext] = useState<Tankoubon | null>(null);
-  const [prevArchiveId, setPrevArchiveId] = useState<string | null>(null);
-  const [nextArchiveByArchiveId, setNextArchiveByArchiveId] = useState<Record<string, EndPageNextArchive | null>>({});
-  const [webtoonContentElement, setWebtoonContentElement] = useState<HTMLDivElement | null>(null);
-  const [webtoonContentWidth, setWebtoonContentWidth] = useState(0);
-  const [webtoonZoom, setWebtoonZoom] = useState<WebtoonZoomState | null>(null);
-  const [editingPageIndex, setEditingPageIndex] = useState<number | null>(null);
-  const [isPageEditSaving, setIsPageEditSaving] = useState(false);
-  const archiveNavLockRef = useRef(0);
-  const chapterJumpCountdownRef = useRef<{
-    seconds: number;
-    timerId: ReturnType<typeof setInterval> | null;
-    toastId: string | number | null;
-  }>({ seconds: 0, timerId: null, toastId: null });
+  const pendingSourceRestoreRef: {
+    current: Record<number, { currentTime: number; paused: boolean; muted: boolean; volume: number }>;
+  } = { current: {} };
+  const [tankoubonContext, setTankoubonContext] = createSignal<Tankoubon | null>(null);
+  const [prevArchiveId, setPrevArchiveId] = createSignal<string | null>(null);
+  const [nextArchiveByArchiveId, setNextArchiveByArchiveId] = createSignal<Record<string, EndPageNextArchive | null>>({});
+  const [webtoonContentElement, setWebtoonContentElement] = createSignal<HTMLDivElement | null>(null);
+  const [webtoonContentWidth, setWebtoonContentWidth] = createSignal(0);
+  const [webtoonZoom, setWebtoonZoom] = createSignal<WebtoonZoomState | null>(null);
+  const [editingPageIndex, setEditingPageIndex] = createSignal<number | null>(null);
+  const [isPageEditSaving, setIsPageEditSaving] = createSignal(false);
+  const archiveNavLockRef = { current: 0 };
+  const chapterJumpCountdownRef: {
+    current: {
+      seconds: number;
+      timerId: ReturnType<typeof setInterval> | null;
+      toastId: string | number | null;
+    };
+  } = { current: { seconds: 0, timerId: null, toastId: null } };
 
-  const getImageHeight = useCallback((naturalWidth: number, naturalHeight: number) => {
+  const getImageHeight = (naturalWidth: number, naturalHeight: number) => {
     const fallbackWidth = window.innerWidth >= 1024
       ? Math.min(800, window.innerWidth * 0.8)
       : Math.min(window.innerWidth * 0.95, window.innerWidth);
-    const containerWidth = webtoonContentWidth > 0 ? webtoonContentWidth : fallbackWidth;
+    const containerWidth = webtoonContentWidth() > 0 ? webtoonContentWidth() : fallbackWidth;
     const aspectRatio = naturalHeight / naturalWidth;
     return containerWidth * aspectRatio;
-  }, [webtoonContentWidth]);
+  };
 
-  const handleWebtoonContentContainerRef = useCallback((el: HTMLDivElement | null) => {
+  const handleWebtoonContentContainerRef = (el: HTMLDivElement | null) => {
     setWebtoonContentElement(el);
     setWebtoonContentWidth((prev) => {
       const next = measureElementContentWidth(el);
       return prev === next ? prev : next;
     });
-  }, []);
+  };
 
-  useEffect(() => {
-    if (!webtoonContentElement) return;
+  createTrackedEffect(() => {
+    const el = webtoonContentElement();
+    if (!el) return;
 
     const updateWidth = () => {
-      const next = measureElementContentWidth(webtoonContentElement);
+      const next = measureElementContentWidth(el);
       setWebtoonContentWidth((prev) => (prev === next ? prev : next));
     };
 
@@ -383,53 +374,50 @@ function ReaderContent() {
     }
 
     const observer = new ResizeObserver(updateWidth);
-    observer.observe(webtoonContentElement);
+    observer.observe(el);
     return () => {
       observer.disconnect();
     };
-  }, [webtoonContentElement]);
+  });
 
-  const handleBack = useCallback(() => {
+  const handleBack = () => {
     const lastPath = getStoredPath('last');
     if (lastPath && !lastPath.startsWith('/reader')) {
-      router.push(lastPath);
+      navigate(lastPath);
       return;
     }
 
     const currentPath = getStoredPath('current');
     if (currentPath && !currentPath.startsWith('/reader')) {
-      router.push(currentPath);
+      navigate(currentPath);
       return;
     }
 
-    const targetArchiveId = currentArchiveIdRef.current || queryArchiveId;
+    const targetArchiveId = currentArchiveIdRef.current || queryArchiveId();
     if (targetArchiveId) {
-      router.push(`/archive?id=${targetArchiveId}`);
+      navigate(`/archive?id=${targetArchiveId}`);
       return;
     }
 
-    router.push('/');
-  }, [router, queryArchiveId]);
+    navigate('/');
+  };
 
-  const handleNavigateToArchiveFromSettings = useCallback(() => {
-    const targetArchiveId = currentArchiveIdRef.current || queryArchiveId;
+  const handleNavigateToArchiveFromSettings = () => {
+    const targetArchiveId = currentArchiveIdRef.current || queryArchiveId();
     if (!targetArchiveId) return;
     setSettingsOpen(false);
-    router.push(`/archive?id=${targetArchiveId}`);
-  }, [router, queryArchiveId]);
+    navigate(`/archive?id=${targetArchiveId}`);
+  };
 
-  const pushReader = useCallback(
-    (targetId: string, page: number) => {
-      const now = Date.now();
-      // Prevent rapid repeat triggers (wheel/tap/keyboard) from causing push loops/flicker.
-      if (now - archiveNavLockRef.current < 250) return;
-      archiveNavLockRef.current = now;
-      router.push(`/reader?id=${targetId}&page=${page}`);
-    },
-    [router]
-  );
+  const pushReader = (targetId: string, page: number) => {
+    const now = Date.now();
+    // Prevent rapid repeat triggers (wheel/tap/keyboard) from causing push loops/flicker.
+    if (now - archiveNavLockRef.current < 250) return;
+    archiveNavLockRef.current = now;
+    navigate(`/reader?id=${targetId}&page=${page}`);
+  };
 
-  const clearChapterJumpCountdown = useCallback(() => {
+  const clearChapterJumpCountdown = () => {
     const state = chapterJumpCountdownRef.current;
     if (state.timerId) {
       clearInterval(state.timerId);
@@ -440,64 +428,62 @@ function ReaderContent() {
       state.toastId = null;
     }
     state.seconds = 0;
-  }, []);
+  };
 
-  useEffect(() => {
+  onSettled(() => {
     return () => {
       clearChapterJumpCountdown();
       if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
       if (queryIdSuppressTimerRef.current) clearTimeout(queryIdSuppressTimerRef.current);
     };
-  }, [clearChapterJumpCountdown]);
+  });
 
-  const requestChapterJump = useCallback(
-    (direction: 'prev' | 'next', jump: () => void) => {
-      const state = chapterJumpCountdownRef.current;
-      if (state.timerId) return; // already counting down
+  const requestChapterJump = (direction: 'prev' | 'next', jump: () => void) => {
+    const state = chapterJumpCountdownRef.current;
+    if (state.timerId) return; // already counting down
 
-      const COUNTDOWN_SECONDS = 3;
-      state.seconds = COUNTDOWN_SECONDS;
+    const COUNTDOWN_SECONDS = 3;
+    state.seconds = COUNTDOWN_SECONDS;
 
-      const label = direction === 'next' ? '下一话' : '上一话';
-      const renderText = (s: number) => `即将跳转到${label}（${s}秒后）`;
+    const label = direction === 'next' ? '下一话' : '上一话';
+    const renderText = (s: number) => `即将跳转到${label}（${s}秒后）`;
 
-      state.toastId = toast.loading(renderText(COUNTDOWN_SECONDS), {
-        duration: COUNTDOWN_SECONDS * 1000,
-        action: { label: '取消', onClick: () => clearChapterJumpCountdown() },
-      });
+    state.toastId = toast.loading(renderText(COUNTDOWN_SECONDS), {
+      duration: COUNTDOWN_SECONDS * 1000,
+      action: { label: '取消', onClick: () => clearChapterJumpCountdown() },
+    });
 
-      state.timerId = setInterval(() => {
-        state.seconds -= 1;
-        if (state.seconds <= 0) {
-          clearChapterJumpCountdown();
-          jump();
-          return;
-        }
-        if (state.toastId != null) {
-          toast.loading(renderText(state.seconds), {
-            id: state.toastId,
-            duration: state.seconds * 1000,
-            action: { label: '取消', onClick: () => clearChapterJumpCountdown() },
-          });
-        }
-      }, 1000);
-    },
-    [clearChapterJumpCountdown]
-  );
+    state.timerId = setInterval(() => {
+      state.seconds -= 1;
+      if (state.seconds <= 0) {
+        clearChapterJumpCountdown();
+        jump();
+        return;
+      }
+      if (state.toastId != null) {
+        toast.loading(renderText(state.seconds), {
+          id: state.toastId,
+          duration: state.seconds * 1000,
+          action: { label: '取消', onClick: () => clearChapterJumpCountdown() },
+        });
+      }
+    }, 1000);
+  };
 
-  const navigateToNextArchiveStart = useCallback(() => {
+  const navigateToNextArchiveStart = () => {
     const activeId = currentArchiveIdRef.current;
     if (!activeId) return;
-    const target = nextArchiveByArchiveId[activeId];
+    const target = nextArchiveByArchiveId()[activeId];
     if (!target?.id) return;
     pushReader(target.id, 1);
-  }, [nextArchiveByArchiveId, pushReader]);
+  };
 
-  const navigateToPrevArchiveEnd = useCallback(() => {
-    if (!prevArchiveId) return;
+  const navigateToPrevArchiveEnd = () => {
+    const prevId = prevArchiveId();
+    if (!prevId) return;
     // Use a huge page index; reader will clamp to the last real page and then sync URL to the clamped page.
-    pushReader(prevArchiveId, 999999);
-  }, [prevArchiveId, pushReader]);
+    pushReader(prevId, 999999);
+  };
 
   // 使用新的阅读设置hooks，统一管理所有localStorage逻辑
   const [readingMode, toggleReadingMode] = useReadingMode();
@@ -512,12 +498,12 @@ function ReaderContent() {
   const [mediaInfoEnabled, setMediaInfoEnabled] = useMediaInfoEnabled();
   const [longPageEnabled, setLongPageEnabled] = useLongPageEnabled();
   const [seamlessNextEnabled, setSeamlessNextEnabled] = useSeamlessNextEnabled();
-  const videoRefs = useRef<(HTMLMediaElement | null)[]>([]);
-  const htmlContainerRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const imageRequestUrls = useRef<(string | null)[]>([]);
-  const [mediaInfoTick, setMediaInfoTick] = useState(0);
+  const videoRefs: { current: (HTMLMediaElement | null)[] } = { current: [] };
+  const htmlContainerRefs: { current: (HTMLDivElement | null)[] } = { current: [] };
+  const imageRequestUrls: { current: (string | null)[] } = { current: [] };
+  const [mediaInfoTick, setMediaInfoTick] = createSignal(0);
   const seamlessEnabled = seamlessNextEnabled;
-  const seamlessWebtoonEnabled = readingMode === 'webtoon' && seamlessEnabled;
+  const seamlessWebtoonEnabled = () => readingMode() === 'webtoon' && seamlessEnabled();
 
   const {
     sourceArchiveId,
@@ -552,12 +538,13 @@ function ReaderContent() {
     appendedArchiveIdsRef,
   });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const pageList = pages();
     setCurrentSourceIndexByPageIndex((prev) => {
       let changed = false;
       const next: Record<number, number> = {};
-      for (let i = 0; i < pages.length; i += 1) {
-        const page = pages[i];
+      for (let i = 0; i < pageList.length; i += 1) {
+        const page = pageList[i];
         const sourceCount = page.sources?.length ?? 0;
         if (sourceCount <= 0) {
           if (prev[i] !== undefined) changed = true;
@@ -579,40 +566,47 @@ function ReaderContent() {
       }
       return next;
     });
-  }, [pages]);
+  });
 
-  const effectivePages = useMemo(
-    () => pages.map((page, pageIndex) => resolvePageWithSource(page, currentSourceIndexByPageIndex[pageIndex])),
-    [currentSourceIndexByPageIndex, pages]
+  const effectivePages = createMemo(() =>
+    pages().map((page, pageIndex) => resolvePageWithSource(page, currentSourceIndexByPageIndex()[pageIndex]))
   );
 
-  const currentSubtitleIndexByPageIndex = useMemo(() => {
+  const currentSubtitleIndexByPageIndex = createMemo(() => {
     const out: Record<number, number[]> = {};
-    for (let i = 0; i < effectivePages.length; i += 1) {
-      const sourceIndex = currentSourceIndexByPageIndex[i] ?? effectivePages[i]?.defaultSourceIndex ?? 0;
+    const effPages = effectivePages();
+    const sourceIndexMap = currentSourceIndexByPageIndex();
+    const indexByKey = currentSubtitleIndexBySourceKey();
+    for (let i = 0; i < effPages.length; i += 1) {
+      const sourceIndex = sourceIndexMap[i] ?? effPages[i]?.defaultSourceIndex ?? 0;
       const key = buildSubtitleSourceKey(i, sourceIndex);
-      out[i] = currentSubtitleIndexBySourceKey[key] ?? [];
+      out[i] = indexByKey[key] ?? [];
     }
     return out;
-  }, [currentSourceIndexByPageIndex, currentSubtitleIndexBySourceKey, effectivePages]);
+  });
 
-  const currentLyricsIndexByPageIndex = useMemo(() => {
+  const currentLyricsIndexByPageIndex = createMemo(() => {
     const out: Record<number, number[]> = {};
-    for (let i = 0; i < effectivePages.length; i += 1) {
-      const sourceIndex = currentSourceIndexByPageIndex[i] ?? effectivePages[i]?.defaultSourceIndex ?? 0;
+    const effPages = effectivePages();
+    const sourceIndexMap = currentSourceIndexByPageIndex();
+    const indexByKey = currentLyricsIndexBySourceKey();
+    for (let i = 0; i < effPages.length; i += 1) {
+      const sourceIndex = sourceIndexMap[i] ?? effPages[i]?.defaultSourceIndex ?? 0;
       const key = buildSubtitleSourceKey(i, sourceIndex);
-      out[i] = currentLyricsIndexBySourceKey[key] ?? [];
+      out[i] = indexByKey[key] ?? [];
     }
     return out;
-  }, [currentSourceIndexByPageIndex, currentLyricsIndexBySourceKey, effectivePages]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const effPages = effectivePages();
+    const sourceIndexMap = currentSourceIndexByPageIndex();
     setCurrentSubtitleIndexBySourceKey((prev) => {
       let changed = false;
       const next: Record<string, number[]> = {};
-      for (let i = 0; i < effectivePages.length; i += 1) {
-        const page = effectivePages[i];
-        const sourceIndex = currentSourceIndexByPageIndex[i] ?? page?.defaultSourceIndex ?? 0;
+      for (let i = 0; i < effPages.length; i += 1) {
+        const page = effPages[i];
+        const sourceIndex = sourceIndexMap[i] ?? page?.defaultSourceIndex ?? 0;
         const key = buildSubtitleSourceKey(i, sourceIndex);
         const subtitleAttachments = ArchiveService.getSubtitleAttachments(page.effectiveMetadata || page.metadata);
         const subtitleCount = subtitleAttachments.length;
@@ -649,15 +643,17 @@ function ReaderContent() {
       }
       return next;
     });
-  }, [currentSourceIndexByPageIndex, effectivePages]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const effPages = effectivePages();
+    const sourceIndexMap = currentSourceIndexByPageIndex();
     setCurrentLyricsIndexBySourceKey((prev) => {
       let changed = false;
       const next: Record<string, number[]> = {};
-      for (let i = 0; i < effectivePages.length; i += 1) {
-        const page = effectivePages[i];
-        const sourceIndex = currentSourceIndexByPageIndex[i] ?? page?.defaultSourceIndex ?? 0;
+      for (let i = 0; i < effPages.length; i += 1) {
+        const page = effPages[i];
+        const sourceIndex = sourceIndexMap[i] ?? page?.defaultSourceIndex ?? 0;
         const key = buildSubtitleSourceKey(i, sourceIndex);
         const lyricsAttachments = ArchiveService.getLyricsAttachments(page.effectiveMetadata || page.metadata);
         const lyricsCount = lyricsAttachments.length;
@@ -685,68 +681,64 @@ function ReaderContent() {
       }
       return next;
     });
-  }, [currentSourceIndexByPageIndex, effectivePages]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    language();
+    sourceArchiveId();
     nextArchiveCandidateCacheRef.current.clear();
     nextArchiveCandidateRequestRef.current.clear();
     setNextArchiveByArchiveId({});
-  }, [language, sourceArchiveId]);
+  });
 
-  const hasInterChapterVirtualPages = seamlessWebtoonEnabled;
-  const readerStream = useMemo(
-    () =>
-      buildReaderStream({
-        sourceArchiveId,
-        pages: effectivePages,
-        segments,
-        includeInterChapterVirtualPages: hasInterChapterVirtualPages,
-      }),
-    [effectivePages, hasInterChapterVirtualPages, segments, sourceArchiveId]
+  const hasInterChapterVirtualPages = () => seamlessWebtoonEnabled();
+  const readerStream = createMemo(() =>
+    buildReaderStream({
+      sourceArchiveId: sourceArchiveId(),
+      pages: effectivePages(),
+      segments: segments(),
+      includeInterChapterVirtualPages: hasInterChapterVirtualPages(),
+    })
   );
-  const effectiveSegments = readerStream.effectiveSegments;
-  const streamPages = readerStream.items;
-  const streamIndexByRealPage = readerStream.streamIndexByRealPage;
-  const streamVirtualIndexBySegment = readerStream.streamVirtualIndexBySegment;
-  const virtualPageIndex = readerStream.virtualPageIndex;
+  const effectiveSegments = () => readerStream().effectiveSegments;
+  const streamPages = () => readerStream().items;
+  const streamIndexByRealPage = () => readerStream().streamIndexByRealPage;
+  const streamVirtualIndexBySegment = () => readerStream().streamVirtualIndexBySegment;
+  const virtualPageIndex = () => readerStream().virtualPageIndex;
 
-  const readerPosition = useMemo(
-    () =>
-      deriveReaderPosition({
-        currentPage,
-        pages: effectivePages,
-        streamPages,
-        effectiveSegments,
-        sourceArchiveId,
-        readingMode,
-        doublePageMode,
-        seamlessEnabled,
-      }),
-    [currentPage, doublePageMode, effectiveSegments, effectivePages, readingMode, seamlessEnabled, sourceArchiveId, streamPages]
+  const readerPosition = createMemo(() =>
+    deriveReaderPosition({
+      currentPage: currentPage(),
+      pages: effectivePages(),
+      streamPages: streamPages(),
+      effectiveSegments: effectiveSegments(),
+      sourceArchiveId: sourceArchiveId(),
+      readingMode: readingMode(),
+      doublePageMode: doublePageMode(),
+      seamlessEnabled: seamlessEnabled(),
+    })
   );
-  const {
-    activeSegment,
-    activeArchiveId,
-    activeLocalPage,
-    currentRealPage,
-    nextArchiveLookupId,
-    currentPageType,
-    isCurrentHtmlPage,
-    isCollectionEndPage,
-    activeSegmentLastRealPage,
-    isCurrentOrTailHtmlPage,
-    isHtmlSpreadView,
-    sliderCurrentPage,
-    sliderTotalPages,
-  } = readerPosition;
-  const totalPages = streamPages.length;
-  const isTailCollectionEndPage = isCollectionEndPage && currentPage === virtualPageIndex;
+  const activeSegment = () => readerPosition().activeSegment;
+  const activeArchiveId = () => readerPosition().activeArchiveId;
+  const activeLocalPage = () => readerPosition().activeLocalPage;
+  const currentRealPage = () => readerPosition().currentRealPage;
+  const nextArchiveLookupId = () => readerPosition().nextArchiveLookupId;
+  const currentPageType = () => readerPosition().currentPageType;
+  const isCurrentHtmlPage = () => readerPosition().isCurrentHtmlPage;
+  const isCollectionEndPage = () => readerPosition().isCollectionEndPage;
+  const activeSegmentLastRealPage = () => readerPosition().activeSegmentLastRealPage;
+  const isCurrentOrTailHtmlPage = () => readerPosition().isCurrentOrTailHtmlPage;
+  const isHtmlSpreadView = () => readerPosition().isHtmlSpreadView;
+  const sliderCurrentPage = () => readerPosition().sliderCurrentPage;
+  const sliderTotalPages = () => readerPosition().sliderTotalPages;
+  const totalPages = () => streamPages().length;
+  const isTailCollectionEndPage = () => isCollectionEndPage() && currentPage() === virtualPageIndex();
 
-  useEffect(() => {
-    currentArchiveIdRef.current = activeArchiveId ?? sourceArchiveId;
-  }, [activeArchiveId, sourceArchiveId]);
+  createTrackedEffect(() => {
+    currentArchiveIdRef.current = activeArchiveId() ?? sourceArchiveId();
+  });
 
-  const setResolvedNextArchive = useCallback((archiveId: string, next: EndPageNextArchive | null) => {
+  const setResolvedNextArchive = (archiveId: string, next: EndPageNextArchive | null) => {
     setNextArchiveByArchiveId((prev) => {
       const existing = prev[archiveId];
       if (
@@ -762,56 +754,71 @@ function ReaderContent() {
       }
       return { ...prev, [archiveId]: next };
     });
-  }, []);
+  };
 
   const archive = useReaderArchiveMetadata({ id: activeArchiveId, language });
-  const { htmlContents, loadHtmlPage } = useReaderHtmlPages({ id: (queryArchiveId && ArchiveService.isSourceId(queryArchiveId)) ? null : sourceArchiveId, pages: effectivePages, onError: setError });
+  const { htmlContents, loadHtmlPage } = useReaderHtmlPages({
+    id: () => {
+      const queryId = queryArchiveId();
+      return queryId && ArchiveService.isSourceId(queryId) ? null : sourceArchiveId();
+    },
+    pages: effectivePages,
+    onError: setError,
+  });
 
   // 用于跟踪拆分封面模式的变化，避免无限循环
-  const splitCoverModeRef = useRef(splitCoverMode);
+  const splitCoverModeRef = { current: untrack(splitCoverMode) };
 
   const toolbar = useReaderToolbarAutoHide({ autoHideEnabled, delayMs: 3000 });
 
-  const hasTankoubonContext = Boolean(tankoubonContext);
-  const nextArchive = nextArchiveLookupId ? (nextArchiveByArchiveId[nextArchiveLookupId] ?? null) : null;
-  const endPageIsRelatedNext = nextArchive?.source === 'archive_related';
+  const hasTankoubonContext = () => Boolean(tankoubonContext());
+  const nextArchive = () => {
+    const lookupId = nextArchiveLookupId();
+    return lookupId ? (nextArchiveByArchiveId()[lookupId] ?? null) : null;
+  };
+  const endPageIsRelatedNext = () => nextArchive()?.source === 'archive_related';
 
-  const handleOpenRelatedNextDetails = useCallback(() => {
-    if (!sourceArchiveId || !nextArchive || nextArchive.source !== 'archive_related') return;
+  const handleOpenRelatedNextDetails = () => {
+    const sourceId = sourceArchiveId();
+    const target = nextArchive();
+    if (!sourceId || !target || target.source !== 'archive_related') return;
 
     void RecommendationService.recordInteraction({
       scene: 'archive_related',
       seed_entity_type: 'archive',
-      seed_entity_id: sourceArchiveId,
+      seed_entity_id: sourceId,
       item_type: 'archive',
-      item_id: nextArchive.id,
+      item_id: target.id,
       interaction_type: 'click',
     }).catch((error) => {
       logger.apiError('track archive related detail click from reader', error);
     });
-  }, [nextArchive, sourceArchiveId]);
+  };
 
-  const handleOpenRelatedNextReader = useCallback(() => {
-    if (!sourceArchiveId || !nextArchive || nextArchive.source !== 'archive_related') return;
+  const handleOpenRelatedNextReader = () => {
+    const sourceId = sourceArchiveId();
+    const target = nextArchive();
+    if (!sourceId || !target || target.source !== 'archive_related') return;
 
     void RecommendationService.recordInteraction({
       scene: 'archive_related',
       seed_entity_type: 'archive',
-      seed_entity_id: sourceArchiveId,
+      seed_entity_id: sourceId,
       item_type: 'archive',
-      item_id: nextArchive.id,
+      item_id: target.id,
       interaction_type: 'open_reader',
     }).catch((error) => {
       logger.apiError('track archive related open_reader from reader', error);
     });
-  }, [nextArchive, sourceArchiveId]);
+  };
 
-  useEffect(() => {
-    if (isCollectionEndPage && !wasCollectionEndPageRef.current) {
+  createTrackedEffect(() => {
+    const collectionEnd = isCollectionEndPage();
+    if (collectionEnd && !wasCollectionEndPageRef.current) {
       virtualEndEnteredAtRef.current = Date.now();
     }
-    wasCollectionEndPageRef.current = isCollectionEndPage;
-  }, [isCollectionEndPage]);
+    wasCollectionEndPageRef.current = collectionEnd;
+  });
 
   const webtoonVirtualization = useReaderWebtoonVirtualization({
     readingMode,
@@ -826,77 +833,77 @@ function ReaderContent() {
     htmlContents,
   });
 
-  const handleMeasureWebtoonImageHeight = useCallback(
-    (pageIndex: number, naturalWidth: number, naturalHeight: number) => {
-      const measuredHeight = getImageHeight(naturalWidth, naturalHeight);
-      webtoonVirtualization.setImageHeights((prev) => {
-        const current = prev[pageIndex];
-        if (current && Math.abs(current - measuredHeight) <= 2) return prev;
-        const next = [...prev];
-        next[pageIndex] = measuredHeight;
-        return next;
-      });
-    },
-    [getImageHeight, webtoonVirtualization]
-  );
+  const handleMeasureWebtoonImageHeight = (
+    pageIndex: number,
+    naturalWidth: number,
+    naturalHeight: number
+  ) => {
+    const measuredHeight = getImageHeight(naturalWidth, naturalHeight);
+    webtoonVirtualization.setImageHeights((prev) => {
+      const current = prev[pageIndex];
+      if (current && Math.abs(current - measuredHeight) <= 2) return prev;
+      const next = [...prev];
+      next[pageIndex] = measuredHeight;
+      return next;
+    });
+  };
 
-  const webtoonVisibleRealRange = useMemo(() => {
-    if (readingMode !== 'webtoon') return webtoonVirtualization.visibleRange;
+  const webtoonVisibleRealRange = createMemo(() => {
+    if (readingMode() !== 'webtoon') return webtoonVirtualization.visibleRange;
 
     let start = Number.POSITIVE_INFINITY;
     let end = -1;
-    for (
-      let i = webtoonVirtualization.visibleRange.start;
-      i <= webtoonVirtualization.visibleRange.end;
-      i += 1
-    ) {
-      const item = streamPages[i];
+    const range = webtoonVirtualization.visibleRange;
+    const stream = streamPages();
+    for (let i = range.start; i <= range.end; i += 1) {
+      const item = stream[i];
       if (!item || item.type === 'virtual-end') continue;
       start = Math.min(start, item.streamRealPage);
       end = Math.max(end, item.streamRealPage);
     }
 
     if (end < 0) {
-      return { start: currentRealPage, end: currentRealPage };
+      const realPage = currentRealPage();
+      return { start: realPage, end: realPage };
     }
     return { start, end };
-  }, [currentRealPage, readingMode, streamPages, webtoonVirtualization.visibleRange]);
+  });
 
-  useEffect(() => {
-    if (readingMode !== 'webtoon') {
+  createTrackedEffect(() => {
+    if (readingMode() !== 'webtoon') {
       setWebtoonZoom((prev) => (prev == null ? prev : null));
       return;
     }
 
+    const range = webtoonVirtualization.visibleRange;
     setWebtoonZoom((prev) => {
       if (!prev) return prev;
-      const { start, end } = webtoonVirtualization.visibleRange;
-      if (prev.pageIndex >= start && prev.pageIndex <= end) return prev;
+      if (prev.pageIndex >= range.start && prev.pageIndex <= range.end) return prev;
       return null;
     });
-  }, [readingMode, webtoonVirtualization.visibleRange]);
+  });
 
   // Stable reference: avoid re-running effects on every render (can cause update loops).
-  const priorityIndices = useMemo(() => {
-    if (readingMode === 'webtoon') {
-      return [currentRealPage];
+  const priorityIndices = createMemo(() => {
+    if (readingMode() === 'webtoon') {
+      return [currentRealPage()];
     }
 
     if (
-      doublePageMode &&
-      !isCurrentHtmlPage &&
-      !(splitCoverMode && currentPage === 0) &&
-      currentPage + 1 < effectivePages.length
+      doublePageMode() &&
+      !isCurrentHtmlPage() &&
+      !(splitCoverMode() && currentPage() === 0) &&
+      currentPage() + 1 < effectivePages().length
     ) {
-      return [currentPage, currentPage + 1];
+      return [currentPage(), currentPage() + 1];
     }
-    return [currentPage];
-  }, [currentPage, currentRealPage, doublePageMode, effectivePages.length, isCurrentHtmlPage, readingMode, splitCoverMode]);
+    return [currentPage()];
+  });
 
   const imageLoading = useReaderImageLoading({
     pages: effectivePages,
     readingMode,
-    currentPage: readingMode === 'webtoon' ? currentRealPage : currentPage,
+    currentPage: () => (readingMode() === 'webtoon' ? currentRealPage() : currentPage()),
     priorityIndices,
     visibleRange: webtoonVisibleRealRange,
     resetKey: sourceArchiveId,
@@ -905,139 +912,143 @@ function ReaderContent() {
     sourceParentRemoteId,
   });
   const { setImagesLoading } = imageLoading;
-  useEffect(() => {
-    if (initialPreloadPage == null) return;
-    setImagesLoading(new Set([initialPreloadPage]));
-  }, [initialPreloadPage, setImagesLoading]);
+  createTrackedEffect(() => {
+    const preloadPage = initialPreloadPage();
+    if (preloadPage == null) return;
+    setImagesLoading(new Set([preloadPage]));
+  });
 
-  useEffect(() => {
-    currentPageRef.current = currentPage;
-  }, [currentPage]);
+  createTrackedEffect(() => {
+    currentPageRef.current = currentPage();
+  });
 
-  useEffect(() => {
-    pagesLengthRef.current = effectivePages.length;
-  }, [effectivePages.length]);
+  createTrackedEffect(() => {
+    pagesLengthRef.current = effectivePages().length;
+  });
 
-  useEffect(() => {
-    appendedArchiveIdsRef.current = new Set(segments.map((segment) => segment.archiveId));
-  }, [segments]);
+  createTrackedEffect(() => {
+    appendedArchiveIdsRef.current = new Set(segments().map((segment) => segment.archiveId));
+  });
 
-  const resolveNextArchiveCandidate = useCallback(
-    async (archiveId: string, excludedIds?: Set<string>): Promise<EndPageNextArchive | null> => {
-      const isExcluded = (candidateId: string) =>
-        candidateId === archiveId || Boolean(excludedIds?.has(candidateId));
+  const resolveNextArchiveCandidate = async (
+    archiveId: string,
+    excludedIds?: Set<string>
+  ): Promise<EndPageNextArchive | null> => {
+    const currentLanguage = language();
+    const isExcluded = (candidateId: string) =>
+      candidateId === archiveId || Boolean(excludedIds?.has(candidateId));
 
+    try {
+      const tanks = await TankoubonService.getTankoubonsForArchive(archiveId);
+      if (tanks && tanks.length > 0) {
+        const chosen = [...tanks].sort((a, b) => {
+          const fav = Number(Boolean(b.isfavorite)) - Number(Boolean(a.isfavorite));
+          if (fav !== 0) return fav;
+          const aCount = a.children?.length ?? 0;
+          const bCount = b.children?.length ?? 0;
+          return bCount - aCount;
+        })[0];
+
+        const idx = chosen.children?.indexOf(archiveId) ?? -1;
+        const nextId = idx >= 0 ? chosen.children?.[idx + 1] : undefined;
+        if (nextId && !isExcluded(nextId)) {
+          // Source archive: skip metadata fetch (lazy-loaded via source plugin)
+          if (ArchiveService.isSourceId(nextId)) {
+            return { id: nextId, title: '', source: 'tankoubon' };
+          }
+          try {
+            const meta = await ArchiveService.getMetadata(nextId, currentLanguage);
+            const nextTitle = (meta.title && meta.title.trim()) ? meta.title : meta.filename || '';
+            return {
+              id: nextId,
+              title: nextTitle,
+              coverAssetId: getArchiveAssetId(meta, 'cover'),
+              source: 'tankoubon',
+            };
+          } catch (metaErr) {
+            logger.apiError('fetch next archive metadata', metaErr);
+            return { id: nextId, title: '', source: 'tankoubon' };
+          }
+        }
+      }
+    } catch (err) {
+      logger.apiError('fetch tankoubons for archive', err);
+    }
+
+    let relatedCandidate: Archive | null = null;
+    for (let attempt = 0; attempt < 3 && !relatedCandidate; attempt += 1) {
       try {
-        const tanks = await TankoubonService.getTankoubonsForArchive(archiveId);
-        if (tanks && tanks.length > 0) {
-          const chosen = [...tanks].sort((a, b) => {
-            const fav = Number(Boolean(b.isfavorite)) - Number(Boolean(a.isfavorite));
-            if (fav !== 0) return fav;
-            const aCount = a.children?.length ?? 0;
-            const bCount = b.children?.length ?? 0;
-            return bCount - aCount;
-          })[0];
-
-          const idx = chosen.children?.indexOf(archiveId) ?? -1;
-          const nextId = idx >= 0 ? chosen.children?.[idx + 1] : undefined;
-          if (nextId && !isExcluded(nextId)) {
-            // Source archive: skip metadata fetch (lazy-loaded via source plugin)
-            if (ArchiveService.isSourceId(nextId)) {
-              return { id: nextId, title: '', source: 'tankoubon' };
-            }
-            try {
-              const meta = await ArchiveService.getMetadata(nextId, language);
-              const nextTitle = (meta.title && meta.title.trim()) ? meta.title : meta.filename || '';
-              return {
-                id: nextId,
-                title: nextTitle,
-                coverAssetId: getArchiveAssetId(meta, 'cover'),
-                source: 'tankoubon',
-              };
-            } catch (metaErr) {
-              logger.apiError('fetch next archive metadata', metaErr);
-              return { id: nextId, title: '', source: 'tankoubon' };
-            }
-          }
-        }
-      } catch (err) {
-        logger.apiError('fetch tankoubons for archive', err);
-      }
-
-      let relatedCandidate: Archive | null = null;
-      for (let attempt = 0; attempt < 3 && !relatedCandidate; attempt += 1) {
-        try {
-          const relatedItems = await RecommendationService.getArchiveRelated(archiveId, {
-            count: 8,
-            lang: language,
-          });
-          relatedCandidate = relatedItems.find(
-            (item) => !isExcluded(item.arcid)
-          ) || null;
-        } catch (relatedErr) {
-          logger.apiError('fetch archive related recommendation for reader', relatedErr);
-        }
-      }
-
-      if (!relatedCandidate) return null;
-      const relatedTitle = (relatedCandidate.title && relatedCandidate.title.trim())
-        ? relatedCandidate.title
-        : relatedCandidate.filename || relatedCandidate.arcid;
-      return {
-        id: relatedCandidate.arcid,
-        title: relatedTitle,
-        coverAssetId: getArchiveAssetId(relatedCandidate, 'cover'),
-        source: 'archive_related',
-      };
-    },
-    [language]
-  );
-
-  const resolveNextArchiveCandidateCached = useCallback(
-    async (archiveId: string, excludedIds?: Set<string>): Promise<EndPageNextArchive | null> => {
-      const isCandidateExcluded = (candidate: EndPageNextArchive | null) =>
-        !candidate?.id ||
-        candidate.id === archiveId ||
-        Boolean(excludedIds?.has(candidate.id));
-
-      const cached = nextArchiveCandidateCacheRef.current.get(archiveId);
-      if (cached && !isCandidateExcluded(cached)) {
-        return cached;
-      }
-
-      const pending = nextArchiveCandidateRequestRef.current.get(archiveId);
-      if (pending) {
-        const pendingResult = await pending;
-        if (pendingResult && !isCandidateExcluded(pendingResult)) {
-          return pendingResult;
-        }
-      }
-
-      const request = resolveNextArchiveCandidate(archiveId, excludedIds)
-        .then((result) => {
-          if (result?.id && result.id !== archiveId) {
-            nextArchiveCandidateCacheRef.current.set(archiveId, result);
-          }
-          return result;
-        })
-        .finally(() => {
-          nextArchiveCandidateRequestRef.current.delete(archiveId);
+        const relatedItems = await RecommendationService.getArchiveRelated(archiveId, {
+          count: 8,
+          lang: currentLanguage,
         });
+        relatedCandidate = relatedItems.find(
+          (item) => !isExcluded(item.arcid)
+        ) || null;
+      } catch (relatedErr) {
+        logger.apiError('fetch archive related recommendation for reader', relatedErr);
+      }
+    }
 
-      nextArchiveCandidateRequestRef.current.set(archiveId, request);
+    if (!relatedCandidate) return null;
+    const relatedTitle = (relatedCandidate.title && relatedCandidate.title.trim())
+      ? relatedCandidate.title
+      : relatedCandidate.filename || relatedCandidate.arcid;
+    return {
+      id: relatedCandidate.arcid,
+      title: relatedTitle,
+      coverAssetId: getArchiveAssetId(relatedCandidate, 'cover'),
+      source: 'archive_related',
+    };
+  };
 
-      const resolved = await request;
-      if (isCandidateExcluded(resolved)) return null;
-      return resolved;
-    },
-    [resolveNextArchiveCandidate]
-  );
+  const resolveNextArchiveCandidateCached = async (
+    archiveId: string,
+    excludedIds?: Set<string>
+  ): Promise<EndPageNextArchive | null> => {
+    const isCandidateExcluded = (candidate: EndPageNextArchive | null) =>
+      !candidate?.id ||
+      candidate.id === archiveId ||
+      Boolean(excludedIds?.has(candidate.id));
+
+    const cached = nextArchiveCandidateCacheRef.current.get(archiveId);
+    if (cached && !isCandidateExcluded(cached)) {
+      return cached;
+    }
+
+    const pending = nextArchiveCandidateRequestRef.current.get(archiveId);
+    if (pending) {
+      const pendingResult = await pending;
+      if (pendingResult && !isCandidateExcluded(pendingResult)) {
+        return pendingResult;
+      }
+    }
+
+    const request = resolveNextArchiveCandidate(archiveId, excludedIds)
+      .then((result) => {
+        if (result?.id && result.id !== archiveId) {
+          nextArchiveCandidateCacheRef.current.set(archiveId, result);
+        }
+        return result;
+      })
+      .finally(() => {
+        nextArchiveCandidateRequestRef.current.delete(archiveId);
+      });
+
+    nextArchiveCandidateRequestRef.current.set(archiveId, request);
+
+    const resolved = await request;
+    if (isCandidateExcluded(resolved)) return null;
+    return resolved;
+  };
 
   // Resolve end-page navigation targets:
   // - In a tankoubon, use previous/next chapter.
   // - For a standalone archive, reuse archive-related recommendations.
-  useEffect(() => {
-    if (!sourceArchiveId) {
+  createTrackedEffect(() => {
+    const sourceId = sourceArchiveId();
+    void language();
+    if (!sourceId) {
       setTankoubonContext(null);
       setPrevArchiveId(null);
       setNextArchiveByArchiveId({});
@@ -1047,7 +1058,7 @@ function ReaderContent() {
     let cancelled = false;
     (async () => {
       try {
-        const tanks = await TankoubonService.getTankoubonsForArchive(sourceArchiveId);
+        const tanks = await TankoubonService.getTankoubonsForArchive(sourceId);
         if (cancelled) return;
 
         if (!tanks || tanks.length === 0) {
@@ -1055,12 +1066,12 @@ function ReaderContent() {
           setPrevArchiveId(null);
 
           const relatedNext = await resolveNextArchiveCandidateCached(
-            sourceArchiveId,
-            new Set([sourceArchiveId])
+            sourceId,
+            new Set([sourceId])
           );
           if (cancelled) return;
           setResolvedNextArchive(
-            sourceArchiveId,
+            sourceId,
             relatedNext && relatedNext.source === 'archive_related' ? relatedNext : null
           );
           return;
@@ -1077,26 +1088,26 @@ function ReaderContent() {
 
         setTankoubonContext(chosen);
 
-        const idx = chosen.children?.indexOf(sourceArchiveId) ?? -1;
+        const idx = chosen.children?.indexOf(sourceId) ?? -1;
         const prevId = idx > 0 ? chosen.children?.[idx - 1] : undefined;
         setPrevArchiveId(prevId ?? null);
         const nextId = idx >= 0 ? chosen.children?.[idx + 1] : undefined;
         if (!nextId) {
-          setResolvedNextArchive(sourceArchiveId, null);
+          setResolvedNextArchive(sourceId, null);
           return;
         }
 
         // Source archive: skip metadata fetch (lazy-loaded via source plugin)
         if (ArchiveService.isSourceId(nextId)) {
-          setResolvedNextArchive(sourceArchiveId, { id: nextId, title: '', source: 'tankoubon' });
+          setResolvedNextArchive(sourceId, { id: nextId, title: '', source: 'tankoubon' });
           return;
         }
 
         try {
-          const meta = await ArchiveService.getMetadata(nextId, language);
+          const meta = await ArchiveService.getMetadata(nextId, language());
           if (cancelled) return;
           const nextTitle = (meta.title && meta.title.trim()) ? meta.title : meta.filename || '';
-          setResolvedNextArchive(sourceArchiveId, {
+          setResolvedNextArchive(sourceId, {
             id: nextId,
             title: nextTitle,
             coverAssetId: getArchiveAssetId(meta, 'cover'),
@@ -1105,41 +1116,48 @@ function ReaderContent() {
         } catch (metaErr) {
           logger.apiError('fetch next archive metadata', metaErr);
           if (cancelled) return;
-          setResolvedNextArchive(sourceArchiveId, { id: nextId, title: '', source: 'tankoubon' });
+          setResolvedNextArchive(sourceId, { id: nextId, title: '', source: 'tankoubon' });
         }
       } catch (err) {
         logger.apiError('fetch tankoubons for archive', err);
         if (cancelled) return;
         setTankoubonContext(null);
         setPrevArchiveId(null);
-        setResolvedNextArchive(sourceArchiveId, null);
+        setResolvedNextArchive(sourceId, null);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [sourceArchiveId, language, resolveNextArchiveCandidateCached, setResolvedNextArchive]);
+  });
 
-  useEffect(() => {
-    if (!activeArchiveId || !archive.archiveTitle) return;
+  createTrackedEffect(() => {
+    const activeId = activeArchiveId();
+    const archiveTitle = archive.archiveTitle;
+    if (!activeId || !archiveTitle) return;
     setSegments((prev) => {
-      const index = prev.findIndex((segment) => segment.archiveId === activeArchiveId);
+      const index = prev.findIndex((segment) => segment.archiveId === activeId);
       if (index < 0) return prev;
-      if (prev[index].title === archive.archiveTitle) return prev;
+      if (prev[index].title === archiveTitle) return prev;
       const next = [...prev];
-      next[index] = { ...next[index], title: archive.archiveTitle };
+      next[index] = { ...next[index], title: archiveTitle };
       return next;
     });
-  }, [activeArchiveId, archive.archiveTitle, setSegments]);
+  });
 
-  useEffect(() => {
-    if (!seamlessEnabled) return;
-    if (segments.length <= 0) return;
+  createTrackedEffect(() => {
+    const seamless = seamlessEnabled();
+    const segs = segments();
+    const nextMap = nextArchiveByArchiveId();
+    void language();
+    void sourceArchiveId();
+    if (!seamless) return;
+    if (segs.length <= 0) return;
 
-    const tailSegment = segments[segments.length - 1];
+    const tailSegment = segs[segs.length - 1];
     if (!tailSegment?.archiveId) return;
-    if (nextArchiveByArchiveId[tailSegment.archiveId] !== undefined) return;
+    if (nextMap[tailSegment.archiveId] !== undefined) return;
 
     let cancelled = false;
     const excluded = new Set(appendedArchiveIdsRef.current);
@@ -1153,21 +1171,15 @@ function ReaderContent() {
     return () => {
       cancelled = true;
     };
-  }, [
-    nextArchiveByArchiveId,
-    resolveNextArchiveCandidateCached,
-    seamlessEnabled,
-    segments,
-	    setResolvedNextArchive,
-	    sourceArchiveId,
-	  ]);
+  });
 
-  const appendNextArchiveToStream = useCallback(async () => {
-    if (!seamlessEnabled) return false;
-    if (segments.length === 0) return false;
+  const appendNextArchiveToStream = async () => {
+    if (!seamlessEnabled()) return false;
+    const segs = segments();
+    if (segs.length === 0) return false;
     if (seamlessAppendInFlightRef.current) return false;
 
-    const tailSegment = segments[segments.length - 1];
+    const tailSegment = segs[segs.length - 1];
     if (!tailSegment) return false;
 
     const excluded = new Set(appendedArchiveIdsRef.current);
@@ -1204,70 +1216,60 @@ function ReaderContent() {
     } finally {
       seamlessAppendInFlightRef.current = false;
     }
-  }, [
-    resolveNextArchiveCandidateCached,
-    seamlessEnabled,
-    segments,
-	    setPages,
-	    setResolvedNextArchive,
-	    setSegments,
-	    sourceArchiveId,
-	  ]);
+  };
 
-  const handleWebtoonScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      webtoonVirtualization.handleWebtoonScroll(e);
-      if (!seamlessWebtoonEnabled || virtualPageIndex < 0) return;
-      const container = e.currentTarget;
-      const thresholdOffset = container.scrollTop + container.clientHeight * 0.3;
-      const scrollDrivenPageIndex = webtoonVirtualization.getIndexAtOffset(thresholdOffset);
-      const onVirtualPage = scrollDrivenPageIndex >= virtualPageIndex;
+  const handleWebtoonScroll = (e: Event & { currentTarget: HTMLDivElement }) => {
+    webtoonVirtualization.handleWebtoonScroll(e);
+    if (!seamlessWebtoonEnabled() || virtualPageIndex() < 0) return;
+    const container = e.currentTarget;
+    const thresholdOffset = container.scrollTop + container.clientHeight * 0.3;
+    const scrollDrivenPageIndex = webtoonVirtualization.getIndexAtOffset(thresholdOffset);
+    const onVirtualPage = scrollDrivenPageIndex >= virtualPageIndex();
 
-      if (!onVirtualPage) {
-        webtoonVirtualPageSeenRef.current = false;
+    if (!onVirtualPage) {
+      webtoonVirtualPageSeenRef.current = false;
+      seamlessAppendTriggeredRef.current = false;
+      return;
+    }
+
+    if (!webtoonVirtualPageSeenRef.current) {
+      webtoonVirtualPageSeenRef.current = true;
+      virtualEndEnteredAtRef.current = Date.now();
+    }
+
+    const distanceToBottom = container.scrollHeight - (container.scrollTop + container.clientHeight);
+    const atBottom = distanceToBottom <= 24;
+
+    if (!atBottom) {
+      seamlessAppendTriggeredRef.current = false;
+      return;
+    }
+
+    if (virtualEndEnteredAtRef.current > 0 && Date.now() - virtualEndEnteredAtRef.current < 280) {
+      return;
+    }
+
+    if (seamlessAppendTriggeredRef.current || seamlessAppendInFlightRef.current) return;
+    seamlessAppendTriggeredRef.current = true;
+    void appendNextArchiveToStream().then((ok) => {
+      if (!ok) {
         seamlessAppendTriggeredRef.current = false;
-        return;
       }
-
-      if (!webtoonVirtualPageSeenRef.current) {
-        webtoonVirtualPageSeenRef.current = true;
-        virtualEndEnteredAtRef.current = Date.now();
-      }
-
-      const distanceToBottom = container.scrollHeight - (container.scrollTop + container.clientHeight);
-      const atBottom = distanceToBottom <= 24;
-
-      if (!atBottom) {
-        seamlessAppendTriggeredRef.current = false;
-        return;
-      }
-
-      if (virtualEndEnteredAtRef.current > 0 && Date.now() - virtualEndEnteredAtRef.current < 280) {
-        return;
-      }
-
-      if (seamlessAppendTriggeredRef.current || seamlessAppendInFlightRef.current) return;
-      seamlessAppendTriggeredRef.current = true;
-      void appendNextArchiveToStream().then((ok) => {
-        if (!ok) {
-          seamlessAppendTriggeredRef.current = false;
-        }
-      });
-    },
-    [appendNextArchiveToStream, seamlessWebtoonEnabled, virtualPageIndex, webtoonVirtualization]
-  );
+    });
+  };
 
   // 单独处理错误消息的翻译
-  useEffect(() => {
-    if (error === 'Missing archive ID') {
+  createTrackedEffect(() => {
+    const err = error();
+    if (err === 'Missing archive ID') {
       setError(t('reader.missingId'));
-    } else if (error === 'Failed to fetch archive pages') {
+    } else if (err === 'Failed to fetch archive pages') {
       setError(t('reader.fetchError'));
     }
-  }, [error, setError, t]);
+  });
 
   // 切换全屏模式
-  const toggleFullscreen = useCallback(async () => {
+  const toggleFullscreen = async () => {
     if (!document.fullscreenElement) {
       try {
         // On some mobile browsers, entering fullscreen may auto-rotate to landscape.
@@ -1321,10 +1323,10 @@ function ReaderContent() {
         logger.operationFailed('exit fullscreen', err);
       }
     }
-  }, [setIsFullscreen]);
+  };
 
   // 监听全屏状态变化
-  useEffect(() => {
+  onSettled(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
       if (typeof window !== 'undefined') {
@@ -1336,173 +1338,157 @@ function ReaderContent() {
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, [setIsFullscreen]);
+  });
 
-  const settingButtons = useMemo(
-    () => [
-      {
-        key: 'doublePage',
-        label: t('reader.doublePage'),
-        icon: Layout,
-        active: doublePageMode,
-        disabled: readingMode === 'webtoon',
-        onClick: () => setDoublePageMode((prev) => !prev),
-        tooltip: t('reader.doublePageTooltip'),
-      },
-      {
-        key: 'splitCover',
-        label: t('reader.splitCover'),
-        icon: Scissors,
-        active: splitCoverMode,
-        disabled: !doublePageMode || isCurrentOrTailHtmlPage,
-        onClick: () => setSplitCoverMode((prev) => !prev),
-        tooltip: t('reader.splitCoverTooltip'),
-      },
-      {
-        key: 'autoPlay',
-        label: t('reader.autoPlay'),
-        icon: Play,
-        active: autoPlayMode,
-        disabled: false,
-        onClick: () => setAutoPlayMode((prev) => !prev),
-        tooltip: t('reader.autoPlayTooltip'),
-      },
-      {
-        key: 'fullscreen',
-        label: t('reader.fullscreen'),
-        icon: isFullscreen ? Minimize : Maximize,
-        active: isFullscreen,
-        disabled: false,
-        onClick: toggleFullscreen,
-        tooltip: t('reader.fullscreenTooltip'),
-      },
-      {
-        key: 'doubleTap',
-        label: t('reader.doubleTap'),
-        icon: ZoomIn,
-        active: doubleTapZoom,
-        disabled: false,
-        onClick: () => setDoubleTapZoom((prev) => !prev),
-        tooltip: t('reader.doubleTapTooltip'),
-      },
-      {
-        key: 'longPage',
-        label: t('reader.longPage'),
-        icon: ScrollText,
-        active: longPageEnabled,
-        disabled: readingMode === 'webtoon',
-        onClick: () => setLongPageEnabled((prev) => !prev),
-        tooltip: t('reader.longPageTooltip'),
-      },
-      {
-        key: 'seamlessNext',
-        label: t('reader.seamlessNext'),
-        icon: Link2,
-        active: seamlessNextEnabled,
-        disabled: false,
-        onClick: () => setSeamlessNextEnabled((prev) => !prev),
-        tooltip: t('reader.seamlessNextTooltip'),
-      },
-      {
-        key: 'autoHide',
-        label: t('reader.autoHide'),
-        icon: Eye,
-        active: autoHideEnabled,
-        disabled: false,
-        onClick: () => setAutoHideEnabled((prev) => !prev),
-        tooltip: t('reader.autoHideTooltip'),
-      },
-      {
-        key: 'tapTurnPage',
-        label: t('reader.tapTurnPage'),
-        icon: MousePointerClick,
-        active: tapTurnPageEnabled,
-        disabled: false,
-        onClick: () => setTapTurnPageEnabled((prev) => !prev),
-        tooltip: t('reader.tapTurnPageTooltip'),
-      },
-      {
-        key: 'mediaInfo',
-        label: t('reader.mediaInfo'),
-        icon: Info,
-        active: mediaInfoEnabled,
-        disabled: false,
-        onClick: () => setMediaInfoEnabled((prev) => !prev),
-        tooltip: t('reader.mediaInfoTooltip'),
-      },
-    ],
-    [
-      t,
-      readingMode,
-      doublePageMode,
-      isCurrentOrTailHtmlPage,
-      splitCoverMode,
-      setDoublePageMode,
-      setSplitCoverMode,
-      setAutoPlayMode,
-      autoPlayMode,
-      isFullscreen,
-      doubleTapZoom,
-      setDoubleTapZoom,
-      autoHideEnabled,
-      setAutoHideEnabled,
-      tapTurnPageEnabled,
-      setTapTurnPageEnabled,
-      mediaInfoEnabled,
-      toggleFullscreen,
-      setMediaInfoEnabled,
-      longPageEnabled,
-      setLongPageEnabled,
-      seamlessNextEnabled,
-      setSeamlessNextEnabled,
-    ]
-  );
+  const settingButtons = createMemo(() => [
+    {
+      key: 'doublePage',
+      label: t('reader.doublePage'),
+      icon: Layout,
+      active: doublePageMode(),
+      disabled: readingMode() === 'webtoon',
+      onClick: () => setDoublePageMode((prev) => !prev),
+      tooltip: t('reader.doublePageTooltip'),
+    },
+    {
+      key: 'splitCover',
+      label: t('reader.splitCover'),
+      icon: Scissors,
+      active: splitCoverMode(),
+      disabled: !doublePageMode() || isCurrentOrTailHtmlPage(),
+      onClick: () => setSplitCoverMode((prev) => !prev),
+      tooltip: t('reader.splitCoverTooltip'),
+    },
+    {
+      key: 'autoPlay',
+      label: t('reader.autoPlay'),
+      icon: Play,
+      active: autoPlayMode(),
+      disabled: false,
+      onClick: () => setAutoPlayMode((prev) => !prev),
+      tooltip: t('reader.autoPlayTooltip'),
+    },
+    {
+      key: 'fullscreen',
+      label: t('reader.fullscreen'),
+      icon: isFullscreen() ? Minimize : Maximize,
+      active: isFullscreen(),
+      disabled: false,
+      onClick: toggleFullscreen,
+      tooltip: t('reader.fullscreenTooltip'),
+    },
+    {
+      key: 'doubleTap',
+      label: t('reader.doubleTap'),
+      icon: ZoomIn,
+      active: doubleTapZoom(),
+      disabled: false,
+      onClick: () => setDoubleTapZoom((prev) => !prev),
+      tooltip: t('reader.doubleTapTooltip'),
+    },
+    {
+      key: 'longPage',
+      label: t('reader.longPage'),
+      icon: ScrollText,
+      active: longPageEnabled(),
+      disabled: readingMode() === 'webtoon',
+      onClick: () => setLongPageEnabled((prev) => !prev),
+      tooltip: t('reader.longPageTooltip'),
+    },
+    {
+      key: 'seamlessNext',
+      label: t('reader.seamlessNext'),
+      icon: Link2,
+      active: seamlessNextEnabled(),
+      disabled: false,
+      onClick: () => setSeamlessNextEnabled((prev) => !prev),
+      tooltip: t('reader.seamlessNextTooltip'),
+    },
+    {
+      key: 'autoHide',
+      label: t('reader.autoHide'),
+      icon: Eye,
+      active: autoHideEnabled(),
+      disabled: false,
+      onClick: () => setAutoHideEnabled((prev) => !prev),
+      tooltip: t('reader.autoHideTooltip'),
+    },
+    {
+      key: 'tapTurnPage',
+      label: t('reader.tapTurnPage'),
+      icon: MousePointerClick,
+      active: tapTurnPageEnabled(),
+      disabled: false,
+      onClick: () => setTapTurnPageEnabled((prev) => !prev),
+      tooltip: t('reader.tapTurnPageTooltip'),
+    },
+    {
+      key: 'mediaInfo',
+      label: t('reader.mediaInfo'),
+      icon: Info,
+      active: mediaInfoEnabled(),
+      disabled: false,
+      onClick: () => setMediaInfoEnabled((prev) => !prev),
+      tooltip: t('reader.mediaInfoTooltip'),
+    },
+  ]);
 
-  useEffect(() => {
-    if (!mediaInfoEnabled) return;
+  createTrackedEffect(() => {
+    if (!mediaInfoEnabled()) return;
     const interval = window.setInterval(() => setMediaInfoTick((prev) => prev + 1), 250);
     return () => window.clearInterval(interval);
-  }, [mediaInfoEnabled]);
+  });
 
   useReaderProgressTracking({
-    id: seamlessEnabled ? activeArchiveId : sourceArchiveId,
-    currentPage: seamlessEnabled ? activeLocalPage : currentPage,
-    pagesLength: seamlessEnabled && activeSegment ? activeSegment.count : pages.length,
+    id: () => (seamlessEnabled() ? activeArchiveId() : sourceArchiveId()),
+    currentPage: () => (seamlessEnabled() ? activeLocalPage() : currentPage()),
+    pagesLength: () => (seamlessEnabled() && activeSegment() ? activeSegment()!.count : pages().length),
     doublePageMode,
     splitCoverMode,
-    currentItemType: isCurrentOrTailHtmlPage ? 'html' : currentPageType,
+    currentItemType: () => (isCurrentOrTailHtmlPage() ? 'html' : currentPageType()),
   });
 
   // Apply URL `page` -> state. This runs for all modes (including webtoon and the synthetic "end" page).
   // IMPORTANT: Do NOT refetch pages when only `page` changes; otherwise every flip causes flicker.
-  useEffect(() => {
-    if (!sourceArchiveId) return;
-    if (!pageParam) return;
-    if (totalPages <= 0 && effectiveSegments.length <= 0) return;
-    const urlPage = parseInt(pageParam, 10);
+  createTrackedEffect(() => {
+    const sourceId = sourceArchiveId();
+    const pageParamValue = pageParam();
+    const total = totalPages();
+    const effSegs = effectiveSegments();
+    const seamless = seamlessEnabled();
+    const mode = readingMode();
+    const queryId = queryArchiveId();
+    const streamIdx = streamIndexByRealPage();
+    const streamVirt = streamVirtualIndexBySegment();
+    const virtualIdx = virtualPageIndex();
+    const pagesLen = pages().length;
+    if (!sourceId) return;
+    if (!pageParamValue) return;
+    if (total <= 0 && effSegs.length <= 0) return;
+    const urlPage = parseInt(pageParamValue, 10);
     if (isNaN(urlPage) || urlPage <= 0) return;
-    const urlArchiveId = queryArchiveId || sourceArchiveId;
+    const urlArchiveId = queryId || sourceId;
     const urlPositionKey = `${urlArchiveId}:${urlPage}`;
     if (handledUrlPositionRef.current === urlPositionKey) return;
 
-    let desiredIndex = Math.max(0, Math.min(urlPage - 1, totalPages - 1));
-    if (seamlessEnabled && effectiveSegments.length > 0) {
+    let desiredIndex = Math.max(0, Math.min(urlPage - 1, total - 1));
+    if (seamless && effSegs.length > 0) {
       const targetSegmentIndex = Math.max(
         0,
-        effectiveSegments.findIndex((segment) => segment.archiveId === urlArchiveId)
+        effSegs.findIndex((segment) => segment.archiveId === urlArchiveId)
       );
-      const targetSegment = effectiveSegments[targetSegmentIndex] ?? effectiveSegments[0];
+      const targetSegment = effSegs[targetSegmentIndex] ?? effSegs[0];
       const desiredLocalIndex = Math.max(0, urlPage - 1);
 
       if (desiredLocalIndex >= targetSegment.count) {
-        const segmentVirtualIndex = streamVirtualIndexBySegment.get(targetSegmentIndex);
+        const segmentVirtualIndex = streamVirt.get(targetSegmentIndex);
         desiredIndex =
           segmentVirtualIndex ??
-          (virtualPageIndex >= 0 ? virtualPageIndex : Math.max(0, pages.length - 1));
+          (virtualIdx >= 0 ? virtualIdx : Math.max(0, pagesLen - 1));
       } else {
         const localPage = Math.max(0, Math.min(desiredLocalIndex, Math.max(0, targetSegment.count - 1)));
         const realPage = targetSegment.start + localPage;
-        desiredIndex = streamIndexByRealPage.get(realPage) ?? realPage;
+        desiredIndex = streamIdx.get(realPage) ?? realPage;
       }
     }
 
@@ -1521,54 +1507,53 @@ function ReaderContent() {
     setTranslateY(0);
     handledUrlPositionRef.current = urlPositionKey;
 
-    if (readingMode === 'webtoon') {
+    if (mode === 'webtoon') {
       pendingWebtoonScrollToIndexRef.current = desiredIndex;
       pendingWebtoonScrollToEdgeRef.current =
-        desiredIndex <= 0 ? 'top' : desiredIndex >= totalPages - 1 ? 'bottom' : null;
+        desiredIndex <= 0 ? 'top' : desiredIndex >= total - 1 ? 'bottom' : null;
     }
-  }, [
-    sourceArchiveId,
-    pageParam,
-    totalPages,
-    readingMode,
-    seamlessEnabled,
-    queryArchiveId,
-    effectiveSegments,
-    pages.length,
-    streamIndexByRealPage,
-    streamVirtualIndexBySegment,
-    setCurrentPage,
-    virtualPageIndex,
-  ]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
     const pending = pendingUrlStateApplyRef.current;
+    const activeId = activeArchiveId();
+    const page = currentPage();
+    const seamless = seamlessEnabled();
+    const sourceId = sourceArchiveId();
     if (!pending) return;
 
-    const currentArchiveId = (seamlessEnabled ? activeArchiveId : sourceArchiveId) ?? sourceArchiveId ?? '';
+    const currentArchiveId = (seamless ? activeId : sourceId) ?? sourceId ?? '';
     if (currentArchiveId != pending.archiveId) return;
-    if (currentPage !== pending.pageIndex) return;
+    if (page !== pending.pageIndex) return;
 
     pendingUrlStateApplyRef.current = null;
-  }, [activeArchiveId, currentPage, seamlessEnabled, sourceArchiveId]);
+  });
 
   // Sync state -> URL `page` for all modes (including virtual page). Debounced to avoid rapid-flip flicker.
-  useEffect(() => {
-    if (!sourceArchiveId) return;
-    if (totalPages <= 0) return;
-    if (currentPage < 0 || currentPage >= totalPages) return;
+  createTrackedEffect(() => {
+    const sourceId = sourceArchiveId();
+    const total = totalPages();
+    const page = currentPage();
+    const activeId = activeArchiveId();
+    const seg = activeSegment();
+    const localPage = activeLocalPage();
+    const collectionEnd = isCollectionEndPage();
+    const seamless = seamlessEnabled();
+    if (!sourceId) return;
+    if (total <= 0) return;
+    if (page < 0 || page >= total) return;
     if (pendingUrlStateApplyRef.current) return;
 
-    const targetArchiveId = seamlessEnabled ? activeArchiveId : sourceArchiveId;
+    const targetArchiveId = seamless ? activeId : sourceId;
     if (!targetArchiveId) return;
-    const targetPage = seamlessEnabled
-      ? (isCollectionEndPage && activeSegment ? activeSegment.count + 1 : activeLocalPage + 1)
-      : currentPage + 1;
+    const targetPage = seamless
+      ? (collectionEnd && seg ? seg.count + 1 : localPage + 1)
+      : page + 1;
 
     if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
     urlSyncTimerRef.current = setTimeout(() => {
       const desiredPage = String(targetPage);
-      if (seamlessEnabled && typeof window !== 'undefined') {
+      if (seamless && typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search || '');
         const currentUrlPage = params.get('page');
         const currentUrlId = params.get('id');
@@ -1588,36 +1573,27 @@ function ReaderContent() {
         return;
       }
 
-      const currentUrlPage = searchParams?.get('page') ?? null;
-      const currentUrlId = searchParams?.get('id') ?? null;
+      const currentUrlPage = searchParams().get('page') ?? null;
+      const currentUrlId = searchParams().get('id') ?? null;
       if (currentUrlId === targetArchiveId && currentUrlPage === desiredPage) return;
 
-      const params = new URLSearchParams(searchParams?.toString() || '');
+      const params = new URLSearchParams(searchParams().toString() || '');
       params.set('id', targetArchiveId);
       params.set('page', desiredPage);
-      router.replace(`/reader?${params.toString()}`, { scroll: false });
+      navigate(`/reader?${params.toString()}`, { replace: true, scroll: false });
     }, 120);
 
     return () => {
       if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
     };
-  }, [
-    activeArchiveId,
-    activeSegment,
-    activeLocalPage,
-    currentPage,
-    isCollectionEndPage,
-    router,
-    searchParams,
-    seamlessEnabled,
-    sourceArchiveId,
-    totalPages,
-  ]);
+  });
 
   // Webtoon: when the "current page" changes via URL/slider/initial load, scroll the container to match.
   // (Scroll-driven currentPage updates do NOT set the pending refs, so user scrolling won't get interrupted.)
-  useEffect(() => {
-    if (readingMode !== 'webtoon') return;
+  createTrackedEffect(() => {
+    const mode = readingMode();
+    const prefix = webtoonVirtualization.prefixHeights;
+    if (mode !== 'webtoon') return;
     const container = webtoonContainerRef.current;
     if (!container) return;
 
@@ -1638,19 +1614,25 @@ function ReaderContent() {
         return;
       }
       if (index != null) {
-        const offset = webtoonVirtualization.prefixHeights[index] || 0;
+        const offset = prefix[index] || 0;
         container.scrollTop = offset;
       }
     });
-  }, [readingMode, webtoonVirtualization.prefixHeights]);
+  });
 
   // 加载HTML页面内容（单页模式：当前页；条漫模式：可见范围内）
-  useEffect(() => {
-    if (!sourceArchiveId || effectivePages.length === 0) return;
+  createTrackedEffect(() => {
+    const sourceId = sourceArchiveId();
+    const effPages = effectivePages();
+    const realPage = currentRealPage();
+    const mode = readingMode();
+    const stream = streamPages();
+    const range = webtoonVirtualization.visibleRange;
+    if (!sourceId || effPages.length === 0) return;
 
-    if (readingMode === 'webtoon') {
-      for (let i = webtoonVirtualization.visibleRange.start; i <= webtoonVirtualization.visibleRange.end; i += 1) {
-        const item = streamPages[i];
+    if (mode === 'webtoon') {
+      for (let i = range.start; i <= range.end; i += 1) {
+        const item = stream[i];
         if (item?.type === 'html') {
           void loadHtmlPage(item.streamRealPage);
         }
@@ -1658,112 +1640,105 @@ function ReaderContent() {
       return;
     }
 
-    if (currentRealPage >= 0 && currentRealPage < effectivePages.length && effectivePages[currentRealPage]?.effectiveType === 'html') {
-      void loadHtmlPage(currentRealPage);
+    if (realPage >= 0 && realPage < effPages.length && effPages[realPage]?.effectiveType === 'html') {
+      void loadHtmlPage(realPage);
     }
-  }, [sourceArchiveId, effectivePages, currentRealPage, readingMode, streamPages, webtoonVirtualization.visibleRange, loadHtmlPage]);
+  });
 
   // 重置变换
-  const resetTransform = useCallback(() => {
+  const resetTransform = () => {
     setScale(1);
     setTranslateX(0);
     setTranslateY(0);
-  }, []);
+  };
 
-  const handleChangePageSource = useCallback(
-    (pageIndex: number, nextSourceIndex: number) => {
-      const page = pages[pageIndex];
-      const sourceCount = page?.sources?.length ?? 0;
-      if (!page || sourceCount <= 1) return;
-      const clampedIndex = Math.max(0, Math.min(sourceCount - 1, nextSourceIndex));
-      if (currentSourceIndexByPageIndex[pageIndex] === clampedIndex) return;
+  const handleChangePageSource = (pageIndex: number, nextSourceIndex: number) => {
+    const page = pages()[pageIndex];
+    const sourceCount = page?.sources?.length ?? 0;
+    if (!page || sourceCount <= 1) return;
+    const clampedIndex = Math.max(0, Math.min(sourceCount - 1, nextSourceIndex));
+    if (currentSourceIndexByPageIndex()[pageIndex] === clampedIndex) return;
 
-      const mediaElement = videoRefs.current[pageIndex];
-      if (mediaElement) {
+    const mediaElement = videoRefs.current[pageIndex];
+    if (mediaElement) {
+      pendingSourceRestoreRef.current[pageIndex] = {
+        currentTime: Number.isFinite(mediaElement.currentTime) && mediaElement.currentTime >= 0 ? mediaElement.currentTime : 0,
+        paused: mediaElement.paused,
+        muted: mediaElement.muted,
+        volume: Number.isFinite(mediaElement.volume) ? Math.max(0, Math.min(1, mediaElement.volume)) : 1,
+      };
+    } else {
+      const snapshot = videoTimelineByPageIndex()[pageIndex];
+      if (snapshot) {
         pendingSourceRestoreRef.current[pageIndex] = {
-          currentTime: Number.isFinite(mediaElement.currentTime) && mediaElement.currentTime >= 0 ? mediaElement.currentTime : 0,
-          paused: mediaElement.paused,
-          muted: mediaElement.muted,
-          volume: Number.isFinite(mediaElement.volume) ? Math.max(0, Math.min(1, mediaElement.volume)) : 1,
+          currentTime: snapshot.currentTime,
+          paused: snapshot.paused,
+          muted: snapshot.muted,
+          volume: snapshot.volume,
         };
-      } else {
-        const snapshot = videoTimelineByPageIndex[pageIndex];
-        if (snapshot) {
-          pendingSourceRestoreRef.current[pageIndex] = {
-            currentTime: snapshot.currentTime,
-            paused: snapshot.paused,
-            muted: snapshot.muted,
-            volume: snapshot.volume,
-          };
-        }
       }
+    }
 
-      setCurrentSourceIndexByPageIndex((prev) => ({ ...prev, [pageIndex]: clampedIndex }));
-    },
-    [currentSourceIndexByPageIndex, pages, videoTimelineByPageIndex]
-  );
+    setCurrentSourceIndexByPageIndex((prev) => ({ ...prev, [pageIndex]: clampedIndex }));
+  };
 
-  const handleChangePageSubtitle = useCallback(
-    (pageIndex: number, subtitleIndex: number) => {
-      const page = effectivePages[pageIndex];
-      const subtitleAttachments = ArchiveService.getSubtitleAttachments(page?.effectiveMetadata || page?.metadata);
-      const subtitleCount = subtitleAttachments.length;
-      if (!page || subtitleCount <= 0) return;
-      
-      const sourceIndex = currentSourceIndexByPageIndex[pageIndex] ?? page?.defaultSourceIndex ?? 0;
-      const key = buildSubtitleSourceKey(pageIndex, sourceIndex);
-      const currentIndexes = currentSubtitleIndexBySourceKey[key] || [];
-      
-      // Toggle subtitle index: remove if exists, add if not exists
-      let nextIndexes: number[];
-      if (currentIndexes.includes(subtitleIndex)) {
-        nextIndexes = currentIndexes.filter((idx) => idx !== subtitleIndex);
-      } else {
-        nextIndexes = [...currentIndexes, subtitleIndex].sort((a, b) => a - b);
-      }
-      
-      // Update preference based on last selected subtitle
-      if (nextIndexes.length > 0) {
-        const lastIndex = nextIndexes[nextIndexes.length - 1];
-        const selected = subtitleAttachments[lastIndex];
-        subtitlePreferenceRef.current = {
-          language: String(selected?.language || '').trim().toLowerCase(),
-          name: String(selected?.name || '').trim().toLowerCase(),
-        };
-      } else {
-        subtitlePreferenceRef.current = null;
-      }
+  const handleChangePageSubtitle = (pageIndex: number, subtitleIndex: number) => {
+    const page = effectivePages()[pageIndex];
+    const subtitleAttachments = ArchiveService.getSubtitleAttachments(page?.effectiveMetadata || page?.metadata);
+    const subtitleCount = subtitleAttachments.length;
+    if (!page || subtitleCount <= 0) return;
 
-      setCurrentSubtitleIndexBySourceKey((prev) => ({ ...prev, [key]: nextIndexes }));
-    },
-    [currentSourceIndexByPageIndex, currentSubtitleIndexBySourceKey, effectivePages]
-  );
+    const sourceIndex = currentSourceIndexByPageIndex()[pageIndex] ?? page?.defaultSourceIndex ?? 0;
+    const key = buildSubtitleSourceKey(pageIndex, sourceIndex);
+    const currentIndexes = currentSubtitleIndexBySourceKey()[key] || [];
 
-  const handleChangePageLyrics = useCallback(
-    (pageIndex: number, lyricsIndex: number) => {
-      const page = effectivePages[pageIndex];
-      const lyricsAttachments = ArchiveService.getLyricsAttachments(page?.effectiveMetadata || page?.metadata);
-      const lyricsCount = lyricsAttachments.length;
-      if (!page || lyricsCount <= 0) return;
-      
-      const sourceIndex = currentSourceIndexByPageIndex[pageIndex] ?? page?.defaultSourceIndex ?? 0;
-      const key = buildSubtitleSourceKey(pageIndex, sourceIndex);
-      const currentIndexes = currentLyricsIndexBySourceKey[key] || [];
-      
-      // Toggle lyrics index: remove if exists, add if not exists
-      let nextIndexes: number[];
-      if (currentIndexes.includes(lyricsIndex)) {
-        nextIndexes = currentIndexes.filter((idx) => idx !== lyricsIndex);
-      } else {
-        nextIndexes = [...currentIndexes, lyricsIndex].sort((a, b) => a - b);
-      }
+    // Toggle subtitle index: remove if exists, add if not exists
+    let nextIndexes: number[];
+    if (currentIndexes.includes(subtitleIndex)) {
+      nextIndexes = currentIndexes.filter((idx) => idx !== subtitleIndex);
+    } else {
+      nextIndexes = [...currentIndexes, subtitleIndex].sort((a, b) => a - b);
+    }
 
-      setCurrentLyricsIndexBySourceKey((prev) => ({ ...prev, [key]: nextIndexes }));
-    },
-    [currentSourceIndexByPageIndex, currentLyricsIndexBySourceKey, effectivePages]
-  );
+    // Update preference based on last selected subtitle
+    if (nextIndexes.length > 0) {
+      const lastIndex = nextIndexes[nextIndexes.length - 1];
+      const selected = subtitleAttachments[lastIndex];
+      subtitlePreferenceRef.current = {
+        language: String(selected?.language || '').trim().toLowerCase(),
+        name: String(selected?.name || '').trim().toLowerCase(),
+      };
+    } else {
+      subtitlePreferenceRef.current = null;
+    }
 
-  useEffect(() => {
+    setCurrentSubtitleIndexBySourceKey((prev) => ({ ...prev, [key]: nextIndexes }));
+  };
+
+  const handleChangePageLyrics = (pageIndex: number, lyricsIndex: number) => {
+    const page = effectivePages()[pageIndex];
+    const lyricsAttachments = ArchiveService.getLyricsAttachments(page?.effectiveMetadata || page?.metadata);
+    const lyricsCount = lyricsAttachments.length;
+    if (!page || lyricsCount <= 0) return;
+
+    const sourceIndex = currentSourceIndexByPageIndex()[pageIndex] ?? page?.defaultSourceIndex ?? 0;
+    const key = buildSubtitleSourceKey(pageIndex, sourceIndex);
+    const currentIndexes = currentLyricsIndexBySourceKey()[key] || [];
+
+    // Toggle lyrics index: remove if exists, add if not exists
+    let nextIndexes: number[];
+    if (currentIndexes.includes(lyricsIndex)) {
+      nextIndexes = currentIndexes.filter((idx) => idx !== lyricsIndex);
+    } else {
+      nextIndexes = [...currentIndexes, lyricsIndex].sort((a, b) => a - b);
+    }
+
+    setCurrentLyricsIndexBySourceKey((prev) => ({ ...prev, [key]: nextIndexes }));
+  };
+
+  createTrackedEffect(() => {
+    void effectivePages();
+    void videoTimelineByPageIndex();
     const pendingEntries = Object.entries(pendingSourceRestoreRef.current);
     if (pendingEntries.length <= 0) return;
 
@@ -1829,16 +1804,16 @@ function ReaderContent() {
     return () => {
       for (const cleanup of cleanups) cleanup();
     };
-  }, [effectivePages, videoTimelineByPageIndex]);
+  });
 
   const sidebar = useReaderSidebar({
     pages: effectivePages as any,
-    currentPage: readingMode === 'webtoon' ? currentRealPage : currentPage,
+    currentPage: () => (readingMode() === 'webtoon' ? currentRealPage() : currentPage()),
     resetKey: sourceArchiveId,
     loading,
     onSelectPage: (pageIndex) => {
-      if (readingMode === 'webtoon') {
-        setCurrentPage(streamIndexByRealPage.get(pageIndex) ?? pageIndex);
+      if (readingMode() === 'webtoon') {
+        setCurrentPage(streamIndexByRealPage().get(pageIndex) ?? pageIndex);
         return;
       }
       setCurrentPage(pageIndex);
@@ -1850,26 +1825,26 @@ function ReaderContent() {
     enabled: mediaInfoEnabled,
     tick: mediaInfoTick,
     pages: effectivePages as any,
-    currentPage: readingMode === 'webtoon' ? currentRealPage : currentPage,
+    currentPage: () => (readingMode() === 'webtoon' ? currentRealPage() : currentPage()),
     readingMode,
     doublePageMode,
     splitCoverMode,
     isHtmlSpreadView,
-    cachedPages: imageLoading.cachedPages,
+    cachedPages: () => imageLoading.cachedPages,
     htmlContents,
     scale,
     translateX,
     translateY,
     isFullscreen,
-    showToolbar: toolbar.showToolbar,
-    sidebarOpen: sidebar.sidebarOpen,
+    showToolbar: () => toolbar.showToolbar,
+    sidebarOpen: () => sidebar.sidebarOpen,
     autoHideEnabled,
     tapTurnPageEnabled,
     doubleTapZoom,
     autoPlayMode,
     autoPlayInterval,
-    imagesLoading: imageLoading.imagesLoading,
-    loadedImages: imageLoading.loadedImages,
+    imagesLoading: () => imageLoading.imagesLoading,
+    loadedImages: () => imageLoading.loadedImages,
     visibleRange: webtoonVisibleRealRange,
     imageRefs,
     videoRefs,
@@ -1877,71 +1852,55 @@ function ReaderContent() {
     imageRequestUrls,
   });
 
-  const handleSliderChangePage = useCallback(
-    (newPage: number) => {
-      const targetRealPage =
-        seamlessEnabled && activeSegment
-          ? activeSegment.start + Math.max(0, Math.min(activeSegment.count - 1, newPage))
-          : newPage;
-      const targetPage =
-        readingMode === 'webtoon'
-          ? (streamIndexByRealPage.get(targetRealPage) ?? targetRealPage)
-          : targetRealPage;
+  const handleSliderChangePage = (newPage: number) => {
+    const targetRealPage =
+      seamlessEnabled() && activeSegment()
+        ? activeSegment()!.start + Math.max(0, Math.min(activeSegment()!.count - 1, newPage))
+        : newPage;
+    const targetPage =
+      readingMode() === 'webtoon'
+        ? (streamIndexByRealPage().get(targetRealPage) ?? targetRealPage)
+        : targetRealPage;
 
-      setCurrentPage(targetPage);
-      resetTransform();
+    setCurrentPage(targetPage);
+    resetTransform();
 
-      if (readingMode === 'webtoon' && webtoonContainerRef.current) {
-        let accumulatedHeight = 0;
-        for (let i = 0; i < targetPage; i++) {
-          const imageHeight =
-            webtoonVirtualization.imageHeights[i] ||
-            webtoonVirtualization.containerHeight ||
-            window.innerHeight * 0.7;
-          accumulatedHeight += imageHeight;
-        }
-        webtoonContainerRef.current.scrollTop = accumulatedHeight;
+    if (readingMode() === 'webtoon' && webtoonContainerRef.current) {
+      let accumulatedHeight = 0;
+      const heights = webtoonVirtualization.imageHeights;
+      const containerHeight = webtoonVirtualization.containerHeight;
+      for (let i = 0; i < targetPage; i++) {
+        const imageHeight = heights[i] || containerHeight || window.innerHeight * 0.7;
+        accumulatedHeight += imageHeight;
       }
-    },
-    [
-      activeSegment,
-      resetTransform,
-      readingMode,
-      seamlessEnabled,
-      setCurrentPage,
-      streamIndexByRealPage,
-      webtoonVirtualization.containerHeight,
-      webtoonVirtualization.imageHeights,
-    ]
+      webtoonContainerRef.current.scrollTop = accumulatedHeight;
+    }
+  };
+
+  const progressLaneSpecs = createMemo(() =>
+    buildReaderProgressLaneSpecs({
+      readingMode: readingMode(),
+      doublePageMode: doublePageMode(),
+      splitCoverMode: splitCoverMode(),
+      isHtmlSpreadView: isHtmlSpreadView(),
+      currentPage: readingMode() === 'webtoon' ? currentRealPage() : currentPage(),
+      pagesLength: effectivePages().length,
+      getPageType: (pageIndex) => effectivePages()[pageIndex]?.effectiveType ?? null,
+    })
   );
 
-  const progressLaneSpecs = useMemo(
-    () =>
-      buildReaderProgressLaneSpecs({
-        readingMode,
-        doublePageMode,
-        splitCoverMode,
-        isHtmlSpreadView,
-        currentPage: readingMode === 'webtoon' ? currentRealPage : currentPage,
-        pagesLength: effectivePages.length,
-        getPageType: (pageIndex) => effectivePages[pageIndex]?.effectiveType ?? null,
-      }),
-    [currentPage, currentRealPage, doublePageMode, effectivePages, isHtmlSpreadView, readingMode, splitCoverMode]
+  const mediaLanePageIndexes = createMemo(() =>
+    progressLaneSpecs()
+      .filter((lane) => (lane.kind === 'video' || lane.kind === 'audio') && typeof lane.mediaPageIndex === 'number')
+      .map((lane) => lane.mediaPageIndex as number)
   );
 
-  const mediaLanePageIndexes = useMemo(
-    () =>
-      progressLaneSpecs
-        .filter((lane) => (lane.kind === 'video' || lane.kind === 'audio') && typeof lane.mediaPageIndex === 'number')
-        .map((lane) => lane.mediaPageIndex as number),
-    [progressLaneSpecs]
-  );
-
-  useEffect(() => {
-    if (mediaLanePageIndexes.length <= 0) return;
+  createTrackedEffect(() => {
+    const indexes = mediaLanePageIndexes();
+    if (indexes.length <= 0) return;
 
     const cleanups: Array<() => void> = [];
-    for (const pageIndex of mediaLanePageIndexes) {
+    for (const pageIndex of indexes) {
       const el = videoRefs.current[pageIndex];
       if (!el) continue;
 
@@ -2014,32 +1973,42 @@ function ReaderContent() {
     return () => {
       for (const cleanup of cleanups) cleanup();
     };
-  }, [mediaLanePageIndexes]);
+  });
 
-  const progressLanes = useMemo<ReaderProgressLane[]>(() => {
-    const hasMediaLane = progressLaneSpecs.some((lane) => lane.kind === 'video' || lane.kind === 'audio');
+  const progressLanes = createMemo<ReaderProgressLane[]>(() => {
+    const specs = progressLaneSpecs();
+    const hasMediaLane = specs.some((lane) => lane.kind === 'video' || lane.kind === 'audio');
     if (!hasMediaLane) return [];
 
-    return progressLaneSpecs.map((lane) => {
+    const pagesList = pages();
+    const effPages = effectivePages();
+    const sourceIndexMap = currentSourceIndexByPageIndex();
+    const subtitleIndexMap = currentSubtitleIndexByPageIndex();
+    const lyricsIndexMap = currentLyricsIndexByPageIndex();
+    const timeline = videoTimelineByPageIndex();
+    const sliderCur = sliderCurrentPage();
+    const sliderTot = sliderTotalPages();
+
+    return specs.map((lane) => {
       if (lane.kind === 'book') {
         return {
           id: 'book',
           kind: 'book',
           icon: Book,
           label: lane.label,
-          value: sliderCurrentPage,
+          value: sliderCur,
           min: 0,
-          max: Math.max(0, sliderTotalPages - 1),
+          max: Math.max(0, sliderTot - 1),
           step: 1,
-          valueText: `${sliderCurrentPage + 1}/${sliderTotalPages}`,
+          valueText: `${sliderCur + 1}/${sliderTot}`,
           onChange: (nextValue: number) => handleSliderChangePage(Math.round(nextValue)),
         };
       }
 
       const pageIndex = lane.mediaPageIndex ?? -1;
-      const page = pageIndex >= 0 ? pages[pageIndex] : undefined;
-      const effectivePage = pageIndex >= 0 ? effectivePages[pageIndex] : undefined;
-      const snapshot = pageIndex >= 0 ? videoTimelineByPageIndex[pageIndex] : undefined;
+      const page = pageIndex >= 0 ? pagesList[pageIndex] : undefined;
+      const effectivePage = pageIndex >= 0 ? effPages[pageIndex] : undefined;
+      const snapshot = pageIndex >= 0 ? timeline[pageIndex] : undefined;
       const sourceLabels = page ? buildSourceOptionLabels(page) : [];
       const sourceOptions = page?.sources?.map((_, sourceIndex) => ({
         value: sourceIndex,
@@ -2059,9 +2028,9 @@ function ReaderContent() {
             label: t('reader.lyricsExternal', { label: buildLyricsOptionLabel(attachment, lyricsIndex) }),
           }))
         : undefined;
-      const activeSourceIndex = pageIndex >= 0 ? currentSourceIndexByPageIndex[pageIndex] ?? page?.defaultSourceIndex ?? 0 : 0;
-      const activeSubtitleIndexes = pageIndex >= 0 ? currentSubtitleIndexByPageIndex[pageIndex] ?? [] : [];
-      const activeLyricsIndexes = pageIndex >= 0 ? currentLyricsIndexByPageIndex[pageIndex] ?? [] : [];
+      const activeSourceIndex = pageIndex >= 0 ? sourceIndexMap[pageIndex] ?? page?.defaultSourceIndex ?? 0 : 0;
+      const activeSubtitleIndexes = pageIndex >= 0 ? subtitleIndexMap[pageIndex] ?? [] : [];
+      const activeLyricsIndexes = pageIndex >= 0 ? lyricsIndexMap[pageIndex] ?? [] : [];
       const currentTime = snapshot?.currentTime ?? 0;
       const duration = snapshot?.duration ?? 0;
       const isPlaying = snapshot ? !snapshot.paused : false;
@@ -2147,51 +2116,38 @@ function ReaderContent() {
         },
       };
     });
-  }, [
-    currentSourceIndexByPageIndex,
-    currentSubtitleIndexByPageIndex,
-    currentLyricsIndexByPageIndex,
-    effectivePages,
-    handleChangePageSubtitle,
-    handleChangePageLyrics,
-    handleChangePageSource,
-    handleSliderChangePage,
-    pages,
-    progressLaneSpecs,
-    sliderCurrentPage,
-    sliderTotalPages,
-    videoTimelineByPageIndex,
-    t,
-  ]);
+  });
 
-  useEffect(() => {
-    if (progressLanes.length <= 0) {
+  createTrackedEffect(() => {
+    const lanes = progressLanes();
+    const expanded = expandedProgressLaneId();
+    if (lanes.length <= 0) {
       setExpandedProgressLaneId(null);
       return;
     }
-    if (expandedProgressLaneId && progressLanes.some((lane) => lane.id === expandedProgressLaneId)) {
+    if (expanded && lanes.some((lane) => lane.id === expanded)) {
       return;
     }
-    setExpandedProgressLaneId(progressLanes[0]?.id ?? null);
-  }, [expandedProgressLaneId, progressLanes]);
+    setExpandedProgressLaneId(lanes[0]?.id ?? null);
+  });
 
-  const handleToggleProgressLane = useCallback((laneId: string) => {
+  const handleToggleProgressLane = (laneId: string) => {
     setExpandedProgressLaneId((prev) => (prev === laneId ? null : laneId));
-  }, []);
+  };
 
   // 处理双击放大
-  const handleDoubleClick = useCallback((e: React.MouseEvent) => {
-    if (!doubleTapZoom) return;
+  const handleDoubleClick = (e: MouseEvent) => {
+    if (!doubleTapZoom()) return;
 
     // 开启“点击翻页”时，边缘区域优先用于翻页；缩小鼠标双击放大触发区域（仅中心区域可放大）
-    if (tapTurnPageEnabled) {
+    if (tapTurnPageEnabled()) {
       const action = getTapTurnAction(readerAreaRef.current, e.clientX, e.clientY);
       if (action === 'prev' || action === 'next') return;
     }
-    
+
     e.preventDefault();
 
-    if (readingMode === 'webtoon') {
+    if (readingMode() === 'webtoon') {
       const currentTarget = e.currentTarget as HTMLElement;
       const rawPageIndex = currentTarget.dataset.readerPageIndex;
       const pageIndex = rawPageIndex ? Number.parseInt(rawPageIndex, 10) : Number.NaN;
@@ -2212,13 +2168,15 @@ function ReaderContent() {
       });
       return;
     }
-    
-    // 使用React内置的双击事件，不需要手动检测
-    if (scale === 1) {
+
+    const currentScale = scale();
+    const currentTranslateX = translateX();
+    const currentTranslateY = translateY();
+    if (currentScale === 1) {
       const targetScale = 2;
       const currentTarget = e.currentTarget as HTMLElement;
       const transformTarget =
-        (doublePageMode
+        (doublePageMode()
           ? (currentTarget.closest('[data-reader-zoom-surface="true"]') as HTMLElement | null)
           : currentTarget) || currentTarget;
       const rect = transformTarget.getBoundingClientRect();
@@ -2228,8 +2186,8 @@ function ReaderContent() {
       const y = e.clientY - rect.top - rect.height / 2;
 
       // 锚点缩放：尽量让双击点在放大后保持原位，避免出现“点哪偏哪”的跳动。
-      const nextTranslateX = (scale * (x + translateX)) / targetScale - x;
-      const nextTranslateY = (scale * (y + translateY)) / targetScale - y;
+      const nextTranslateX = (currentScale * (x + currentTranslateX)) / targetScale - x;
+      const nextTranslateY = (currentScale * (y + currentTranslateY)) / targetScale - y;
 
       // 当前 transform 是 scale(...) translate(...)，translate 会被 scale 放大，
       // 所以边界要换算回 translate 坐标空间。
@@ -2255,52 +2213,40 @@ function ReaderContent() {
       // 重置缩放
       resetTransform();
     }
-  }, [
-    doubleTapZoom,
-    tapTurnPageEnabled,
-    scale,
-    translateX,
-    translateY,
-    resetTransform,
-    doublePageMode,
-    readingMode,
-    readerAreaRef,
-  ]);
+  };
 
   // 处理图片拖拽开始
-  const handleImageDragStart = useCallback((e: React.DragEvent) => {
+  const handleImageDragStart = (e: DragEvent) => {
     e.preventDefault();
-  }, []);
+  };
 
   // 处理视频点击 - 切换工具栏显示/隐藏
-  const handleVideoClick = useCallback(() => {
+  const handleVideoClick = () => {
     toolbar.toggleToolbar();
-  }, [toolbar]);
+  };
 
-  const tryTurnHtmlSpread = useCallback(
-    (direction: 'prev' | 'next') => {
-      if (!isHtmlSpreadView) return false;
+  const tryTurnHtmlSpread = (direction: 'prev' | 'next') => {
+    if (!isHtmlSpreadView()) return false;
 
-      const container = htmlContainerRefs.current[currentPage];
-      if (!container) return false;
+    const container = htmlContainerRefs.current[currentPage()];
+    if (!container) return false;
 
-      return stepHtmlSpread(container, direction);
-    },
-    [currentPage, htmlContainerRefs, isHtmlSpreadView]
-  );
+    return stepHtmlSpread(container, direction);
+  };
 
-  const handlePrevPage = useCallback(() => {
-    if (isCollectionEndPage) {
+  const handlePrevPage = () => {
+    if (isCollectionEndPage()) {
+      const tailRealPage = activeSegmentLastRealPage();
       const targetReal = computeCollectionEndReturnRealPage({
-        activeSegment,
-        readingMode,
-        doublePageMode,
-        splitCoverMode,
-        tailPageType: activeSegmentLastRealPage >= 0 ? effectivePages[activeSegmentLastRealPage]?.effectiveType ?? null : null,
+        activeSegment: activeSegment(),
+        readingMode: readingMode(),
+        doublePageMode: doublePageMode(),
+        splitCoverMode: splitCoverMode(),
+        tailPageType: tailRealPage >= 0 ? effectivePages()[tailRealPage]?.effectiveType ?? null : null,
       });
       if (targetReal == null) return;
 
-      const target = streamIndexByRealPage.get(targetReal) ?? targetReal;
+      const target = streamIndexByRealPage().get(targetReal) ?? targetReal;
       setCurrentPage(Math.max(0, target));
       resetTransform();
       return;
@@ -2309,10 +2255,10 @@ function ReaderContent() {
     if (tryTurnHtmlSpread('prev')) return;
 
     const prevBoundaryAction = computePrevBoundaryAction({
-      currentPage,
-      hasTankoubonContext,
-      hasPrevArchive: Boolean(prevArchiveId),
-      seamlessEnabled,
+      currentPage: currentPage(),
+      hasTankoubonContext: hasTankoubonContext(),
+      hasPrevArchive: Boolean(prevArchiveId()),
+      seamlessEnabled: seamlessEnabled(),
     });
     if (prevBoundaryAction.type === 'jump-prev-chapter') {
       requestChapterJump('prev', navigateToPrevArchiveEnd);
@@ -2321,46 +2267,26 @@ function ReaderContent() {
 
     const targetPage = computeReaderAdjacentPage({
       direction: 'prev',
-      currentPage,
-      totalPages,
-      doublePageMode,
-      splitCoverMode,
-      isHtmlSpreadView,
+      currentPage: currentPage(),
+      totalPages: totalPages(),
+      doublePageMode: doublePageMode(),
+      splitCoverMode: splitCoverMode(),
+      isHtmlSpreadView: isHtmlSpreadView(),
     });
     if (targetPage != null) {
       setCurrentPage(targetPage);
       resetTransform();
     }
-  }, [
-    hasTankoubonContext,
-    currentPage,
-    isCollectionEndPage,
-    requestChapterJump,
-    navigateToPrevArchiveEnd,
-    effectivePages,
-    prevArchiveId,
-    activeSegment,
-    seamlessEnabled,
-    resetTransform,
-    readingMode,
-    doublePageMode,
-    isHtmlSpreadView,
-    splitCoverMode,
-    streamIndexByRealPage,
-    tryTurnHtmlSpread,
-    activeSegmentLastRealPage,
-    setCurrentPage,
-    totalPages,
-  ]);
+  };
 
-  const handleNextPage = useCallback(() => {
-    if (isCollectionEndPage) {
+  const handleNextPage = () => {
+    if (isCollectionEndPage()) {
       const collectionEndAction = computeCollectionEndNextAction({
-        seamlessEnabled,
-        isTailCollectionEndPage,
-        currentPage,
-        totalPages,
-        hasNextArchive: Boolean(nextArchive?.id),
+        seamlessEnabled: seamlessEnabled(),
+        isTailCollectionEndPage: isTailCollectionEndPage(),
+        currentPage: currentPage(),
+        totalPages: totalPages(),
+        hasNextArchive: Boolean(nextArchive()?.id),
       });
 
       if (collectionEndAction.type === 'append') {
@@ -2382,62 +2308,48 @@ function ReaderContent() {
 
     const targetPage = computeReaderAdjacentPage({
       direction: 'next',
-      currentPage,
-      totalPages,
-      doublePageMode,
-      splitCoverMode,
-      isHtmlSpreadView,
+      currentPage: currentPage(),
+      totalPages: totalPages(),
+      doublePageMode: doublePageMode(),
+      splitCoverMode: splitCoverMode(),
+      isHtmlSpreadView: isHtmlSpreadView(),
     });
     if (targetPage != null) {
       setCurrentPage(targetPage);
       resetTransform();
     }
-  }, [
-    currentPage,
-    totalPages,
-    isCollectionEndPage,
-    isTailCollectionEndPage,
-    seamlessEnabled,
-    appendNextArchiveToStream,
-    nextArchive?.id,
-    requestChapterJump,
-    navigateToNextArchiveStart,
-    resetTransform,
-    doublePageMode,
-    isHtmlSpreadView,
-    setCurrentPage,
-    splitCoverMode,
-    tryTurnHtmlSpread,
-  ]);
+  };
 
   const interactionHandlers = useReaderInteractionHandlers({
     readerAreaRef,
     readingMode,
     tapTurnPageEnabled,
     autoHideEnabled,
-    showToolbar: toolbar.showToolbar,
+    showToolbar: () => toolbar.showToolbar,
     onToggleToolbar: toolbar.toggleToolbar,
     onHideToolbar: toolbar.hideToolbar,
     onPrevPage: handlePrevPage,
     onNextPage: handleNextPage,
-    onWebtoonStartPrev:
-      !seamlessEnabled && hasTankoubonContext && !!prevArchiveId
+    get onWebtoonStartPrev() {
+      return !seamlessEnabled() && hasTankoubonContext() && !!prevArchiveId()
         ? () => requestChapterJump('prev', navigateToPrevArchiveEnd)
-        : undefined,
-    onWebtoonEndNext:
-      seamlessEnabled
+        : undefined;
+    },
+    get onWebtoonEndNext() {
+      return seamlessEnabled()
         ? () => {
             void appendNextArchiveToStream();
           }
-        : !!nextArchive?.id
-        ? () => requestChapterJump('next', navigateToNextArchiveStart)
-        : undefined,
+        : nextArchive()?.id
+          ? () => requestChapterJump('next', navigateToNextArchiveStart)
+          : undefined;
+    },
     currentPage,
     setCurrentPage: (page) => setCurrentPage(page),
     pagesLength: totalPages,
     webtoonContainerRef,
-    imageHeights: webtoonVirtualization.imageHeights,
-    containerHeight: webtoonVirtualization.containerHeight,
+    imageHeights: () => webtoonVirtualization.imageHeights,
+    containerHeight: () => webtoonVirtualization.containerHeight,
     setScale,
   });
 
@@ -2446,24 +2358,26 @@ function ReaderContent() {
     currentPage,
     readingMode,
     autoHideEnabled,
-    showToolbar: toolbar.showToolbar,
+    showToolbar: () => toolbar.showToolbar,
     hideToolbar: toolbar.hideToolbar,
     onPrevPage: handlePrevPage,
     onNextPage: handleNextPage,
     webtoonContainerRef,
     isCollectionEndPage: isTailCollectionEndPage,
-    onWebtoonStartPrev:
-      !seamlessEnabled && hasTankoubonContext && !!prevArchiveId
+    get onWebtoonStartPrev() {
+      return !seamlessEnabled() && hasTankoubonContext() && !!prevArchiveId()
         ? () => requestChapterJump('prev', navigateToPrevArchiveEnd)
-        : undefined,
-    onWebtoonEndNext:
-      seamlessEnabled
+        : undefined;
+    },
+    get onWebtoonEndNext() {
+      return seamlessEnabled()
         ? () => {
             void appendNextArchiveToStream();
           }
-        : !!nextArchive?.id
-        ? () => requestChapterJump('next', navigateToNextArchiveStart)
-        : undefined,
+        : nextArchive()?.id
+          ? () => requestChapterJump('next', navigateToNextArchiveStart)
+          : undefined;
+    },
   });
 
   useReaderAutoPlay({
@@ -2471,7 +2385,7 @@ function ReaderContent() {
     autoPlayInterval,
     readingMode,
     webtoonContainerRef,
-    imageHeights: webtoonVirtualization.imageHeights,
+    imageHeights: () => webtoonVirtualization.imageHeights,
     currentPage,
     pagesLength: totalPages,
     doublePageMode,
@@ -2497,16 +2411,16 @@ function ReaderContent() {
   // wheel 翻页/HTML 边界倒计时逻辑已抽到 useReaderWheelNavigation
 
   const getReadingModeIcon = () => {
-    switch (readingMode) {
-      case 'single-ltr': return <ArrowRight className="w-4 h-4" />;
-      case 'single-rtl': return <ArrowLeft className="w-4 h-4" />;
-      case 'single-ttb': return <ArrowDown className="w-4 h-4" />;
-      case 'webtoon': return <Book className="w-4 h-4" />;
+    switch (readingMode()) {
+      case 'single-ltr': return <ArrowRight class="w-4 h-4" />;
+      case 'single-rtl': return <ArrowLeft class="w-4 h-4" />;
+      case 'single-ttb': return <ArrowDown class="w-4 h-4" />;
+      case 'webtoon': return <Book class="w-4 h-4" />;
     }
   };
 
   const getReadingModeText = () => {
-    switch (readingMode) {
+    switch (readingMode()) {
       case 'single-ltr': return t('reader.leftToRight');
       case 'single-rtl': return t('reader.rightToLeft');
       case 'single-ttb': return t('reader.topToBottom');
@@ -2517,84 +2431,87 @@ function ReaderContent() {
   // 自动翻页逻辑已抽到 useReaderAutoPlay
 
   // 处理拆分封面模式切换时的页面调整
-  useEffect(() => {
-    if (isCurrentOrTailHtmlPage) return;
+  createTrackedEffect(() => {
+    const htmlTail = isCurrentOrTailHtmlPage();
+    const doublePage = doublePageMode();
+    const pagesLen = effectivePages().length;
+    const page = currentPage();
+    const split = splitCoverMode();
+    if (htmlTail) return;
 
-    if (doublePageMode && effectivePages.length > 0) {
+    if (doublePage && pagesLen > 0) {
       // 使用ref来避免无限循环
       const prevSplitCoverMode = splitCoverModeRef.current;
-      splitCoverModeRef.current = splitCoverMode;
-      
+      splitCoverModeRef.current = split;
+
       // 只有当拆分封面模式发生变化时才调整页面
-      if (prevSplitCoverMode !== splitCoverMode && prevSplitCoverMode !== undefined) {
-        if (splitCoverMode) {
+      if (prevSplitCoverMode !== split && prevSplitCoverMode !== undefined) {
+        if (split) {
           // 启用拆分封面模式时的页面调整
-          if (currentPage === 0) {
+          if (page === 0) {
             // 当前是封面页，保持不变
             // 无需调整
-          } else if (currentPage === 1) {
+          } else if (page === 1) {
             // 当前显示第1-2页，调整为显示第2-3页
             setCurrentPage(1);
-          } else if (currentPage === 2) {
+          } else if (page === 2) {
             // 特殊处理：当前显示第3-4页，在拆分封面模式下应显示第2-3页
             setCurrentPage(1);
-          } else if (currentPage % 2 === 0) {
+          } else if (page % 2 === 0) {
             // 当前是偶数页，在拆分封面模式下需要调整
             // 调整为显示前一页和当前页
-            setCurrentPage(currentPage - 1);
+            setCurrentPage(page - 1);
           }
           // 奇数页情况保持不变
         } else {
           // 禁用拆分封面模式时的页面调整
-          if (currentPage === 0) {
+          if (page === 0) {
             // 当前是封面页，保持不变
             // 无需调整
-          } else if (currentPage === 1) {
+          } else if (page === 1) {
             // 当前显示第2-3页，在普通双页模式下应显示第1-2页
             setCurrentPage(0);
           } else {
             // 其他情况，调整为显示当前页和下一页
-            if (currentPage % 2 === 1) {
-              setCurrentPage(currentPage + 1);
+            if (page % 2 === 1) {
+              setCurrentPage(page + 1);
             }
             // 偶数页情况保持不变
           }
         }
       }
     }
-  }, [splitCoverMode, doublePageMode, currentPage, effectivePages.length, isCurrentOrTailHtmlPage, setCurrentPage]);
+  });
 
-  const displayArchiveTitle = useMemo(() => {
-    if (!isCollectionEndPage) {
-      const primaryIndex = currentRealPage;
-      const primaryPageTitle = ArchiveService.getPageDisplayTitle(effectivePages[primaryIndex] as any);
+  const displayArchiveTitle = createMemo(() => {
+    const collectionEnd = isCollectionEndPage();
+    const primaryIndex = currentRealPage();
+    const pageList = effectivePages();
+    const mode = readingMode();
+    const doublePage = doublePageMode();
+    const htmlSpread = isHtmlSpreadView();
+    const split = splitCoverMode();
+    const page = currentPage();
+
+    if (!collectionEnd) {
+      const primaryPageTitle = ArchiveService.getPageDisplayTitle(pageList[primaryIndex] as any);
       if (primaryPageTitle) return primaryPageTitle;
 
       const hasSecondVisiblePage =
-        readingMode !== 'webtoon' &&
-        doublePageMode &&
-        !isHtmlSpreadView &&
-        !(splitCoverMode && currentPage === 0);
+        mode !== 'webtoon' &&
+        doublePage &&
+        !htmlSpread &&
+        !(split && page === 0);
       if (hasSecondVisiblePage) {
-        const secondaryPageTitle = ArchiveService.getPageDisplayTitle(effectivePages[primaryIndex + 1] as any);
+        const secondaryPageTitle = ArchiveService.getPageDisplayTitle(pageList[primaryIndex + 1] as any);
         if (secondaryPageTitle) return secondaryPageTitle;
       }
     }
 
-    return archive.archiveTitle || activeSegment?.title || '';
-  }, [
-    activeSegment?.title,
-    archive.archiveTitle,
-    currentPage,
-    currentRealPage,
-    doublePageMode,
-    isCollectionEndPage,
-    isHtmlSpreadView,
-    effectivePages,
-    readingMode,
-    splitCoverMode,
-  ]);
-  useEffect(() => {
+    return archive.archiveTitle || activeSegment()?.title || '';
+  });
+
+  onSettled(() => {
     if (typeof window === 'undefined') return;
 
     const warmup = () => {
@@ -2609,12 +2526,12 @@ function ReaderContent() {
 
     const timer = window.setTimeout(warmup, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  });
 
-  const handleSavePageMetadata = useCallback(async (pageIndex: number, data: PageEditData) => {
-    const archiveId = activeArchiveId ?? sourceArchiveId;
+  const handleSavePageMetadata = async (pageIndex: number, data: PageEditData) => {
+    const archiveId = activeArchiveId() ?? sourceArchiveId();
     if (!archiveId) return;
-    const page = effectivePages[pageIndex] as PageInfo | undefined;
+    const page = effectivePages()[pageIndex] as PageInfo | undefined;
     if (!page) return;
 
     setIsPageEditSaving(true);
@@ -2641,256 +2558,252 @@ function ReaderContent() {
     } finally {
       setIsPageEditSaving(false);
     }
-  }, [activeArchiveId, effectivePages, sourceArchiveId, t]);
+  };
 
   // 仅在首载（尚无页面数据）时才整页替换为加载态；已有数据时的重入加载
   // 保留现有内容，避免可感知的全屏黑屏闪烁
-  if (loading && effectivePages.length === 0) {
-    return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-
-  if (!loading && (error || effectivePages.length === 0)) {
-    return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-red-500 mb-4">{error || t('reader.noPages')}</p>
-          <Link href={`/archive?id=${activeArchiveId ?? sourceArchiveId ?? ''}`}>
-            <Button variant="outline" className="text-white border-white bg-transparent hover:bg-white hover:text-black">
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              {t('reader.backToArchive')}
-            </Button>
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  
   return (
-    <div
-      className="bg-background text-foreground flex flex-col overflow-hidden relative"
-      style={{ height: '100dvh', minHeight: 0 }}
+    <Show
+      when={!(loading() && effectivePages().length === 0)}
+      fallback={
+        <div class="min-h-screen bg-black text-white flex items-center justify-center">
+          <Spinner size="lg" />
+        </div>
+      }
     >
-	      <ReaderTopBar
-	        showToolbar={toolbar.showToolbar}
-	        archiveTitle={displayArchiveTitle}
-	        onBack={handleBack}
-	        onToggleSidebar={() => sidebar.setSidebarOpen((prev) => !prev)}
-	        onToggleReadingMode={toggleReadingMode}
-	        readingModeIcon={getReadingModeIcon()}
-	        readingModeText={getReadingModeText()}
-	        t={t}
-	      />
-
-	      <ReaderFloatingControls
-	        showToolbar={toolbar.showToolbar}
-	        currentPage={sliderCurrentPage}
-	        totalPages={sliderTotalPages}
-	        onChangePage={handleSliderChangePage}
-          progressLanes={progressLanes}
-          expandedLaneId={expandedProgressLaneId}
-          onToggleLane={handleToggleProgressLane}
-	        settingsOpen={settingsOpen}
-	        onSettingsOpenChange={setSettingsOpen}
-	        archiveTitle={displayArchiveTitle}
-	        archiveMetadata={archive.archiveMetadata}
-	        metadataTags={archive.metadataTags}
-	        id={activeArchiveId}
-	        onNavigateToArchive={handleNavigateToArchiveFromSettings}
-	        settingButtons={settingButtons}
-	        autoPlayMode={autoPlayMode}
-	        autoPlayInterval={autoPlayInterval}
-	        onAutoPlayIntervalChange={setAutoPlayInterval}
-	        isFavorited={archive.isFavorited}
-	        onToggleFavorite={archive.toggleFavorite}
-	        t={t}
-	      />
-
-      {/* 主要阅读区域 */}
-      <div
-        ref={readerAreaRef}
-        className="flex-1 min-h-0 relative overflow-hidden"
-        onTouchStart={interactionHandlers.onTouchStart}
-        onTouchMove={interactionHandlers.onTouchMove}
-        onTouchEnd={interactionHandlers.onTouchEnd}
-        onClick={interactionHandlers.onClick}
+      <Show
+        when={!( !loading() && (error() || effectivePages().length === 0) )}
+        fallback={
+          <div class="min-h-screen bg-black text-white flex items-center justify-center">
+            <div class="text-center">
+              <p class="text-red-500 mb-4">{error() || t('reader.noPages')}</p>
+              <a href={`/archive?id=${activeArchiveId() ?? sourceArchiveId() ?? ''}`}>
+                <Button variant="outline" class="text-white border-white bg-transparent hover:bg-white hover:text-black">
+                  <ArrowLeft class="w-4 h-4 mr-2" />
+                  {t('reader.backToArchive')}
+                </Button>
+              </a>
+            </div>
+          </div>
+        }
       >
-        {mediaInfoEnabled ? (
-          <MediaInfoOverlay lines={mediaInfoOverlayLines} sidebarOpen={sidebar.sidebarOpen} />
-        ) : null}
-
-        {/* 侧边栏导航 */}
-        <ReaderSidebar
-          open={sidebar.sidebarOpen}
-          allPages={effectivePages as any}
-          sidebarScrollRef={sidebar.sidebarScrollRef}
-          sidebarLoading={sidebar.sidebarLoading}
-          isEpub={sidebar.isEpub}
-          sidebarDisplayPages={sidebar.sidebarDisplayPages}
-          currentPage={readingMode === 'webtoon' ? currentRealPage : currentPage}
-          pagesLength={effectivePages.length}
-          canLoadMore={sidebar.sidebarLoadedCount < effectivePages.length}
-          onSelectPage={sidebar.handleSidebarPageSelect}
-          onLoadMore={sidebar.handleLoadMoreSidebarPages}
-          onOpenChange={sidebar.setSidebarOpen}
-          onEditPage={setEditingPageIndex}
-          t={t}
-        />
-
-        {/* 单页模式 */}
- 	        <ReaderSingleModeView
- 	          enabled={readingMode !== 'webtoon' && !isCollectionEndPage}
- 	          sidebarOpen={sidebar.sidebarOpen}
-            readerAreaRef={readerAreaRef}
-            tapTurnPageEnabled={tapTurnPageEnabled}
-            longPageEnabled={longPageEnabled}
- 	          pages={effectivePages as any}
-            currentSubtitleIndexByPageIndex={currentSubtitleIndexByPageIndex}
-            currentLyricsIndexByPageIndex={currentLyricsIndexByPageIndex}
- 	          cachedPages={imageLoading.cachedPages}
- 	          currentPage={currentPage}
- 	          doublePageMode={doublePageMode}
-	          splitCoverMode={splitCoverMode}
-	          imagesLoading={imageLoading.imagesLoading}
-	          loadedImages={imageLoading.loadedImages}
-	          scale={scale}
-	          translateX={translateX}
-	          translateY={translateY}
-	          htmlContents={htmlContents}
-          imageRefs={imageRefs}
-          videoRefs={videoRefs}
-	          htmlContainerRefs={htmlContainerRefs}
-	          imageRequestUrls={imageRequestUrls}
-	          onImageLoaded={imageLoading.handleImageLoad}
-	          onImageError={imageLoading.handleImageError}
-	          onCacheImage={imageLoading.cacheImage}
-	          onDoubleClick={handleDoubleClick}
-	          onImageDragStart={handleImageDragStart}
-	          onVideoClick={handleVideoClick}
-	          onVideoEnded={handleVideoEnded}
-	          showToolbar={toolbar.showToolbar}
-	          t={t}
-	        />
-
-          <ReaderCollectionEndPage
-            enabled={isCollectionEndPage && readingMode !== 'webtoon'}
-            finishedId={activeArchiveId}
-            finishedTitle={displayArchiveTitle}
-            finishedCoverAssetId={getArchiveAssetId(archive.archiveMetadata, 'cover')}
-            nextId={nextArchive?.id ?? null}
-            nextTitle={nextArchive?.title ?? null}
-            nextCoverAssetId={nextArchive?.coverAssetId}
-            nextMode={endPageIsRelatedNext ? 'related' : 'chapter'}
-            onOpenNextDetails={handleOpenRelatedNextDetails}
-            onOpenNextReader={handleOpenRelatedNextReader}
+        <div
+          class="bg-background text-foreground flex flex-col overflow-hidden relative"
+          style={{ height: '100dvh', 'min-height': 0 }}
+        >
+          <ReaderTopBar
+            showToolbar={toolbar.showToolbar}
+            archiveTitle={displayArchiveTitle()}
+            onBack={handleBack}
+            onToggleSidebar={() => sidebar.setSidebarOpen((prev) => !prev)}
+            onToggleReadingMode={toggleReadingMode}
+            readingModeIcon={getReadingModeIcon()}
+            readingModeText={getReadingModeText()}
             t={t}
           />
 
-        {/* 隐藏的预加载区域：前1页和后5页（仅单页/双页模式） */}
-	        <ReaderPreloadArea
-	          enabled={readingMode !== 'webtoon' && !isCollectionEndPage}
-	          imagesLoading={imageLoading.imagesLoading}
-	          currentPage={currentPage}
-	          doublePageMode={doublePageMode}
-	          pages={effectivePages as any}
-	          cachedPages={imageLoading.cachedPages}
-	          onLoaded={imageLoading.handleImageLoad}
-	          onError={imageLoading.handleImageError}
-	          onCacheImage={imageLoading.cacheImage}
-	        />
+          <ReaderFloatingControls
+            showToolbar={toolbar.showToolbar}
+            currentPage={sliderCurrentPage()}
+            totalPages={sliderTotalPages()}
+            onChangePage={handleSliderChangePage}
+            progressLanes={progressLanes()}
+            expandedLaneId={expandedProgressLaneId()}
+            onToggleLane={handleToggleProgressLane}
+            settingsOpen={settingsOpen()}
+            onSettingsOpenChange={setSettingsOpen}
+            archiveTitle={displayArchiveTitle()}
+            archiveMetadata={archive.archiveMetadata}
+            metadataTags={archive.metadataTags}
+            id={activeArchiveId()}
+            onNavigateToArchive={handleNavigateToArchiveFromSettings}
+            settingButtons={settingButtons()}
+            autoPlayMode={autoPlayMode()}
+            autoPlayInterval={autoPlayInterval()}
+            onAutoPlayIntervalChange={setAutoPlayInterval}
+            isFavorited={archive.isFavorited}
+            onToggleFavorite={archive.toggleFavorite}
+            t={t}
+          />
 
-        {/* 条漫模式 */}
-	        <ReaderWebtoonModeView
-	          enabled={readingMode === 'webtoon'}
-	          webtoonContainerRef={webtoonContainerRef}
-            contentContainerRef={handleWebtoonContentContainerRef}
-	          sidebarOpen={sidebar.sidebarOpen}
-	          onScroll={handleWebtoonScroll}
-	          pages={streamPages}
-            currentSubtitleIndexByPageIndex={currentSubtitleIndexByPageIndex}
-            currentLyricsIndexByPageIndex={currentLyricsIndexByPageIndex}
-	          finishedId={activeArchiveId}
-	          finishedTitle={displayArchiveTitle}
-	          finishedCoverAssetId={getArchiveAssetId(archive.archiveMetadata, 'cover')}
-	          nextId={nextArchive?.id ?? null}
-	          nextTitle={nextArchive?.title ?? null}
-	          nextCoverAssetId={nextArchive?.coverAssetId}
-	          nextMode={endPageIsRelatedNext ? 'related' : 'chapter'}
-	          onOpenNextDetails={handleOpenRelatedNextDetails}
-	          onOpenNextReader={handleOpenRelatedNextReader}
-	          cachedPages={imageLoading.cachedPages}
-	          visibleRange={webtoonVirtualization.visibleRange}
-	          imageHeights={webtoonVirtualization.imageHeights}
-	          containerHeight={webtoonVirtualization.containerHeight}
-	          prefixHeights={webtoonVirtualization.prefixHeights}
-	          totalHeight={webtoonVirtualization.totalHeight}
-	          imagesLoading={imageLoading.imagesLoading}
-	          loadedImages={imageLoading.loadedImages}
-            doubleTapZoom={doubleTapZoom}
-            webtoonZoom={webtoonZoom}
-	          htmlContents={htmlContents}
-          webtoonPageElementRefs={webtoonPageElementRefs}
-          imageRefs={imageRefs}
-	          videoRefs={videoRefs}
-	          htmlContainerRefs={htmlContainerRefs}
-	          imageRequestUrls={imageRequestUrls}
-            onMeasureImageHeight={handleMeasureWebtoonImageHeight}
-	          onImageLoaded={imageLoading.handleImageLoad}
-	          onImageError={imageLoading.handleImageError}
-	          onCacheImage={imageLoading.cacheImage}
-	          onDoubleClick={handleDoubleClick}
-	          onImageDragStart={handleImageDragStart}
-	          onVideoClick={handleVideoClick}
-	          onVideoEnded={handleVideoEnded}
-	          showToolbar={toolbar.showToolbar}
-	          t={t}
-	        />
-      </div>
+          {/* 主要阅读区域 */}
+          <div
+            ref={(el) => {
+              readerAreaRef.current = el;
+            }}
+            class="flex-1 min-h-0 relative overflow-hidden"
+            onTouchStart={interactionHandlers.onTouchStart}
+            onTouchMove={interactionHandlers.onTouchMove}
+            onTouchEnd={interactionHandlers.onTouchEnd}
+            onClick={interactionHandlers.onClick}
+          >
+            <Show when={mediaInfoEnabled()}>
+              <MediaInfoOverlay lines={mediaInfoOverlayLines()} sidebarOpen={sidebar.sidebarOpen} />
+            </Show>
 
-      {editingPageIndex != null ? (
-        (() => {
-          const page = effectivePages[editingPageIndex] as PageInfo | undefined;
-          const pageMeta = ArchiveService.getPageDisplayMetadata(page);
-          const rawPage = page as any;
-          return (
-            <ReaderPageEditDialog
-              open
-              onOpenChange={() => setEditingPageIndex(null)}
-              pageNumber={editingPageIndex + 1}
-              title={ArchiveService.getPageDisplayTitle(page)}
-              description={pageMeta?.description?.trim() || ''}
-              thumb={pageMeta?.thumb?.trim() || ''}
-              releaseAt={pageMeta?.release_at?.trim() || ''}
-              orderIndex={Number(rawPage?.metadata?.order_index || rawPage?.order_index || 0)}
-              hiddenInFiles={!!(rawPage?.metadata?.hidden_in_files ?? rawPage?.hidden_in_files ?? false)}
-              attachments={pageMeta?.attachments || []}
-              isSaving={isPageEditSaving}
-              onSave={(data) => {
-                void handleSavePageMetadata(editingPageIndex, data);
-              }}
+            {/* 侧边栏导航 */}
+            <ReaderSidebar
+              open={sidebar.sidebarOpen}
+              allPages={effectivePages() as any}
+              sidebarScrollRef={sidebar.sidebarScrollRef}
+              sidebarLoading={sidebar.sidebarLoading}
+              isEpub={sidebar.isEpub}
+              sidebarDisplayPages={sidebar.sidebarDisplayPages}
+              currentPage={readingMode() === 'webtoon' ? currentRealPage() : currentPage()}
+              pagesLength={effectivePages().length}
+              canLoadMore={sidebar.sidebarLoadedCount < effectivePages().length}
+              onSelectPage={sidebar.handleSidebarPageSelect}
+              onLoadMore={sidebar.handleLoadMoreSidebarPages}
+              onOpenChange={sidebar.setSidebarOpen}
+              onEditPage={(pageIndex) => setEditingPageIndex(pageIndex)}
               t={t}
             />
-          );
-        })()
-      ) : null}
-    </div>
+
+            {/* 单页模式 */}
+            <ReaderSingleModeView
+              enabled={readingMode() !== 'webtoon' && !isCollectionEndPage()}
+              sidebarOpen={sidebar.sidebarOpen}
+              readerAreaRef={readerAreaRef}
+              tapTurnPageEnabled={tapTurnPageEnabled()}
+              longPageEnabled={longPageEnabled()}
+              pages={effectivePages() as any}
+              currentSubtitleIndexByPageIndex={currentSubtitleIndexByPageIndex()}
+              currentLyricsIndexByPageIndex={currentLyricsIndexByPageIndex()}
+              cachedPages={imageLoading.cachedPages}
+              currentPage={currentPage()}
+              doublePageMode={doublePageMode()}
+              splitCoverMode={splitCoverMode()}
+              imagesLoading={imageLoading.imagesLoading}
+              loadedImages={imageLoading.loadedImages}
+              scale={scale()}
+              translateX={translateX()}
+              translateY={translateY()}
+              htmlContents={htmlContents()}
+              imageRefs={imageRefs}
+              videoRefs={videoRefs}
+              htmlContainerRefs={htmlContainerRefs}
+              imageRequestUrls={imageRequestUrls}
+              onImageLoaded={imageLoading.handleImageLoad}
+              onImageError={imageLoading.handleImageError}
+              onCacheImage={imageLoading.cacheImage}
+              onDoubleClick={handleDoubleClick}
+              onImageDragStart={handleImageDragStart}
+              onVideoClick={handleVideoClick}
+              onVideoEnded={handleVideoEnded}
+              showToolbar={toolbar.showToolbar}
+              t={t}
+            />
+
+            <ReaderCollectionEndPage
+              enabled={isCollectionEndPage() && readingMode() !== 'webtoon'}
+              finishedId={activeArchiveId()}
+              finishedTitle={displayArchiveTitle()}
+              finishedCoverAssetId={getArchiveAssetId(archive.archiveMetadata, 'cover')}
+              nextId={nextArchive()?.id ?? null}
+              nextTitle={nextArchive()?.title ?? null}
+              nextCoverAssetId={nextArchive()?.coverAssetId}
+              nextMode={endPageIsRelatedNext() ? 'related' : 'chapter'}
+              onOpenNextDetails={handleOpenRelatedNextDetails}
+              onOpenNextReader={handleOpenRelatedNextReader}
+              t={t}
+            />
+
+            {/* 隐藏的预加载区域：前1页和后5页（仅单页/双页模式） */}
+            <ReaderPreloadArea
+              enabled={readingMode() !== 'webtoon' && !isCollectionEndPage()}
+              imagesLoading={imageLoading.imagesLoading}
+              currentPage={currentPage()}
+              doublePageMode={doublePageMode()}
+              pages={effectivePages() as any}
+              cachedPages={imageLoading.cachedPages}
+              onLoaded={imageLoading.handleImageLoad}
+              onError={imageLoading.handleImageError}
+              onCacheImage={imageLoading.cacheImage}
+            />
+
+            {/* 条漫模式 */}
+            <ReaderWebtoonModeView
+              enabled={readingMode() === 'webtoon'}
+              webtoonContainerRef={webtoonContainerRef}
+              contentContainerRef={handleWebtoonContentContainerRef}
+              sidebarOpen={sidebar.sidebarOpen}
+              onScroll={handleWebtoonScroll}
+              pages={streamPages()}
+              currentSubtitleIndexByPageIndex={currentSubtitleIndexByPageIndex()}
+              currentLyricsIndexByPageIndex={currentLyricsIndexByPageIndex()}
+              finishedId={activeArchiveId()}
+              finishedTitle={displayArchiveTitle()}
+              finishedCoverAssetId={getArchiveAssetId(archive.archiveMetadata, 'cover')}
+              nextId={nextArchive()?.id ?? null}
+              nextTitle={nextArchive()?.title ?? null}
+              nextCoverAssetId={nextArchive()?.coverAssetId}
+              nextMode={endPageIsRelatedNext() ? 'related' : 'chapter'}
+              onOpenNextDetails={handleOpenRelatedNextDetails}
+              onOpenNextReader={handleOpenRelatedNextReader}
+              cachedPages={imageLoading.cachedPages}
+              visibleRange={webtoonVirtualization.visibleRange}
+              imageHeights={webtoonVirtualization.imageHeights}
+              containerHeight={webtoonVirtualization.containerHeight}
+              prefixHeights={webtoonVirtualization.prefixHeights}
+              totalHeight={webtoonVirtualization.totalHeight}
+              imagesLoading={imageLoading.imagesLoading}
+              loadedImages={imageLoading.loadedImages}
+              doubleTapZoom={doubleTapZoom()}
+              webtoonZoom={webtoonZoom()}
+              htmlContents={htmlContents()}
+              webtoonPageElementRefs={webtoonPageElementRefs}
+              imageRefs={imageRefs}
+              videoRefs={videoRefs}
+              htmlContainerRefs={htmlContainerRefs}
+              imageRequestUrls={imageRequestUrls}
+              onMeasureImageHeight={handleMeasureWebtoonImageHeight}
+              onImageLoaded={imageLoading.handleImageLoad}
+              onImageError={imageLoading.handleImageError}
+              onCacheImage={imageLoading.cacheImage}
+              onDoubleClick={handleDoubleClick}
+              onImageDragStart={handleImageDragStart}
+              onVideoClick={handleVideoClick}
+              onVideoEnded={handleVideoEnded}
+              showToolbar={toolbar.showToolbar}
+              t={t}
+            />
+          </div>
+
+          <Show when={editingPageIndex() != null}>
+            <Show when={editingPageIndex()! + 1} keyed>
+              {(pagePlusOne) => {
+                const pageIndex = pagePlusOne - 1;
+                const page = effectivePages()[pageIndex] as PageInfo | undefined;
+                const pageMeta = ArchiveService.getPageDisplayMetadata(page);
+                const rawPage = page as any;
+                return (
+                  <ReaderPageEditDialog
+                    open
+                    onOpenChange={() => setEditingPageIndex(null)}
+                    pageNumber={pageIndex + 1}
+                    title={ArchiveService.getPageDisplayTitle(page)}
+                    description={pageMeta?.description?.trim() || ''}
+                    thumb={pageMeta?.thumb?.trim() || ''}
+                    releaseAt={pageMeta?.release_at?.trim() || ''}
+                    orderIndex={Number(rawPage?.metadata?.order_index || rawPage?.order_index || 0)}
+                    hiddenInFiles={!!(rawPage?.metadata?.hidden_in_files ?? rawPage?.hidden_in_files ?? false)}
+                    attachments={pageMeta?.attachments || []}
+                    isSaving={isPageEditSaving()}
+                    onSave={(data) => {
+                      void handleSavePageMetadata(pageIndex, data);
+                    }}
+                    t={t}
+                  />
+                );
+              }}
+            </Show>
+          </Show>
+        </div>
+      </Show>
+    </Show>
   );
 }
 
 export default function ReaderPage() {
-  return (
-    <Suspense fallback={
-      <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-lg">Loading...</p>
-        </div>
-      </div>
-    }>
-      <ReaderContent />
-    </Suspense>
-  );
+  return <ReaderContent />;
 }

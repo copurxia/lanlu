@@ -9,8 +9,7 @@
 /coverage
 /test-results
 
-# next.js
-/.next/
+# build output
 /out/
 
 # production
@@ -34,4 +33,3 @@ pnpm-debug.log*
 
 # typescript
 *.tsbuildinfo
-next-env.d.ts

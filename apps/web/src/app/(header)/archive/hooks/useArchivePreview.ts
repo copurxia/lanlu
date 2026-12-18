@@ -1,6 +1,4 @@
-'use client';
-
-import { useEffect, useState } from 'react';
+import { createSignal, createTrackedEffect } from 'solid-js';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
 
@@ -11,12 +9,16 @@ type UseArchivePreviewParams = {
   refreshToken?: number;
 };
 
-export function useArchivePreview({ id, showPreview, t, refreshToken = 0 }: UseArchivePreviewParams) {
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const [archivePages, setArchivePages] = useState<PageInfo[]>([]);
+export function useArchivePreview(params: UseArchivePreviewParams) {
+  const [previewLoading, setPreviewLoading] = createSignal(false);
+  const [previewError, setPreviewError] = createSignal<string | null>(null);
+  const [archivePages, setArchivePages] = createSignal<PageInfo[]>([]);
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const id = params.id;
+    const showPreview = params.showPreview;
+    const t = params.t;
+    void (params.refreshToken ?? 0);
     let cancelled = false;
 
     async function fetchPages() {
@@ -28,7 +30,7 @@ export function useArchivePreview({ id, showPreview, t, refreshToken = 0 }: UseA
       try {
         const data = await ArchiveService.getFiles(id);
         if (cancelled) return;
-        setArchivePages(data.pages);
+        setArchivePages(() => data.pages);
       } catch (err) {
         logger.apiError('fetch archive pages', err);
         if (!cancelled) setPreviewError(t('archive.loadPreviewError'));
@@ -37,24 +39,31 @@ export function useArchivePreview({ id, showPreview, t, refreshToken = 0 }: UseA
       }
     }
 
-    fetchPages();
+    void fetchPages();
     return () => {
       cancelled = true;
     };
-  }, [id, showPreview, t, refreshToken]);
+  });
 
-  useEffect(() => {
-    if (!showPreview) {
+  createTrackedEffect(() => {
+    if (!params.showPreview) {
       setArchivePages([]);
       setPreviewError(null);
     }
-  }, [showPreview]);
+  });
 
   return {
-    previewLoading,
-    previewError,
-    archivePages,
-    displayPages: archivePages,
+    get previewLoading() {
+      return previewLoading();
+    },
+    get previewError() {
+      return previewError();
+    },
+    get archivePages() {
+      return archivePages();
+    },
+    get displayPages() {
+      return archivePages();
+    },
   };
 }
-

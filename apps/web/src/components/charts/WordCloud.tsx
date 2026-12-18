@@ -1,6 +1,4 @@
-'use client';
-
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createMemo, createSignal, createTrackedEffect, For, onSettled } from 'solid-js';
 import { cn } from '@/lib/utils/utils';
 
 export type WordCloudItem = {
@@ -38,7 +36,7 @@ type D3CloudLayout = {
 type Props = {
   items: WordCloudItem[];
   onWordClick?: (meta: unknown) => void;
-  className?: string;
+  class?: string;
   ariaLabel?: string;
   maxWords?: number;
 };
@@ -104,24 +102,27 @@ function createFontScale(weights: number[], wordCount: number, width: number, he
   };
 }
 
-export function WordCloud({ items, onWordClick, className, ariaLabel, maxWords = 200 }: Props) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(420);
-  const [words, setWords] = useState<LayoutWord[]>([]);
-  const [hoveredWordId, setHoveredWordId] = useState<string | null>(null);
+export function WordCloud(props: Props) {
+  let containerRef: HTMLDivElement | undefined;
+  const [width, setWidth] = createSignal(420);
+  const [words, setWords] = createSignal<LayoutWord[]>([]);
+  const [hoveredWordId, setHoveredWordId] = createSignal<string | null>(null);
 
-  const prepared = useMemo(() => {
-    return items
+  const maxWords = () => props.maxWords ?? 200;
+
+  const prepared = createMemo(() => {
+    return props.items
       .filter((i) => i && i.text && Number.isFinite(i.weight) && i.weight > 0)
       .sort((a, b) => b.weight - a.weight)
-      .slice(0, maxWords);
-  }, [items, maxWords]);
+      .slice(0, maxWords());
+  });
 
-  const height = useMemo(() => computeCloudHeight(width, prepared.length), [prepared.length, width]);
+  const height = createMemo(() => computeCloudHeight(width(), prepared().length));
 
-  useEffect(() => {
-    const el = containerRef.current;
+  onSettled(() => {
+    const el = containerRef;
     if (!el) return;
+    if (typeof ResizeObserver === 'undefined') return;
 
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
@@ -131,10 +132,14 @@ export function WordCloud({ items, onWordClick, className, ariaLabel, maxWords =
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  });
 
-  useEffect(() => {
-    if (prepared.length === 0) {
+  createTrackedEffect(() => {
+    const preparedItems = prepared();
+    const currentWidth = width();
+    const currentHeight = height();
+
+    if (preparedItems.length === 0) {
       // Avoid synchronous setState in effect (lint rule); schedule microtask instead.
       queueMicrotask(() => setWords([]));
       return;
@@ -147,14 +152,14 @@ export function WordCloud({ items, onWordClick, className, ariaLabel, maxWords =
       const mod = await import('d3-cloud');
       if (cancelled) return;
 
-      const scale = createFontScale(prepared.map((w) => w.weight), prepared.length, width, height);
+      const scale = createFontScale(preparedItems.map((w) => w.weight), preparedItems.length, currentWidth, currentHeight);
       const cloudFactory = mod.default as unknown as () => D3CloudLayout;
-      const padding = prepared.length > 120 ? 0 : prepared.length > 70 ? 1 : 2;
+      const padding = preparedItems.length > 120 ? 0 : preparedItems.length > 70 ? 1 : 2;
 
       const nextLayout = cloudFactory()
-        .size([width, height])
+        .size([currentWidth, currentHeight])
         .words(
-          prepared.map((w) => ({
+          preparedItems.map((w) => ({
             id: w.id,
             text: w.text,
             count: w.weight,
@@ -183,60 +188,60 @@ export function WordCloud({ items, onWordClick, className, ariaLabel, maxWords =
       cancelled = true;
       layout?.stop();
     };
-  }, [height, prepared, width]);
+  });
 
   return (
-    <div ref={containerRef} className={cn('w-full', className)} aria-label={ariaLabel}>
+    <div ref={(el) => { containerRef = el; }} class={cn('w-full', props.class, props.class)} aria-label={props.ariaLabel}>
       <svg
         width="100%"
-        height={height}
-        viewBox={`${-width / 2} ${-height / 2} ${width} ${height}`}
+        height={height()}
+        viewBox={`${-width() / 2} ${-height() / 2} ${width()} ${height()}`}
         role="img"
-        aria-label={ariaLabel}
+        aria-label={props.ariaLabel}
       >
-        <rect x={-width / 2} y={-height / 2} width={width} height={height} rx={12} className="fill-muted/40" />
+        <rect x={-width() / 2} y={-height() / 2} width={width()} height={height()} rx={12} class="fill-muted/40" />
         <g>
-          {words.map((w) => {
-            const isHovered = hoveredWordId === w.id;
-            const isDimmed = hoveredWordId !== null && !isHovered;
-
-            return (
-              <text
-                key={`${w.id}:${w.x}:${w.y}`}
-                transform={`translate(${w.x},${w.y}) rotate(${w.rotate})`}
-                textAnchor="middle"
-                dominantBaseline="central"
-                role={onWordClick ? 'button' : undefined}
-                tabIndex={onWordClick ? 0 : -1}
-                aria-label={`${w.text} (${w.count})`}
-                style={{
-                  fontFamily: 'system-ui',
-                  fontSize: w.size,
-                  fontWeight: isHovered ? 800 : 700,
-                  fill: getColor(w.id),
-                  cursor: onWordClick ? 'pointer' : 'default',
-                  userSelect: 'none',
-                  opacity: isDimmed ? 0.4 : 1,
-                  transition: 'opacity 120ms ease-out',
-                }}
-                onMouseEnter={() => setHoveredWordId(w.id)}
-                onMouseLeave={() => setHoveredWordId((prev) => (prev === w.id ? null : prev))}
-                onFocus={() => setHoveredWordId(w.id)}
-                onBlur={() => setHoveredWordId((prev) => (prev === w.id ? null : prev))}
-                onClick={() => onWordClick?.(w.meta)}
-                onKeyDown={(e) => {
-                  if (!onWordClick) return;
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onWordClick(w.meta);
-                  }
-                }}
-              >
-                <title>{`${w.text} (${w.count})`}</title>
-                {w.text}
-              </text>
-            );
-          })}
+          <For each={words()}>
+            {(w) => {
+              const isHovered = () => hoveredWordId() === w.id;
+              const isDimmed = () => hoveredWordId() !== null && !isHovered();
+              return (
+                <text
+                  transform={`translate(${w.x},${w.y}) rotate(${w.rotate})`}
+                  text-anchor="middle"
+                  dominant-baseline="central"
+                  role={props.onWordClick ? 'button' : undefined}
+                  tabindex={props.onWordClick ? 0 : -1}
+                  aria-label={`${w.text} (${w.count})`}
+                  style={{
+                    'font-family': 'system-ui',
+                    'font-size': `${w.size}px`,
+                    'font-weight': isHovered() ? 800 : 700,
+                    fill: getColor(w.id),
+                    cursor: props.onWordClick ? 'pointer' : 'default',
+                    'user-select': 'none',
+                    opacity: isDimmed() ? 0.4 : 1,
+                    transition: 'opacity 120ms ease-out',
+                  }}
+                  onMouseEnter={() => setHoveredWordId(w.id)}
+                  onMouseLeave={() => setHoveredWordId((prev) => (prev === w.id ? null : prev))}
+                  onFocus={() => setHoveredWordId(w.id)}
+                  onBlur={() => setHoveredWordId((prev) => (prev === w.id ? null : prev))}
+                  onClick={() => props.onWordClick?.(w.meta)}
+                  onKeyDown={(e) => {
+                    if (!props.onWordClick) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      props.onWordClick(w.meta);
+                    }
+                  }}
+                >
+                  <title>{`${w.text} (${w.count})`}</title>
+                  {w.text}
+                </text>
+              );
+            }}
+          </For>
         </g>
       </svg>
     </div>

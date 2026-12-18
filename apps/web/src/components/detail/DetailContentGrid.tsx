@@ -1,34 +1,26 @@
-'use client';
-
+import type { JSX } from '@solidjs/web';
 import { cn } from '@/lib/utils/utils';
-import type { ReactNode } from 'react';
 
 type DetailContentGridProps = {
-  main: ReactNode;
-  side: ReactNode;
-  className?: string;
+  main: JSX.Element;
+  side: JSX.Element;
+  class?: string;
   mainClassName?: string;
   sideClassName?: string;
 };
 
-export function DetailContentGrid({
-  main,
-  side,
-  className,
-  mainClassName,
-  sideClassName,
-}: DetailContentGridProps) {
+export function DetailContentGrid(props: DetailContentGridProps) {
   return (
-    <div className={cn('detail-content-grid', className)}>
-      <div className={cn('grid grid-cols-1 gap-7 min-w-0', mainClassName)}>{main}</div>
+    <div class={cn('detail-content-grid', props.class)}>
+      <div class={cn('grid grid-cols-1 gap-7 min-w-0', props.mainClassName)}>{props.main}</div>
       <aside
-        className={cn(
+        class={cn(
           'grid gap-6 content-start',
           'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)]',
-          sideClassName
+          props.sideClassName
         )}
       >
-        {side}
+        {props.side}
       </aside>
     </div>
   );

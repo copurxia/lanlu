@@ -1,7 +1,4 @@
-'use client';
-
 import { useLocalStorage } from './common-hooks';
-import { useCallback } from 'react';
 
 export type ReadingMode = 'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon';
 
@@ -13,20 +10,20 @@ export function useReadingMode() {
   const [readingMode, setReadingMode] = useLocalStorage<ReadingMode>('reader-reading-mode', 'single-ltr');
   const [doublePageMode, setDoublePageMode] = useLocalStorage<boolean>('reader-double-page-mode', false);
 
-  const toggleReadingMode = useCallback(() => {
+  const toggleReadingMode = () => {
     setReadingMode(prev => {
       const modes: ReadingMode[] = ['single-ltr', 'single-rtl', 'single-ttb', 'webtoon'];
       const currentIndex = modes.indexOf(prev);
       const newMode = modes[(currentIndex + 1) % modes.length];
 
       // 如果切换到条漫模式，自动关闭双页模式
-      if (newMode === 'webtoon' && doublePageMode) {
+      if (newMode === 'webtoon' && doublePageMode()) {
         setDoublePageMode(false);
       }
 
       return newMode;
     });
-  }, [setReadingMode, doublePageMode, setDoublePageMode]);
+  };
 
   return [readingMode, toggleReadingMode] as const;
 }

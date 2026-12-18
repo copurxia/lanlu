@@ -1,11 +1,45 @@
-"use client"
+import { omit, createContext, createSignal, Show, useContext } from 'solid-js';
+import { cn } from '@/lib/utils/utils';
 
-import * as CollapsiblePrimitive from "@radix-ui/react-collapsible"
+const CollapsibleContext = createContext<{ open: () => boolean; setOpen: (v: boolean) => void } | null>(null);
 
-const Collapsible = CollapsiblePrimitive.Root
+export function Collapsible(props: Record<string, any>) {
+  const rest = omit(props, 'class', 'open', 'defaultOpen', 'onOpenChange', 'children');
+  const [internal, setInternal] = createSignal(!!props.defaultOpen);
+  const open = () => (props.open !== undefined ? !!props.open : internal());
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) setInternal(next);
+    props.onOpenChange?.(next);
+  };
+  return (
+    <CollapsibleContext value={{ open, setOpen }}>
+      <div class={cn(props.class)} {...rest}>{props.children}</div>
+    </CollapsibleContext>
+  );
+}
 
-const CollapsibleTrigger = CollapsiblePrimitive.CollapsibleTrigger
+export function CollapsibleTrigger(props: Record<string, any>) {
+  const ctx = useContext(CollapsibleContext);
+  const handleClick = (e: MouseEvent) => {
+    props.onClick?.(e);
+    if (!e.defaultPrevented) ctx?.setOpen(!ctx.open());
+  };
+  if (props.asChild) {
+    return <span style={{ display: 'contents' }} onClick={handleClick}>{props.children}</span>;
+  }
+  return (
+    <button type="button" class={props.class} onClick={handleClick} {...props}>
+      {props.children}
+    </button>
+  );
+}
 
-const CollapsibleContent = CollapsiblePrimitive.CollapsibleContent
-
-export { Collapsible, CollapsibleTrigger, CollapsibleContent }
+export function CollapsibleContent(props: Record<string, any>) {
+  const ctx = useContext(CollapsibleContext);
+  const rest = omit(props, 'class', 'children');
+  return (
+    <Show when={ctx?.open()}>
+      <div class={cn(props.class)} {...rest}>{props.children}</div>
+    </Show>
+  );
+}

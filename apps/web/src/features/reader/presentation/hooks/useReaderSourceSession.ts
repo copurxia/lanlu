@@ -1,20 +1,22 @@
-'use client';
-
-import { useEffect, useRef, useState } from 'react';
-import type React from 'react';
+import { createSignal, createTrackedEffect, untrack } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
 import type { ReaderPageItem, ReaderSegment } from '@/features/reader/domain/models/reader-item';
 import { resolveReaderInitialPage } from '@/features/reader/application/use-cases/resolve-reader-initial-page';
 
-type MutableRef<T> = React.MutableRefObject<T>;
+type MutableRef<T> = { current: T };
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 export function useReaderSourceSession({
   queryArchiveId,
   seamlessEnabled,
   readingMode,
   pageParam,
-  tankoubonParam,
+  tankoubonParam: _tankoubonParam,
   suppressNextQueryIdSyncRef,
   appliedVirtualFromUrlForIdRef,
   handledUrlPositionRef,
@@ -29,11 +31,11 @@ export function useReaderSourceSession({
   pendingWebtoonScrollToEdgeRef,
   appendedArchiveIdsRef,
 }: {
-  queryArchiveId: string | null;
-  seamlessEnabled: boolean;
-  readingMode: 'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon';
-  pageParam: string | null;
-  tankoubonParam: string | null;
+  queryArchiveId: MaybeAccessor<string | null>;
+  seamlessEnabled: MaybeAccessor<boolean>;
+  readingMode: MaybeAccessor<'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon'>;
+  pageParam: MaybeAccessor<string | null>;
+  tankoubonParam: MaybeAccessor<string | null>;
   suppressNextQueryIdSyncRef: MutableRef<string | null>;
   appliedVirtualFromUrlForIdRef: MutableRef<string | null>;
   handledUrlPositionRef: MutableRef<string | null>;
@@ -48,48 +50,58 @@ export function useReaderSourceSession({
   pendingWebtoonScrollToEdgeRef: MutableRef<'top' | 'bottom' | null>;
   appendedArchiveIdsRef: MutableRef<Set<string>>;
 }) {
-  const [sourceArchiveId, setSourceArchiveId] = useState<string | null>(queryArchiveId);
-  const [pages, setPages] = useState<ReaderPageItem[]>([]);
-  const [segments, setSegments] = useState<ReaderSegment[]>([]);
-  const [currentPage, setCurrentPage] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [initialPreloadPage, setInitialPreloadPage] = useState<number | null>(null);
-  const latestPageParamRef = useRef<string | null>(pageParam);
+  const [sourceArchiveId, setSourceArchiveId] = createSignal<string | null>(() => readValue(queryArchiveId));
+  const [pages, setPages] = createSignal<ReaderPageItem[]>([]);
+  const [segments, setSegments] = createSignal<ReaderSegment[]>([]);
+  const [currentPage, setCurrentPage] = createSignal(0);
+  const [loading, setLoading] = createSignal(true);
+  const [error, setError] = createSignal<string | null>(null);
+  const [initialPreloadPage, setInitialPreloadPage] = createSignal<number | null>(null);
+  const latestPageParamRef: MutableRef<string | null> = { current: untrack(() => readValue(pageParam)) };
   // readingMode 不参与 fetchPages 依赖（见下），但 fetchPages 内仍需读取最新值，
   // 用 ref 转发避免把 mode 变成重拉触发器。
-  const readingModeRef = useRef(readingMode);
-  useEffect(() => {
-    readingModeRef.current = readingMode;
-  }, [readingMode]);
+  const readingModeRef: MutableRef<'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon'> = {
+    current: untrack(() => readValue(readingMode)),
+  };
 
-  useEffect(() => {
-    latestPageParamRef.current = pageParam;
-  }, [pageParam]);
+  createTrackedEffect(() => {
+    readingModeRef.current = readValue(readingMode);
+  });
 
-  useEffect(() => {
-    if (!queryArchiveId) {
+  createTrackedEffect(() => {
+    latestPageParamRef.current = readValue(pageParam);
+  });
+
+  createTrackedEffect(() => {
+    const queryId = readValue(queryArchiveId);
+    const seamless = readValue(seamlessEnabled);
+    const currentSourceId = sourceArchiveId();
+    const currentSegments = segments();
+
+    if (!queryId) {
       setSourceArchiveId(null);
       return;
     }
 
-    if (suppressNextQueryIdSyncRef.current === queryArchiveId) {
+    if (suppressNextQueryIdSyncRef.current === queryId) {
       suppressNextQueryIdSyncRef.current = null;
       return;
     }
 
-    if (seamlessEnabled && sourceArchiveId && queryArchiveId !== sourceArchiveId) {
-      const isKnownSegment = segments.some((segment) => segment.archiveId === queryArchiveId);
+    if (seamless && currentSourceId && queryId !== currentSourceId) {
+      const isKnownSegment = currentSegments.some((segment) => segment.archiveId === queryId);
       if (isKnownSegment) return;
     }
 
-    if (sourceArchiveId === queryArchiveId) return;
-    setSourceArchiveId(queryArchiveId);
-  }, [queryArchiveId, seamlessEnabled, segments, sourceArchiveId, suppressNextQueryIdSyncRef]);
+    if (currentSourceId === queryId) return;
+    setSourceArchiveId(queryId);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const effectiveArchiveId = sourceArchiveId();
+
     async function fetchPages() {
-      if (!sourceArchiveId) {
+      if (!effectiveArchiveId) {
         setError('Missing archive ID');
         setLoading(false);
         return;
@@ -106,15 +118,13 @@ export function useReaderSourceSession({
       webtoonVirtualPageSeenRef.current = false;
 
       try {
-        const effectiveArchiveId = sourceArchiveId;
-
         // Unified path: ArchiveService.getFiles handles both Source and local formats
         const data = await ArchiveService.getFiles(effectiveArchiveId);
         const { mapPageDtosToReaderPageItems } = await import('@/features/reader/domain/mappers/page-dto-mapper');
         const initialPages = mapPageDtosToReaderPageItems(data.pages, effectiveArchiveId);
 
         appendedArchiveIdsRef.current = new Set([effectiveArchiveId]);
-        setSegments([
+        setSegments(() => [
           {
             archiveId: effectiveArchiveId,
             start: 0,
@@ -144,7 +154,7 @@ export function useReaderSourceSession({
         pendingUrlPageIndexRef.current = initialPageResolution.pendingUrlPageIndex;
         pendingWebtoonScrollToEdgeRef.current = initialPageResolution.pendingWebtoonScrollEdge;
 
-        setPages(initialPages);
+        setPages(() => initialPages);
         setCurrentPage(initialPage);
         if (readingModeRef.current === 'webtoon') {
           pendingWebtoonScrollToIndexRef.current = initialPage;
@@ -167,37 +177,24 @@ export function useReaderSourceSession({
     }
 
     void fetchPages();
-  // pageParam intentionally excluded from deps - it should only affect initial page selection,
-  // not trigger re-fetching on every page turn (which causes full page refresh)
-  // readingMode 也排除在依赖外：页面列表与阅读方向无关，切模式重拉会导致
-  // 整个阅读器 loading=true 全屏黑屏、图片加载状态清零，弱网下还易触发
-  // 连点竞态的加载失败（webtoon 的初始滚动设置改由下方独立 effect 处理）。
-  }, [
-    appliedVirtualFromUrlForIdRef,
-    appendedArchiveIdsRef,
-    handledUrlPositionRef,
-    pendingUrlPageIndexRef,
-    pendingUrlPageRawRef,
-    pendingWebtoonScrollToEdgeRef,
-    pendingWebtoonScrollToIndexRef,
-    seamlessAppendInFlightRef,
-    seamlessAppendTriggeredRef,
-    sourceArchiveId,
-    virtualEndEnteredAtRef,
-    wasCollectionEndPageRef,
-    webtoonVirtualPageSeenRef,
-  ]);
+    // pageParam intentionally excluded from deps - it should only affect initial page selection,
+    // not trigger re-fetching on every page turn (which causes full page refresh)
+    // readingMode 也排除在依赖外：页面列表与阅读方向无关，切模式重拉会导致
+    // 整个阅读器 loading=true 全屏黑屏、图片加载状态清零，弱网下还易触发
+    // 连点竞态的加载失败（webtoon 的初始滚动设置改由下方独立 effect 处理）。
+  });
 
   // 首次进入时已在 webtoon 模式：设置初始滚动目标（从 fetchPages 中拆出，
   // 避免 readingMode 变成页面列表重拉的依赖）
-  useEffect(() => {
-    if (readingMode !== 'webtoon') return;
-    if (pages.length === 0) return;
+  createTrackedEffect(() => {
+    const mode = readValue(readingMode);
+    if (mode !== 'webtoon') return;
+    if (pages().length === 0) return;
     if (pendingWebtoonScrollToIndexRef.current != null) return;
     if (pendingWebtoonScrollToEdgeRef.current) return;
     // 仅在因切模式进入 webtoon 且无既定滚动目标时兜底到当前页
     pendingWebtoonScrollToIndexRef.current = null;
-  }, [readingMode, pages.length]);
+  });
 
   return {
     sourceArchiveId,

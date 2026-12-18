@@ -1,6 +1,4 @@
-'use client';
-
-import * as React from 'react';
+import { createSignal } from 'solid-js';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,23 +21,14 @@ export interface ConfirmDialogProps {
   variant?: 'default' | 'destructive';
 }
 
-export function ConfirmDialog({
-  open,
-  onOpenChange,
-  title,
-  description,
-  onConfirm,
-  confirmText = '确认',
-  cancelText = '取消',
-  variant = 'default',
-}: ConfirmDialogProps) {
-  const [loading, setLoading] = React.useState(false);
+export function ConfirmDialog(props: ConfirmDialogProps) {
+  const [loading, setLoading] = createSignal(false);
 
   const handleConfirm = async () => {
     setLoading(true);
     try {
-      await onConfirm();
-      onOpenChange(false);
+      await props.onConfirm();
+      props.onOpenChange(false);
     } catch (error) {
       console.error('Confirm action failed:', error);
     } finally {
@@ -47,25 +36,21 @@ export function ConfirmDialog({
     }
   };
 
-  const handleCancel = () => {
-    onOpenChange(false);
-  };
-
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogTitle>{props.title}</AlertDialogTitle>
+          <AlertDialogDescription>{props.description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={handleCancel}>{cancelText}</AlertDialogCancel>
+          <AlertDialogCancel onClick={() => props.onOpenChange(false)}>{props.cancelText ?? '取消'}</AlertDialogCancel>
           <AlertDialogAction
             onClick={handleConfirm}
-            disabled={loading}
-            className={variant === 'destructive' ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''}
+            disabled={loading()}
+            variant={props.variant ?? 'default'}
           >
-            {loading ? '处理中...' : confirmText}
+            {loading() ? '处理中...' : (props.confirmText ?? '确认')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

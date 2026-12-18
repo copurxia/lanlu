@@ -1,6 +1,4 @@
-'use client';
-
-import React, { useEffect, useRef, useState } from 'react';
+import { createSignal, createTrackedEffect, Show } from 'solid-js';
 
 /**
  * 侧栏缩略图。
@@ -92,32 +90,30 @@ function getOrCreateThumbnail(src: string, targetWidth: number): Promise<string 
   return task;
 }
 
-export function ReaderSidebarThumb({
-  src,
-  alt,
-  widthPx,
-  className,
-  draggable,
-  onThumbLoaded,
-}: {
+export function ReaderSidebarThumb(props: {
   src: string;
   alt: string;
   widthPx: number;
-  className: string;
+  class?: string;
   draggable?: boolean;
   onThumbLoaded: (image: HTMLImageElement) => void;
 }) {
   // 预生成缩略图（server-side thumbnail）无需降采样，直接走原生 img
-  const needsDownscale = src.includes('/page?');
-  const [objectUrl, setObjectUrl] = useState<string | null>(() => {
-    if (!needsDownscale) return null;
-    return thumbCache.get(`${Math.round(widthPx)}|${src}`) || null;
+  const needsDownscale = () => props.src.includes('/page?');
+  const [objectUrl, setObjectUrl] = createSignal<string | null>(() => {
+    const src = props.src;
+    if (!src.includes('/page?')) return null;
+    return thumbCache.get(`${Math.round(props.widthPx)}|${src}`) || null;
   });
-  const [failed, setFailed] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [failed, setFailed] = createSignal(false);
+  const imgRef: { current: HTMLImageElement | null } = { current: null };
 
-  useEffect(() => {
-    if (!needsDownscale || failed) return;
+  createTrackedEffect(() => {
+    const src = props.src;
+    const widthPx = props.widthPx;
+    const needs = needsDownscale();
+    const isFailed = failed();
+    if (!needs || isFailed) return;
     const cached = thumbCache.get(`${Math.round(widthPx)}|${src}`);
     if (cached) {
       setObjectUrl(cached);
@@ -135,26 +131,27 @@ export function ReaderSidebarThumb({
     return () => {
       cancelled = true;
     };
-  }, [needsDownscale, src, widthPx, failed]);
+  });
 
   // 降采样失败时回退到原图，保持旧行为可用
-  const finalSrc = needsDownscale ? (objectUrl || (failed ? src : '')) : src;
-
-  if (!finalSrc) {
-    // 父容器已通过 thumbAspectRatios 固定了占位高度，这里留空即可，避免布局跳动
-    return null;
-  }
+  const finalSrc = () => (needsDownscale() ? (objectUrl() || (failed() ? props.src : '')) : props.src);
 
   return (
-    <img
-      ref={imgRef}
-      src={finalSrc}
-      alt={alt}
-      className={className}
-      decoding="async"
-      loading="lazy"
-      draggable={draggable}
-      onLoad={(e) => onThumbLoaded(e.currentTarget)}
-    />
+    <Show when={finalSrc()}>
+      {(src) => (
+        <img
+          ref={(el) => {
+            imgRef.current = el;
+          }}
+          src={src()}
+          alt={props.alt}
+          class={props.class}
+          decoding="async"
+          loading="lazy"
+          draggable={props.draggable == null ? undefined : props.draggable ? 'true' : 'false'}
+          onLoad={(e) => props.onThumbLoaded(e.currentTarget)}
+        />
+      )}
+    </Show>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createMemo, createSignal, createTrackedEffect, For, onSettled } from 'solid-js';
 import { MemoizedAudio, MemoizedImage } from '@/components/reader/components/MemoizedMedia';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { apiClient } from '@/lib/api';
@@ -105,18 +105,7 @@ function getActiveTimedLyricIndex(lines: TimedLyricLine[], currentTime: number):
   return high;
 }
 
-export function ReaderAudioStage({
-  title,
-  description,
-  thumb,
-  audioUrl,
-  lyricsAttachmentAssetId,
-  subtitleAttachmentAssetId,
-  audioRef,
-  onLoadedData,
-  onError,
-  t,
-}: {
+export function ReaderAudioStage(props: {
   title: string;
   description?: string;
   thumb?: string;
@@ -128,23 +117,23 @@ export function ReaderAudioStage({
   onError: () => void;
   t: (key: string) => string;
 }) {
-  const [lyrics, setLyrics] = useState('');
-  const [lyricsLoading, setLyricsLoading] = useState(false);
-  const [lyricsError, setLyricsError] = useState(false);
-  const [subtitleText, setSubtitleText] = useState('');
-  const [subtitleLoading, setSubtitleLoading] = useState(false);
-  const [subtitleError, setSubtitleError] = useState(false);
-  const [audioEl, setAudioEl] = useState<HTMLAudioElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [waveBeat, setWaveBeat] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
-  const lyricViewportRef = useRef<HTMLDivElement | null>(null);
-  const timedLineRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [lyrics, setLyrics] = createSignal('');
+  const [lyricsLoading, setLyricsLoading] = createSignal(false);
+  const [lyricsError, setLyricsError] = createSignal(false);
+  const [subtitleText, setSubtitleText] = createSignal('');
+  const [subtitleLoading, setSubtitleLoading] = createSignal(false);
+  const [subtitleError, setSubtitleError] = createSignal(false);
+  const [audioEl, setAudioEl] = createSignal<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = createSignal(false);
+  const [currentTime, setCurrentTime] = createSignal(0);
+  const [waveBeat, setWaveBeat] = createSignal(0);
+  const [reducedMotion, setReducedMotion] = createSignal(false);
+  const lyricViewportRef: { current: HTMLDivElement | null } = { current: null };
+  const timedLineRefs: Array<HTMLDivElement | null> = [];
 
-  useEffect(() => {
+  createTrackedEffect(() => {
     let cancelled = false;
-    const assetId = Number(lyricsAttachmentAssetId || 0);
+    const assetId = Number(props.lyricsAttachmentAssetId || 0);
     if (!assetId || assetId <= 0) {
       setLyrics('');
       setLyricsLoading(false);
@@ -170,11 +159,11 @@ export function ReaderAudioStage({
     return () => {
       cancelled = true;
     };
-  }, [lyricsAttachmentAssetId]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
     let cancelled = false;
-    const assetId = Number(subtitleAttachmentAssetId || 0);
+    const assetId = Number(props.subtitleAttachmentAssetId || 0);
     if (!assetId || assetId <= 0) {
       setSubtitleText('');
       setSubtitleLoading(false);
@@ -200,9 +189,9 @@ export function ReaderAudioStage({
     return () => {
       cancelled = true;
     };
-  }, [subtitleAttachmentAssetId]);
+  });
 
-  useEffect(() => {
+  onSettled(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     const apply = () => setReducedMotion(mediaQuery.matches);
@@ -214,40 +203,42 @@ export function ReaderAudioStage({
     }
     mediaQuery.addListener(apply);
     return () => mediaQuery.removeListener(apply);
-  }, []);
+  });
 
-  useEffect(() => {
-    if (!audioEl) {
+  createTrackedEffect(() => {
+    const el = audioEl();
+    if (!el) {
       setIsPlaying(false);
       setCurrentTime(0);
       return;
     }
 
     const syncState = () => {
-      setCurrentTime(Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0);
-      setIsPlaying(!audioEl.paused && !audioEl.ended);
+      setCurrentTime(Number.isFinite(el.currentTime) ? el.currentTime : 0);
+      setIsPlaying(!el.paused && !el.ended);
     };
 
     syncState();
-    audioEl.addEventListener('play', syncState);
-    audioEl.addEventListener('pause', syncState);
-    audioEl.addEventListener('ended', syncState);
-    audioEl.addEventListener('timeupdate', syncState);
-    audioEl.addEventListener('seeked', syncState);
-    audioEl.addEventListener('loadedmetadata', syncState);
+    el.addEventListener('play', syncState);
+    el.addEventListener('pause', syncState);
+    el.addEventListener('ended', syncState);
+    el.addEventListener('timeupdate', syncState);
+    el.addEventListener('seeked', syncState);
+    el.addEventListener('loadedmetadata', syncState);
 
     return () => {
-      audioEl.removeEventListener('play', syncState);
-      audioEl.removeEventListener('pause', syncState);
-      audioEl.removeEventListener('ended', syncState);
-      audioEl.removeEventListener('timeupdate', syncState);
-      audioEl.removeEventListener('seeked', syncState);
-      audioEl.removeEventListener('loadedmetadata', syncState);
+      el.removeEventListener('play', syncState);
+      el.removeEventListener('pause', syncState);
+      el.removeEventListener('ended', syncState);
+      el.removeEventListener('timeupdate', syncState);
+      el.removeEventListener('seeked', syncState);
+      el.removeEventListener('loadedmetadata', syncState);
     };
-  }, [audioEl]);
+  });
 
-  useEffect(() => {
-    if (!audioEl || typeof window === 'undefined') {
+  createTrackedEffect(() => {
+    const el = audioEl();
+    if (!el || typeof window === 'undefined') {
       setWaveBeat(0);
       return;
     }
@@ -288,10 +279,10 @@ export function ReaderAudioStage({
         sharedAudioContext = sharedAudioContext || new AudioContextCtor();
         audioContext = sharedAudioContext;
 
-        sourceNode = mediaElementSourceCache.get(audioEl) || null;
+        sourceNode = mediaElementSourceCache.get(el) || null;
         if (!sourceNode) {
-          sourceNode = audioContext.createMediaElementSource(audioEl);
-          mediaElementSourceCache.set(audioEl, sourceNode);
+          sourceNode = audioContext.createMediaElementSource(el);
+          mediaElementSourceCache.set(el, sourceNode);
         }
 
         analyserNode = audioContext.createAnalyser();
@@ -316,12 +307,12 @@ export function ReaderAudioStage({
 
     setupAudioAnalysis();
     resumeAudioContext();
-    audioEl.addEventListener('play', resumeAudioContext);
+    el.addEventListener('play', resumeAudioContext);
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
       disposed = true;
-      audioEl.removeEventListener('play', resumeAudioContext);
+      el.removeEventListener('play', resumeAudioContext);
       if (rafId) window.cancelAnimationFrame(rafId);
       if (sourceNode && analyserNode) {
         try {
@@ -338,107 +329,107 @@ export function ReaderAudioStage({
         }
       }
     };
-  }, [audioEl]);
+  });
 
-  const safeTitle = useMemo(() => title.trim() || 'Untitled', [title]);
-  const safeDescription = description?.trim() || '';
-  const hasLyrics = lyrics.length > 0;
-  const timedLyrics = useMemo(() => parseTimedLyrics(lyrics), [lyrics]);
-  const hasTimedLyrics = timedLyrics.length > 0;
-  const plainLyrics = useMemo(
-    () =>
-      lyrics
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean),
-    [lyrics]
+  const safeTitle = createMemo(() => props.title.trim() || 'Untitled');
+  const safeDescription = () => props.description?.trim() || '';
+  const hasLyrics = () => lyrics().length > 0;
+  const timedLyrics = createMemo(() => parseTimedLyrics(lyrics()));
+  const hasTimedLyrics = () => timedLyrics().length > 0;
+  const plainLyrics = createMemo(() =>
+    lyrics()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
   );
-  const activeTimedIndex = hasTimedLyrics ? getActiveTimedLyricIndex(timedLyrics, currentTime) : -1;
-  const subtitleLines = useMemo(
-    () =>
-      subtitleText
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean),
-    [subtitleText]
+  const activeTimedIndex = createMemo(() =>
+    hasTimedLyrics() ? getActiveTimedLyricIndex(timedLyrics(), currentTime()) : -1
   );
-  const hasSubtitleText = subtitleLines.length > 0;
-  const waveStageStyle = useMemo(
-    () => ({ ['--wave-beat' as const]: (isPlaying ? waveBeat : 0).toFixed(3) }) as Record<string, string>,
-    [isPlaying, waveBeat]
+  const subtitleLines = createMemo(() =>
+    subtitleText()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+  );
+  const hasSubtitleText = () => subtitleLines().length > 0;
+  const waveStageStyle = createMemo(
+    () => ({ ['--wave-beat' as const]: (isPlaying() ? waveBeat() : 0).toFixed(3) }) as Record<string, string>
   );
 
-  useEffect(() => {
-    if (!hasTimedLyrics || activeTimedIndex < 0) return;
+  createTrackedEffect(() => {
+    const activeIndex = activeTimedIndex();
+    const timed = hasTimedLyrics();
+    const reduced = reducedMotion();
+    if (!timed || activeIndex < 0) return;
     const viewport = lyricViewportRef.current;
-    const activeLine = timedLineRefs.current[activeTimedIndex];
+    const activeLine = timedLineRefs[activeIndex];
     if (!viewport || !activeLine) return;
 
     const targetTop = activeLine.offsetTop - viewport.clientHeight / 2 + activeLine.clientHeight / 2;
     viewport.scrollTo({
       top: Math.max(0, targetTop),
-      behavior: reducedMotion ? 'auto' : 'smooth',
+      behavior: reduced ? 'auto' : 'smooth',
     });
-  }, [activeTimedIndex, hasTimedLyrics, reducedMotion]);
+  });
 
   return (
-    <div className="relative h-full w-full overflow-hidden text-white">
-      {thumb ? (
+    <div class="relative h-full w-full overflow-hidden text-white">
+      {props.thumb ? (
         <MemoizedImage
-          src={thumb}
-          alt={safeTitle}
-          className="absolute inset-0 h-full w-full scale-[1.2] object-cover blur-[56px] opacity-60"
+          src={props.thumb}
+          alt={safeTitle()}
+          class="absolute inset-0 h-full w-full scale-[1.2] object-cover blur-[56px] opacity-60"
           decoding="async"
           loading="eager"
           draggable={false}
         />
       ) : null}
-      <div className="absolute inset-0 bg-linear-to-b from-black/20 via-black/28 to-black/36" />
+      <div class="absolute inset-0 bg-linear-to-b from-black/20 via-black/28 to-black/36" />
       <div
-        className={`pointer-events-none absolute inset-x-0 bottom-0 z-1 h-28 overflow-hidden sm:h-32 ${
-          isPlaying ? 'reader-audio-wave-stage-active' : 'reader-audio-wave-stage-idle'
+        class={`pointer-events-none absolute inset-x-0 bottom-0 z-1 h-28 overflow-hidden sm:h-32 ${
+          isPlaying() ? 'reader-audio-wave-stage-active' : 'reader-audio-wave-stage-idle'
         }`}
-        style={waveStageStyle}
+        style={waveStageStyle()}
       >
-        <div className="reader-audio-line-wave reader-audio-line-wave-a">
-          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="reader-audio-line-shape" aria-hidden="true">
-            <path className="reader-audio-line-path reader-audio-line-path-a" d="M0,78 C100,62 220,94 340,78 C460,62 580,94 700,78 C820,62 940,94 1060,78 C1180,62 1300,94 1440,78" />
-            <path className="reader-audio-line-path reader-audio-line-path-a" d="M1440,78 C1540,62 1660,94 1780,78 C1900,62 2020,94 2140,78 C2260,62 2380,94 2500,78 C2620,62 2740,94 2880,78" />
+        <div class="reader-audio-line-wave reader-audio-line-wave-a">
+          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" class="reader-audio-line-shape" aria-hidden="true">
+            <path class="reader-audio-line-path reader-audio-line-path-a" d="M0,78 C100,62 220,94 340,78 C460,62 580,94 700,78 C820,62 940,94 1060,78 C1180,62 1300,94 1440,78" />
+            <path class="reader-audio-line-path reader-audio-line-path-a" d="M1440,78 C1540,62 1660,94 1780,78 C1900,62 2020,94 2140,78 C2260,62 2380,94 2500,78 C2620,62 2740,94 2880,78" />
           </svg>
         </div>
-        <div className="reader-audio-line-wave reader-audio-line-wave-b">
-          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="reader-audio-line-shape" aria-hidden="true">
-            <path className="reader-audio-line-path reader-audio-line-path-b" d="M0,80 C120,70 250,88 380,80 C510,72 640,90 770,80 C900,70 1030,88 1160,80 C1290,72 1360,88 1440,80" />
-            <path className="reader-audio-line-path reader-audio-line-path-b" d="M1440,80 C1560,70 1690,88 1820,80 C1950,72 2080,90 2210,80 C2340,70 2470,88 2600,80 C2730,72 2800,88 2880,80" />
+        <div class="reader-audio-line-wave reader-audio-line-wave-b">
+          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" class="reader-audio-line-shape" aria-hidden="true">
+            <path class="reader-audio-line-path reader-audio-line-path-b" d="M0,80 C120,70 250,88 380,80 C510,72 640,90 770,80 C900,70 1030,88 1160,80 C1290,72 1360,88 1440,80" />
+            <path class="reader-audio-line-path reader-audio-line-path-b" d="M1440,80 C1560,70 1690,88 1820,80 C1950,72 2080,90 2210,80 C2340,70 2470,88 2600,80 C2730,72 2800,88 2880,80" />
           </svg>
         </div>
-        <div className="reader-audio-line-wave reader-audio-line-wave-c">
-          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" className="reader-audio-line-shape" aria-hidden="true">
-            <path className="reader-audio-line-path reader-audio-line-path-c" d="M0,82 C110,74 240,90 370,82 C500,74 630,90 760,82 C890,74 1020,90 1150,82 C1280,74 1360,90 1440,82" />
-            <path className="reader-audio-line-path reader-audio-line-path-c" d="M1440,82 C1550,74 1680,90 1810,82 C1940,74 2070,90 2200,82 C2330,74 2460,90 2590,82 C2720,74 2800,90 2880,82" />
+        <div class="reader-audio-line-wave reader-audio-line-wave-c">
+          <svg viewBox="0 0 1440 120" preserveAspectRatio="none" class="reader-audio-line-shape" aria-hidden="true">
+            <path class="reader-audio-line-path reader-audio-line-path-c" d="M0,82 C110,74 240,90 370,82 C500,74 630,90 760,82 C890,74 1020,90 1150,82 C1280,74 1360,90 1440,82" />
+            <path class="reader-audio-line-path reader-audio-line-path-c" d="M1440,82 C1550,74 1680,90 1810,82 C1940,74 2070,90 2200,82 C2330,74 2460,90 2590,82 C2720,74 2800,90 2880,82" />
           </svg>
         </div>
       </div>
 
-      <div className="relative z-10 flex h-full w-full items-center justify-center px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
-        <div className="grid h-full w-full max-w-6xl grid-cols-1 items-center gap-6 lg:gap-8 xl:grid-cols-[minmax(260px,360px)_minmax(0,1fr)]">
-          <div className="flex w-full flex-col items-center justify-center gap-5 sm:gap-7 xl:items-start xl:gap-6">
-            <div className="relative w-[62vw] max-w-[340px] min-w-[148px] sm:w-[44vw] xl:w-[min(24vw,340px)]">
-              <div className="absolute inset-[-8%] rounded-full bg-white/12 blur-2xl" />
-              <div className="relative aspect-square rounded-full border border-white/28 p-1.5 shadow-[0_28px_80px_-32px_rgba(0,0,0,0.85)]">
-                <div className="h-full w-full overflow-hidden rounded-full border border-white/25">
-                  {thumb ? (
+      <div class="relative z-10 flex h-full w-full items-center justify-center px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
+        <div class="grid h-full w-full max-w-6xl grid-cols-1 items-center gap-6 lg:gap-8 xl:grid-cols-[minmax(260px,360px)_minmax(0,1fr)]">
+          <div class="flex w-full flex-col items-center justify-center gap-5 sm:gap-7 xl:items-start xl:gap-6">
+            <div class="relative w-[62vw] max-w-[340px] min-w-[148px] sm:w-[44vw] xl:w-[min(24vw,340px)]">
+              <div class="absolute inset-[-8%] rounded-full bg-white/12 blur-2xl" />
+              <div class="relative aspect-square rounded-full border border-white/28 p-1.5 shadow-[0_28px_80px_-32px_rgba(0,0,0,0.85)]">
+                <div class="h-full w-full overflow-hidden rounded-full border border-white/25">
+                  {props.thumb ? (
                     <MemoizedImage
-                      src={thumb}
-                      alt={safeTitle}
-                      className="h-full w-full animate-[spin_18s_linear_infinite] object-cover motion-reduce:animate-none"
-                      style={{ animationPlayState: isPlaying ? 'running' : 'paused' }}
+                      src={props.thumb}
+                      alt={safeTitle()}
+                      class="h-full w-full animate-[spin_18s_linear_infinite] object-cover motion-reduce:animate-none"
+                      style={{ 'animation-play-state': isPlaying() ? 'running' : 'paused' }}
                       decoding="async"
                       loading="eager"
                       draggable={false}
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center rounded-full bg-white/10 text-sm text-white/65">
+                    <div class="flex h-full w-full items-center justify-center rounded-full bg-white/10 text-sm text-white/65">
                       Audio
                     </div>
                   )}
@@ -446,62 +437,67 @@ export function ReaderAudioStage({
               </div>
             </div>
 
-            <div className="w-full text-center xl:text-left">
-              <div className="line-clamp-2 wrap-break-word text-xl font-semibold tracking-tight text-white sm:text-3xl">{safeTitle}</div>
-              {safeDescription ? <div className="mt-2 line-clamp-3 whitespace-pre-line text-sm text-white/80 sm:text-base">{safeDescription}</div> : null}
+            <div class="w-full text-center xl:text-left">
+              <div class="line-clamp-2 wrap-break-word text-xl font-semibold tracking-tight text-white sm:text-3xl">{safeTitle()}</div>
+              {safeDescription() ? <div class="mt-2 line-clamp-3 whitespace-pre-line text-sm text-white/80 sm:text-base">{safeDescription()}</div> : null}
             </div>
           </div>
 
-          <div className="min-h-0 w-full xl:h-full xl:py-3">
-            <div ref={lyricViewportRef} className="h-full max-h-[38vh] overflow-x-hidden overflow-y-auto px-1 py-2 sm:max-h-[40vh] xl:max-h-[74vh]">
-              {lyricsLoading ? <div className="py-3 text-center text-sm text-white/75">{t('reader.audioLyricsLoading')}</div> : null}
-              {!lyricsLoading && lyricsError ? <div className="py-3 text-center text-sm text-white/75">{t('reader.audioLyricsLoadFailed')}</div> : null}
-              {!lyricsLoading && !lyricsError && !hasLyrics ? (
-                <div className="py-3 text-center text-sm text-white/75">{t('reader.audioLyricsEmpty')}</div>
+          <div class="min-h-0 w-full xl:h-full xl:py-3">
+            <div ref={(el) => { lyricViewportRef.current = el; }} class="h-full max-h-[38vh] overflow-x-hidden overflow-y-auto px-1 py-2 sm:max-h-[40vh] xl:max-h-[74vh]">
+              {lyricsLoading() ? <div class="py-3 text-center text-sm text-white/75">{props.t('reader.audioLyricsLoading')}</div> : null}
+              {!lyricsLoading() && lyricsError() ? <div class="py-3 text-center text-sm text-white/75">{props.t('reader.audioLyricsLoadFailed')}</div> : null}
+              {!lyricsLoading() && !lyricsError() && !hasLyrics() ? (
+                <div class="py-3 text-center text-sm text-white/75">{props.t('reader.audioLyricsEmpty')}</div>
               ) : null}
-              {!lyricsLoading && !lyricsError && hasLyrics && hasTimedLyrics ? (
-                <div className="space-y-2 pb-16 pt-12">
-                  {timedLyrics.map((line, index) => {
-                    const isActive = index === activeTimedIndex;
-                    return (
-                      <div
-                        key={line.key}
-                        ref={(el) => {
-                          timedLineRefs.current[index] = el;
-                        }}
-                        className={`select-none wrap-break-word text-center transition-all duration-300 ${
-                          isActive ? 'scale-[1.03] text-white text-[1.05rem] sm:text-xl font-semibold' : 'text-white/58 text-sm sm:text-base'
-                        }`}
-                      >
-                        {line.text || '...'}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-              {!lyricsLoading && !lyricsError && hasLyrics && !hasTimedLyrics ? (
-                <div className="space-y-2 pb-8 pt-2">
-                  {plainLyrics.map((line, index) => (
-                    <div key={`${index}-${line}`} className="wrap-break-word text-center text-sm text-white/78 sm:text-base">
-                      {line}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-              {Number(subtitleAttachmentAssetId || 0) > 0 ? (
-                <div className="mt-6 border-t border-white/15 pt-4">
-                  {subtitleLoading ? <div className="py-2 text-center text-sm text-white/75">{t('reader.audioSubtitleLoading')}</div> : null}
-                  {!subtitleLoading && subtitleError ? <div className="py-2 text-center text-sm text-white/75">{t('reader.audioSubtitleLoadFailed')}</div> : null}
-                  {!subtitleLoading && !subtitleError && !hasSubtitleText ? (
-                    <div className="py-2 text-center text-sm text-white/75">{t('reader.audioSubtitleEmpty')}</div>
-                  ) : null}
-                  {!subtitleLoading && !subtitleError && hasSubtitleText ? (
-                    <div className="space-y-1 pb-8">
-                      {subtitleLines.map((line, index) => (
-                        <div key={`${index}-${line}`} className="wrap-break-word text-center text-sm text-white/78 sm:text-base">
-                          {line}
+              {!lyricsLoading() && !lyricsError() && hasLyrics() && hasTimedLyrics() ? (
+                <div class="space-y-2 pb-16 pt-12">
+                  <For each={timedLyrics()}>
+                    {(line, index) => {
+                      const isActive = () => index() === activeTimedIndex();
+                      return (
+                        <div
+                          ref={(el) => {
+                            timedLineRefs[index()] = el;
+                          }}
+                          class={`select-none wrap-break-word text-center transition-all duration-300 ${
+                            isActive() ? 'scale-[1.03] text-white text-[1.05rem] sm:text-xl font-semibold' : 'text-white/58 text-sm sm:text-base'
+                          }`}
+                        >
+                          {line.text || '...'}
                         </div>
-                      ))}
+                      );
+                    }}
+                  </For>
+                </div>
+              ) : null}
+              {!lyricsLoading() && !lyricsError() && hasLyrics() && !hasTimedLyrics() ? (
+                <div class="space-y-2 pb-8 pt-2">
+                  <For each={plainLyrics()}>
+                    {(line) => (
+                      <div class="wrap-break-word text-center text-sm text-white/78 sm:text-base">
+                        {line}
+                      </div>
+                    )}
+                  </For>
+                </div>
+              ) : null}
+              {Number(props.subtitleAttachmentAssetId || 0) > 0 ? (
+                <div class="mt-6 border-t border-white/15 pt-4">
+                  {subtitleLoading() ? <div class="py-2 text-center text-sm text-white/75">{props.t('reader.audioSubtitleLoading')}</div> : null}
+                  {!subtitleLoading() && subtitleError() ? <div class="py-2 text-center text-sm text-white/75">{props.t('reader.audioSubtitleLoadFailed')}</div> : null}
+                  {!subtitleLoading() && !subtitleError() && !hasSubtitleText() ? (
+                    <div class="py-2 text-center text-sm text-white/75">{props.t('reader.audioSubtitleEmpty')}</div>
+                  ) : null}
+                  {!subtitleLoading() && !subtitleError() && hasSubtitleText() ? (
+                    <div class="space-y-1 pb-8">
+                      <For each={subtitleLines()}>
+                        {(line) => (
+                          <div class="wrap-break-word text-center text-sm text-white/78 sm:text-base">
+                            {line}
+                          </div>
+                        )}
+                      </For>
                     </div>
                   ) : null}
                 </div>
@@ -510,14 +506,14 @@ export function ReaderAudioStage({
           </div>
 
           <MemoizedAudio
-            src={audioUrl}
+            src={props.audioUrl}
             ref={(el) => {
               setAudioEl(el);
-              audioRef(el);
+              props.audioRef(el);
             }}
-            className="absolute h-px w-px pointer-events-none opacity-0"
-            onLoadedData={onLoadedData}
-            onError={onError}
+            class="absolute h-px w-px pointer-events-none opacity-0"
+            onLoadedData={props.onLoadedData}
+            onError={props.onError}
           />
         </div>
       </div>

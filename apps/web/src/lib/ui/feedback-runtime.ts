@@ -1,5 +1,3 @@
-'use client';
-
 export type ConfirmOptions = {
   title: string;
   description: string;

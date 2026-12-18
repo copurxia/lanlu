@@ -1,21 +1,14 @@
-"use client"
+import { cn } from '@/lib/utils/utils';
+import { omit } from 'solid-js';
 
-import * as React from "react"
-import { cn } from "@/lib/utils/utils"
-
-const Label = React.forwardRef<
-  HTMLLabelElement,
-  React.LabelHTMLAttributes<HTMLLabelElement>
->(({ className, ...props }, ref) => (
-  <label
-    ref={ref}
-    className={cn(
-      "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70",
-      className
-    )}
-    {...props}
-  />
-))
-Label.displayName = "Label"
-
-export { Label }
+export function Label(props: Record<string, any>) {
+  const rest = omit(props, 'class');
+  return (
+    <label
+      class={cn('text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70', props.class)}
+      {...rest}
+    >
+      {rest.children}
+    </label>
+  );
+}

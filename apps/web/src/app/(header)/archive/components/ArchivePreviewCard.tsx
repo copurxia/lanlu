@@ -1,9 +1,5 @@
-'use client';
-
-import Link from 'next/link';
-import { ChevronDown, ChevronRight, FileText, Film, Folder, ImageIcon, List, Music } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type React from 'react';
+import { ChevronDown, ChevronRight, FileText, Film, Folder, ImageIcon, List, Music } from '@lucide/solid';
+import { createMemo, createSignal, createTrackedEffect, For, Show } from 'solid-js';
 import { CardContent } from '@/components/ui/card';
 import type { ArchiveMetadata } from '@/types/archive';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
@@ -77,32 +73,180 @@ type Props = {
   pages: PageInfo[];
 };
 
-export function ArchivePreviewCard({
-  metadata,
-  t,
-  previewLoading,
-  previewError,
-  pages,
-}: Props) {
+function PreviewFileTreeNode(props: {
+  node: FileTreeNode;
+  depth: number;
+  expandedFolderIds: () => Set<string>;
+  toggleFolder: (folderId: string) => void;
+  metadata: ArchiveMetadata;
+}) {
+  const node = props.node;
+
+  if (node.kind === 'folder') {
+    const isExpanded = () => props.expandedFolderIds().has(node.id);
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => props.toggleFolder(node.id)}
+          class="flex h-7 w-full items-center gap-1 rounded-md text-left text-xs transition-colors hover:bg-muted/70"
+          style={{ 'padding-left': `${6 + (props.depth * 14)}px` }}
+          title={node.name}
+        >
+          <Show
+            when={isExpanded()}
+            fallback={<ChevronRight class="h-3 w-3 shrink-0 text-muted-foreground" />}
+          >
+            <ChevronDown class="h-3 w-3 shrink-0 text-muted-foreground" />
+          </Show>
+          <Folder class="h-3.5 w-3.5 shrink-0 text-primary/80" />
+          <span class="truncate">{node.name}</span>
+        </button>
+        <Show when={isExpanded()}>
+          <div>
+            <For each={node.children}>
+              {(child) => (
+                <PreviewFileTreeNode
+                  node={child}
+                  depth={props.depth + 1}
+                  expandedFolderIds={props.expandedFolderIds}
+                  toggleFolder={props.toggleFolder}
+                  metadata={props.metadata}
+                />
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+    );
+  }
+
+  const pageIcon = () =>
+    node.pageType === 'video'
+      ? <Film class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      : node.pageType === 'audio'
+        ? <Music class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        : node.pageType === 'html'
+          ? <FileText class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          : <ImageIcon class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />;
+
+  return (
+    <a
+      href={`/reader?id=${props.metadata.arcid}&page=${node.pageIndex + 1}`}
+      class="flex h-7 w-full items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:bg-muted/70"
+      style={{ 'padding-left': `${6 + (props.depth * 14)}px` }}
+      title={node.name}
+    >
+      {pageIcon()}
+      <span class="min-w-0 flex-1 truncate">{node.name}</span>
+      <span class="shrink-0 pr-1 text-[10px] text-muted-foreground">{node.pageIndex + 1}</span>
+    </a>
+  );
+}
+
+function PreviewPageListItem(props: {
+  page: PageInfo;
+  index: number;
+  metadata: ArchiveMetadata;
+  t: (key: string) => string;
+}) {
+  const displayTitle = () =>
+    getPageDisplayTitle(props.page, props.index, props.t, String(props.metadata.archivetype || ''));
+  const description = () => getPageDisplayDescription(props.page);
+  const metadataThumb = () => ArchiveService.getPageDisplayMetadata(props.page)?.thumb?.trim() || '';
+  const pageUrl = () => ArchiveService.getResolvedPageUrl(props.page);
+  const thumbSrc = () => metadataThumb() || (props.page.type === 'image' ? pageUrl() : '');
+  const pagePathSegments = () => getPagePathSegments(ArchiveService.getPagePath(props.page));
+  const fileName = () => pagePathSegments()[pagePathSegments().length - 1] || '';
+  const subtitle = () => (fileName() && fileName() !== displayTitle() ? fileName() : '');
+  const pageIcon = () =>
+    props.page.type === 'video'
+      ? <Film class="w-4 h-4 text-muted-foreground shrink-0" />
+      : props.page.type === 'audio'
+        ? <Music class="w-4 h-4 text-muted-foreground shrink-0" />
+        : props.page.type === 'html'
+          ? <FileText class="w-4 h-4 text-muted-foreground shrink-0" />
+          : <ImageIcon class="w-4 h-4 text-muted-foreground shrink-0" />;
+
+  return (
+    <a
+      href={`/reader?id=${props.metadata.arcid}&page=${props.index + 1}`}
+      class="relative rounded-lg border-none bg-transparent p-3 sm:p-4 flex items-start gap-3 sm:gap-4 cursor-pointer transition-shadow hover:shadow-xs"
+    >
+      <Show
+        when={thumbSrc()}
+        fallback={
+          <span class="flex h-24 w-16 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+            {pageIcon()}
+          </span>
+        }
+      >
+        <MemoizedImage
+          src={thumbSrc()}
+          alt={displayTitle()}
+          class="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-muted object-cover"
+          decoding="async"
+          loading="lazy"
+          draggable={false}
+        />
+      </Show>
+
+      <div class="min-w-0 flex-1">
+        <h3 class="font-semibold leading-tight line-clamp-2 hover:text-primary transition-colors" title={displayTitle()}>
+          {displayTitle()}
+        </h3>
+        <div class="mt-1 text-xs text-muted-foreground">
+          {props.t('reader.pageAlt').replace('{page}', String(props.index + 1))}
+        </div>
+
+        <Show
+          when={description()}
+          fallback={
+            <Show when={subtitle()}>
+              <p class="mt-2 text-sm text-muted-foreground line-clamp-2" title={subtitle()}>
+                {subtitle()}
+              </p>
+            </Show>
+          }
+        >
+          <p class="mt-2 text-sm text-muted-foreground line-clamp-2" title={description()}>
+            {description()}
+          </p>
+        </Show>
+      </div>
+
+      <span class="shrink-0 mt-1 opacity-60">{pageIcon()}</span>
+    </a>
+  );
+}
+
+export function ArchivePreviewCard(props: Props) {
   const [storedPreviewViewMode, setStoredPreviewViewMode] = useLocalStorage<ArchivePreviewViewMode>(
     ARCHIVE_PREVIEW_VIEW_MODE_STORAGE_KEY,
     'thumbnails'
   );
-  const previewViewMode = isArchivePreviewViewMode(storedPreviewViewMode) ? storedPreviewViewMode : 'thumbnails';
-  const treeScrollRef = useRef<HTMLDivElement | null>(null);
-  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(new Set());
+  const previewViewMode = () => {
+    const stored = storedPreviewViewMode();
+    return isArchivePreviewViewMode(stored) ? stored : 'thumbnails';
+  };
+  let treeScrollRef: HTMLDivElement | undefined;
+  const [expandedFolderIds, setExpandedFolderIds] = createSignal<Set<string>>(new Set());
 
-  useEffect(() => {
-    if (storedPreviewViewMode !== previewViewMode) {
-      setStoredPreviewViewMode(previewViewMode);
+  createTrackedEffect(() => {
+    const stored = storedPreviewViewMode();
+    if (stored !== previewViewMode()) {
+      setStoredPreviewViewMode(previewViewMode());
     }
-  }, [previewViewMode, setStoredPreviewViewMode, storedPreviewViewMode]);
+  });
 
-  const setPreviewViewMode = useCallback((nextMode: ArchivePreviewViewMode) => {
+  const setPreviewViewMode = (nextMode: ArchivePreviewViewMode) => {
     setStoredPreviewViewMode(nextMode);
-  }, [setStoredPreviewViewMode]);
+  };
 
-  const fileTree = useMemo(() => {
+  const fileTree = createMemo(() => {
+    const pages = props.pages;
+    const t = props.t;
+    const archivetype = String(props.metadata.archivetype || '');
     const root: MutableFileTreeFolderNode = {
       id: '',
       name: '',
@@ -113,7 +257,7 @@ export function ArchivePreviewCard({
 
     pages.forEach((page, pageIndex) => {
       const pathSegments = getPagePathSegments(ArchiveService.getPagePath(page));
-      const fallbackName = getPageDisplayTitle(page, pageIndex, t, String(metadata.archivetype || ''));
+      const fallbackName = getPageDisplayTitle(page, pageIndex, t, archivetype);
       const segments = pathSegments.length > 0 ? [...pathSegments] : [fallbackName];
       const fileName = segments[segments.length - 1] || fallbackName;
       const folderSegments = segments.slice(0, -1);
@@ -161,9 +305,10 @@ export function ArchivePreviewCard({
     };
 
     return { nodes: convertTree(root) };
-  }, [metadata.archivetype, pages, t]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const tree = fileTree();
     const validFolderIds = new Set<string>();
     const walk = (nodes: FileTreeNode[]) => {
       nodes.forEach((node) => {
@@ -173,7 +318,7 @@ export function ArchivePreviewCard({
         }
       });
     };
-    walk(fileTree.nodes);
+    walk(tree.nodes);
 
     setExpandedFolderIds((prev) => {
       const next = new Set<string>();
@@ -182,7 +327,7 @@ export function ArchivePreviewCard({
       });
 
       if (next.size === 0) {
-        fileTree.nodes.forEach((node) => {
+        tree.nodes.forEach((node) => {
           if (node.kind === 'folder') next.add(node.id);
         });
       }
@@ -197,9 +342,9 @@ export function ArchivePreviewCard({
 
       return next;
     });
-  }, [fileTree]);
+  });
 
-  const toggleFolder = useCallback((folderId: string) => {
+  const toggleFolder = (folderId: string) => {
     setExpandedFolderIds((prev) => {
       const next = new Set(prev);
       if (next.has(folderId)) {
@@ -209,214 +354,135 @@ export function ArchivePreviewCard({
       }
       return next;
     });
-  }, []);
-
-  function renderFileTreeNode(node: FileTreeNode, depth: number): React.ReactNode {
-    if (node.kind === 'folder') {
-      const isExpanded = expandedFolderIds.has(node.id);
-      return (
-        <div key={node.id}>
-          <button
-            type="button"
-            onClick={() => toggleFolder(node.id)}
-            className="flex h-7 w-full items-center gap-1 rounded-md text-left text-xs transition-colors hover:bg-muted/70"
-            style={{ paddingLeft: `${6 + (depth * 14)}px` }}
-            title={node.name}
-          >
-            {isExpanded ? (
-              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-            )}
-            <Folder className="h-3.5 w-3.5 shrink-0 text-primary/80" />
-            <span className="truncate">{node.name}</span>
-          </button>
-          {isExpanded ? (
-            <div>
-              {node.children.map((child) => renderFileTreeNode(child, depth + 1))}
-            </div>
-          ) : null}
-        </div>
-      );
-    }
-
-    const pageIcon = node.pageType === 'video'
-      ? <Film className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      : node.pageType === 'audio'
-        ? <Music className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        : node.pageType === 'html'
-          ? <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          : <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />;
-
-    return (
-      <Link
-        key={node.id}
-        href={`/reader?id=${metadata.arcid}&page=${node.pageIndex + 1}`}
-        className="flex h-7 w-full items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:bg-muted/70"
-        style={{ paddingLeft: `${6 + (depth * 14)}px` }}
-        title={node.name}
-      >
-        {pageIcon}
-        <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        <span className="shrink-0 pr-1 text-[10px] text-muted-foreground">{node.pageIndex + 1}</span>
-      </Link>
-    );
-  }
-
-  const renderPageListItem = useCallback((page: PageInfo, index: number) => {
-    const displayTitle = getPageDisplayTitle(page, index, t, String(metadata.archivetype || ''));
-    const description = getPageDisplayDescription(page);
-    const metadataThumb = ArchiveService.getPageDisplayMetadata(page)?.thumb?.trim() || '';
-    const pageUrl = ArchiveService.getResolvedPageUrl(page);
-    const thumbSrc = metadataThumb || (page.type === 'image' ? pageUrl : '');
-    const pagePathSegments = getPagePathSegments(ArchiveService.getPagePath(page));
-    const fileName = pagePathSegments[pagePathSegments.length - 1] || '';
-    const subtitle = fileName && fileName !== displayTitle ? fileName : '';
-    const pageIcon = page.type === 'video'
-      ? <Film className="w-4 h-4 text-muted-foreground shrink-0" />
-      : page.type === 'audio'
-        ? <Music className="w-4 h-4 text-muted-foreground shrink-0" />
-        : page.type === 'html'
-          ? <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
-          : <ImageIcon className="w-4 h-4 text-muted-foreground shrink-0" />;
-
-    return (
-      <Link
-        key={index}
-        href={`/reader?id=${metadata.arcid}&page=${index + 1}`}
-        className="relative rounded-lg border-none bg-transparent p-3 sm:p-4 flex items-start gap-3 sm:gap-4 cursor-pointer transition-shadow hover:shadow-xs"
-      >
-        {thumbSrc ? (
-          <MemoizedImage
-            src={thumbSrc}
-            alt={displayTitle}
-            className="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-muted object-cover"
-            decoding="async"
-            loading="lazy"
-            draggable={false}
-          />
-        ) : (
-          <span className="flex h-24 w-16 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-            {pageIcon}
-          </span>
-        )}
-
-        <div className="min-w-0 flex-1">
-          <h3 className="font-semibold leading-tight line-clamp-2 hover:text-primary transition-colors" title={displayTitle}>
-            {displayTitle}
-          </h3>
-          <div className="mt-1 text-xs text-muted-foreground">
-            {t('reader.pageAlt').replace('{page}', String(index + 1))}
-          </div>
-
-          {description ? (
-            <p className="mt-2 text-sm text-muted-foreground line-clamp-2" title={description}>
-              {description}
-            </p>
-          ) : subtitle ? (
-            <p className="mt-2 text-sm text-muted-foreground line-clamp-2" title={subtitle}>
-              {subtitle}
-            </p>
-          ) : null}
-        </div>
-
-        <span className="shrink-0 mt-1 opacity-60">{pageIcon}</span>
-      </Link>
-    );
-  }, [metadata.arcid, metadata.archivetype, t]);
+  };
 
   return (
-    <div className="min-w-0 overflow-hidden">
+    <div class="min-w-0 overflow-hidden">
       {/* View mode toggles positioned inline */}
-      <div className="mb-3 flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">{t('archive.paginationInfo')}</span>
-        <div className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/55 backdrop-blur-sm p-0.5">
+      <div class="mb-3 flex items-center gap-2">
+        <span class="text-sm text-muted-foreground">{props.t('archive.paginationInfo')}</span>
+        <div class="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/55 backdrop-blur-sm p-0.5">
           <button
             type="button"
             onClick={() => setPreviewViewMode('thumbnails')}
-            title={t('archive.switchToThumbnailsView')}
-            aria-label={t('archive.switchToThumbnailsView')}
-            aria-pressed={previewViewMode === 'thumbnails'}
-            className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-              previewViewMode === 'thumbnails'
+            title={props.t('archive.switchToThumbnailsView')}
+            aria-label={props.t('archive.switchToThumbnailsView')}
+            aria-pressed={previewViewMode() === 'thumbnails' ? 'true' : 'false'}
+            class={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+              previewViewMode() === 'thumbnails'
                 ? 'bg-primary/20 text-primary ring-1 ring-primary/55 shadow-xs shadow-primary/20'
                 : 'text-muted-foreground/80 hover:bg-background/35 hover:text-foreground'
             }`}
           >
-            <ImageIcon className={`h-3.5 w-3.5 ${previewViewMode === 'thumbnails' ? 'opacity-100' : 'opacity-70'}`} />
+            <ImageIcon class={`h-3.5 w-3.5 ${previewViewMode() === 'thumbnails' ? 'opacity-100' : 'opacity-70'}`} />
           </button>
           <button
             type="button"
             onClick={() => setPreviewViewMode('list')}
-            title={t('archive.switchToListView')}
-            aria-label={t('archive.switchToListView')}
-            aria-pressed={previewViewMode === 'list'}
-            className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-              previewViewMode === 'list'
+            title={props.t('archive.switchToListView')}
+            aria-label={props.t('archive.switchToListView')}
+            aria-pressed={previewViewMode() === 'list' ? 'true' : 'false'}
+            class={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+              previewViewMode() === 'list'
                 ? 'bg-primary/20 text-primary ring-1 ring-primary/55 shadow-xs shadow-primary/20'
                 : 'text-muted-foreground/80 hover:bg-background/35 hover:text-foreground'
             }`}
           >
-            <List className={`h-3.5 w-3.5 ${previewViewMode === 'list' ? 'opacity-100' : 'opacity-70'}`} />
+            <List class={`h-3.5 w-3.5 ${previewViewMode() === 'list' ? 'opacity-100' : 'opacity-70'}`} />
           </button>
           <button
             type="button"
             onClick={() => setPreviewViewMode('tree')}
-            title={t('archive.switchToTreeView')}
-            aria-label={t('archive.switchToTreeView')}
-            aria-pressed={previewViewMode === 'tree'}
-            className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-              previewViewMode === 'tree'
+            title={props.t('archive.switchToTreeView')}
+            aria-label={props.t('archive.switchToTreeView')}
+            aria-pressed={previewViewMode() === 'tree' ? 'true' : 'false'}
+            class={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+              previewViewMode() === 'tree'
                 ? 'bg-primary/20 text-primary ring-1 ring-primary/55 shadow-xs shadow-primary/20'
                 : 'text-muted-foreground/80 hover:bg-background/35 hover:text-foreground'
             }`}
           >
-            <Folder className={`h-3.5 w-3.5 ${previewViewMode === 'tree' ? 'opacity-100' : 'opacity-70'}`} />
+            <Folder class={`h-3.5 w-3.5 ${previewViewMode() === 'tree' ? 'opacity-100' : 'opacity-70'}`} />
           </button>
         </div>
       </div>
 
-      <CardContent className="!p-0 space-y-4 min-w-0">
-        {previewLoading ? (
-          <div className="flex items-center justify-center py-0">
-            <p className="text-muted-foreground">{t('common.loading')}</p>
-          </div>
-        ) : previewError ? (
-          <div className="flex items-center justify-center py-0">
-            <p className="text-red-500">{previewError}</p>
-          </div>
-        ) : pages.length === 0 ? (
-          <div className="flex items-center justify-center py-0">
-            <p className="text-muted-foreground">{t('archive.noPreviewPages')}</p>
-          </div>
-        ) : (
-          <div className="space-y-4 min-w-0">
-            {previewViewMode === 'thumbnails' ? (
-              <MasonryThumbnailGrid
-                pages={pages}
-                archiveId={metadata.arcid}
-                isLink={true}
-                t={t}
-                className="h-[500px]"
-                contentClassName="p-0"
-              />
-            ) : previewViewMode === 'tree' ? (
-              <div ref={treeScrollRef} className="max-h-[500px] space-y-0.5 overflow-y-auto pr-1">
-                {fileTree.nodes.length > 0 ? (
-                  <div className="space-y-0.5">
-                    {fileTree.nodes.map((node) => renderFileTreeNode(node, 0))}
+      <CardContent class="!p-0 space-y-4 min-w-0">
+        <Show
+          when={!props.previewLoading}
+          fallback={
+            <div class="flex items-center justify-center py-0">
+              <p class="text-muted-foreground">{props.t('common.loading')}</p>
+            </div>
+          }
+        >
+          <Show
+            when={!props.previewError}
+            fallback={
+              <div class="flex items-center justify-center py-0">
+                <p class="text-red-500">{props.previewError}</p>
+              </div>
+            }
+          >
+            <Show
+              when={props.pages.length > 0}
+              fallback={
+                <div class="flex items-center justify-center py-0">
+                  <p class="text-muted-foreground">{props.t('archive.noPreviewPages')}</p>
+                </div>
+              }
+            >
+              <div class="space-y-4 min-w-0">
+                <Show when={previewViewMode() === 'thumbnails'}>
+                  <MasonryThumbnailGrid
+                    pages={props.pages}
+                    archiveId={props.metadata.arcid}
+                    isLink={true}
+                    t={props.t}
+                    class="h-[500px]"
+                    contentClassName="p-0"
+                  />
+                </Show>
+                <Show when={previewViewMode() === 'tree'}>
+                  <div ref={(el) => { treeScrollRef = el; }} class="max-h-[500px] space-y-0.5 overflow-y-auto pr-1">
+                    <Show
+                      when={fileTree().nodes.length > 0}
+                      fallback={<p class="py-3 text-xs text-muted-foreground">{props.t('reader.fileTreeEmpty')}</p>}
+                    >
+                      <div class="space-y-0.5">
+                        <For each={fileTree().nodes}>
+                          {(node) => (
+                            <PreviewFileTreeNode
+                              node={node}
+                              depth={0}
+                              expandedFolderIds={expandedFolderIds}
+                              toggleFolder={toggleFolder}
+                              metadata={props.metadata}
+                            />
+                          )}
+                        </For>
+                      </div>
+                    </Show>
                   </div>
-                ) : (
-                  <p className="py-3 text-xs text-muted-foreground">{t('reader.fileTreeEmpty')}</p>
-                )}
+                </Show>
+                <Show when={previewViewMode() === 'list'}>
+                  <div class="max-h-[500px] space-y-1 overflow-y-auto pr-1">
+                    <For each={props.pages}>
+                      {(page, index) => (
+                        <PreviewPageListItem
+                          page={page}
+                          index={index()}
+                          metadata={props.metadata}
+                          t={props.t}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </div>
-            ) : (
-              <div className="max-h-[500px] space-y-1 overflow-y-auto pr-1">
-                {pages.map((page, index) => renderPageListItem(page, index))}
-              </div>
-            )}
-          </div>
-        )}
+            </Show>
+          </Show>
+        </Show>
       </CardContent>
     </div>
   );

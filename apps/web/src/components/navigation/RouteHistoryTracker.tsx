@@ -1,18 +1,16 @@
-'use client';
-
-import { useEffect } from 'react';
-import { usePathname } from 'next/navigation';
+import { createTrackedEffect } from 'solid-js';
+import { useLocation } from '@solidjs/router';
 import { updateNavigationHistory } from '@/lib/utils/navigation';
 
 export function RouteHistoryTracker() {
-  const pathname = usePathname();
+  const location = useLocation();
 
-  useEffect(() => {
-    if (!pathname) return;
+  createTrackedEffect(() => {
+    const current = location.pathname;
+    if (!current) return;
     const search = typeof window !== 'undefined' ? window.location.search : '';
-    const currentPath = search ? `${pathname}${search}` : pathname;
-    updateNavigationHistory(currentPath);
-  }, [pathname]);
+    updateNavigationHistory(search ? current + search : current);
+  });
 
   return null;
 }

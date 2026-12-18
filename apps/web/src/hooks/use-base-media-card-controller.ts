@@ -1,4 +1,4 @@
-import * as React from 'react'
+import { createSignal, createTrackedEffect } from 'solid-js'
 import { useAuth } from '@/contexts/AuthContext'
 import { useConfirmContext } from '@/contexts/ConfirmProvider'
 import { useToast } from '@/hooks/use-toast'
@@ -48,213 +48,254 @@ type UseBaseMediaCardControllerOptions = {
   type: BaseMediaCardType
 }
 
-export function useBaseMediaCardController({
-  hasImage,
-  id,
-  imageSrc,
-  isfavorite = false,
-  isnew = false,
-  onCoverAspectRatioChange,
-  onFavoriteToggle,
-  onRequestEnterSelection,
-  onToggleSelect,
-  selectable,
-  selected,
-  selectionMode,
-  summary,
-  t,
-  tags,
-  title,
-  trackFavorite,
-  type,
-}: UseBaseMediaCardControllerOptions) {
-  const { isAuthenticated, user } = useAuth()
+export function useBaseMediaCardController(options: UseBaseMediaCardControllerOptions) {
+  const auth = useAuth()
   const { confirm } = useConfirmContext()
   const { error: showError } = useToast()
 
-  const [isFavorite, setIsFavorite] = React.useState(isfavorite)
-  const [isNew, setIsNew] = React.useState(isnew)
-  const [favoriteLoading, setFavoriteLoading] = React.useState(false)
-  const [isNewStatusLoading, setIsNewStatusLoading] = React.useState(false)
-  const [deleting, setDeleting] = React.useState(false)
-  const [imageError, setImageError] = React.useState(false)
-  const [coverNaturalAspectRatio, setCoverNaturalAspectRatio] = React.useState(() => getCachedCoverAspectRatio(imageSrc))
-  const [displayTitle, setDisplayTitle] = React.useState(title)
-  const [displaySummary, setDisplaySummary] = React.useState(summary || '')
-  const [displayTags, setDisplayTags] = React.useState(tags || '')
-  const [editOpen, setEditOpen] = React.useState(false)
-  const [menuOpen, setMenuOpen] = React.useState(false)
-  const [menuPosition, setMenuPosition] = React.useState({ x: 0, y: 0 })
-  const [previewOpen, setPreviewOpen] = React.useState(false)
-  const hasMeasuredCoverAspectRatioRef = React.useRef(false)
+  const [isFavorite, setIsFavorite] = createSignal(Boolean(options.isfavorite))
+  const [isNew, setIsNew] = createSignal(Boolean(options.isnew))
+  const [favoriteLoading, setFavoriteLoading] = createSignal(false)
+  const [isNewStatusLoading, setIsNewStatusLoading] = createSignal(false)
+  const [deleting, setDeleting] = createSignal(false)
+  const [imageError, setImageError] = createSignal(false)
+  const [coverNaturalAspectRatio, setCoverNaturalAspectRatio] = createSignal(
+    getCachedCoverAspectRatio(options.imageSrc)
+  )
+  const [displayTitle, setDisplayTitle] = createSignal(options.title)
+  const [displaySummary, setDisplaySummary] = createSignal(options.summary || '')
+  const [displayTags, setDisplayTags] = createSignal(options.tags || '')
+  const [editOpen, setEditOpenSignal] = createSignal(false)
+  const [menuOpen, setMenuOpenSignal] = createSignal(false)
+  const [menuPosition, setMenuPosition] = createSignal({ x: 0, y: 0 })
+  const [previewOpen, setPreviewOpenSignal] = createSignal(false)
+  let hasMeasuredCoverAspectRatio = false
 
-  const isAdmin = user?.isAdmin === true
-  const canEdit = isAuthenticated
-  const canDelete = type === 'archive' ? isAdmin : isAuthenticated
+  const isAdmin = () => auth.user?.isAdmin === true
+  const canEdit = () => auth.isAuthenticated
+  const canDelete = () => (options.type === 'archive' ? isAdmin() : auth.isAuthenticated)
 
-  React.useEffect(() => {
-    setDisplayTitle(title)
-    setDisplaySummary(summary || '')
-    setDisplayTags(tags || '')
-  }, [summary, tags, title])
+  createTrackedEffect(() => {
+    setDisplayTitle(options.title)
+    setDisplaySummary(options.summary || '')
+    setDisplayTags(options.tags || '')
+  })
 
-  React.useEffect(() => {
-    setIsFavorite(isfavorite)
-    setIsNew(isnew)
-  }, [isfavorite, isnew])
+  createTrackedEffect(() => {
+    setIsFavorite(Boolean(options.isfavorite))
+    setIsNew(Boolean(options.isnew))
+  })
 
-  React.useEffect(() => {
+  createTrackedEffect(() => {
+    const src = options.imageSrc
     setImageError(false)
-    hasMeasuredCoverAspectRatioRef.current = false
-    setCoverNaturalAspectRatio(getCachedCoverAspectRatio(imageSrc))
-  }, [imageSrc])
+    hasMeasuredCoverAspectRatio = false
+    setCoverNaturalAspectRatio(getCachedCoverAspectRatio(src))
+  })
 
-  React.useEffect(() => {
-    if (!onCoverAspectRatioChange || !hasImage || imageError) return
-    if (!hasMeasuredCoverAspectRatioRef.current && !hasCachedCoverAspectRatio(imageSrc)) return
-    onCoverAspectRatioChange(coverNaturalAspectRatio)
-  }, [coverNaturalAspectRatio, hasImage, imageError, imageSrc, onCoverAspectRatioChange])
+  createTrackedEffect(() => {
+    if (!options.onCoverAspectRatioChange || !options.hasImage || imageError()) return
+    const src = options.imageSrc
+    if (!hasMeasuredCoverAspectRatio && !hasCachedCoverAspectRatio(src)) return
+    options.onCoverAspectRatioChange(coverNaturalAspectRatio())
+  })
 
-  const emitRefresh = React.useCallback(() => {
+  const emitRefresh = () => {
     appEvents.emit(AppEvents.ARCHIVES_REFRESH)
-  }, [])
+  }
 
-  const handleImageLoad = React.useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
-    const element = event.currentTarget
-    const nextAspectRatio = normalizeCoverAspectRatio(element.naturalWidth || element.width, element.naturalHeight || element.height)
+  const handleImageLoad = (event: Event) => {
+    const element = event.currentTarget as HTMLImageElement
+    const nextAspectRatio = normalizeCoverAspectRatio(
+      element.naturalWidth || element.width,
+      element.naturalHeight || element.height
+    )
+    const imageSrc = options.imageSrc
     if (imageSrc) {
       coverAspectRatioCache.set(imageSrc, nextAspectRatio)
     }
-    hasMeasuredCoverAspectRatioRef.current = true
+    hasMeasuredCoverAspectRatio = true
 
     setCoverNaturalAspectRatio((current) => {
       if (Math.abs(current - nextAspectRatio) < 0.001) return current
       return nextAspectRatio
     })
-  }, [imageSrc])
+  }
 
-  const handleImageError = React.useCallback(() => {
+  const handleImageError = () => {
     setImageError(true)
     setCoverNaturalAspectRatio(DEFAULT_COVER_ASPECT_RATIO)
-  }, [])
+  }
 
-  const toggleSelected = React.useCallback((nextSelected?: boolean) => {
-    if (!selectable || !onToggleSelect) return
-    const value = typeof nextSelected === 'boolean' ? nextSelected : !selected
-    if (value && !selectionMode) onRequestEnterSelection?.()
-    onToggleSelect(value)
-  }, [onRequestEnterSelection, onToggleSelect, selectable, selected, selectionMode])
+  const toggleSelected = (nextSelected?: boolean) => {
+    if (!options.selectable || !options.onToggleSelect) return
+    const value = typeof nextSelected === 'boolean' ? nextSelected : !options.selected
+    if (value && !options.selectionMode) options.onRequestEnterSelection?.()
+    options.onToggleSelect(value)
+  }
 
-  const toggleFavorite = React.useCallback(async () => {
-    if (favoriteLoading || !onFavoriteToggle) return
+  const toggleFavorite = async () => {
+    if (favoriteLoading() || !options.onFavoriteToggle) return
     setFavoriteLoading(true)
     try {
-      const success = await onFavoriteToggle(id, isFavorite)
+      const success = await options.onFavoriteToggle(options.id, isFavorite())
       if (!success) return
 
-      const nextFavorite = !isFavorite
+      const nextFavorite = !isFavorite()
       setIsFavorite(nextFavorite)
       if (nextFavorite) {
-        trackFavorite()
+        options.trackFavorite()
       }
     } catch (error) {
-      logger.operationFailed('toggle favorite', error, { id, type })
+      logger.operationFailed('toggle favorite', error, { id: options.id, type: options.type })
     } finally {
       setFavoriteLoading(false)
     }
-  }, [favoriteLoading, id, isFavorite, onFavoriteToggle, trackFavorite, type])
+  }
 
-  const handleContextMenu = React.useCallback((event: React.MouseEvent) => {
+  const handleContextMenu = (event: MouseEvent) => {
     event.preventDefault()
     event.stopPropagation()
-    if (selectionMode) return
+    if (options.selectionMode) return
     setMenuPosition({ x: event.clientX, y: event.clientY })
-    setMenuOpen(true)
-  }, [selectionMode])
+    setMenuOpenSignal(true)
+  }
 
-  const handleDownload = React.useCallback(() => {
-    if (type !== 'archive') return
-    void ArchiveService.downloadArchive(id)
-  }, [id, type])
+  const handleDownload = () => {
+    if (options.type !== 'archive') return
+    void ArchiveService.downloadArchive(options.id)
+  }
 
-  const handleToggleReadStatus = React.useCallback(async () => {
-    if (type !== 'archive' || isNewStatusLoading) return
+  const handleToggleReadStatus = async () => {
+    if (options.type !== 'archive' || isNewStatusLoading()) return
     setIsNewStatusLoading(true)
     try {
-      if (isNew) {
-        await ArchiveService.clearIsNew(id)
+      if (isNew()) {
+        await ArchiveService.clearIsNew(options.id)
       } else {
-        await ArchiveService.setIsNew(id)
+        await ArchiveService.setIsNew(options.id)
       }
-      setIsNew(!isNew)
+      setIsNew(!isNew())
       emitRefresh()
     } catch (error) {
-      logger.operationFailed('toggle archive read status', error, { id })
-      showError(isNew ? t('archive.markAsReadFailed') : t('archive.markAsNewFailed'))
+      logger.operationFailed('toggle archive read status', error, { id: options.id })
+      showError(isNew() ? options.t('archive.markAsReadFailed') : options.t('archive.markAsNewFailed'))
     } finally {
       setIsNewStatusLoading(false)
     }
-  }, [emitRefresh, id, isNew, isNewStatusLoading, showError, t, type])
+  }
 
-  const handleOpenEdit = React.useCallback(() => {
-    if (!canEdit) {
-      showError(t('library.loginRequired'))
+  const handleOpenEdit = () => {
+    if (!canEdit()) {
+      showError(options.t('library.loginRequired'))
       return
     }
-    setEditOpen(true)
-  }, [canEdit, showError, t])
+    setEditOpenSignal(true)
+  }
 
-  const handleDelete = React.useCallback(async () => {
-    if (!canDelete) {
-      showError(type === 'archive' ? t('common.accessDenied') : t('library.loginRequired'))
+  const handleDelete = async () => {
+    if (!canDelete()) {
+      showError(
+        options.type === 'archive' ? options.t('common.accessDenied') : options.t('library.loginRequired')
+      )
       return
     }
-    if (deleting) return
+    if (deleting()) return
 
     const confirmed = await confirm({
-      title: type === 'archive' ? t('common.delete') : t('tankoubon.deleteConfirmTitle'),
+      title: options.type === 'archive' ? options.t('common.delete') : options.t('tankoubon.deleteConfirmTitle'),
       description:
-        type === 'archive'
-          ? `${t('common.delete')} ${t('archive.archiveLabel')}: "${displayTitle}"`
-          : t('tankoubon.deleteConfirmMessage'),
-      confirmText: t('common.delete'),
-      cancelText: t('common.cancel'),
+        options.type === 'archive'
+          ? `${options.t('common.delete')} ${options.t('archive.archiveLabel')}: "${displayTitle()}"`
+          : options.t('tankoubon.deleteConfirmMessage'),
+      confirmText: options.t('common.delete'),
+      cancelText: options.t('common.cancel'),
       variant: 'destructive',
     })
     if (!confirmed) return
 
     setDeleting(true)
     try {
-      if (type === 'archive') {
-        await ArchiveService.deleteArchive(id)
+      if (options.type === 'archive') {
+        await ArchiveService.deleteArchive(options.id)
       } else {
-        await TankoubonService.deleteTankoubon(id)
+        await TankoubonService.deleteTankoubon(options.id)
       }
       emitRefresh()
     } catch (error) {
-      logger.operationFailed('delete from card menu', error, { id, type })
-      showError(t('common.error'))
+      logger.operationFailed('delete from card menu', error, { id: options.id, type: options.type })
+      showError(options.t('common.error'))
     } finally {
       setDeleting(false)
     }
-  }, [canDelete, confirm, deleting, displayTitle, emitRefresh, id, showError, t, type])
+  }
 
-  const handleEditSaved = React.useCallback((next: { summary: string; tags: string; title: string }) => {
+  const handleEditSaved = (next: { summary: string; tags: string; title: string }) => {
     setDisplayTitle(next.title)
     setDisplaySummary(next.summary)
     setDisplayTags(next.tags)
-  }, [])
+  }
+
+  const setEditOpen = (open: boolean) => setEditOpenSignal(open)
+  const setMenuOpen = (open: boolean) => setMenuOpenSignal(open)
+  const setPreviewOpen = (open: boolean) => setPreviewOpenSignal(open)
 
   return {
-    canDelete,
-    canEdit,
-    coverNaturalAspectRatio,
-    deleting,
-    displaySummary,
-    displayTags,
-    displayTitle,
-    editOpen,
-    favoriteLoading,
+    get canDelete() {
+      return canDelete()
+    },
+    get canEdit() {
+      return canEdit()
+    },
+    get coverNaturalAspectRatio() {
+      return coverNaturalAspectRatio()
+    },
+    get deleting() {
+      return deleting()
+    },
+    get displaySummary() {
+      return displaySummary()
+    },
+    get displayTags() {
+      return displayTags()
+    },
+    get displayTitle() {
+      return displayTitle()
+    },
+    get editOpen() {
+      return editOpen()
+    },
+    get favoriteLoading() {
+      return favoriteLoading()
+    },
+    get imageError() {
+      return imageError()
+    },
+    get isFavorite() {
+      return isFavorite()
+    },
+    get isNew() {
+      return isNew()
+    },
+    get isNewStatusLoading() {
+      return isNewStatusLoading()
+    },
+    get menuOpen() {
+      return menuOpen()
+    },
+    get menuPosition() {
+      return menuPosition()
+    },
+    get previewOpen() {
+      return previewOpen()
+    },
+    get readStatusText() {
+      return isNewStatusLoading()
+        ? options.t('common.loading')
+        : isNew()
+          ? options.t('archive.markAsRead')
+          : options.t('archive.markAsNew')
+    },
     handleContextMenu,
     handleDelete,
     handleDownload,
@@ -263,14 +304,6 @@ export function useBaseMediaCardController({
     handleImageLoad,
     handleOpenEdit,
     handleToggleReadStatus,
-    imageError,
-    isFavorite,
-    isNew,
-    isNewStatusLoading,
-    menuOpen,
-    menuPosition,
-    previewOpen,
-    readStatusText: isNewStatusLoading ? t('common.loading') : isNew ? t('archive.markAsRead') : t('archive.markAsNew'),
     setEditOpen,
     setMenuOpen,
     setPreviewOpen,

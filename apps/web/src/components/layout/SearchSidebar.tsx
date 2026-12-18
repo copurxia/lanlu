@@ -1,26 +1,15 @@
-'use client';
-
-import { useEffect, useState } from 'react';
-import dynamic from 'next/dynamic';
+import { createSignal, createTrackedEffect } from 'solid-js';
+import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { Skeleton } from '@/components/ui/skeleton';
-import { SortAsc, SortDesc } from 'lucide-react';
+import { SortAsc, SortDesc } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { cn } from '@/lib/utils/utils';
 import {
   DEFAULT_SEARCH_SORT_BY,
   normalizeSearchSortBy,
 } from '@/lib/utils/constants';
-
-const DateRangePicker = dynamic(
-  () => import('@/components/ui/date-range-picker').then((m) => m.DateRangePicker),
-  {
-    ssr: false,
-    loading: () => <Skeleton className="h-10 w-full" />,
-  }
-);
 
 interface SearchSidebarProps {
   noPadding?: boolean;
@@ -50,66 +39,55 @@ interface SearchSidebarProps {
   };
 }
 
-export function SearchSidebar({ onSearch, loading = false, filters, noPadding = false }: SearchSidebarProps) {
+export function SearchSidebar(props: SearchSidebarProps) {
   const { t } = useLanguage();
-  const [sortBy, setSortBy] = useState(normalizeSearchSortBy(filters.sortBy));
-  const [sortOrder, setSortOrder] = useState(filters.sortOrder);
-  const [dateFrom, setDateFrom] = useState(filters.dateFrom);
-  const [dateTo, setDateTo] = useState(filters.dateTo);
-  const [newonly, setNewonly] = useState(filters.newonly);
-  const [untaggedonly, setUntaggedonly] = useState(filters.untaggedonly);
-  const [favoriteonly, setFavoriteonly] = useState(filters.favoriteonly);
-  const [groupbyTanks, setGroupbyTanks] = useState(filters.groupByTanks);
-  const [mounted, setMounted] = useState(false);
+  const [sortBy, setSortBy] = createSignal(normalizeSearchSortBy(props.filters.sortBy));
+  const [sortOrder, setSortOrder] = createSignal(props.filters.sortOrder);
+  const [dateFrom, setDateFrom] = createSignal(props.filters.dateFrom);
+  const [dateTo, setDateTo] = createSignal(props.filters.dateTo);
+  const [newonly, setNewonly] = createSignal(props.filters.newonly);
+  const [untaggedonly, setUntaggedonly] = createSignal(props.filters.untaggedonly);
+  const [favoriteonly, setFavoriteonly] = createSignal(props.filters.favoriteonly);
+  const [groupbyTanks, setGroupbyTanks] = createSignal(props.filters.groupByTanks);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  createTrackedEffect(() => {
+    const filters = props.filters;
+    const nextSortBy = normalizeSearchSortBy(filters.sortBy);
+    const nextSortOrder = filters.sortOrder;
+    const nextDateFrom = filters.dateFrom;
+    const nextDateTo = filters.dateTo;
+    const nextNewonly = filters.newonly;
+    const nextUntaggedonly = filters.untaggedonly;
+    const nextFavoriteonly = filters.favoriteonly;
+    const nextGroupByTanks = filters.groupByTanks;
 
-  useEffect(() => {
-    if (!mounted) return;
-
-    setSortBy(normalizeSearchSortBy(filters.sortBy));
-    setSortOrder(filters.sortOrder);
-    setDateFrom(filters.dateFrom);
-    setDateTo(filters.dateTo);
-    setNewonly(filters.newonly);
-    setUntaggedonly(filters.untaggedonly);
-    setFavoriteonly(filters.favoriteonly);
-    setGroupbyTanks(filters.groupByTanks);
-  }, [
-    mounted,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.favoriteonly,
-    filters.groupByTanks,
-    filters.newonly,
-    filters.sortBy,
-    filters.sortOrder,
-    filters.untaggedonly,
-  ]);
+    setSortBy(nextSortBy);
+    setSortOrder(nextSortOrder);
+    setDateFrom(nextDateFrom);
+    setDateTo(nextDateTo);
+    setNewonly(nextNewonly);
+    setUntaggedonly(nextUntaggedonly);
+    setFavoriteonly(nextFavoriteonly);
+    setGroupbyTanks(nextGroupByTanks);
+  });
 
   const handleSearch = () => {
-    if (!mounted) return;
-
-    const categoryParam = filters.categoryId !== 'all' ? filters.categoryId : undefined;
-    onSearch({
-      sortBy,
-      sortOrder,
-      dateFrom,
-      dateTo,
-      newonly,
-      untaggedonly,
-      favoriteonly,
-      groupby_tanks: groupbyTanks,
+    const categoryParam = props.filters.categoryId !== 'all' ? props.filters.categoryId : undefined;
+    props.onSearch({
+      sortBy: sortBy(),
+      sortOrder: sortOrder(),
+      dateFrom: dateFrom(),
+      dateTo: dateTo(),
+      newonly: newonly(),
+      untaggedonly: untaggedonly(),
+      favoriteonly: favoriteonly(),
+      groupby_tanks: groupbyTanks(),
       category_id: categoryParam,
     });
   };
 
   const handleReset = () => {
-    if (!mounted) return;
-
-    const categoryParam = filters.categoryId !== 'all' ? filters.categoryId : undefined;
+    const categoryParam = props.filters.categoryId !== 'all' ? props.filters.categoryId : undefined;
     setSortBy(DEFAULT_SEARCH_SORT_BY);
     setSortOrder('desc');
     setDateFrom('');
@@ -118,7 +96,7 @@ export function SearchSidebar({ onSearch, loading = false, filters, noPadding = 
     setUntaggedonly(false);
     setFavoriteonly(false);
     setGroupbyTanks(true);
-    onSearch({
+    props.onSearch({
       sortBy: DEFAULT_SEARCH_SORT_BY,
       sortOrder: 'desc',
       dateFrom: '',
@@ -132,11 +110,11 @@ export function SearchSidebar({ onSearch, loading = false, filters, noPadding = 
   };
 
   return (
-    <div className={cn("space-y-4 pt-4", noPadding ? "" : "px-4 pb-4 sm:p-4")}>
-      <div className="space-y-2">
+    <div class={cn('space-y-4 pt-4', props.noPadding ? '' : 'px-4 pb-4 sm:p-4')}>
+      <div class="space-y-2">
         <DateRangePicker
-          value={{ from: dateFrom, to: dateTo }}
-          onChange={(next) => {
+          value={{ from: dateFrom(), to: dateTo() }}
+          onChange={(next: { from?: string; to?: string }) => {
             setDateFrom(next.from || '');
             setDateTo(next.to || '');
           }}
@@ -144,8 +122,8 @@ export function SearchSidebar({ onSearch, loading = false, filters, noPadding = 
         />
       </div>
 
-      <div className="space-y-2">
-        <Select value={sortBy} onValueChange={setSortBy}>
+      <div class="space-y-2">
+        <Select value={sortBy()} onValueChange={setSortBy}>
           <SelectTrigger aria-label={t('search.sortBy')} title={t('search.sortBy')}>
             <SelectValue />
           </SelectTrigger>
@@ -161,79 +139,79 @@ export function SearchSidebar({ onSearch, loading = false, filters, noPadding = 
           </SelectContent>
         </Select>
 
-        <div className="flex gap-2">
+        <div class="flex gap-2">
           <Button
             size="sm"
-            variant={sortOrder === 'asc' ? 'default' : 'outline'}
+            variant={sortOrder() === 'asc' ? 'default' : 'outline'}
             onClick={() => setSortOrder('asc')}
-            className="flex-1"
+            class="flex-1"
           >
-            <SortAsc className="w-4 h-4 mr-1" />
+            <SortAsc class="w-4 h-4 mr-1" />
             {t('common.asc')}
           </Button>
           <Button
             size="sm"
-            variant={sortOrder === 'desc' ? 'default' : 'outline'}
+            variant={sortOrder() === 'desc' ? 'default' : 'outline'}
             onClick={() => setSortOrder('desc')}
-            className="flex-1"
+            class="flex-1"
           >
-            <SortDesc className="w-4 h-4 mr-1" />
+            <SortDesc class="w-4 h-4 mr-1" />
             {t('common.desc')}
           </Button>
         </div>
       </div>
 
-      <div className="space-y-2 border-y py-3">
-        <div className="flex items-center justify-between">
-          <label htmlFor="newonly" className="text-sm">
+      <div class="space-y-2 border-y py-3">
+        <div class="flex items-center justify-between">
+          <label for="newonly" class="text-sm">
             {t('search.newOnly')}
           </label>
           <Switch
             id="newonly"
-            checked={newonly}
+            checked={newonly()}
             onCheckedChange={setNewonly}
           />
         </div>
 
-        <div className="flex items-center justify-between">
-          <label htmlFor="untaggedonly" className="text-sm">
+        <div class="flex items-center justify-between">
+          <label for="untaggedonly" class="text-sm">
             {t('search.untaggedOnly')}
           </label>
           <Switch
             id="untaggedonly"
-            checked={untaggedonly}
+            checked={untaggedonly()}
             onCheckedChange={setUntaggedonly}
           />
         </div>
 
-        <div className="flex items-center justify-between">
-          <label htmlFor="favoriteonly" className="text-sm">
+        <div class="flex items-center justify-between">
+          <label for="favoriteonly" class="text-sm">
             {t('search.favoriteOnly')}
           </label>
           <Switch
             id="favoriteonly"
-            checked={favoriteonly}
+            checked={favoriteonly()}
             onCheckedChange={setFavoriteonly}
           />
         </div>
 
-        <div className="flex items-center justify-between">
-          <label htmlFor="groupbyTanks" className="text-sm">
+        <div class="flex items-center justify-between">
+          <label for="groupbyTanks" class="text-sm">
             {t('search.groupByTanks')}
           </label>
           <Switch
             id="groupbyTanks"
-            checked={groupbyTanks}
+            checked={groupbyTanks()}
             onCheckedChange={setGroupbyTanks}
           />
         </div>
       </div>
 
-      <div className="flex gap-2">
-        <Button onClick={handleSearch} disabled={loading} className="flex-1">
-          {loading ? t('common.loading') : t('common.filter')}
+      <div class="flex gap-2">
+        <Button onClick={handleSearch} disabled={props.loading} class="flex-1">
+          {props.loading ? t('common.loading') : t('common.filter')}
         </Button>
-        <Button variant="outline" onClick={handleReset} disabled={loading}>
+        <Button variant="outline" onClick={handleReset} disabled={props.loading}>
           {t('common.reset')}
         </Button>
       </div>

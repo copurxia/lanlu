@@ -1,7 +1,4 @@
-'use client';
-
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import { createMemo, createSignal, createTrackedEffect, For, onSettled } from 'solid-js';
 import { ArchiveCard } from '@/components/archive/ArchiveCard';
 import { TankoubonCard } from '@/components/tankoubon/TankoubonCard';
 import { useVirtualMasonryLayout } from '@/components/ui/hooks/useVirtualMasonryLayout';
@@ -24,7 +21,7 @@ type MediaMasonryGridProps = {
   onRequestEnterSelection?: () => void;
   onToggleArchiveSelect?: (id: string, selected: boolean) => void;
   onToggleTankoubonSelect?: (id: string, selected: boolean) => void;
-  scrollContainerRef?: RefObject<HTMLElement | null>;
+  scrollContainerRef?: { current: HTMLElement | null };
   priorityCount?: number;
   virtualized?: boolean;
 };
@@ -51,16 +48,7 @@ function getColumnCount(containerWidth: number): number {
   return 11;
 }
 
-const MediaTankoubonMasonryCard = memo(function MediaTankoubonMasonryCard({
-  index,
-  onRequestEnterSelection,
-  onToggleTankoubonSelect,
-  priorityCount,
-  selectable,
-  selectionMode,
-  selected,
-  tankoubon,
-}: {
+function MediaTankoubonMasonryCard(props: {
   index: number;
   onRequestEnterSelection: () => void;
   onToggleTankoubonSelect: (id: string, selected: boolean) => void;
@@ -72,27 +60,18 @@ const MediaTankoubonMasonryCard = memo(function MediaTankoubonMasonryCard({
 }) {
   return (
     <TankoubonCard
-      tankoubon={tankoubon}
-      priority={index < priorityCount}
-      selectable={selectable}
-      selectionMode={selectionMode}
-      selected={selected}
-      onRequestEnterSelection={onRequestEnterSelection}
-      onToggleSelect={(nextSelected) => onToggleTankoubonSelect(tankoubon.tankoubon_id, nextSelected)}
+      tankoubon={props.tankoubon}
+      priority={props.index < props.priorityCount}
+      selectable={props.selectable}
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      onToggleSelect={(nextSelected) => props.onToggleTankoubonSelect(props.tankoubon.tankoubon_id, nextSelected)}
     />
   );
-});
+}
 
-const MediaArchiveMasonryCard = memo(function MediaArchiveMasonryCard({
-  archive,
-  index,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  priorityCount,
-  selectable,
-  selectionMode,
-  selected,
-}: {
+function MediaArchiveMasonryCard(props: {
   archive: Archive;
   index: number;
   onRequestEnterSelection: () => void;
@@ -104,52 +83,46 @@ const MediaArchiveMasonryCard = memo(function MediaArchiveMasonryCard({
 }) {
   return (
     <ArchiveCard
-      archive={archive}
-      index={index}
-      priority={index < priorityCount}
-      selectable={selectable}
-      selectionMode={selectionMode}
-      selected={selected}
-      onRequestEnterSelection={onRequestEnterSelection}
-      onToggleSelect={(nextSelected) => onToggleArchiveSelect(archive.arcid, nextSelected)}
+      archive={props.archive}
+      index={props.index}
+      priority={props.index < props.priorityCount}
+      selectable={props.selectable}
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      onToggleSelect={(nextSelected) => props.onToggleArchiveSelect(props.archive.arcid, nextSelected)}
     />
   );
-});
+}
 
-export const MediaMasonryGrid = memo(function MediaMasonryGrid({
-  items,
-  selectionMode = false,
-  selectedArchiveIds = EMPTY_SELECTED_IDS,
-  selectedTankoubonIds = EMPTY_SELECTED_IDS,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  onToggleTankoubonSelect,
-  scrollContainerRef,
-  priorityCount = 4,
-  virtualized = ENABLE_MEDIA_MASONRY_VIRTUALIZATION,
-}: MediaMasonryGridProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
-  const observedElementsRef = useRef(new Map<string, HTMLElement>());
-  const [containerWidth, setContainerWidth] = useState(0);
-  const [containerOffsetTop, setContainerOffsetTop] = useState(0);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [viewportWidth, setViewportWidth] = useState(0);
-  const [measuredHeights, setMeasuredHeights] = useState<Record<string, number>>({});
+export function MediaMasonryGrid(props: MediaMasonryGridProps) {
+  let containerEl: HTMLDivElement | undefined;
+  let resizeObserver: ResizeObserver | null = null;
+  const observedElements = new Map<string, HTMLElement>();
+  const [containerWidth, setContainerWidth] = createSignal(0);
+  const [containerOffsetTop, setContainerOffsetTop] = createSignal(0);
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewportHeight, setViewportHeight] = createSignal(0);
+  const [viewportWidth, setViewportWidth] = createSignal(0);
+  const [measuredHeights, setMeasuredHeights] = createSignal<Record<string, number>>({});
 
-  const handleRequestEnterSelection = onRequestEnterSelection ?? (() => {});
-  const handleToggleArchiveSelect = onToggleArchiveSelect ?? (() => {});
-  const handleToggleTankoubonSelect = onToggleTankoubonSelect ?? (() => {});
-  const selectable = Boolean(onRequestEnterSelection);
+  const selectionMode = () => props.selectionMode ?? false;
+  const selectedArchiveIds = () => props.selectedArchiveIds ?? EMPTY_SELECTED_IDS;
+  const selectedTankoubonIds = () => props.selectedTankoubonIds ?? EMPTY_SELECTED_IDS;
+  const priorityCount = () => props.priorityCount ?? 4;
+  const virtualized = () => props.virtualized ?? ENABLE_MEDIA_MASONRY_VIRTUALIZATION;
+  const selectable = () => Boolean(props.onRequestEnterSelection);
+  const handleRequestEnterSelection = () => props.onRequestEnterSelection?.();
+  const handleToggleArchiveSelect = (id: string, selected: boolean) => props.onToggleArchiveSelect?.(id, selected);
+  const handleToggleTankoubonSelect = (id: string, selected: boolean) => props.onToggleTankoubonSelect?.(id, selected);
 
-  const refreshViewportMetrics = useCallback(() => {
-    const container = containerRef.current;
+  const refreshViewportMetrics = () => {
+    const container = containerEl;
     if (!container) return;
     setContainerWidth(container.clientWidth);
     setViewportWidth(window.innerWidth || 0);
 
-    const scrollRoot = scrollContainerRef?.current;
+    const scrollRoot = props.scrollContainerRef?.current;
     if (scrollRoot) {
       const containerRect = container.getBoundingClientRect();
       const rootRect = scrollRoot.getBoundingClientRect();
@@ -163,12 +136,12 @@ export const MediaMasonryGrid = memo(function MediaMasonryGrid({
     setContainerOffsetTop(container.getBoundingClientRect().top + windowScrollTop);
     setScrollTop(windowScrollTop);
     setViewportHeight(window.innerHeight || 0);
-  }, [scrollContainerRef]);
+  };
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const scrollRoot = props.scrollContainerRef?.current;
     refreshViewportMetrics();
 
-    const scrollRoot = scrollContainerRef?.current;
     const handleScroll = () => {
       if (scrollRoot) {
         setScrollTop(scrollRoot.scrollTop);
@@ -181,24 +154,21 @@ export const MediaMasonryGrid = memo(function MediaMasonryGrid({
     attachTarget.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', refreshViewportMetrics);
 
-    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
-      const observer = new ResizeObserver(refreshViewportMetrics);
-      observer.observe(containerRef.current);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined' && containerEl) {
+      observer = new ResizeObserver(refreshViewportMetrics);
+      observer.observe(containerEl);
       if (scrollRoot) observer.observe(scrollRoot);
-      return () => {
-        attachTarget.removeEventListener('scroll', handleScroll);
-        window.removeEventListener('resize', refreshViewportMetrics);
-        observer.disconnect();
-      };
     }
 
     return () => {
       attachTarget.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', refreshViewportMetrics);
+      observer?.disconnect();
     };
-  }, [refreshViewportMetrics, scrollContainerRef]);
+  });
 
-  useEffect(() => {
+  onSettled(() => {
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
       setMeasuredHeights((prev) => {
@@ -215,98 +185,104 @@ export const MediaMasonryGrid = memo(function MediaMasonryGrid({
         return changed ? next : prev;
       });
     });
-    resizeObserverRef.current = observer;
-    observedElementsRef.current.forEach((element) => observer.observe(element));
+    resizeObserver = observer;
+    observedElements.forEach((element) => observer.observe(element));
     return () => {
       observer.disconnect();
-      resizeObserverRef.current = null;
+      resizeObserver = null;
     };
-  }, []);
+  });
 
-  const bindMeasureRef = useCallback((itemKey: string) => {
-    return (node: HTMLDivElement | null) => {
-      const prev = observedElementsRef.current.get(itemKey);
-      if (prev && resizeObserverRef.current) {
-        resizeObserverRef.current.unobserve(prev);
+  const bindMeasureRef = (itemKey: string) => {
+    return (node: HTMLDivElement | null | undefined) => {
+      const prev = observedElements.get(itemKey);
+      if (prev && resizeObserver) {
+        resizeObserver.unobserve(prev);
       }
       if (!node) {
-        observedElementsRef.current.delete(itemKey);
+        observedElements.delete(itemKey);
         return;
       }
       node.dataset.masonryKey = itemKey;
-      observedElementsRef.current.set(itemKey, node);
-      if (resizeObserverRef.current) {
-        resizeObserverRef.current.observe(node);
+      observedElements.set(itemKey, node);
+      if (resizeObserver) {
+        resizeObserver.observe(node);
       }
     };
-  }, []);
+  };
 
-  const getEstimatedHeight = useCallback((item: Archive | Tankoubon, index: number, itemWidth: number) => {
+  const getEstimatedHeight = (item: Archive | Tankoubon, index: number, itemWidth: number) => {
     const key = getItemKey(item);
-    const measured = measuredHeights[key];
+    const measured = measuredHeights()[key];
     if (measured) return measured;
     return Math.round(itemWidth / Math.max(DEFAULT_ASPECT_RATIO, 0.05)) + DEFAULT_TEXT_HEIGHT;
-  }, [measuredHeights]);
+  };
 
-  const relativeScrollTop = Math.max(0, scrollTop - containerOffsetTop);
-  const effectiveViewportWidth = viewportWidth > 0 ? viewportWidth : containerWidth;
-  const masonry = useVirtualMasonryLayout({
-    items,
-    containerWidth,
-    scrollTop: relativeScrollTop,
-    viewportHeight,
+  const relativeScrollTop = () => Math.max(0, scrollTop() - containerOffsetTop());
+  const effectiveViewportWidth = () => (viewportWidth() > 0 ? viewportWidth() : containerWidth());
+  const masonry = useVirtualMasonryLayout<Archive | Tankoubon>({
+    items: () => props.items,
+    containerWidth: () => containerWidth(),
+    scrollTop: () => relativeScrollTop(),
+    viewportHeight: () => viewportHeight(),
     gap: ITEM_GAP_PX,
     overscan: OVERSCAN_PX,
-    getColumns: () => getColumnCount(effectiveViewportWidth),
+    getColumns: () => getColumnCount(effectiveViewportWidth()),
     getItemKey: (item) => getItemKey(item),
-    getItemHeight: getEstimatedHeight,
+    getItemHeight: (item, index, itemWidth) => getEstimatedHeight(item, index, itemWidth),
   });
 
-  const renderedItems = virtualized ? masonry.visibleItems : masonry.layoutItems;
+  const renderedItems = createMemo(() => {
+    const source = virtualized() ? masonry.visibleItems : masonry.layoutItems;
+    return [...source];
+  });
 
   return (
-    <div ref={containerRef}>
-      <div className="relative" style={{ height: `${masonry.totalHeight}px` }}>
-        {renderedItems.map((layoutItem) => {
-          const { item, index, key, top, left, width } = layoutItem;
-          const style = {
-            top: `${top}px`,
-            left: `${left}px`,
-            width: `${width}px`,
-          };
-          if (isTankoubonItem(item)) {
+    <div ref={(el) => { containerEl = el; }}>
+      <div class="relative" style={{ height: `${masonry.totalHeight}px` }}>
+        <For each={renderedItems()} keyed={(layoutItem) => layoutItem.key}>
+          {(layoutItem) => {
+            const itemKey = layoutItem().key;
+            const initialItem = layoutItem().item;
+            const style = () => ({
+              top: `${layoutItem().top}px`,
+              left: `${layoutItem().left}px`,
+              width: `${layoutItem().width}px`,
+            });
+            if (isTankoubonItem(initialItem)) {
+              return (
+                <div ref={(el) => bindMeasureRef(itemKey)(el)} class="absolute" style={style()}>
+                  <MediaTankoubonMasonryCard
+                    index={layoutItem().index}
+                    onRequestEnterSelection={handleRequestEnterSelection}
+                    onToggleTankoubonSelect={handleToggleTankoubonSelect}
+                    priorityCount={priorityCount()}
+                    selectable={selectable()}
+                    selectionMode={selectionMode()}
+                    selected={selectedTankoubonIds().has((layoutItem().item as Tankoubon).tankoubon_id)}
+                    tankoubon={layoutItem().item as Tankoubon}
+                  />
+                </div>
+              );
+            }
+
             return (
-              <div key={key} ref={bindMeasureRef(key)} className="absolute" style={style}>
-                <MediaTankoubonMasonryCard
-                  index={index}
+              <div ref={(el) => bindMeasureRef(itemKey)(el)} class="absolute" style={style()}>
+                <MediaArchiveMasonryCard
+                  archive={layoutItem().item as Archive}
+                  index={layoutItem().index}
                   onRequestEnterSelection={handleRequestEnterSelection}
-                  onToggleTankoubonSelect={handleToggleTankoubonSelect}
-                  priorityCount={priorityCount}
-                  selectable={selectable}
-                  selectionMode={selectionMode}
-                  selected={selectedTankoubonIds.has(item.tankoubon_id)}
-                  tankoubon={item}
+                  onToggleArchiveSelect={handleToggleArchiveSelect}
+                  priorityCount={priorityCount()}
+                  selectable={selectable()}
+                  selectionMode={selectionMode()}
+                  selected={selectedArchiveIds().has((layoutItem().item as Archive).arcid)}
                 />
               </div>
             );
-          }
-
-          return (
-            <div key={key} ref={bindMeasureRef(key)} className="absolute" style={style}>
-              <MediaArchiveMasonryCard
-                archive={item}
-                index={index}
-                onRequestEnterSelection={handleRequestEnterSelection}
-                onToggleArchiveSelect={handleToggleArchiveSelect}
-                priorityCount={priorityCount}
-                selectable={selectable}
-                selectionMode={selectionMode}
-                selected={selectedArchiveIds.has(item.arcid)}
-              />
-            </div>
-          );
-        })}
+          }}
+        </For>
       </div>
     </div>
   );
-});
+}

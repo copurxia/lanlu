@@ -1,29 +1,25 @@
-'use client';
-
-import { useCallback, useEffect, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { createTrackedEffect, untrack } from 'solid-js';
+import { useNavigate, useLocation } from '@solidjs/router';
 import { getStoredPath } from '@/lib/utils/navigation';
 
 export function useAppBack() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const [currentPath, setCurrentPath] = useState(pathname || '/');
+  const navigate = useNavigate();
+  const location = useLocation();
+  let currentPath = untrack(() => location.pathname) || '/';
 
-  useEffect(() => {
-    if (!pathname) return;
+  createTrackedEffect(() => {
+    const current = location.pathname;
+    if (!current) return;
     const search = typeof window !== 'undefined' ? window.location.search : '';
-    setCurrentPath(search ? `${pathname}${search}` : pathname);
-  }, [pathname]);
+    currentPath = search ? current + search : current;
+  });
 
-  return useCallback(
-    (fallback: string) => {
-      const lastPath = getStoredPath('last');
-      if (lastPath && lastPath !== currentPath) {
-        router.push(lastPath);
-        return;
-      }
-      router.push(fallback);
-    },
-    [currentPath, router]
-  );
+  return (fallback: string) => {
+    const lastPath = getStoredPath('last');
+    if (lastPath && lastPath !== currentPath) {
+      navigate(lastPath);
+      return;
+    }
+    navigate(fallback);
+  };
 }

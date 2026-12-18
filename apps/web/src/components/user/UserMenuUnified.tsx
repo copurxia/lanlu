@@ -3,45 +3,36 @@
  * @module UserMenu
  */
 
-"use client"
-
-import { useState } from "react"
-import { useRouter } from "next/navigation"
-import { useLanguage } from "@/contexts/LanguageContext"
-import { Button } from "@/components/ui/button"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Upload, User, Settings, LogOut, BookOpen } from "lucide-react"
-import { UploadDrawer } from "@/components/upload/UploadDrawer"
-import { useAuth } from "@/contexts/AuthContext"
-import { appEvents, AppEvents } from "@/lib/utils/events"
-import { UnifiedMenu, type MenuItem } from "@/components/ui/unified-menu"
+import { createSignal, Show } from "solid-js";
+import { useNavigate } from '@solidjs/router';
+import { useLanguage } from "@/contexts/LanguageContext";
+import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Upload, User, Settings, LogOut, BookOpen } from '@lucide/solid';
+import { UploadDrawer } from "@/components/upload/UploadDrawer";
+import { useAuth } from "@/contexts/AuthContext";
+import { appEvents, AppEvents } from "@/lib/utils/events";
+import { UnifiedMenu, type MenuItem } from "@/components/ui/unified-menu";
 
 export function UserMenu() {
-  const { t } = useLanguage()
-  const router = useRouter()
-  const { token, user, logout } = useAuth()
-  const [uploadDialogOpen, setUploadDialogOpen] = useState(false)
+  const { t } = useLanguage();
+  const navigate = useNavigate();
+  const auth = useAuth();
+  const [uploadDialogOpen, setUploadDialogOpen] = createSignal(false);
 
   const handleUploadComplete = (archiveId: string) => {
-    // 触发首页数据刷新事件
-    appEvents.emit(AppEvents.UPLOAD_COMPLETED, archiveId)
-  }
+    appEvents.emit(AppEvents.UPLOAD_COMPLETED, archiveId);
+  };
 
   const openUpload = () => {
-    setUploadDialogOpen(true)
-  }
+    setUploadDialogOpen(true);
+  };
 
   const goto = (href: string) => {
-    router.push(href)
-  }
+    navigate(href);
+  };
 
-  // 如果未登录，返回空内容（菜单在 Header 中已处理）
-  if (!token) {
-    return null
-  }
-
-  // 构建菜单项配置
-  const userMenuItems: MenuItem[] = [
+  const userMenuItems = (): MenuItem[] => [
     {
       id: "upload",
       label: t("upload.title"),
@@ -65,45 +56,44 @@ export function UserMenu() {
       label: t("user.logout"),
       icon: LogOut,
       danger: true,
-      onClick: logout,
+      onClick: auth.logout,
     },
-  ]
+  ];
 
-  // 处理菜单选择
   const handleSelect = (id: string) => {
     switch (id) {
       case "upload":
-        openUpload()
-        break
+        openUpload();
+        break;
       case "library":
-        goto("/library?tab=favorites")
-        break
+        goto("/library?tab=favorites");
+        break;
       case "settings":
-        goto("/settings")
-        break
+        goto("/settings");
+        break;
       case "logout":
-        logout()
-        break
+        auth.logout();
+        break;
     }
-  }
+  };
 
   return (
-    <>
+    <Show when={auth.token}>
       <UnifiedMenu
-        items={userMenuItems}
+        items={userMenuItems()}
         trigger="click"
         align="end"
-        title={user?.username || t("user.menu")}
+        title={auth.user?.username || t("user.menu")}
         onSelect={handleSelect}
         triggerElement={
-          <Button variant="ghost" className="relative h-10 w-10 rounded-full">
-            <Avatar className="h-10 w-10">
+          <Button variant="ghost" class="relative h-10 w-10 rounded-full">
+            <Avatar class="h-10 w-10">
               <AvatarImage
-                src={user?.avatarAssetId ? `/api/assets/${user.avatarAssetId}` : ""}
+                src={auth.user?.avatarAssetId ? '/api/assets/' + auth.user.avatarAssetId : ""}
                 alt={t("user.menu")}
               />
               <AvatarFallback>
-                <User className="h-5 w-5" />
+                <User class="h-5 w-5" />
               </AvatarFallback>
             </Avatar>
           </Button>
@@ -111,10 +101,10 @@ export function UserMenu() {
       />
 
       <UploadDrawer
-        open={uploadDialogOpen}
+        open={uploadDialogOpen()}
         onOpenChange={setUploadDialogOpen}
         onUploadComplete={handleUploadComplete}
       />
-    </>
-  )
+    </Show>
+  );
 }

@@ -1,6 +1,4 @@
-'use client';
-
-import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createMemo, createSignal, createTrackedEffect, For, Show } from 'solid-js';
 import { Task } from '@/types/task';
 import { TaskPoolService } from '@/lib/services/taskpool-service';
 import { Badge } from '@/components/ui/badge';
@@ -10,7 +8,7 @@ import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Spinner } from '@/components/ui/spinner';
 import { Pagination } from '@/components/ui/pagination';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useNavigate, useLocation } from '@solidjs/router';
 import {
   Play,
   Square,
@@ -20,7 +18,7 @@ import {
   PauseCircle,
   RefreshCw,
   ListTodo,
-} from 'lucide-react';
+} from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useConfirmContext } from '@/contexts/ConfirmProvider';
 import { useToast } from '@/hooks/use-toast';
@@ -57,51 +55,39 @@ function formatTimestamp(value?: string): string {
 
 function readTaskParamText(params: Record<string, unknown> | null, key: string): string | undefined {
   if (!params) return undefined;
-
   const value = params[key];
-  if (typeof value === 'string') {
-    return value;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return undefined;
 }
 
 function readTaskParamNumber(params: Record<string, unknown> | null, key: string): number | undefined {
   if (!params) return undefined;
-
   const value = params[key];
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
+    if (Number.isFinite(parsed)) return parsed;
   }
-
   return undefined;
 }
 
 function getStatusIcon(status: string) {
   switch (status.toLowerCase()) {
     case 'pending':
-      return <Clock className="w-4 h-4" />;
+      return <Clock class="w-4 h-4" />;
     case 'running':
-      return <RefreshCw className="w-4 h-4 animate-spin" />;
+      return <RefreshCw class="w-4 h-4 animate-spin" />;
     case 'waiting':
-      return <PauseCircle className="w-4 h-4" />;
+      return <PauseCircle class="w-4 h-4" />;
     case 'completed':
-      return <CheckCircle className="w-4 h-4" />;
+      return <CheckCircle class="w-4 h-4" />;
     case 'failed':
-      return <XCircle className="w-4 h-4" />;
+      return <XCircle class="w-4 h-4" />;
     case 'stopped':
-      return <PauseCircle className="w-4 h-4" />;
+      return <PauseCircle class="w-4 h-4" />;
     default:
-      return <Clock className="w-4 h-4" />;
+      return <Clock class="w-4 h-4" />;
   }
 }
 
@@ -114,13 +100,7 @@ function deriveLogModel(message: string): {
 } {
   const full = message || '';
   if (!full) {
-    return {
-      full: '',
-      preview: '',
-      lastLine: '',
-      hiddenLineCount: 0,
-      isTruncated: false,
-    };
+    return { full: '', preview: '', lastLine: '', hiddenLineCount: 0, isTruncated: false };
   }
 
   const lines = full.split('\n');
@@ -130,7 +110,7 @@ function deriveLogModel(message: string): {
   const lastLineRaw = [...lines].reverse().find((line) => line.trim().length > 0) ?? lines[lines.length - 1] ?? '';
   const lastLine =
     lastLineRaw.length > LOG_PREVIEW_LAST_LINE_MAX
-      ? `${lastLineRaw.slice(0, LOG_PREVIEW_LAST_LINE_MAX)}…`
+      ? lastLineRaw.slice(0, LOG_PREVIEW_LAST_LINE_MAX) + '…'
       : lastLineRaw;
 
   return {
@@ -158,38 +138,41 @@ interface TaskCardProps {
   onRetryTask: (taskId: number) => void;
 }
 
-const TaskCard = memo(function TaskCard({ task, t, onCancelTask, onRetryTask }: TaskCardProps) {
-  const [logExpanded, setLogExpanded] = useState(false);
+function TaskCard(props: TaskCardProps) {
+  const task = () => props.task;
+  const [logExpanded, setLogExpanded] = createSignal(false);
 
-  useEffect(() => {
-    setLogExpanded(false);
-  }, [task.id]);
+  createTrackedEffect(() => {
+    const taskId = task().id;
+    if (taskId !== undefined) setLogExpanded(false);
+  });
 
-  const logModel = useMemo(() => deriveLogModel(task.message || ''), [task.message]);
-  const formattedCreatedAt = useMemo(() => formatTimestamp(task.createdAt), [task.createdAt]);
-  const formattedStartedAt = useMemo(() => formatTimestamp(task.startedAt), [task.startedAt]);
-  const formattedCompletedAt = useMemo(() => formatTimestamp(task.completedAt), [task.completedAt]);
-  const formattedTimeoutAt = useMemo(() => formatTimestamp(task.timeoutAt), [task.timeoutAt]);
-  const formattedResult = useMemo(() => prettyPrintResult(task.result), [task.result]);
+  const logModel = createMemo(() => deriveLogModel(task().message || ''));
+  const formattedCreatedAt = createMemo(() => formatTimestamp(task().createdAt));
+  const formattedStartedAt = createMemo(() => formatTimestamp(task().startedAt));
+  const formattedCompletedAt = createMemo(() => formatTimestamp(task().completedAt));
+  const formattedTimeoutAt = createMemo(() => formatTimestamp(task().timeoutAt));
+  const formattedResult = createMemo(() => prettyPrintResult(task().result));
 
-  const taskParams = useMemo(() => {
-    if (!['upload', 'asset_upload', 'upload_process', 'asset_upload_process', 'download_url'].includes(task.taskType)) {
+  const taskParams = createMemo(() => {
+    if (!['upload', 'asset_upload', 'upload_process', 'asset_upload_process', 'download_url'].includes(task().taskType)) {
       return null;
     }
-    return TaskPoolService.parseTaskParameters(task.parameters);
-  }, [task.parameters, task.taskType]);
-  const taskUrl = readTaskParamText(taskParams, 'url');
-  const taskFilename = readTaskParamText(taskParams, 'filename');
-  const taskFileSize = readTaskParamNumber(taskParams, 'filesize');
-  const taskTotalChunks = readTaskParamNumber(taskParams, 'total_chunks');
-  const taskChunkSize = readTaskParamNumber(taskParams, 'chunk_size');
-  const taskTitle = readTaskParamText(taskParams, 'title');
-  const taskTags = readTaskParamText(taskParams, 'tags');
-  const taskSummary = readTaskParamText(taskParams, 'summary');
-  const taskCategory = readTaskParamText(taskParams, 'category_id') ?? readTaskParamText(taskParams, 'categoryId');
+    return TaskPoolService.parseTaskParameters(task().parameters);
+  });
+  const taskUrl = () => readTaskParamText(taskParams(), 'url');
+  const taskFilename = () => readTaskParamText(taskParams(), 'filename');
+  const taskFileSize = () => readTaskParamNumber(taskParams(), 'filesize');
+  const taskTotalChunks = () => readTaskParamNumber(taskParams(), 'total_chunks');
+  const taskChunkSize = () => readTaskParamNumber(taskParams(), 'chunk_size');
+  const taskTitle = () => readTaskParamText(taskParams(), 'title');
+  const taskTags = () => readTaskParamText(taskParams(), 'tags');
+  const taskSummary = () => readTaskParamText(taskParams(), 'summary');
+  const taskCategory = () =>
+    readTaskParamText(taskParams(), 'category_id') ?? readTaskParamText(taskParams(), 'categoryId');
 
-  const statusAction = useMemo(() => {
-    switch (task.status.toLowerCase()) {
+  const statusAction = () => {
+    switch (task().status.toLowerCase()) {
       case 'pending':
       case 'running':
       case 'waiting':
@@ -197,11 +180,11 @@ const TaskCard = memo(function TaskCard({ task, t, onCancelTask, onRetryTask }: 
           <Button
             size="sm"
             variant="outline"
-            onClick={() => onCancelTask(task.id)}
-            className="flex items-center space-x-1 text-red-600 hover:text-red-700"
+            onClick={() => props.onCancelTask(task().id)}
+            class="flex items-center space-x-1 text-red-600 hover:text-red-700"
           >
-            <Square className="w-3 h-3" />
-            <span>{t('settings.taskManagement.cancel')}</span>
+            <Square class="w-3 h-3" />
+            <span>{props.t('settings.taskManagement.cancel')}</span>
           </Button>
         );
       case 'failed':
@@ -210,263 +193,253 @@ const TaskCard = memo(function TaskCard({ task, t, onCancelTask, onRetryTask }: 
           <Button
             size="sm"
             variant="outline"
-            onClick={() => onRetryTask(task.id)}
-            className="flex items-center space-x-1 text-blue-600 hover:text-blue-700"
+            onClick={() => props.onRetryTask(task().id)}
+            class="flex items-center space-x-1 text-blue-600 hover:text-blue-700"
           >
-            <Play className="w-3 h-3" />
-            <span>{t('settings.taskManagement.retry')}</span>
+            <Play class="w-3 h-3" />
+            <span>{props.t('settings.taskManagement.retry')}</span>
           </Button>
         );
       default:
         return null;
     }
-  }, [onCancelTask, onRetryTask, t, task.id, task.status]);
+  };
 
   return (
-    <Card className="w-full">
-      <CardHeader className="pb-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2 min-w-0">
-            <CardTitle className="text-base truncate min-w-0">{task.name}</CardTitle>
-            <Badge className={TaskPoolService.getStatusColor(task.status)} variant="secondary">
-              <div className="flex items-center gap-1 whitespace-nowrap">
-                {getStatusIcon(task.status)}
-                <span>{TaskPoolService.getStatusLabel(task.status, t)}</span>
+    <Card class="w-full">
+      <CardHeader class="pb-3">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex items-center gap-2 min-w-0">
+            <CardTitle class="text-base truncate min-w-0">{task().name}</CardTitle>
+            <Badge class={TaskPoolService.getStatusColor(task().status)} variant="secondary">
+              <div class="flex items-center gap-1 whitespace-nowrap">
+                {getStatusIcon(task().status)}
+                <span>{TaskPoolService.getStatusLabel(task().status, props.t)}</span>
               </div>
             </Badge>
-            {task.phase && (
-              <Badge variant="outline" className="whitespace-nowrap">
-                {task.phase}
+            <Show when={task().phase}>
+              <Badge variant="outline" class="whitespace-nowrap">
+                {task().phase}
               </Badge>
-            )}
+            </Show>
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <Badge variant="outline" className="font-mono text-xs whitespace-nowrap">
-              Job #{task.id}
+          <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+            <Badge variant="outline" class="font-mono text-xs whitespace-nowrap">
+              Job #{task().id}
             </Badge>
-            <Badge className={TaskPoolService.getPriorityColor(task.priority)} title={`P${task.priority}`}>
-              P{task.priority}
+            <Badge class={TaskPoolService.getPriorityColor(task().priority)} title={'P' + task().priority}>
+              P{task().priority}
             </Badge>
-            <Badge className={TaskPoolService.getTaskTypeColor(task.taskType)} variant="secondary">
-              {TaskPoolService.getTaskTypeLabel(task.taskType)}
+            <Badge class={TaskPoolService.getTaskTypeColor(task().taskType)} variant="secondary">
+              {TaskPoolService.getTaskTypeLabel(task().taskType)}
             </Badge>
-            {task.triggerSource && (
-              <Badge variant="outline" className="whitespace-nowrap">
-                {TaskPoolService.getTriggerSourceLabel(task.triggerSource)}
+            <Show when={task().triggerSource}>
+              <Badge variant="outline" class="whitespace-nowrap">
+                {TaskPoolService.getTriggerSourceLabel(task().triggerSource)}
               </Badge>
-            )}
-            {statusAction}
+            </Show>
+            {statusAction()}
           </div>
         </div>
-        {task.groupId && (
-          <div className="mt-2">
-            <Badge variant="secondary" className="text-xs">
-              Group: {task.groupId}
+        <Show when={task().groupId}>
+          <div class="mt-2">
+            <Badge variant="secondary" class="text-xs">
+              Group: {task().groupId}
             </Badge>
           </div>
-        )}
+        </Show>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-sm">
-            <span>{t('settings.taskManagement.progress')}</span>
-            <span>{task.progress}%</span>
+      <CardContent class="space-y-3">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between text-sm">
+            <span>{props.t('settings.taskManagement.progress')}</span>
+            <span>{task().progress}%</span>
           </div>
-          <Progress value={task.progress} className="w-full" />
+          <Progress value={task().progress} class="w-full" />
         </div>
 
-        {!!task.message && (
-          <div className="text-sm text-muted-foreground">
-            <strong>{t('settings.taskManagement.latestLog')}:</strong> {logModel.lastLine}
-            {task.waitingReason && (
-              <div className="mt-1 text-xs">
-                Waiting: {task.waitingReason}
+        <Show when={!!task().message}>
+          <div class="text-sm text-muted-foreground">
+            <strong>{props.t('settings.taskManagement.latestLog')}:</strong> {logModel().lastLine}
+            <Show when={task().waitingReason}>
+              <div class="mt-1 text-xs">
+                Waiting: {task().waitingReason}
               </div>
-            )}
-            <div className="mt-1 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs max-h-28 overflow-y-auto whitespace-pre-wrap">
-              {logExpanded ? logModel.full : logModel.preview}
+            </Show>
+            <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs max-h-28 overflow-y-auto whitespace-pre-wrap">
+              {logExpanded() ? logModel().full : logModel().preview}
             </div>
-            {logModel.isTruncated && (
-              <div className="mt-2">
+            <Show when={logModel().isTruncated}>
+              <div class="mt-2">
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-xs"
+                  class="h-6 px-2 text-xs"
                   onClick={() => setLogExpanded((prev) => !prev)}
                 >
-                  {logExpanded
-                    ? t('common.collapse')
-                    : `${t('common.expand')} (${logModel.hiddenLineCount} lines hidden)`}
+                  {logExpanded()
+                    ? props.t('common.collapse')
+                    : props.t('common.expand') + ' (' + logModel().hiddenLineCount + ' lines hidden)'}
                 </Button>
               </div>
-            )}
+            </Show>
           </div>
-        )}
+        </Show>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm text-muted-foreground">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm text-muted-foreground">
           <div>
-            <strong>{t('settings.taskManagement.createdAt')}:</strong>
+            <strong>{props.t('settings.taskManagement.createdAt')}:</strong>
             <br />
-            {formattedCreatedAt}
+            {formattedCreatedAt()}
           </div>
-          {task.startedAt && (
+          <Show when={task().startedAt}>
             <div>
-              <strong>{t('settings.taskManagement.startedAt')}:</strong>
+              <strong>{props.t('settings.taskManagement.startedAt')}:</strong>
               <br />
-              {formattedStartedAt}
+              {formattedStartedAt()}
             </div>
-          )}
-          {task.completedAt && (
+          </Show>
+          <Show when={task().completedAt}>
             <div>
-              <strong>{t('settings.taskManagement.completedAt')}:</strong>
+              <strong>{props.t('settings.taskManagement.completedAt')}:</strong>
               <br />
-              {formattedCompletedAt}
+              {formattedCompletedAt()}
             </div>
-          )}
-          {task.timeoutAt && (
-            <div className="md:col-span-3">
-              <strong>{t('settings.taskManagement.timeoutAt')}:</strong>
+          </Show>
+          <Show when={task().timeoutAt}>
+            <div class="md:col-span-3">
+              <strong>{props.t('settings.taskManagement.timeoutAt')}:</strong>
               <br />
-              {formattedTimeoutAt}
+              {formattedTimeoutAt()}
             </div>
-          )}
+          </Show>
         </div>
 
-        {task.pluginNamespace && (
-          <div className="text-sm">
-            <strong>{t('settings.taskManagement.plugin')}:</strong> {task.pluginNamespace}
+        <Show when={task().pluginNamespace}>
+          <div class="text-sm">
+            <strong>{props.t('settings.taskManagement.plugin')}:</strong> {task().pluginNamespace}
           </div>
-        )}
+        </Show>
 
-        {(task.status === 'completed' || task.status === 'failed') && task.result && (
-          <div className="text-sm">
-            <strong>{t('settings.taskManagement.result')}:</strong>
-            <div className="mt-1 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs max-h-20 overflow-y-auto overflow-x-auto whitespace-pre-wrap font-mono">
-              {formattedResult}
+        <Show when={(task().status === 'completed' || task().status === 'failed') && task().result}>
+          <div class="text-sm">
+            <strong>{props.t('settings.taskManagement.result')}:</strong>
+            <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs max-h-20 overflow-y-auto overflow-x-auto whitespace-pre-wrap font-mono">
+              {formattedResult()}
             </div>
           </div>
-        )}
+        </Show>
 
-        {taskParams && (
-          <div className="text-sm border-t pt-3">
-            <strong>{t('settings.taskManagement.taskDetails')}:</strong>
-            <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-              {taskUrl && (
-                <div className="md:col-span-2 break-all">
-                  <strong>{t('settings.taskManagement.url')}:</strong> {taskUrl}
+        <Show when={taskParams()}>
+          <div class="text-sm border-t pt-3">
+            <strong>{props.t('settings.taskManagement.taskDetails')}:</strong>
+            <div class="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+              <Show when={taskUrl()}>
+                <div class="md:col-span-2 break-all">
+                  <strong>{props.t('settings.taskManagement.url')}:</strong> {taskUrl()}
                 </div>
-              )}
-              {taskFilename && (
-                <div className="md:col-span-2">
-                  <strong>{t('settings.taskManagement.filename')}:</strong> {taskFilename}
+              </Show>
+              <Show when={taskFilename()}>
+                <div class="md:col-span-2">
+                  <strong>{props.t('settings.taskManagement.filename')}:</strong> {taskFilename()}
                 </div>
-              )}
-              {taskFileSize !== undefined && (
+              </Show>
+              <Show when={taskFileSize() !== undefined}>
                 <div>
-                  <strong>{t('settings.taskManagement.fileSize')}:</strong> {TaskPoolService.formatFileSize(taskFileSize)}
+                  <strong>{props.t('settings.taskManagement.fileSize')}:</strong> {TaskPoolService.formatFileSize(taskFileSize()!)}
                 </div>
-              )}
-              {taskTotalChunks !== undefined && (
+              </Show>
+              <Show when={taskTotalChunks() !== undefined}>
                 <div>
-                  <strong>{t('settings.taskManagement.chunkCount')}:</strong> {taskTotalChunks}
+                  <strong>{props.t('settings.taskManagement.chunkCount')}:</strong> {taskTotalChunks()}
                 </div>
-              )}
-              {taskChunkSize !== undefined && (
+              </Show>
+              <Show when={taskChunkSize() !== undefined}>
                 <div>
-                  <strong>{t('settings.taskManagement.chunkSize')}:</strong> {TaskPoolService.formatFileSize(taskChunkSize)}
+                  <strong>{props.t('settings.taskManagement.chunkSize')}:</strong> {TaskPoolService.formatFileSize(taskChunkSize()!)}
                 </div>
-              )}
-              {taskTitle && taskTitle !== taskFilename && (
-                <div className="md:col-span-2">
-                  <strong>{t('settings.taskManagement.title')}:</strong> {taskTitle}
+              </Show>
+              <Show when={taskTitle() && taskTitle() !== taskFilename()}>
+                <div class="md:col-span-2">
+                  <strong>{props.t('settings.taskManagement.title')}:</strong> {taskTitle()}
                 </div>
-              )}
-              {taskTags && (
-                <div className="md:col-span-2">
-                  <strong>{t('settings.taskManagement.tags')}:</strong> {taskTags}
+              </Show>
+              <Show when={taskTags()}>
+                <div class="md:col-span-2">
+                  <strong>{props.t('settings.taskManagement.tags')}:</strong> {taskTags()}
                 </div>
-              )}
-              {taskSummary && (
-                <div className="md:col-span-2">
-                  <strong>{t('settings.taskManagement.summary')}:</strong> {taskSummary}
+              </Show>
+              <Show when={taskSummary()}>
+                <div class="md:col-span-2">
+                  <strong>{props.t('settings.taskManagement.summary')}:</strong> {taskSummary()}
                 </div>
-              )}
-              {taskCategory && (
-                <div className="md:col-span-2">
-                  <strong>{t('settings.taskManagement.category')}:</strong> {taskCategory}
+              </Show>
+              <Show when={taskCategory()}>
+                <div class="md:col-span-2">
+                  <strong>{props.t('settings.taskManagement.category')}:</strong> {taskCategory()}
                 </div>
-              )}
+              </Show>
             </div>
           </div>
-        )}
+        </Show>
       </CardContent>
     </Card>
   );
-}, (prev, next) => {
-  return (
-    prev.task === next.task &&
-    prev.t === next.t &&
-    prev.onCancelTask === next.onCancelTask &&
-    prev.onRetryTask === next.onRetryTask
-  );
-});
+}
 
 interface TaskListProps {
-  className?: string;
+  class?: string;
   refreshToken?: number;
 }
 
-export function TaskList({ className, refreshToken }: TaskListProps) {
+export function TaskList(props: TaskListProps) {
   const { t } = useLanguage();
   const { confirm } = useConfirmContext();
   const { success: showSuccess } = useToast();
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [updating, setUpdating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const hasLoadedOnceRef = useRef(false);
-  const previousStreamStateRef = useRef<{ filter: AllowedFilter; page: number; refreshKey: string } | null>(null);
-  const [localRefreshKey, setLocalRefreshKey] = useState(0);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const searchParams = () => new URLSearchParams(location.search);
+  const [tasks, setTasks] = createSignal<Task[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [refreshing, setRefreshing] = createSignal(false);
+  const [updating, setUpdating] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  let hasLoadedOnceRef = false;
+  let previousStreamStateRef: { filter: AllowedFilter; page: number; refreshKey: string } | null = null;
+  const [localRefreshKey, setLocalRefreshKey] = createSignal(0);
 
-  const [pageSize] = useState(10);
-  const [totalPages, setTotalPages] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [totalAll, setTotalAll] = useState<number | null>(null);
-  const currentPage = useMemo(() => normalizePageIndex(searchParams.get('page')), [searchParams]);
-  const activeFilter = useMemo(() => normalizeFilter(searchParams.get('tab')), [searchParams]);
-  const refreshKey = useMemo(
-    () => `${refreshToken ?? 0}:${localRefreshKey}`,
-    [localRefreshKey, refreshToken]
-  );
+  const [pageSize] = createSignal(10);
+  const [totalPages, setTotalPages] = createSignal(0);
+  const [total, setTotal] = createSignal(0);
+  const [totalAll, setTotalAll] = createSignal<number | null>(null);
+  const currentPage = createMemo(() => normalizePageIndex(searchParams().get('page')));
+  const activeFilter = createMemo(() => normalizeFilter(searchParams().get('tab')));
+  const refreshKey = createMemo(() => (props.refreshToken ?? 0) + ':' + localRefreshKey());
 
-  const updateUrl = useCallback(
-    (nextFilter: AllowedFilter, nextPageIndex: number) => {
-      const params = new URLSearchParams(searchParams.toString());
-      params.set('tab', nextFilter);
-      params.set('page', String(nextPageIndex + 1));
+  const updateUrl = (nextFilter: AllowedFilter, nextPageIndex: number) => {
+    const params = new URLSearchParams(searchParams().toString());
+    params.set('tab', nextFilter);
+    params.set('page', String(nextPageIndex + 1));
 
-      const nextQuery = params.toString();
-      const currentQuery = searchParams.toString();
-      if (nextQuery === currentQuery) return;
+    const nextQuery = params.toString();
+    const currentQuery = searchParams().toString();
+    if (nextQuery === currentQuery) return;
 
-      router.replace(`${pathname}?${nextQuery}`, { scroll: false });
-    },
-    [pathname, router, searchParams]
-  );
+    navigate(location.pathname + '?' + nextQuery, { replace: true, scroll: false });
+  };
 
-  useEffect(() => {
-    const previousStreamState = previousStreamStateRef.current;
-    const isInitialLoad = !hasLoadedOnceRef.current;
+  createTrackedEffect(() => {
+    const filter = activeFilter();
+    const page = currentPage();
+    const key = refreshKey();
+    const previousStreamState = previousStreamStateRef;
+    const isInitialLoad = !hasLoadedOnceRef;
     const isQueryChange =
       previousStreamState !== null &&
-      (previousStreamState.filter !== activeFilter || previousStreamState.page !== currentPage);
+      (previousStreamState.filter !== filter || previousStreamState.page !== page);
     const isManualRefresh =
-      previousStreamState !== null && !isQueryChange && previousStreamState.refreshKey !== refreshKey;
-    previousStreamStateRef.current = { filter: activeFilter, page: currentPage, refreshKey };
+      previousStreamState !== null && !isQueryChange && previousStreamState.refreshKey !== key;
+    previousStreamStateRef = { filter, page, refreshKey: key };
 
     setError(null);
     if (isInitialLoad) {
@@ -480,15 +453,15 @@ export function TaskList({ className, refreshToken }: TaskListProps) {
     let closed = false;
     const unsubscribe = TaskPoolService.subscribeTaskList(
       {
-        page: currentPage + 1,
-        pageSize,
-        status: activeFilter !== 'all' ? activeFilter : undefined,
+        page: page + 1,
+        pageSize: pageSize(),
+        status: filter !== 'all' ? filter : undefined,
       },
       {
         onTasks: (result) => {
           if (closed) return;
 
-          hasLoadedOnceRef.current = true;
+          hasLoadedOnceRef = true;
           setError(null);
           setTasks(Array.isArray(result.tasks) ? result.tasks : []);
           setTotal(typeof result.total === 'number' ? result.total : 0);
@@ -498,20 +471,20 @@ export function TaskList({ className, refreshToken }: TaskListProps) {
           setRefreshing(false);
           setUpdating(false);
 
-          if (result.totalPages > 0 && currentPage > result.totalPages - 1) {
-            updateUrl(activeFilter, result.totalPages - 1);
+          if (result.totalPages > 0 && page > result.totalPages - 1) {
+            updateUrl(filter, result.totalPages - 1);
             return;
           }
 
-          if (result.totalPages === 0 && currentPage !== 0) {
-            updateUrl(activeFilter, 0);
+          if (result.totalPages === 0 && page !== 0) {
+            updateUrl(filter, 0);
           }
         },
         onError: (streamError) => {
           if (closed) return;
           console.warn('Task list stream error:', streamError);
 
-          if (!hasLoadedOnceRef.current) {
+          if (!hasLoadedOnceRef) {
             setError(streamError.message || 'Failed to connect task stream');
             setLoading(false);
             setRefreshing(false);
@@ -525,158 +498,161 @@ export function TaskList({ className, refreshToken }: TaskListProps) {
       closed = true;
       unsubscribe();
     };
-  }, [activeFilter, currentPage, pageSize, refreshKey, updateUrl]);
+  });
 
-  const handleRefresh = useCallback(() => {
+  const handleRefresh = () => {
     setLocalRefreshKey((prev) => prev + 1);
-  }, []);
+  };
 
-  const handleCancelTask = useCallback(
-    async (taskId: number) => {
-      const confirmed = await confirm({
-        title: t('settings.taskManagement.confirmCancel'),
-        description: '',
-        confirmText: t('common.yes'),
-        cancelText: t('common.no'),
-        variant: 'destructive',
-      });
+  const handleCancelTask = async (taskId: number) => {
+    const confirmed = await confirm({
+      title: t('settings.taskManagement.confirmCancel'),
+      description: '',
+      confirmText: t('common.yes'),
+      cancelText: t('common.no'),
+      variant: 'destructive',
+    });
 
-      if (!confirmed) return;
+    if (!confirmed) return;
 
-      try {
-        const ok = await TaskPoolService.cancelTask(taskId);
-        if (ok) {
-          handleRefresh();
-          showSuccess(t('settings.taskManagement.canceled'));
-        } else {
-          setError(t('settings.taskManagement.failedToCancel'));
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : t('settings.taskManagement.failedToCancel'));
+    try {
+      const ok = await TaskPoolService.cancelTask(taskId);
+      if (ok) {
+        handleRefresh();
+        showSuccess(t('settings.taskManagement.canceled'));
+      } else {
+        setError(t('settings.taskManagement.failedToCancel'));
       }
-    },
-    [confirm, handleRefresh, showSuccess, t]
-  );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('settings.taskManagement.failedToCancel'));
+    }
+  };
 
-  const handleRetryTask = useCallback(
-    async (taskId: number) => {
-      try {
-        const result = await TaskPoolService.retryTask(taskId);
-        if (result.success) {
-          handleRefresh();
-        } else {
-          setError(t('settings.taskManagement.failedToRetry'));
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : t('settings.taskManagement.failedToRetry'));
+  const handleRetryTask = async (taskId: number) => {
+    try {
+      const result = await TaskPoolService.retryTask(taskId);
+      if (result.success) {
+        handleRefresh();
+      } else {
+        setError(t('settings.taskManagement.failedToRetry'));
       }
-    },
-    [handleRefresh, t]
-  );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('settings.taskManagement.failedToRetry'));
+    }
+  };
 
   const handleFilterChange = (value: string) => {
     const nextFilter = normalizeFilter(value);
-    if (nextFilter === activeFilter && currentPage === 0) return;
+    if (nextFilter === activeFilter() && currentPage() === 0) return;
     setUpdating(true);
     updateUrl(nextFilter, 0);
   };
 
   const handlePageChange = (page: number) => {
-    if (page === currentPage) return;
+    if (page === currentPage()) return;
     setUpdating(true);
-    updateUrl(activeFilter, page);
+    updateUrl(activeFilter(), page);
   };
 
-  if (loading && tasks.length === 0) {
-    return (
-      <div className="flex items-center justify-center py-8">
-        <Spinner size="lg" />
-        <span className="ml-2">{t('common.loading')}</span>
-      </div>
-    );
-  }
-
   return (
-    <div className={`space-y-6 ${className || ''}`}>
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-md">
-          <p className="text-sm">{error}</p>
+    <Show
+      when={!(loading() && tasks().length === 0)}
+      fallback={
+        <div class="flex items-center justify-center py-8">
+          <Spinner size="lg" />
+          <span class="ml-2">{t('common.loading')}</span>
         </div>
-      )}
-
-      <div className="flex items-center justify-between gap-3">
-        <Tabs value={activeFilter} onValueChange={handleFilterChange} className="flex-1 min-w-0">
-          <TabsList className="flex w-full justify-start overflow-x-auto">
-            <TabsTrigger value="all" className="flex items-center gap-2 flex-none px-2 sm:px-3">
-              <span className="whitespace-nowrap">{t('settings.taskManagement.all')}</span>
-              <Badge variant="secondary" className="text-xs px-1.5 py-0.5 min-w-5 h-5 flex items-center justify-center">
-                {totalAll ?? total}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value="pending" className="flex items-center gap-2 flex-none px-2 sm:px-3">
-              <Clock className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">{t('settings.taskManagement.pending')}</span>
-            </TabsTrigger>
-            <TabsTrigger value="running" className="flex items-center gap-2 flex-none px-2 sm:px-3">
-              <RefreshCw className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">{t('settings.taskManagement.running')}</span>
-            </TabsTrigger>
-            <TabsTrigger value="waiting" className="flex items-center gap-2 flex-none px-2 sm:px-3">
-              <PauseCircle className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">等待中</span>
-            </TabsTrigger>
-            <TabsTrigger value="completed" className="flex items-center gap-2 flex-none px-2 sm:px-3">
-              <CheckCircle className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">{t('settings.taskManagement.completed')}</span>
-            </TabsTrigger>
-            <TabsTrigger value="failed" className="flex items-center gap-2 flex-none px-2 sm:px-3">
-              <XCircle className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">{t('settings.taskManagement.failed')}</span>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {(updating || refreshing) && (
-          <div className="shrink-0 flex items-center text-muted-foreground">
-            <Spinner size="sm" />
+      }
+    >
+      <div class={'space-y-6 ' + (props.class ?? '')}>
+        <Show when={error()}>
+          <div class="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-md">
+            <p class="text-sm">{error()}</p>
           </div>
-        )}
-      </div>
+        </Show>
 
-      {tasks.length > 0 ? (
-        <div className="space-y-4">
-          {tasks.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              t={t as TranslateFn}
-              onCancelTask={handleCancelTask}
-              onRetryTask={handleRetryTask}
-            />
-          ))}
-        </div>
-      ) : (
-        <Card>
-          <CardContent className="py-12">
-            <div className="text-center">
-              <ListTodo className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-semibold text-muted-foreground mb-2">
-                {t('settings.taskManagement.noTasks')}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {activeFilter === 'all' ? t('settings.taskManagement.noTasksAll') : t('settings.taskManagement.noTasksFiltered')}
-              </p>
+        <div class="flex items-center justify-between gap-3">
+          <Tabs value={activeFilter()} onValueChange={handleFilterChange} class="flex-1 min-w-0">
+            <TabsList class="flex w-full justify-start overflow-x-auto">
+              <TabsTrigger value="all" class="flex items-center gap-2 flex-none px-2 sm:px-3">
+                <span class="whitespace-nowrap">{t('settings.taskManagement.all')}</span>
+                <Badge variant="secondary" class="text-xs px-1.5 py-0.5 min-w-5 h-5 flex items-center justify-center">
+                  {totalAll() ?? total()}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="pending" class="flex items-center gap-2 flex-none px-2 sm:px-3">
+                <Clock class="w-4 h-4 shrink-0" />
+                <span class="whitespace-nowrap">{t('settings.taskManagement.pending')}</span>
+              </TabsTrigger>
+              <TabsTrigger value="running" class="flex items-center gap-2 flex-none px-2 sm:px-3">
+                <RefreshCw class="w-4 h-4 shrink-0" />
+                <span class="whitespace-nowrap">{t('settings.taskManagement.running')}</span>
+              </TabsTrigger>
+              <TabsTrigger value="waiting" class="flex items-center gap-2 flex-none px-2 sm:px-3">
+                <PauseCircle class="w-4 h-4 shrink-0" />
+                <span class="whitespace-nowrap">等待中</span>
+              </TabsTrigger>
+              <TabsTrigger value="completed" class="flex items-center gap-2 flex-none px-2 sm:px-3">
+                <CheckCircle class="w-4 h-4 shrink-0" />
+                <span class="whitespace-nowrap">{t('settings.taskManagement.completed')}</span>
+              </TabsTrigger>
+              <TabsTrigger value="failed" class="flex items-center gap-2 flex-none px-2 sm:px-3">
+                <XCircle class="w-4 h-4 shrink-0" />
+                <span class="whitespace-nowrap">{t('settings.taskManagement.failed')}</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <Show when={updating() || refreshing()}>
+            <div class="shrink-0 flex items-center text-muted-foreground">
+              <Spinner size="sm" />
             </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {totalPages > 0 && (
-        <div className="flex items-center justify-between">
-          <p className="text-sm text-muted-foreground">{t('settings.taskManagement.totalTasks', { count: total })}</p>
-          <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={handlePageChange} />
+          </Show>
         </div>
-      )}
-    </div>
+
+        <Show
+          when={tasks().length > 0}
+          fallback={
+            <Card>
+              <CardContent class="py-12">
+                <div class="text-center">
+                  <ListTodo class="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                  <h3 class="text-lg font-semibold text-muted-foreground mb-2">
+                    {t('settings.taskManagement.noTasks')}
+                  </h3>
+                  <p class="text-sm text-muted-foreground">
+                    {activeFilter() === 'all'
+                      ? t('settings.taskManagement.noTasksAll')
+                      : t('settings.taskManagement.noTasksFiltered')}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          }
+        >
+          <div class="space-y-4">
+            <For each={tasks()}>
+              {(task) => (
+                <TaskCard
+                  task={task}
+                  t={t as TranslateFn}
+                  onCancelTask={handleCancelTask}
+                  onRetryTask={handleRetryTask}
+                />
+              )}
+            </For>
+          </div>
+        </Show>
+
+        <Show when={totalPages() > 0}>
+          <div class="flex items-center justify-between">
+            <p class="text-sm text-muted-foreground">
+              {t('settings.taskManagement.totalTasks', { count: total() })}
+            </p>
+            <Pagination currentPage={currentPage()} totalPages={totalPages()} onPageChange={handlePageChange} />
+          </div>
+        </Show>
+      </div>
+    </Show>
   );
 }

@@ -1,15 +1,13 @@
-'use client';
-
-import { useState } from 'react';
+import { createSignal } from 'solid-js';
 import { TaskList } from '@/components/tasks/TaskList';
-import { ListTodo, RefreshCw } from 'lucide-react';
+import { ListTodo, RefreshCw } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Button } from '@/components/ui/button';
 import { SettingsPageWrapper } from '@/components/settings/SettingsPageWrapper';
 
 export default function SettingsTasksPage() {
   const { t } = useLanguage();
-  const [refreshKey, setRefreshKey] = useState(0);
+  const [refreshKey, setRefreshKey] = createSignal(0);
 
   const handleRefresh = () => {
     setRefreshKey(prev => prev + 1);
@@ -21,18 +19,18 @@ export default function SettingsTasksPage() {
         variant="outline"
         size="icon"
         onClick={handleRefresh}
-        className="sm:hidden shrink-0"
+        class="sm:hidden shrink-0"
         aria-label={t('common.refresh')}
         title={t('common.refresh')}
       >
-        <RefreshCw className="w-4 h-4" />
+        <RefreshCw class="w-4 h-4" />
       </Button>
       <Button
         variant="outline"
         onClick={handleRefresh}
-        className="hidden sm:inline-flex items-center space-x-2 shrink-0"
+        class="hidden sm:inline-flex items-center space-x-2 shrink-0"
       >
-        <RefreshCw className="w-4 h-4" />
+        <RefreshCw class="w-4 h-4" />
         <span>{t('common.refresh')}</span>
       </Button>
     </>
@@ -42,12 +40,12 @@ export default function SettingsTasksPage() {
     <SettingsPageWrapper
       title={t('settings.tasks')}
       description={t('settings.tasksDescription')}
-      icon={<ListTodo className="w-5 h-5" />}
+      icon={<ListTodo class="w-5 h-5" />}
       requireAuth
       requireAdmin
       actions={actions}
     >
-      <TaskList refreshToken={refreshKey} />
+      <TaskList refreshToken={refreshKey()} />
     </SettingsPageWrapper>
   );
 }

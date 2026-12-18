@@ -1,6 +1,4 @@
-'use client';
-
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { createMemo, createSignal, createTrackedEffect, For, Show } from 'solid-js';
 import { Card, CardContent, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, Search, Edit2, Trash2, Play, FolderOpen, ChevronUp, ChevronDown } from 'lucide-react';
+import { Plus, Search, Edit2, Trash2, Play, FolderOpen, ChevronUp, ChevronDown } from '@lucide/solid';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { CategoryService, type Category, type CategoryCreateRequest, type CategoryUpdateRequest } from '@/lib/services/category-service';
@@ -22,22 +20,22 @@ import { extractApiError } from '@/lib/utils/api-utils';
 
 export default function CategoriesSettingsPage() {
   const { t } = useLanguage();
-  const { user, isAuthenticated } = useAuth();
+  const auth = useAuth();
   const { success, error: showError } = useToast();
   const { confirm } = useConfirmContext();
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = createSignal(false);
 
   // Categories list
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const [categories, setCategories] = createSignal<Category[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = createSignal(false);
 
   // Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [enabledFilter, setEnabledFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = createSignal('');
+  const [enabledFilter, setEnabledFilter] = createSignal<string>('all');
 
   // Create form
-  const [createForm, setCreateForm] = useState<CategoryCreateRequest>({
+  const [createForm, setCreateForm] = createSignal<CategoryCreateRequest>({
     name: '',
     scan_path: '',
     description: '',
@@ -47,78 +45,85 @@ export default function CategoriesSettingsPage() {
   });
 
   // Create dialog
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = createSignal(false);
 
   // Edit dialog
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
-  const [editForm, setEditForm] = useState<CategoryUpdateRequest>({});
+  const [editDialogOpen, setEditDialogOpen] = createSignal(false);
+  const [editingCategory, setEditingCategory] = createSignal<Category | null>(null);
+  const [editForm, setEditForm] = createSignal<CategoryUpdateRequest>({});
 
   // Metadata plugins
-  const [metadataPlugins, setMetadataPlugins] = useState<Plugin[]>([]);
+  const [metadataPlugins, setMetadataPlugins] = createSignal<Plugin[]>([]);
 
   // Check if current user is admin
-  const isAdmin = useMemo(() => {
-    return isAuthenticated && user?.isAdmin === true;
-  }, [isAuthenticated, user?.isAdmin]);
+  const isAdmin = createMemo(() => {
+    return auth.isAuthenticated && auth.user?.isAdmin === true;
+  });
 
   const getErrorMessage = (error: unknown, fallback: string) => extractApiError(error, fallback);
 
   // Load categories
-  const loadCategories = async () => {
-    if (!isAuthenticated) return;
+  const loadCategories = async (isCancelled?: () => boolean) => {
+    if (!auth.isAuthenticated) return;
     setCategoriesLoading(true);
     try {
       const cats = await CategoryService.getAllCategoriesAdmin();
+      if (isCancelled?.()) return;
       // Apply filters
       let filtered = cats;
-      if (searchQuery) {
-        const query = searchQuery.toLowerCase();
+      const currentQuery = searchQuery();
+      if (currentQuery) {
+        const query = currentQuery.toLowerCase();
         filtered = filtered.filter(cat =>
           cat.name.toLowerCase().includes(query) ||
           cat.description.toLowerCase().includes(query) ||
           cat.scan_path.toLowerCase().includes(query)
         );
       }
-      if (enabledFilter !== 'all') {
-        filtered = filtered.filter(cat => cat.enabled === (enabledFilter === 'enabled'));
+      const currentEnabledFilter = enabledFilter();
+      if (currentEnabledFilter !== 'all') {
+        filtered = filtered.filter(cat => cat.enabled === (currentEnabledFilter === 'enabled'));
       }
       setCategories(filtered);
     } catch (e) {
-      showError(getErrorMessage(e, t('settings.categoryLoadFailed')));
+      if (!isCancelled?.()) showError(getErrorMessage(e, t('settings.categoryLoadFailed')));
     } finally {
-      setCategoriesLoading(false);
+      if (!isCancelled?.()) setCategoriesLoading(false);
     }
   };
 
-  const syncCategoriesForCurrentFilters = useEffectEvent(() => {
-    if (isAuthenticated) {
-      void loadCategories();
-    }
+  createTrackedEffect(() => {
+    if (!auth.isAuthenticated) return;
+    searchQuery();
+    enabledFilter();
+    let cancelled = false;
+    void loadCategories(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   });
 
-  useEffect(() => {
-    syncCategoriesForCurrentFilters();
-  }, [isAuthenticated, searchQuery, enabledFilter]);
-
   // Load metadata plugins
-  useEffect(() => {
+  createTrackedEffect(() => {
+    if (!auth.isAuthenticated) return;
+    let cancelled = false;
     const loadMetadataPlugins = async () => {
       try {
         const plugins = await PluginService.getMetadataPlugins();
-        setMetadataPlugins(plugins);
+        if (!cancelled) setMetadataPlugins(plugins);
       } catch (e) {
         console.error('Failed to load metadata plugins:', e);
       }
     };
-    if (isAuthenticated) {
-      void loadMetadataPlugins();
-    }
-  }, [isAuthenticated]);
+    void loadMetadataPlugins();
+    return () => {
+      cancelled = true;
+    };
+  });
 
-  const metadataPluginMap = useMemo(() => {
-    return new Map(metadataPlugins.map((plugin) => [plugin.namespace, plugin]));
-  }, [metadataPlugins]);
+  const metadataPluginMap = createMemo(() => {
+    return new Map(metadataPlugins().map((plugin) => [plugin.namespace, plugin]));
+  });
 
   const togglePlugin = (current: string[] | undefined, namespace: string, checked: boolean): string[] => {
     const selected = current || [];
@@ -131,7 +136,7 @@ export default function CategoriesSettingsPage() {
   const getOrderedPluginNamespaces = (current: string[] | undefined): string[] => {
     const selected = (current || []).filter((item) => item.trim().length > 0);
     const selectedSet = new Set(selected);
-    const unselected = metadataPlugins
+    const unselected = metadataPlugins()
       .map((plugin) => plugin.namespace)
       .filter((namespace) => !selectedSet.has(namespace));
     return [...selected, ...unselected];
@@ -151,7 +156,8 @@ export default function CategoriesSettingsPage() {
   };
 
   const handleCreateCategory = async () => {
-    if (!createForm.name.trim() || !createForm.scan_path.trim()) {
+    const form = createForm();
+    if (!form.name.trim() || !form.scan_path.trim()) {
       showError(t('settings.categoryNamePathRequired'));
       return;
     }
@@ -159,7 +165,7 @@ export default function CategoriesSettingsPage() {
     setLoading(true);
 
     try {
-      const result = await CategoryService.createCategory(createForm);
+      const result = await CategoryService.createCategory(form);
       if (!result.success) {
         showError(result.error || t('settings.categoryCreateFailed'));
         return;
@@ -195,8 +201,10 @@ export default function CategoriesSettingsPage() {
   };
 
   const handleUpdateCategory = async () => {
-    if (!editingCategory) return;
-    if (!editForm.name?.trim() || !editForm.scan_path?.trim()) {
+    const editing = editingCategory();
+    if (!editing) return;
+    const form = editForm();
+    if (!form.name?.trim() || !form.scan_path?.trim()) {
       showError(t('settings.categoryNamePathRequired'));
       return;
     }
@@ -204,7 +212,7 @@ export default function CategoriesSettingsPage() {
     setLoading(true);
 
     try {
-      const result = await CategoryService.updateCategory(editingCategory.catid, editForm);
+      const result = await CategoryService.updateCategory(editing.catid, form);
       if (!result.success) {
         showError(result.error || t('settings.categoryUpdateFailed'));
         return;
@@ -288,504 +296,503 @@ export default function CategoriesSettingsPage() {
     }
   };
 
-  if (!isAuthenticated) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              <FolderOpen className="w-5 h-5" />
-              {t('settings.categories')}
-            </h2>
-            <p className="text-sm text-muted-foreground">{t('auth.loginToManageTokens')}</p>
-          </div>
-        </div>
-        <Card>
-          <CardContent className="pt-6 space-y-4">
-            {/* Empty content */}
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              <FolderOpen className="w-5 h-5" />
-              {t('settings.categories')}
-            </h2>
-            <p className="text-sm text-muted-foreground">{t('common.accessDenied')}</p>
-          </div>
-        </div>
-        <Card>
-          <CardContent className="pt-6 space-y-4">
-            {/* Empty content */}
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            <FolderOpen className="w-5 h-5" />
+  const loginFallback = (
+    <div class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div class="space-y-1">
+          <h2 class="text-xl font-semibold flex items-center gap-2">
+            <FolderOpen class="w-5 h-5" />
             {t('settings.categories')}
           </h2>
-          <p className="text-sm text-muted-foreground">{t('settings.categoriesDescription')}</p>
+          <p class="text-sm text-muted-foreground">{t('auth.loginToManageTokens')}</p>
         </div>
       </div>
+      <Card>
+        <CardContent class="pt-6 space-y-4">
+          {/* Empty content */}
+        </CardContent>
+      </Card>
+    </div>
+  );
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative flex-1 min-w-0">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder={t('settings.categorySearchPlaceholder')}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8"
-          />
-        </div>
-
-        {/* Keep the search field readable on mobile by collapsing actions into icons. */}
-        <div className="flex gap-2">
-          <Select value={enabledFilter} onValueChange={setEnabledFilter}>
-            <SelectTrigger className="flex-1 min-w-0 sm:flex-none sm:w-[180px]">
-              <SelectValue placeholder={t('settings.categoryAllStatuses')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('settings.categoryAllStatuses')}</SelectItem>
-              <SelectItem value="enabled">{t('settings.categoryEnabled')}</SelectItem>
-              <SelectItem value="disabled">{t('settings.categoryDisabled')}</SelectItem>
-            </SelectContent>
-          </Select>
-
-          {/* Mobile: icon-only media library scan */}
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="sm:hidden"
-            aria-label={t('settings.categoryScanMediaLibrary')}
-            title={t('settings.categoryScanMediaLibrary')}
-            onClick={handleScanMediaLibrary}
-            disabled={loading}
-          >
-            <Play className="h-4 w-4" />
-          </Button>
-          {/* Desktop: media library scan */}
-          <Button
-            type="button"
-            variant="outline"
-            className="hidden sm:inline-flex items-center gap-2"
-            onClick={handleScanMediaLibrary}
-            disabled={loading}
-          >
-            <Play className="h-4 w-4" />
-            {t('settings.categoryScanMediaLibrary')}
-          </Button>
-
-          {/* Mobile: icon-only create */}
-          <Button
-            type="button"
-            size="icon"
-            className="sm:hidden"
-            aria-label={t('settings.categoryCreate')}
-            title={t('settings.categoryCreate')}
-            onClick={() => setCreateDialogOpen(true)}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-          {/* Desktop: normal create */}
-          <Button
-            type="button"
-            className="hidden sm:inline-flex items-center gap-2"
-            onClick={() => setCreateDialogOpen(true)}
-          >
-            <Plus className="h-4 w-4" />
-            {t('settings.categoryCreate')}
-          </Button>
+  const deniedFallback = (
+    <div class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div class="space-y-1">
+          <h2 class="text-xl font-semibold flex items-center gap-2">
+            <FolderOpen class="w-5 h-5" />
+            {t('settings.categories')}
+          </h2>
+          <p class="text-sm text-muted-foreground">{t('common.accessDenied')}</p>
         </div>
       </div>
+      <Card>
+        <CardContent class="pt-6 space-y-4">
+          {/* Empty content */}
+        </CardContent>
+      </Card>
+    </div>
+  );
 
-      {categoriesLoading ? (
-        <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
-      ) : categories.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('settings.categoryNoCategories')}</p>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {categories.map((category) => (
-            <Card key={category.catid} className="overflow-hidden hover:shadow-md transition-shadow">
-              {/* Cover */}
-              <div className="relative aspect-3/1">
-                {(() => {
-                  const bgId = category.cover_asset_id;
-                  return (
-                    <>
-                      {bgId ? (
+  return (
+    <Show when={auth.isAuthenticated} fallback={loginFallback}>
+      <Show when={isAdmin()} fallback={deniedFallback}>
+        <div class="space-y-6">
+          <div class="flex items-center justify-between">
+            <div class="space-y-1">
+              <h2 class="text-xl font-semibold flex items-center gap-2">
+                <FolderOpen class="w-5 h-5" />
+                {t('settings.categories')}
+              </h2>
+              <p class="text-sm text-muted-foreground">{t('settings.categoriesDescription')}</p>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div class="relative flex-1 min-w-0">
+              <Search class="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder={t('settings.categorySearchPlaceholder')}
+                value={searchQuery()}
+                onChange={(e: any) => setSearchQuery(e.target.value)}
+                class="pl-8"
+              />
+            </div>
+
+            {/* Keep the search field readable on mobile by collapsing actions into icons. */}
+            <div class="flex gap-2">
+              <Select value={enabledFilter()} onValueChange={setEnabledFilter}>
+                <SelectTrigger class="flex-1 min-w-0 sm:flex-none sm:w-[180px]">
+                  <SelectValue placeholder={t('settings.categoryAllStatuses')} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('settings.categoryAllStatuses')}</SelectItem>
+                  <SelectItem value="enabled">{t('settings.categoryEnabled')}</SelectItem>
+                  <SelectItem value="disabled">{t('settings.categoryDisabled')}</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {/* Mobile: icon-only media library scan */}
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                class="sm:hidden"
+                aria-label={t('settings.categoryScanMediaLibrary')}
+                title={t('settings.categoryScanMediaLibrary')}
+                onClick={handleScanMediaLibrary}
+                disabled={loading()}
+              >
+                <Play class="h-4 w-4" />
+              </Button>
+              {/* Desktop: media library scan */}
+              <Button
+                type="button"
+                variant="outline"
+                class="hidden sm:inline-flex items-center gap-2"
+                onClick={handleScanMediaLibrary}
+                disabled={loading()}
+              >
+                <Play class="h-4 w-4" />
+                {t('settings.categoryScanMediaLibrary')}
+              </Button>
+
+              {/* Mobile: icon-only create */}
+              <Button
+                type="button"
+                size="icon"
+                class="sm:hidden"
+                aria-label={t('settings.categoryCreate')}
+                title={t('settings.categoryCreate')}
+                onClick={() => setCreateDialogOpen(true)}
+              >
+                <Plus class="h-4 w-4" />
+              </Button>
+              {/* Desktop: normal create */}
+              <Button
+                type="button"
+                class="hidden sm:inline-flex items-center gap-2"
+                onClick={() => setCreateDialogOpen(true)}
+              >
+                <Plus class="h-4 w-4" />
+                {t('settings.categoryCreate')}
+              </Button>
+            </div>
+          </div>
+
+          {categoriesLoading() ? (
+            <p class="text-sm text-muted-foreground">{t('common.loading')}</p>
+          ) : categories().length === 0 ? (
+            <p class="text-sm text-muted-foreground">{t('settings.categoryNoCategories')}</p>
+          ) : (
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <For each={categories()}>
+                {(category) => (
+                  <Card class="overflow-hidden hover:shadow-md transition-shadow">
+                    {/* Cover */}
+                    <div class="relative aspect-3/1">
+                      {category.cover_asset_id ? (
                         <div
-                          className="absolute inset-0 bg-center bg-no-repeat bg-contain sm:bg-cover"
-                          style={{ backgroundImage: `url(/api/assets/${bgId})` }}
+                          class="absolute inset-0 bg-center bg-no-repeat bg-contain sm:bg-cover"
+                          style={{ 'background-image': `url(/api/assets/${category.cover_asset_id})` }}
                         />
                       ) : (
-                        <div className="absolute inset-0 bg-linear-to-br from-muted/40 via-muted/20 to-background" />
+                        <div class="absolute inset-0 bg-linear-to-br from-muted/40 via-muted/20 to-background" />
                       )}
                       {/* Only add a veil for the placeholder; generated covers are already composed for readability. */}
-                      {!bgId ? <div className="absolute inset-0 bg-background/50" /> : null}
+                      {!category.cover_asset_id ? <div class="absolute inset-0 bg-background/50" /> : null}
 
                       {/* Mosaic is embedded into the generated cover image (SVG). */}
-                    </>
-                  );
-                })()}
-              </div>
+                    </div>
 
-              <CardContent className="space-y-3 pt-4">
-                {/* Reduced external metadata per fig3: keep name/description; hide scan_path + sort_order */}
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="text-lg font-semibold leading-tight truncate">{category.name}</div>
-                    <Badge variant="outline" className="text-xs shrink-0">
-                      {category.archive_count} {t('settings.categoryArchives')}
-                    </Badge>
+                    <CardContent class="space-y-3 pt-4">
+                      {/* Reduced external metadata per fig3: keep name/description; hide scan_path + sort_order */}
+                      <div class="flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <div class="text-lg font-semibold leading-tight truncate">{category.name}</div>
+                          <Badge variant="outline" class="text-xs shrink-0">
+                            {category.archive_count} {t('settings.categoryArchives')}
+                          </Badge>
+                        </div>
+                        <Switch
+                          checked={category.enabled}
+                          onCheckedChange={(checked: boolean) => handleToggleEnabled(category.catid, checked)}
+                          disabled={loading()}
+                        />
+                      </div>
+                      <CardDescription class="line-clamp-2">
+                        {category.description || t('settings.categoryNoDescription')}
+                      </CardDescription>
+
+                      <div class="flex items-center gap-2 pt-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleScanCategory(category.catid)}
+                          disabled={loading() || !category.enabled}
+                          title={t('settings.categoryScanTooltip')}
+                          class="flex-1"
+                        >
+                          <Play class="w-4 h-4 mr-1" />
+                          {t('settings.categoryScan')}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleEditCategory(category)}
+                          disabled={loading()}
+                        >
+                          <Edit2 class="w-4 h-4" />
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => handleDeleteCategory(category.catid)}
+                          disabled={loading()}
+                        >
+                          <Trash2 class="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+              </For>
+            </div>
+          )}
+
+          {/* Create Dialog */}
+          <Dialog open={createDialogOpen()} onOpenChange={(open) => {
+            setCreateDialogOpen(open);
+            if (!open) {
+              setCreateForm({
+                name: '',
+                scan_path: '',
+                description: '',
+                sort_order: 0,
+                enabled: true,
+                plugins: [],
+              });
+            }
+          }}>
+            <DialogContent size="lg">
+              <DialogHeader>
+                <DialogTitle>{t('settings.createNewCategory')}</DialogTitle>
+              </DialogHeader>
+              <DialogBody class="space-y-4">
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="space-y-2">
+                    <Label for="create-name">{t('settings.categoryName')} *</Label>
+                    <Input
+                      id="create-name"
+                      value={createForm().name}
+                      onChange={(e: any) => setCreateForm({ ...createForm(), name: e.target.value })}
+                      placeholder={t('settings.categoryNamePlaceholder')}
+                      disabled={loading()}
+                    />
                   </div>
-                  <Switch
-                    checked={category.enabled}
-                    onCheckedChange={(checked) => handleToggleEnabled(category.catid, checked)}
-                    disabled={loading}
+                  <div class="space-y-2">
+                    <Label for="create-scan-path">{t('settings.categoryScanPath')} *</Label>
+                    <Input
+                      id="create-scan-path"
+                      value={createForm().scan_path}
+                      onChange={(e: any) => setCreateForm({ ...createForm(), scan_path: e.target.value })}
+                      placeholder={t('settings.categoryScanPathPlaceholder')}
+                      disabled={loading()}
+                    />
+                  </div>
+                </div>
+                <div class="space-y-2">
+                  <Label for="create-description">{t('settings.categoryDescription')}</Label>
+                  <Textarea
+                    id="create-description"
+                    value={createForm().description}
+                    onChange={(e: any) => setCreateForm({ ...createForm(), description: e.target.value })}
+                    placeholder={t('settings.categoryDescriptionPlaceholder')}
+                    disabled={loading()}
+                    rows={2}
                   />
                 </div>
-                <CardDescription className="line-clamp-2">
-                  {category.description || t('settings.categoryNoDescription')}
-                </CardDescription>
-
-                <div className="flex items-center gap-2 pt-1">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleScanCategory(category.catid)}
-                    disabled={loading || !category.enabled}
-                    title={t('settings.categoryScanTooltip')}
-                    className="flex-1"
-                  >
-                    <Play className="w-4 h-4 mr-1" />
-                    {t('settings.categoryScan')}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleEditCategory(category)}
-                    disabled={loading}
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => handleDeleteCategory(category.catid)}
-                    disabled={loading}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
+                <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                  <div class="space-y-2 min-w-0">
+                    <Label for="create-sort-order">{t('settings.categorySortOrder')}</Label>
+                    <Input
+                      id="create-sort-order"
+                      type="number"
+                      value={createForm().sort_order}
+                      onChange={(e: any) => setCreateForm({ ...createForm(), sort_order: parseInt(e.target.value) || 0 })}
+                      placeholder="0"
+                      disabled={loading()}
+                    />
+                  </div>
+                  <div class="flex items-center space-x-2 sm:self-center">
+                    <Switch
+                      id="create-enabled"
+                      checked={createForm().enabled}
+                      onCheckedChange={(checked: boolean) => setCreateForm({ ...createForm(), enabled: checked })}
+                      disabled={loading()}
+                    />
+                    <Label for="create-enabled">{t('settings.categoryEnabled')}</Label>
+                  </div>
                 </div>
-              </CardContent>
-            </Card>
-          ))}
+                {metadataPlugins().length > 0 && (
+                  <div class="space-y-2">
+                    <Label>{t('settings.categoryPlugins')}</Label>
+                    <p class="text-xs text-muted-foreground mb-2">
+                      {t('settings.categoryPluginsDescription')}
+                    </p>
+                    <p class="text-xs text-muted-foreground">{t("settings.categoryPluginsOrderHint")}</p>
+                    <div class="space-y-1">
+                      <For each={getOrderedPluginNamespaces(createForm().plugins)}>
+                        {(namespace) => {
+                          const selected = () => createForm().plugins || [];
+                          const selectedIndex = () => selected().indexOf(namespace);
+                          const checked = () => selectedIndex() >= 0;
+                          const plugin = () => metadataPluginMap().get(namespace);
+                          return (
+                            <div class="flex items-center justify-between rounded-md border px-2 py-1">
+                              <div class="flex items-center gap-2 min-w-0">
+                                <Checkbox
+                                  id={"create-plugin-" + namespace}
+                                  checked={checked()}
+                                  onCheckedChange={(nextChecked: boolean) => {
+                                    setCreateForm(prev => ({
+                                      ...prev,
+                                      plugins: togglePlugin(prev.plugins, namespace, !!nextChecked),
+                                    }));
+                                  }}
+                                  disabled={loading()}
+                                />
+                                <Label for={"create-plugin-" + namespace} class="text-sm cursor-pointer truncate">
+                                  {checked() ? (selectedIndex() + 1) + ". " : ""}{plugin()?.name || namespace}
+                                </Label>
+                              </div>
+                              <div class="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  class="h-7 w-7"
+                                  aria-label={t("settings.categoryPluginMoveUp")}
+                                  onClick={() => setCreateForm(prev => ({ ...prev, plugins: movePlugin(prev.plugins, namespace, -1) }))}
+                                  disabled={loading() || !checked() || selectedIndex() <= 0}
+                                >
+                                  <ChevronUp class="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  class="h-7 w-7"
+                                  aria-label={t("settings.categoryPluginMoveDown")}
+                                  onClick={() => setCreateForm(prev => ({ ...prev, plugins: movePlugin(prev.plugins, namespace, 1) }))}
+                                  disabled={loading() || !checked() || selectedIndex() === selected().length - 1}
+                                >
+                                  <ChevronDown class="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </div>
+                )}
+              </DialogBody>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => setCreateDialogOpen(false)}
+                  disabled={loading()}
+                >
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  onClick={handleCreateCategory}
+                  disabled={loading() || !createForm().name.trim() || !createForm().scan_path.trim()}
+                >
+                  {loading() ? t('settings.categoryCreating') : t('settings.categoryCreate')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* Edit Dialog */}
+          <Dialog open={editDialogOpen()} onOpenChange={(open) => {
+            setEditDialogOpen(open);
+            if (!open) {
+              setEditingCategory(null);
+              setEditForm({});
+            }
+          }}>
+            <DialogContent size="lg">
+              <DialogBody class="space-y-4">
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="space-y-2">
+                    <Label for="edit-name">{t('settings.categoryName')} *</Label>
+                    <Input
+                      id="edit-name"
+                      value={editForm().name || ''}
+                      onChange={(e: any) => setEditForm({ ...editForm(), name: e.target.value })}
+                      placeholder={t('settings.categoryNamePlaceholder')}
+                      disabled={loading()}
+                    />
+                  </div>
+                  <div class="space-y-2">
+                    <Label for="edit-scan-path">{t('settings.categoryScanPath')} *</Label>
+                    <Input
+                      id="edit-scan-path"
+                      value={editForm().scan_path || ''}
+                      onChange={(e: any) => setEditForm({ ...editForm(), scan_path: e.target.value })}
+                      placeholder={t('settings.categoryScanPathPlaceholder')}
+                      disabled={loading()}
+                    />
+                  </div>
+                </div>
+                <div class="space-y-2">
+                  <Label for="edit-description">{t('settings.categoryDescription')}</Label>
+                  <Textarea
+                    id="edit-description"
+                    value={editForm().description || ''}
+                    onChange={(e: any) => setEditForm({ ...editForm(), description: e.target.value })}
+                    placeholder={t('settings.categoryDescriptionPlaceholder')}
+                    disabled={loading()}
+                    rows={2}
+                  />
+                </div>
+                <div class="space-y-2">
+                  <Label for="edit-sort-order">{t('settings.categorySortOrder')}</Label>
+                  <Input
+                    id="edit-sort-order"
+                    type="number"
+                    value={editForm().sort_order || 0}
+                    onChange={(e: any) => setEditForm({ ...editForm(), sort_order: parseInt(e.target.value) || 0 })}
+                    placeholder="0"
+                    disabled={loading()}
+                  />
+                </div>
+                {metadataPlugins().length > 0 && (
+                  <div class="space-y-2">
+                    <Label>{t('settings.categoryPlugins')}</Label>
+                    <p class="text-xs text-muted-foreground mb-2">
+                      {t('settings.categoryPluginsDescription')}
+                    </p>
+                    <p class="text-xs text-muted-foreground">{t("settings.categoryPluginsOrderHint")}</p>
+                    <div class="space-y-1">
+                      <For each={getOrderedPluginNamespaces(editForm().plugins)}>
+                        {(namespace) => {
+                          const selected = () => editForm().plugins || [];
+                          const selectedIndex = () => selected().indexOf(namespace);
+                          const checked = () => selectedIndex() >= 0;
+                          const plugin = () => metadataPluginMap().get(namespace);
+                          return (
+                            <div class="flex items-center justify-between rounded-md border px-2 py-1">
+                              <div class="flex items-center gap-2 min-w-0">
+                                <Checkbox
+                                  id={"edit-plugin-" + namespace}
+                                  checked={checked()}
+                                  onCheckedChange={(nextChecked: boolean) => {
+                                    setEditForm(prev => ({
+                                      ...prev,
+                                      plugins: togglePlugin(prev.plugins, namespace, !!nextChecked),
+                                    }));
+                                  }}
+                                  disabled={loading()}
+                                />
+                                <Label for={"edit-plugin-" + namespace} class="text-sm cursor-pointer truncate">
+                                  {checked() ? (selectedIndex() + 1) + ". " : ""}{plugin()?.name || namespace}
+                                </Label>
+                              </div>
+                              <div class="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  class="h-7 w-7"
+                                  aria-label={t("settings.categoryPluginMoveUp")}
+                                  onClick={() => setEditForm(prev => ({ ...prev, plugins: movePlugin(prev.plugins, namespace, -1) }))}
+                                  disabled={loading() || !checked() || selectedIndex() <= 0}
+                                >
+                                  <ChevronUp class="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  class="h-7 w-7"
+                                  aria-label={t("settings.categoryPluginMoveDown")}
+                                  onClick={() => setEditForm(prev => ({ ...prev, plugins: movePlugin(prev.plugins, namespace, 1) }))}
+                                  disabled={loading() || !checked() || selectedIndex() === selected().length - 1}
+                                >
+                                  <ChevronDown class="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </div>
+                )}
+              </DialogBody>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => setEditDialogOpen(false)}
+                  disabled={loading()}
+                >
+                  {t('common.cancel')}
+                </Button>
+                <Button
+                  onClick={handleUpdateCategory}
+                  disabled={loading() || !editForm().name?.trim() || !editForm().scan_path?.trim()}
+                >
+                  {loading() ? t('settings.categorySaving') : t('settings.categorySaveChanges')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
-      )}
-
-      {/* Create Dialog */}
-      <Dialog open={createDialogOpen} onOpenChange={(open) => {
-        setCreateDialogOpen(open);
-        if (!open) {
-          setCreateForm({
-            name: '',
-            scan_path: '',
-            description: '',
-            sort_order: 0,
-            enabled: true,
-            plugins: [],
-          });
-        }
-      }}>
-        <DialogContent size="lg">
-          <DialogHeader>
-            <DialogTitle>{t('settings.createNewCategory')}</DialogTitle>
-          </DialogHeader>
-          <DialogBody className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="create-name">{t('settings.categoryName')} *</Label>
-                <Input
-                  id="create-name"
-                  value={createForm.name}
-                  onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
-                  placeholder={t('settings.categoryNamePlaceholder')}
-                  disabled={loading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="create-scan-path">{t('settings.categoryScanPath')} *</Label>
-                <Input
-                  id="create-scan-path"
-                  value={createForm.scan_path}
-                  onChange={(e) => setCreateForm({ ...createForm, scan_path: e.target.value })}
-                  placeholder={t('settings.categoryScanPathPlaceholder')}
-                  disabled={loading}
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="create-description">{t('settings.categoryDescription')}</Label>
-              <Textarea
-                id="create-description"
-                value={createForm.description}
-                onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
-                placeholder={t('settings.categoryDescriptionPlaceholder')}
-                disabled={loading}
-                rows={2}
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <div className="space-y-2 min-w-0">
-                <Label htmlFor="create-sort-order">{t('settings.categorySortOrder')}</Label>
-                <Input
-                  id="create-sort-order"
-                  type="number"
-                  value={createForm.sort_order}
-                  onChange={(e) => setCreateForm({ ...createForm, sort_order: parseInt(e.target.value) || 0 })}
-                  placeholder="0"
-                  disabled={loading}
-                />
-              </div>
-              <div className="flex items-center space-x-2 sm:self-center">
-                <Switch
-                  id="create-enabled"
-                  checked={createForm.enabled}
-                  onCheckedChange={(checked) => setCreateForm({ ...createForm, enabled: checked })}
-                  disabled={loading}
-                />
-                <Label htmlFor="create-enabled">{t('settings.categoryEnabled')}</Label>
-              </div>
-            </div>
-            {metadataPlugins.length > 0 && (
-              <div className="space-y-2">
-                <Label>{t('settings.categoryPlugins')}</Label>
-                <p className="text-xs text-muted-foreground mb-2">
-                  {t('settings.categoryPluginsDescription')}
-                </p>
-                <p className="text-xs text-muted-foreground">{t("settings.categoryPluginsOrderHint")}</p>
-                <div className="space-y-1">
-                  {getOrderedPluginNamespaces(createForm.plugins).map((namespace) => {
-                    const plugin = metadataPluginMap.get(namespace);
-                    const selected = createForm.plugins || [];
-                    const selectedIndex = selected.indexOf(namespace);
-                    const checked = selectedIndex >= 0;
-                    return (
-                      <div key={"create-plugin-row-" + namespace} className="flex items-center justify-between rounded-md border px-2 py-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Checkbox
-                            id={"create-plugin-" + namespace}
-                            checked={checked}
-                            onCheckedChange={(nextChecked) => {
-                              setCreateForm({
-                                ...createForm,
-                                plugins: togglePlugin(createForm.plugins, namespace, !!nextChecked),
-                              });
-                            }}
-                            disabled={loading}
-                          />
-                          <Label htmlFor={"create-plugin-" + namespace} className="text-sm cursor-pointer truncate">
-                            {checked ? (selectedIndex + 1) + ". " : ""}{plugin?.name || namespace}
-                          </Label>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7"
-                            aria-label={t("settings.categoryPluginMoveUp")}
-                            onClick={() => setCreateForm({ ...createForm, plugins: movePlugin(createForm.plugins, namespace, -1) })}
-                            disabled={loading || !checked || selectedIndex <= 0}
-                          >
-                            <ChevronUp className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7"
-                            aria-label={t("settings.categoryPluginMoveDown")}
-                            onClick={() => setCreateForm({ ...createForm, plugins: movePlugin(createForm.plugins, namespace, 1) })}
-                            disabled={loading || !checked || selectedIndex === selected.length - 1}
-                          >
-                            <ChevronDown className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setCreateDialogOpen(false)}
-              disabled={loading}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              onClick={handleCreateCategory}
-              disabled={loading || !createForm.name.trim() || !createForm.scan_path.trim()}
-            >
-              {loading ? t('settings.categoryCreating') : t('settings.categoryCreate')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Edit Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={(open) => {
-        setEditDialogOpen(open);
-        if (!open) {
-          setEditingCategory(null);
-          setEditForm({});
-        }
-      }}>
-        <DialogContent size="lg">
-          <DialogBody className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="edit-name">{t('settings.categoryName')} *</Label>
-                <Input
-                  id="edit-name"
-                  value={editForm.name || ''}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  placeholder={t('settings.categoryNamePlaceholder')}
-                  disabled={loading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-scan-path">{t('settings.categoryScanPath')} *</Label>
-                <Input
-                  id="edit-scan-path"
-                  value={editForm.scan_path || ''}
-                  onChange={(e) => setEditForm({ ...editForm, scan_path: e.target.value })}
-                  placeholder={t('settings.categoryScanPathPlaceholder')}
-                  disabled={loading}
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-description">{t('settings.categoryDescription')}</Label>
-              <Textarea
-                id="edit-description"
-                value={editForm.description || ''}
-                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                placeholder={t('settings.categoryDescriptionPlaceholder')}
-                disabled={loading}
-                rows={2}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-sort-order">{t('settings.categorySortOrder')}</Label>
-              <Input
-                id="edit-sort-order"
-                type="number"
-                value={editForm.sort_order || 0}
-                onChange={(e) => setEditForm({ ...editForm, sort_order: parseInt(e.target.value) || 0 })}
-                placeholder="0"
-                disabled={loading}
-              />
-            </div>
-            {metadataPlugins.length > 0 && (
-              <div className="space-y-2">
-                <Label>{t('settings.categoryPlugins')}</Label>
-                <p className="text-xs text-muted-foreground mb-2">
-                  {t('settings.categoryPluginsDescription')}
-                </p>
-                <p className="text-xs text-muted-foreground">{t("settings.categoryPluginsOrderHint")}</p>
-                <div className="space-y-1">
-                  {getOrderedPluginNamespaces(editForm.plugins).map((namespace) => {
-                    const plugin = metadataPluginMap.get(namespace);
-                    const selected = editForm.plugins || [];
-                    const selectedIndex = selected.indexOf(namespace);
-                    const checked = selectedIndex >= 0;
-                    return (
-                      <div key={"edit-plugin-row-" + namespace} className="flex items-center justify-between rounded-md border px-2 py-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Checkbox
-                            id={"edit-plugin-" + namespace}
-                            checked={checked}
-                            onCheckedChange={(nextChecked) => {
-                              setEditForm({
-                                ...editForm,
-                                plugins: togglePlugin(editForm.plugins, namespace, !!nextChecked),
-                              });
-                            }}
-                            disabled={loading}
-                          />
-                          <Label htmlFor={"edit-plugin-" + namespace} className="text-sm cursor-pointer truncate">
-                            {checked ? (selectedIndex + 1) + ". " : ""}{plugin?.name || namespace}
-                          </Label>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7"
-                            aria-label={t("settings.categoryPluginMoveUp")}
-                            onClick={() => setEditForm({ ...editForm, plugins: movePlugin(editForm.plugins, namespace, -1) })}
-                            disabled={loading || !checked || selectedIndex <= 0}
-                          >
-                            <ChevronUp className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7"
-                            aria-label={t("settings.categoryPluginMoveDown")}
-                            onClick={() => setEditForm({ ...editForm, plugins: movePlugin(editForm.plugins, namespace, 1) })}
-                            disabled={loading || !checked || selectedIndex === selected.length - 1}
-                          >
-                            <ChevronDown className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setEditDialogOpen(false)}
-              disabled={loading}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              onClick={handleUpdateCategory}
-              disabled={loading || !editForm.name?.trim() || !editForm.scan_path?.trim()}
-            >
-              {loading ? t('settings.categorySaving') : t('settings.categorySaveChanges')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+      </Show>
+    </Show>
   );
 }

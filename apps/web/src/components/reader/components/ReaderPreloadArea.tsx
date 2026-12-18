@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { createTrackedEffect, For, Show } from 'solid-js';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 
 /**
@@ -10,16 +10,13 @@ import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
  * 这里改用 fetch 把响应写入 HTTP 缓存（响应带 private, max-age=3600），
  * 后续真正显示时 <img> 直接命中缓存，内存开销接近零。
  */
-function PreloadImageFetch({
-  src,
-  onLoaded,
-  onError,
-}: {
+function PreloadImageFetch(props: {
   src: string;
   onLoaded: () => void;
   onError: () => void;
 }) {
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const src = props.src;
     if (!src) return;
     const controller = new AbortController();
     let cancelled = false;
@@ -32,33 +29,22 @@ function PreloadImageFetch({
         return response.arrayBuffer();
       })
       .then(() => {
-        if (!cancelled) onLoaded();
+        if (!cancelled) props.onLoaded();
       })
       .catch(() => {
-        if (!cancelled && !controller.signal.aborted) onError();
+        if (!cancelled && !controller.signal.aborted) props.onError();
       });
     return () => {
       cancelled = true;
       controller.abort();
     };
     // onLoaded/onError 由调用方按 index 生成，随 src 变化即可
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  });
 
   return null;
 }
 
-export function ReaderPreloadArea({
-  enabled,
-  imagesLoading,
-  currentPage,
-  doublePageMode,
-  pages,
-  cachedPages,
-  onLoaded,
-  onError,
-  onCacheImage,
-}: {
+export function ReaderPreloadArea(props: {
   enabled: boolean;
   imagesLoading: Set<number>;
   currentPage: number;
@@ -69,57 +55,58 @@ export function ReaderPreloadArea({
   onError: (pageIndex: number) => void;
   onCacheImage: (url: string, pageIndex: number) => void;
 }) {
-  if (!enabled) return null;
-
   return (
-    <div className="hidden">
-      {Array.from(imagesLoading).map((pageIndex) => {
-        if (pageIndex === currentPage) return null;
-        if (doublePageMode && pageIndex === currentPage + 1) return null;
-        const page = pages[pageIndex];
-        if (!page) return null;
-        const pageUrl = ArchiveService.getResolvedPageUrl(page);
-        // HTML pages (e.g. EPUB) are fetched by useReaderHtmlPages; don't try to preload with <img>.
-        if (page.type === 'html') return null;
-
-        if (page.type === 'video') {
-          return (
-            <video
-              key={`preload-${pageIndex}`}
-              src={pageUrl}
-              preload="metadata"
-              onLoadedData={() => onLoaded(pageIndex)}
-              onError={() => onError(pageIndex)}
-            />
-          );
-        }
-
-        if (page.type === 'audio') {
-          return (
-            <audio
-              key={`preload-${pageIndex}`}
-              src={pageUrl}
-              preload="metadata"
-              onLoadedData={() => onLoaded(pageIndex)}
-              onError={() => onError(pageIndex)}
-            />
-          );
-        }
-
-        return (
-          <PreloadImageFetch
-            key={`preload-${pageIndex}`}
-            src={pageUrl}
-            onLoaded={() => {
-              onLoaded(pageIndex);
-              if (!cachedPages[pageIndex] && pageUrl) {
-                onCacheImage(pageUrl, pageIndex);
-              }
-            }}
-            onError={() => onError(pageIndex)}
-          />
-        );
-      })}
-    </div>
+    <Show when={props.enabled}>
+      <div class="hidden">
+        <For each={Array.from(props.imagesLoading)}>
+          {(pageIndex) => {
+            const page = () => props.pages[pageIndex];
+            const pageUrl = () => {
+              const p = page();
+              return p ? ArchiveService.getResolvedPageUrl(p) : '';
+            };
+            const visible = () => {
+              if (pageIndex === props.currentPage) return false;
+              if (props.doublePageMode && pageIndex === props.currentPage + 1) return false;
+              const p = page();
+              if (!p) return false;
+              // HTML pages (e.g. EPUB) are fetched by useReaderHtmlPages; don't try to preload with <img>.
+              if (p.type === 'html') return false;
+              return true;
+            };
+            return (
+              <Show when={visible()}>
+                {page()?.type === 'video' ? (
+                  <video
+                    src={pageUrl()}
+                    preload="metadata"
+                    onLoadedData={() => props.onLoaded(pageIndex)}
+                    onError={() => props.onError(pageIndex)}
+                  />
+                ) : page()?.type === 'audio' ? (
+                  <audio
+                    src={pageUrl()}
+                    preload="metadata"
+                    onLoadedData={() => props.onLoaded(pageIndex)}
+                    onError={() => props.onError(pageIndex)}
+                  />
+                ) : (
+                  <PreloadImageFetch
+                    src={pageUrl()}
+                    onLoaded={() => {
+                      props.onLoaded(pageIndex);
+                      if (!props.cachedPages[pageIndex] && pageUrl()) {
+                        props.onCacheImage(pageUrl(), pageIndex);
+                      }
+                    }}
+                    onError={() => props.onError(pageIndex)}
+                  />
+                )}
+              </Show>
+            );
+          }}
+        </For>
+      </div>
+    </Show>
   );
 }

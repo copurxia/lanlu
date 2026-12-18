@@ -1,6 +1,4 @@
-'use client';
-
-import { useCallback, useEffect, useState } from 'react';
+import { createSignal, createTrackedEffect } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
 import { extractApiError } from '@/lib/utils/api-utils';
@@ -12,29 +10,33 @@ type UseArchiveMetadataParams = {
   t: (key: string) => string;
 };
 
-export function useArchiveMetadata({ id, language, t }: UseArchiveMetadataParams) {
-  const [metadata, setMetadata] = useState<ArchiveMetadata | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [isFavorite, setIsFavorite] = useState(false);
+export function useArchiveMetadata(params: UseArchiveMetadataParams) {
+  const [metadata, setMetadata] = createSignal<ArchiveMetadata | null>(null);
+  const [loading, setLoading] = createSignal(true);
+  const [error, setError] = createSignal<string | null>(null);
+  const [isFavorite, setIsFavorite] = createSignal(false);
 
-  const fetchMetadata = useCallback(async (): Promise<ArchiveMetadata | null> => {
+  const fetchMetadata = async (): Promise<ArchiveMetadata | null> => {
+    const id = params.id;
     if (!id) return null;
 
     try {
-      const data = await ArchiveService.getMetadata(id, language);
-      setMetadata(data);
+      const data = await ArchiveService.getMetadata(id, params.language);
+      setMetadata(() => data);
       setIsFavorite(Boolean(data.isfavorite));
       return data;
     } catch (err) {
       logger.apiError('fetch metadata', err);
-      setError(extractApiError(err, t('archive.fetchError')));
+      setError(extractApiError(err, params.t('archive.fetchError')));
       setMetadata(null);
       return null;
     }
-  }, [id, language, t]);
+  };
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const id = params.id;
+    const t = params.t;
+    void params.language;
     let cancelled = false;
 
     async function load() {
@@ -56,18 +58,26 @@ export function useArchiveMetadata({ id, language, t }: UseArchiveMetadataParams
       }
     }
 
-    load();
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [id, t, fetchMetadata]);
+  });
 
   return {
-    metadata,
+    get metadata() {
+      return metadata();
+    },
     setMetadata,
-    loading,
-    error,
-    isFavorite,
+    get loading() {
+      return loading();
+    },
+    get error() {
+      return error();
+    },
+    get isFavorite() {
+      return isFavorite();
+    },
     setIsFavorite,
     refetch: fetchMetadata,
   };

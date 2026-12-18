@@ -1,6 +1,4 @@
-"use client"
-
-import * as React from "react"
+import { createSignal, onSettled } from "solid-js"
 import { TagService } from "@/lib/services/tag-service"
 
 export interface TagSuggestion {
@@ -23,113 +21,136 @@ export interface UseAutocompleteReturn {
   loading: boolean;
   showSuggestions: boolean;
   selectedIndex: number;
-  setSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
-  setShowSuggestions: React.Dispatch<React.SetStateAction<boolean>>;
+  setSelectedIndex: (value: number | ((prev: number) => number)) => void;
+  setShowSuggestions: (value: boolean | ((prev: boolean) => boolean)) => void;
   fetchSuggestions: (query: string) => void;
   clearSuggestions: () => void;
-  handleKeyDown: (e: React.KeyboardEvent, onSelect: (suggestion: TagSuggestion) => void) => boolean;
+  handleKeyDown: (e: KeyboardEvent, onSelect: (suggestion: TagSuggestion) => void) => boolean;
 }
 
 export function useAutocomplete(options: UseAutocompleteOptions): UseAutocompleteReturn {
-  const {
-    language,
-    maxResults = 10,
-    debounceMs = 200,
-    minQueryLength = 1,
-    requireBoundTags = true,
-    filterFn,
-  } = options;
-
-  const [suggestions, setSuggestions] = React.useState<TagSuggestion[]>([]);
-  const [loading, setLoading] = React.useState(false);
-  const [showSuggestions, setShowSuggestions] = React.useState(false);
-  const [selectedIndex, setSelectedIndex] = React.useState(-1);
-  const debounceRef = React.useRef<NodeJS.Timeout | null>(null);
+  const [suggestions, setSuggestions] = createSignal<TagSuggestion[]>([]);
+  const [loading, setLoading] = createSignal(false);
+  const [showSuggestions, setShowSuggestionsState] = createSignal(false);
+  const [selectedIndex, setSelectedIndexState] = createSignal(-1);
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // 清理防抖
-  React.useEffect(() => {
+  onSettled(() => {
     return () => {
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current);
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
       }
     };
-  }, []);
+  });
 
-  const doFetch = React.useCallback(async (query: string) => {
+  const setShowSuggestions = (value: boolean | ((prev: boolean) => boolean)) => {
+    if (typeof value === "function") {
+      setShowSuggestionsState((prev) => value(prev));
+    } else {
+      setShowSuggestionsState(value);
+    }
+  };
+
+  const setSelectedIndex = (value: number | ((prev: number) => number)) => {
+    if (typeof value === "function") {
+      setSelectedIndexState((prev) => value(prev));
+    } else {
+      setSelectedIndexState(value);
+    }
+  };
+
+  const doFetch = async (query: string) => {
+    const minQueryLength = options.minQueryLength ?? 1;
+    const maxResults = options.maxResults ?? 10;
+    const requireBoundTags = options.requireBoundTags ?? true;
+
     if (query.length < minQueryLength) {
       setSuggestions([]);
-      setShowSuggestions(false);
+      setShowSuggestionsState(false);
       return;
     }
 
     setLoading(true);
     try {
-      const results = await TagService.autocomplete(query, language, maxResults, requireBoundTags);
+      const results = await TagService.autocomplete(query, options.language, maxResults, requireBoundTags);
+      const filterFn = options.filterFn;
       const filtered = filterFn ? results.filter(filterFn) : results;
       setSuggestions(filtered);
-      setShowSuggestions(filtered.length > 0);
-      setSelectedIndex(-1);
+      setShowSuggestionsState(filtered.length > 0);
+      setSelectedIndexState(-1);
     } catch (error) {
       console.error('自动补全搜索失败:', error);
       setSuggestions([]);
-      setShowSuggestions(false);
+      setShowSuggestionsState(false);
     } finally {
       setLoading(false);
     }
-  }, [filterFn, language, maxResults, minQueryLength, requireBoundTags]);
+  };
 
-  const fetchSuggestions = React.useCallback((query: string) => {
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
+  const fetchSuggestions = (query: string) => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
     }
-    debounceRef.current = setTimeout(() => {
-      doFetch(query);
+    const debounceMs = options.debounceMs ?? 200;
+    debounceTimer = setTimeout(() => {
+      void doFetch(query);
     }, debounceMs);
-  }, [doFetch, debounceMs]);
+  };
 
-  const clearSuggestions = React.useCallback(() => {
+  const clearSuggestions = () => {
     setSuggestions([]);
-    setShowSuggestions(false);
-    setSelectedIndex(-1);
-  }, []);
+    setShowSuggestionsState(false);
+    setSelectedIndexState(-1);
+  };
 
-  const handleKeyDown = React.useCallback((
-    e: React.KeyboardEvent,
+  const handleKeyDown = (
+    e: KeyboardEvent,
     onSelect: (suggestion: TagSuggestion) => void
   ): boolean => {
-    if (!showSuggestions || suggestions.length === 0) {
+    const currentSuggestions = suggestions();
+    const currentIndex = selectedIndex();
+    if (!showSuggestions() || currentSuggestions.length === 0) {
       return false;
     }
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIndex(prev => prev < suggestions.length - 1 ? prev + 1 : 0);
+      setSelectedIndexState(prev => prev < currentSuggestions.length - 1 ? prev + 1 : 0);
       return true;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIndex(prev => prev > 0 ? prev - 1 : suggestions.length - 1);
+      setSelectedIndexState(prev => prev > 0 ? prev - 1 : currentSuggestions.length - 1);
       return true;
     }
-    if (e.key === "Enter" && selectedIndex >= 0) {
+    if (e.key === "Enter" && currentIndex >= 0) {
       e.preventDefault();
-      onSelect(suggestions[selectedIndex]);
+      onSelect(currentSuggestions[currentIndex]);
       return true;
     }
     if (e.key === "Escape") {
       e.preventDefault();
-      setShowSuggestions(false);
-      setSelectedIndex(-1);
+      setShowSuggestionsState(false);
+      setSelectedIndexState(-1);
       return true;
     }
     return false;
-  }, [showSuggestions, suggestions, selectedIndex]);
+  };
 
   return {
-    suggestions,
-    loading,
-    showSuggestions,
-    selectedIndex,
+    get suggestions() {
+      return suggestions();
+    },
+    get loading() {
+      return loading();
+    },
+    get showSuggestions() {
+      return showSuggestions();
+    },
+    get selectedIndex() {
+      return selectedIndex();
+    },
     setSelectedIndex,
     setShowSuggestions,
     fetchSuggestions,

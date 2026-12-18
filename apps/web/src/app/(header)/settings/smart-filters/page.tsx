@@ -1,13 +1,12 @@
-'use client';
-
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { createSignal, createTrackedEffect, For } from 'solid-js';
+import { Dynamic } from '@solidjs/web';
 import { logger } from '@/lib/utils/logger';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogBody, DialogContent, DialogFooter } from '@/components/ui/dialog';
-import { Filter, Plus, Pencil, Trash2, GripVertical, ChevronUp, ChevronDown } from 'lucide-react';
+import { Filter, Plus, Pencil, Trash2, GripVertical, ChevronUp, ChevronDown } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/lib/api';
@@ -32,21 +31,22 @@ interface SmartFilter {
 }
 
 export default function SmartFiltersPage() {
-  const { t, language } = useLanguage();
-  const { isAuthenticated } = useAuth();
+  const lang = useLanguage();
+  const t = lang.t;
+  const auth = useAuth();
   const { success } = useToast();
   const { confirm } = useConfirmContext();
-  const [filters, setFilters] = useState<SmartFilter[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingFilter, setEditingFilter] = useState<SmartFilter | null>(null);
+  const [filters, setFilters] = createSignal<SmartFilter[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [dialogOpen, setDialogOpen] = createSignal(false);
+  const [editingFilter, setEditingFilter] = createSignal<SmartFilter | null>(null);
 
   // Drag state
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dropIndex, setDropIndex] = useState<number | null>(null);
-  const draggedItem = useRef<SmartFilter | null>(null);
+  const [dragIndex, setDragIndex] = createSignal<number | null>(null);
+  const [dropIndex, setDropIndex] = createSignal<number | null>(null);
+  let draggedItem: SmartFilter | null = null;
 
-  const [formData, setFormData] = useState<Partial<SmartFilter>>({
+  const [formData, setFormData] = createSignal<Partial<SmartFilter>>({
     name: '',
     translations: {},
     icon: 'Filter',
@@ -60,8 +60,8 @@ export default function SmartFiltersPage() {
     enabled: true,
   });
 
-  const loadFilters = useCallback(async () => {
-    if (!isAuthenticated) {
+  const loadFilters = async () => {
+    if (!auth.isAuthenticated) {
       setFilters([]);
       setLoading(false);
       return;
@@ -75,11 +75,11 @@ export default function SmartFiltersPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated]);
+  };
 
-  useEffect(() => {
-    loadFilters();
-  }, [loadFilters]);
+  createTrackedEffect(() => {
+    void loadFilters();
+  });
 
   const handleCreate = () => {
     setEditingFilter(null);
@@ -121,11 +121,12 @@ export default function SmartFiltersPage() {
     try {
       // Convert _default back to empty string for API
       const dataToSave = {
-        ...formData,
-        sort_by: formData.sort_by === '_default' ? '' : formData.sort_by,
+        ...formData(),
+        sort_by: formData().sort_by === '_default' ? '' : formData().sort_by,
       };
-      if (editingFilter) {
-        await apiClient.put(`/api/admin/smart_filters/${editingFilter.id}`, dataToSave);
+      const editing = editingFilter();
+      if (editing) {
+        await apiClient.put(`/api/admin/smart_filters/${editing.id}`, dataToSave);
       } else {
         await apiClient.post('/api/admin/smart_filters', dataToSave);
       }
@@ -166,17 +167,19 @@ export default function SmartFiltersPage() {
   };
 
   // Drag and drop handlers
-  const handleDragStart = (e: React.DragEvent, index: number) => {
-    draggedItem.current = filters[index];
+  const handleDragStart = (e: DragEvent, index: number) => {
+    draggedItem = filters()[index];
     setDragIndex(index);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', index.toString());
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', index.toString());
+    }
   };
 
-  const handleDragOver = (e: React.DragEvent, index: number) => {
+  const handleDragOver = (e: DragEvent, index: number) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (dragIndex !== null && index !== dragIndex) {
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (dragIndex() !== null && index !== dragIndex()) {
       setDropIndex(index);
     }
   };
@@ -185,18 +188,19 @@ export default function SmartFiltersPage() {
     setDropIndex(null);
   };
 
-  const handleDrop = async (e: React.DragEvent, targetIndex: number) => {
+  const handleDrop = async (e: DragEvent, targetIndex: number) => {
     e.preventDefault();
 
-    if (dragIndex === null || dragIndex === targetIndex) {
+    const currentDragIndex = dragIndex();
+    if (currentDragIndex === null || currentDragIndex === targetIndex) {
       setDragIndex(null);
       setDropIndex(null);
       return;
     }
 
     // Reorder the filters array
-    const newFilters = [...filters];
-    const [movedItem] = newFilters.splice(dragIndex, 1);
+    const newFilters = [...filters()];
+    const [movedItem] = newFilters.splice(currentDragIndex, 1);
     newFilters.splice(targetIndex, 0, movedItem);
 
     // Update local state immediately for responsive UI
@@ -211,20 +215,21 @@ export default function SmartFiltersPage() {
   const handleDragEnd = () => {
     setDragIndex(null);
     setDropIndex(null);
-    draggedItem.current = null;
+    draggedItem = null;
   };
 
   const handleMoveUp = async (index: number) => {
     if (index === 0) return;
-    const newFilters = [...filters];
+    const newFilters = [...filters()];
     [newFilters[index - 1], newFilters[index]] = [newFilters[index], newFilters[index - 1]];
     setFilters(newFilters);
     await saveSortOrder(newFilters);
   };
 
   const handleMoveDown = async (index: number) => {
-    if (index >= filters.length - 1) return;
-    const newFilters = [...filters];
+    const currentFilters = filters();
+    if (index >= currentFilters.length - 1) return;
+    const newFilters = [...currentFilters];
     [newFilters[index], newFilters[index + 1]] = [newFilters[index + 1], newFilters[index]];
     setFilters(newFilters);
     await saveSortOrder(newFilters);
@@ -246,7 +251,7 @@ export default function SmartFiltersPage() {
 
   const getIconComponent = (iconName: string) => {
     const IconComponent = getIconByValue(iconName);
-    return <IconComponent className="h-4 w-4" />;
+    return <Dynamic component={IconComponent} class="h-4 w-4" />;
   };
 
   const getSortByLabel = (sortBy: string) => {
@@ -272,178 +277,179 @@ export default function SmartFiltersPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            <Filter className="w-5 h-5" />
+    <div class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div class="space-y-1">
+          <h2 class="text-xl font-semibold flex items-center gap-2">
+            <Filter class="w-5 h-5" />
             {t('settings.smartFilters')}
           </h2>
-          <p className="text-sm text-muted-foreground">{t('settings.smartFiltersDescription')}</p>
+          <p class="text-sm text-muted-foreground">{t('settings.smartFiltersDescription')}</p>
         </div>
         <Button onClick={handleCreate}>
-          <Plus className="w-4 h-4 mr-2" />
+          <Plus class="w-4 h-4 mr-2" />
           {t('common.add')}
         </Button>
       </div>
 
-      <div className="space-y-4">
-        {loading ? (
-          <div className="text-center py-8 text-muted-foreground">{t('common.loading')}</div>
-        ) : filters.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">{t('common.noData')}</div>
+      <div class="space-y-4">
+        {loading() ? (
+          <div class="text-center py-8 text-muted-foreground">{t('common.loading')}</div>
+        ) : filters().length === 0 ? (
+          <div class="text-center py-8 text-muted-foreground">{t('common.noData')}</div>
         ) : (
-          <div className="space-y-2">
-            {filters.map((filter, index) => (
-              <div
-                key={filter.id}
-                draggable
-                onDragStart={(e) => handleDragStart(e, index)}
-                onDragOver={(e) => handleDragOver(e, index)}
-                onDragLeave={handleDragLeave}
-                onDrop={(e) => handleDrop(e, index)}
-                onDragEnd={handleDragEnd}
-                className={`p-3 border rounded-lg transition-all
-                  ${dragIndex === index ? 'opacity-50 scale-[0.98]' : ''}
-                  ${dropIndex === index ? 'border-primary border-2 bg-primary/5' : 'hover:bg-muted/50'}
-                  cursor-grab active:cursor-grabbing
-                `}
-              >
-                {/* Mobile layout (multi-line details to avoid information loss). */}
-                <div className="flex flex-col gap-3 sm:hidden">
-                  <div className="flex w-full items-center gap-3 min-w-0">
-                    <div className="flex items-center text-muted-foreground shrink-0">
-                      <GripVertical className="h-5 w-5" />
+          <div class="space-y-2">
+            <For each={filters()}>
+              {(filter, index) => (
+                <div
+                  draggable="true"
+                  onDragStart={(e) => handleDragStart(e, index())}
+                  onDragOver={(e) => handleDragOver(e, index())}
+                  onDragLeave={handleDragLeave}
+                  onDrop={(e) => handleDrop(e, index())}
+                  onDragEnd={handleDragEnd}
+                  class={`p-3 border rounded-lg transition-all
+                    ${dragIndex() === index() ? 'opacity-50 scale-[0.98]' : ''}
+                    ${dropIndex() === index() ? 'border-primary border-2 bg-primary/5' : 'hover:bg-muted/50'}
+                    cursor-grab active:cursor-grabbing
+                  `}
+                >
+                  {/* Mobile layout (multi-line details to avoid information loss). */}
+                  <div class="flex flex-col gap-3 sm:hidden">
+                    <div class="flex w-full items-center gap-3 min-w-0">
+                      <div class="flex items-center text-muted-foreground shrink-0">
+                        <GripVertical class="h-5 w-5" />
+                      </div>
+
+                      <div class="flex items-center gap-2 min-w-0 flex-1">
+                        {getIconComponent(filter.icon)}
+                        <span class="font-medium truncate">
+                          {lang.language !== 'zh' && filter.translations?.[lang.language]?.text ? filter.translations[lang.language].text : filter.name}
+                        </span>
+                      </div>
+
+                      <div class="flex items-center gap-2 shrink-0">
+                        {index() === 0 && filters().length > 1 && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleMoveDown(index())}
+                            class="h-8 w-8"
+                          >
+                            <ChevronDown class="h-4 w-4" />
+                          </Button>
+                        )}
+                        {index() > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleMoveUp(index())}
+                            class="h-8 w-8"
+                          >
+                            <ChevronUp class="h-4 w-4" />
+                          </Button>
+                        )}
+                        <Switch checked={filter.enabled} onCheckedChange={() => handleToggle(filter.id)} />
+                        <Button variant="ghost" size="icon" onClick={() => handleEdit(filter)}>
+                          <Pencil class="h-4 w-4" />
+                        </Button>
+                        <Button variant="ghost" size="icon" onClick={() => handleDelete(filter.id)}>
+                          <Trash2 class="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      {getIconComponent(filter.icon)}
-                      <span className="font-medium truncate">
-                        {language !== 'zh' && filter.translations?.[language]?.text ? filter.translations[language].text : filter.name}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {index === 0 && filters.length > 1 && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleMoveDown(index)}
-                          className="h-8 w-8"
-                        >
-                          <ChevronDown className="h-4 w-4" />
-                        </Button>
-                      )}
-                      {index > 0 && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleMoveUp(index)}
-                          className="h-8 w-8"
-                        >
-                          <ChevronUp className="h-4 w-4" />
-                        </Button>
-                      )}
-                      <Switch checked={filter.enabled} onCheckedChange={() => handleToggle(filter.id)} />
-                      <Button variant="ghost" size="icon" onClick={() => handleEdit(filter)}>
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button variant="ghost" size="icon" onClick={() => handleDelete(filter.id)}>
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
+                    <div class="w-full text-xs text-muted-foreground leading-relaxed wrap-break-word">
+                      <div class="flex flex-wrap gap-x-2 gap-y-1">
+                        {filter.query && <span>Q: {filter.query}</span>}
+                        {filter.newonly && <span class="text-blue-500">{t('search.newOnly')}</span>}
+                        {filter.untaggedonly && <span class="text-orange-500">{t('search.untaggedOnly')}</span>}
+                        {filter.date_from && <span>{t('settings.smartFilterDateFrom')}: {filter.date_from}</span>}
+                        <span>
+                          {t('search.sortBy')}: {getSortByLabel(filter.sort_by)} {getSortOrderLabel(filter.sort_order)}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="w-full text-xs text-muted-foreground leading-relaxed wrap-break-word">
-                    <div className="flex flex-wrap gap-x-2 gap-y-1">
-                      {filter.query && <span>Q: {filter.query}</span>}
-                      {filter.newonly && <span className="text-blue-500">{t('search.newOnly')}</span>}
-                      {filter.untaggedonly && <span className="text-orange-500">{t('search.untaggedOnly')}</span>}
-                      {filter.date_from && <span>{t('settings.smartFilterDateFrom')}: {filter.date_from}</span>}
+                  {/* Desktop layout (single-line compact summary). */}
+                  <div class="hidden sm:flex items-center gap-4">
+                    <div class="flex items-center text-muted-foreground">
+                      <GripVertical class="h-5 w-5" />
+                    </div>
+                    <div class="flex items-center gap-2 min-w-[180px]">
+                      {getIconComponent(filter.icon)}
+                      <span class="font-medium">
+                        {lang.language !== 'zh' && filter.translations?.[lang.language]?.text ? filter.translations[lang.language].text : filter.name}
+                      </span>
+                    </div>
+                    <div class="flex-1 text-sm text-muted-foreground truncate">
+                      {filter.query && <span class="mr-2">Q: {filter.query}</span>}
+                      {filter.newonly && <span class="mr-2 text-blue-500">{t('search.newOnly')}</span>}
+                      {filter.untaggedonly && <span class="mr-2 text-orange-500">{t('search.untaggedOnly')}</span>}
+                      {filter.date_from && <span class="mr-2">{t('settings.smartFilterDateFrom')}: {filter.date_from}</span>}
                       <span>
                         {t('search.sortBy')}: {getSortByLabel(filter.sort_by)} {getSortOrderLabel(filter.sort_order)}
                       </span>
                     </div>
+                    <div class="flex items-center gap-2">
+                      {index() === 0 && filters().length > 1 && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleMoveDown(index())}
+                          class="h-8 w-8"
+                        >
+                          <ChevronDown class="h-4 w-4" />
+                        </Button>
+                      )}
+                      {index() > 0 && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleMoveUp(index())}
+                          class="h-8 w-8"
+                        >
+                          <ChevronUp class="h-4 w-4" />
+                        </Button>
+                      )}
+                      <Switch checked={filter.enabled} onCheckedChange={() => handleToggle(filter.id)} />
+                      <Button variant="ghost" size="icon" onClick={() => handleEdit(filter)}>
+                        <Pencil class="h-4 w-4" />
+                      </Button>
+                      <Button variant="ghost" size="icon" onClick={() => handleDelete(filter.id)}>
+                        <Trash2 class="h-4 w-4 text-destructive" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
-
-                {/* Desktop layout (single-line compact summary). */}
-                <div className="hidden sm:flex items-center gap-4">
-                  <div className="flex items-center text-muted-foreground">
-                    <GripVertical className="h-5 w-5" />
-                  </div>
-                  <div className="flex items-center gap-2 min-w-[180px]">
-                    {getIconComponent(filter.icon)}
-                    <span className="font-medium">
-                      {language !== 'zh' && filter.translations?.[language]?.text ? filter.translations[language].text : filter.name}
-                    </span>
-                  </div>
-                  <div className="flex-1 text-sm text-muted-foreground truncate">
-                    {filter.query && <span className="mr-2">Q: {filter.query}</span>}
-                    {filter.newonly && <span className="mr-2 text-blue-500">{t('search.newOnly')}</span>}
-                    {filter.untaggedonly && <span className="mr-2 text-orange-500">{t('search.untaggedOnly')}</span>}
-                    {filter.date_from && <span className="mr-2">{t('settings.smartFilterDateFrom')}: {filter.date_from}</span>}
-                    <span>
-                      {t('search.sortBy')}: {getSortByLabel(filter.sort_by)} {getSortOrderLabel(filter.sort_order)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {index === 0 && filters.length > 1 && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleMoveDown(index)}
-                        className="h-8 w-8"
-                      >
-                        <ChevronDown className="h-4 w-4" />
-                      </Button>
-                    )}
-                    {index > 0 && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleMoveUp(index)}
-                        className="h-8 w-8"
-                      >
-                        <ChevronUp className="h-4 w-4" />
-                      </Button>
-                    )}
-                    <Switch checked={filter.enabled} onCheckedChange={() => handleToggle(filter.id)} />
-                    <Button variant="ghost" size="icon" onClick={() => handleEdit(filter)}>
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <Button variant="ghost" size="icon" onClick={() => handleDelete(filter.id)}>
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ))}
+              )}
+            </For>
           </div>
         )}
       </div>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen()} onOpenChange={setDialogOpen}>
         <DialogContent>
-          <DialogBody className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('settings.smartFilterName')} (中文)</label>
+          <DialogBody class="space-y-4">
+            <div class="grid grid-cols-2 gap-4">
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{t('settings.smartFilterName')} (中文)</label>
                 <Input
-                  value={formData.name || ''}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  value={formData().name || ''}
+                  onChange={(e: any) => setFormData({ ...formData(), name: e.target.value })}
                   placeholder={t('settings.smartFilterNamePlaceholder')}
                 />
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('settings.smartFilterName')} (English)</label>
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{t('settings.smartFilterName')} (English)</label>
                 <Input
-                  value={formData.translations?.en?.text || ''}
-                  onChange={(e) => setFormData({
-                    ...formData,
+                  value={formData().translations?.en?.text || ''}
+                  onChange={(e: any) => setFormData({
+                    ...formData(),
                     translations: {
-                      ...formData.translations,
-                      en: { ...formData.translations?.en, text: e.target.value }
+                      ...formData().translations,
+                      en: { ...formData().translations?.en, text: e.target.value }
                     }
                   })}
                   placeholder="English name"
@@ -451,61 +457,65 @@ export default function SmartFiltersPage() {
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t('settings.smartFilterIcon')}</label>
+            <div class="space-y-2">
+              <label class="text-sm font-medium">{t('settings.smartFilterIcon')}</label>
               <Select
-                value={formData.icon || 'Filter'}
-                onValueChange={(value) => setFormData({ ...formData, icon: value })}
+                value={formData().icon || 'Filter'}
+                onValueChange={(value: string) => setFormData({ ...formData(), icon: value })}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ICON_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      <div className="flex items-center gap-2">
-                        <opt.icon className="h-4 w-4" />
-                        <span>{opt.label}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
+                  <For each={ICON_OPTIONS}>
+                    {(opt) => (
+                      <SelectItem value={opt.value}>
+                        <div class="flex items-center gap-2">
+                          <Dynamic component={opt.icon} class="h-4 w-4" />
+                          <span>{opt.label}</span>
+                        </div>
+                      </SelectItem>
+                    )}
+                  </For>
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t('search.keyword')}</label>
+            <div class="space-y-2">
+              <label class="text-sm font-medium">{t('search.keyword')}</label>
               <Input
-                value={formData.query || ''}
-                onChange={(e) => setFormData({ ...formData, query: e.target.value })}
+                value={formData().query || ''}
+                onChange={(e: any) => setFormData({ ...formData(), query: e.target.value })}
                 placeholder={t('search.keywordPlaceholder')}
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('search.sortBy')}</label>
+            <div class="grid grid-cols-2 gap-4">
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{t('search.sortBy')}</label>
                 <Select
-                  value={formData.sort_by || '_default'}
-                  onValueChange={(value) => setFormData({ ...formData, sort_by: value })}
+                  value={formData().sort_by || '_default'}
+                  onValueChange={(value: string) => setFormData({ ...formData(), sort_by: value })}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder={t('settings.smartFilterDefault')} />
                   </SelectTrigger>
                   <SelectContent>
-                    {SORT_BY_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.value === '_default' ? t('settings.smartFilterDefault') : t(`home.${opt.label}`)}
-                      </SelectItem>
-                    ))}
+                    <For each={SORT_BY_OPTIONS}>
+                      {(opt) => (
+                        <SelectItem value={opt.value}>
+                          {opt.value === '_default' ? t('settings.smartFilterDefault') : t(`home.${opt.label}`)}
+                        </SelectItem>
+                      )}
+                    </For>
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('common.sort')}</label>
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{t('common.sort')}</label>
                 <Select
-                  value={formData.sort_order || 'desc'}
-                  onValueChange={(value) => setFormData({ ...formData, sort_order: value })}
+                  value={formData().sort_order || 'desc'}
+                  onValueChange={(value: string) => setFormData({ ...formData(), sort_order: value })}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -518,39 +528,39 @@ export default function SmartFiltersPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('settings.smartFilterDateFrom')}</label>
+            <div class="grid grid-cols-2 gap-4">
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{t('settings.smartFilterDateFrom')}</label>
                 <Input
-                  value={formData.date_from || ''}
-                  onChange={(e) => setFormData({ ...formData, date_from: e.target.value })}
+                  value={formData().date_from || ''}
+                  onChange={(e: any) => setFormData({ ...formData(), date_from: e.target.value })}
                   placeholder="-7 (7 days ago)"
                 />
-                <p className="text-xs text-muted-foreground">{t('settings.smartFilterDateFromHint')}</p>
+                <p class="text-xs text-muted-foreground">{t('settings.smartFilterDateFromHint')}</p>
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{t('settings.smartFilterDateTo')}</label>
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{t('settings.smartFilterDateTo')}</label>
                 <Input
-                  value={formData.date_to || ''}
-                  onChange={(e) => setFormData({ ...formData, date_to: e.target.value })}
+                  value={formData().date_to || ''}
+                  onChange={(e: any) => setFormData({ ...formData(), date_to: e.target.value })}
                   placeholder="0 (today)"
                 />
               </div>
             </div>
 
-            <div className="space-y-3 border-t pt-4">
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">{t('search.newOnly')}</label>
+            <div class="space-y-3 border-t pt-4">
+              <div class="flex items-center justify-between">
+                <label class="text-sm font-medium">{t('search.newOnly')}</label>
                 <Switch
-                  checked={formData.newonly || false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, newonly: checked })}
+                  checked={formData().newonly || false}
+                  onCheckedChange={(checked: boolean) => setFormData({ ...formData(), newonly: checked })}
                 />
               </div>
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">{t('search.untaggedOnly')}</label>
+              <div class="flex items-center justify-between">
+                <label class="text-sm font-medium">{t('search.untaggedOnly')}</label>
                 <Switch
-                  checked={formData.untaggedonly || false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, untaggedonly: checked })}
+                  checked={formData().untaggedonly || false}
+                  onCheckedChange={(checked: boolean) => setFormData({ ...formData(), untaggedonly: checked })}
                 />
               </div>
             </div>
@@ -560,7 +570,7 @@ export default function SmartFiltersPage() {
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={handleSave} disabled={!formData.name}>
+            <Button onClick={handleSave} disabled={!formData().name}>
               {t('common.save')}
             </Button>
           </DialogFooter>

@@ -1,10 +1,7 @@
-'use client';
-
-import { useSearchParams, useRouter } from 'next/navigation';
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
-import Link from 'next/link';
-import Image from 'next/image';
+import { createMemo, createSignal, createTrackedEffect, Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { useNavigate, useLocation } from '@solidjs/router';
+import { clientOnly } from '@solidjs/web';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { parseSourceId } from '@/lib/utils/source-id-utils';
 import { FavoriteService } from '@/lib/services/favorite-service';
@@ -50,82 +47,103 @@ import {
   CheckCircle,
   Trash2,
   FolderPlus,
-} from 'lucide-react';
+} from '@lucide/solid';
 
-const AddToTankoubonDialog = dynamic(
-  () => import('@/components/tankoubon/AddToTankoubonDialog').then((m) => m.AddToTankoubonDialog)
+const AddToTankoubonDialog = clientOnly(
+  () => import('@/components/tankoubon/AddToTankoubonDialog'),
+  { export: 'AddToTankoubonDialog', lazy: true }
 );
-const ArchivePreviewCard = dynamic(
-  () => import('./components/ArchivePreviewCard').then((m) => m.ArchivePreviewCard)
+const ArchivePreviewCard = clientOnly(
+  () => import('./components/ArchivePreviewCard'),
+  { export: 'ArchivePreviewCard', lazy: true }
 );
-const ArchiveCollectionsCard = dynamic(
-  () => import('./components/ArchiveCollectionsCard').then((m) => m.ArchiveCollectionsCard)
+const ArchiveCollectionsCard = clientOnly(
+  () => import('./components/ArchiveCollectionsCard'),
+  { export: 'ArchiveCollectionsCard', lazy: true }
 );
 
 export function ArchiveDetailContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const rawId = searchParams?.get('id') ?? null;
-  const id = rawId;
-  const sourceParsed = id ? parseSourceId(id) : null;
-  const isSourceMode = sourceParsed !== null;
-  const sourceNamespace = sourceParsed?.namespace ?? null;
-  const remoteId = sourceParsed?.remoteId ?? null;
-  const { t, language } = useLanguage();
-  const { isAuthenticated, user } = useAuth();
-  const isAdmin = user?.isAdmin === true;
+  const navigate = useNavigate();
+  const location = useLocation();
+  const searchParams = () => new URLSearchParams(location.search);
+  const id = createMemo(() => searchParams().get('id') ?? null);
+  const sourceParsed = createMemo(() => {
+    const currentId = id();
+    return currentId ? parseSourceId(currentId) : null;
+  });
+  const isSourceMode = () => sourceParsed() !== null;
+  const sourceNamespace = () => sourceParsed()?.namespace ?? null;
+  const remoteId = () => sourceParsed()?.remoteId ?? null;
+  const languageCtx = useLanguage();
+  const t = languageCtx.t;
+  const auth = useAuth();
+  const isAdmin = () => auth.user?.isAdmin === true;
   const { success, error: showError } = useToast();
   const { confirm } = useConfirmContext();
   const mounted = useMounted();
 
-  const { metadata, loading, error, isFavorite, setIsFavorite, refetch } = useArchiveMetadata({
-    id,
-    language,
+  const archiveMetadata = useArchiveMetadata({
+    get id() {
+      return id();
+    },
+    get language() {
+      return languageCtx.language;
+    },
     t,
   });
 
   const showPreview = true;
-  const [relatedArchives, setRelatedArchives] = useState<Archive[]>([]);
-  const [relatedLoading, setRelatedLoading] = useState(false);
-  const [previewRefreshToken, setPreviewRefreshToken] = useState(0);
-  const { previewLoading, previewError, displayPages } = useArchivePreview({
-    id,
+  const [relatedArchives, setRelatedArchives] = createSignal<Archive[]>([]);
+  const [relatedLoading, setRelatedLoading] = createSignal(false);
+  const [previewRefreshToken] = createSignal(0);
+  const preview = useArchivePreview({
+    get id() {
+      return id();
+    },
     showPreview,
     t,
-    refreshToken: previewRefreshToken,
+    get refreshToken() {
+      return previewRefreshToken();
+    },
   });
 
-  const pages = displayPages;
+  const pages = () => preview.displayPages;
 
-  const { tankoubons, tankoubonPreviewArchives, loading: tankoubonsLoading } = useArchiveTankoubons({
-    archiveId: isSourceMode ? null : id,
+  const archiveTankoubons = useArchiveTankoubons({
+    get archiveId() {
+      return isSourceMode() ? null : id();
+    },
   });
 
-  const metadataTags = metadata?.tags;
-  const metadataPageCount = typeof metadata?.pagecount === 'number' ? metadata.pagecount : 0;
-  const metadataProgress = typeof metadata?.progress === 'number' ? metadata.progress : 0;
-  const metadataArcid = metadata?.arcid;
+  const metadataTags = createMemo(() => archiveMetadata.metadata?.tags);
+  const metadataArcid = () => archiveMetadata.metadata?.arcid;
 
-  const tags = useMemo(() => {
-    return Array.isArray(metadataTags)
-      ? metadataTags.map((tag) => String(tag || '').trim()).filter(Boolean)
+  const tags = createMemo(() => {
+    const currentTags = metadataTags();
+    return Array.isArray(currentTags)
+      ? currentTags.map((tag) => String(tag || '').trim()).filter(Boolean)
       : [];
-  }, [metadataTags]);
+  });
 
-  const progressPercent = useMemo(() => {
-    if (!metadataPageCount || !metadataProgress) return 0;
-    return Math.max(0, Math.min(100, Math.round((metadataProgress / metadataPageCount) * 100)));
-  }, [metadataPageCount, metadataProgress]);
-  const isTvArchive = useMemo(() => isTvArchiveMetadata(metadata), [metadata]);
-  const tvMetaSummary = useMemo(() => getTvMetaSummary(metadataTags), [metadataTags]);
+  const progressPercent = createMemo(() => {
+    const current = archiveMetadata.metadata;
+    const pageCount = typeof current?.pagecount === 'number' ? current.pagecount : 0;
+    const progress = typeof current?.progress === 'number' ? current.progress : 0;
+    if (!pageCount || !progress) return 0;
+    return Math.max(0, Math.min(100, Math.round((progress / pageCount) * 100)));
+  });
+  const isTvArchive = createMemo(() => isTvArchiveMetadata(archiveMetadata.metadata));
+  const tvMetaSummary = createMemo(() => getTvMetaSummary(metadataTags()));
 
   // metadata.tags can be translated by backend (via ?lang=).
   // Build a reverse map so hover/click can still target the canonical tag stored in DB.
-  const [tagTranslationMap, setTagTranslationMap] = useState<Record<string, string>>({});
-  useEffect(() => {
-    if (!id) return;
+  const [tagTranslationMap, setTagTranslationMap] = createSignal<Record<string, string>>({});
+  createTrackedEffect(() => {
+    const currentId = id();
+    const language = languageCtx.language;
+    if (!currentId) return;
     let cancelled = false;
-    void TagService.getTranslations(language, id)
+    void TagService.getTranslations(language, currentId)
       .then((map) => {
         if (!cancelled) setTagTranslationMap(map || {});
       })
@@ -135,74 +153,64 @@ export function ArchiveDetailContent() {
     return () => {
       cancelled = true;
     };
-  }, [id, language]);
+  });
 
-  const tagReverseMap = useMemo(() => {
+  const tagReverseMap = createMemo(() => {
     const rev: Record<string, string> = {};
-    for (const [canonical, translated] of Object.entries(tagTranslationMap || {})) {
-      const t2 = (translated || '').trim();
-      if (!t2) continue;
+    for (const [canonical, translated] of Object.entries(tagTranslationMap() || {})) {
+      const translatedValue = (translated || '').trim();
+      if (!translatedValue) continue;
       const idx = canonical.indexOf(':');
       if (idx > 0) {
         const ns = canonical.slice(0, idx);
-        rev[`${ns}:${t2}`] = canonical;
+        rev[`${ns}:${translatedValue}`] = canonical;
       } else {
-        rev[t2] = canonical;
+        rev[translatedValue] = canonical;
       }
     }
     return rev;
-  }, [tagTranslationMap]);
+  });
 
-  const toCanonicalTag = useCallback(
-    (displayFullTag: string) => {
-      return tagReverseMap[displayFullTag] || displayFullTag;
-    },
-    [tagReverseMap]
+  const toCanonicalTag = (displayFullTag: string) => {
+    return tagReverseMap()[displayFullTag] || displayFullTag;
+  };
+
+  const handleTagClick = (fullTag: string) => {
+    const canonical = toCanonicalTag(fullTag);
+    const exactQuery = buildExactTagSearchQuery(canonical);
+    if (!exactQuery) return;
+    navigate(`/?q=${encodeURIComponent(exactQuery)}`);
+  };
+
+  const renderTagBadge = (displayFullTag: string) => (
+    <ArchiveSearchTagBadge
+      displayFullTag={displayFullTag}
+      canonicalFullTag={toCanonicalTag(displayFullTag)}
+      onClick={() => handleTagClick(displayFullTag)}
+    />
   );
 
-  const handleTagClick = useCallback(
-    (fullTag: string) => {
-      const canonical = toCanonicalTag(fullTag);
-      const exactQuery = buildExactTagSearchQuery(canonical);
-      if (!exactQuery) return;
-      router.push(`/?q=${encodeURIComponent(exactQuery)}`);
-    },
-    [router, toCanonicalTag]
-  );
+  const [favoriteLoading, setFavoriteLoading] = createSignal(false);
+  const handleFavoriteClick = async () => {
+    const currentId = id();
+    if (!currentId || favoriteLoading()) return;
 
-  const renderTagBadge = useCallback(
-    (displayFullTag: string) => {
-      const canonical = toCanonicalTag(displayFullTag);
-
-      return (
-        <ArchiveSearchTagBadge
-          key={displayFullTag}
-          displayFullTag={displayFullTag}
-          canonicalFullTag={canonical}
-          onClick={() => handleTagClick(displayFullTag)}
-        />
-      );
-    },
-    [handleTagClick, toCanonicalTag]
-  );
-
-  const [favoriteLoading, setFavoriteLoading] = useState(false);
-  const handleFavoriteClick = useCallback(async () => {
-    if (!id || favoriteLoading) return;
-
+    const currentFavorite = archiveMetadata.isFavorite;
     setFavoriteLoading(true);
     try {
-      const ok = await FavoriteService.setFavorite('archive', id, !isFavorite);
-      if (ok) setIsFavorite(!isFavorite);
+      const ok = await FavoriteService.setFavorite('archive', currentId, !currentFavorite);
+      if (ok) archiveMetadata.setIsFavorite(!currentFavorite);
     } catch (err) {
       logger.operationFailed('toggle favorite', err);
     } finally {
       setFavoriteLoading(false);
     }
-  }, [favoriteLoading, id, isFavorite, setIsFavorite]);
+  };
 
-  useEffect(() => {
-    if (!metadataArcid) {
+  createTrackedEffect(() => {
+    const arcid = metadataArcid();
+    const language = languageCtx.language;
+    if (!arcid) {
       setRelatedArchives([]);
       setRelatedLoading(false);
       return;
@@ -211,7 +219,7 @@ export function ArchiveDetailContent() {
     let cancelled = false;
     setRelatedLoading(true);
 
-    void RecommendationService.getArchiveRelated(metadataArcid, { count: 12, lang: language })
+    void RecommendationService.getArchiveRelated(arcid, { count: 12, lang: language })
       .then((items) => {
         if (!cancelled) {
           setRelatedArchives(items);
@@ -232,79 +240,80 @@ export function ArchiveDetailContent() {
     return () => {
       cancelled = true;
     };
-  }, [language, metadataArcid]);
+  });
 
-  const trackRelatedInteraction = useCallback(
-    async (
-      interactionType: 'click' | 'open_reader' | 'favorite',
-      itemType: RecommendationItemType,
-      itemId: string
-    ) => {
-      if (!metadataArcid) return;
+  const trackRelatedInteraction = async (
+    interactionType: 'click' | 'open_reader' | 'favorite',
+    itemType: RecommendationItemType,
+    itemId: string
+  ) => {
+    const arcid = metadataArcid();
+    if (!arcid) return;
 
-      try {
-        await RecommendationService.recordInteraction({
-          scene: 'archive_related',
-          seed_entity_type: 'archive',
-          seed_entity_id: metadataArcid,
-          item_type: itemType,
-          item_id: itemId,
-          interaction_type: interactionType,
-        });
-      } catch (err) {
-        logger.apiError(`track archive related ${interactionType}`, err);
-      }
-    },
-    [metadataArcid]
-  );
+    try {
+      await RecommendationService.recordInteraction({
+        scene: 'archive_related',
+        seed_entity_type: 'archive',
+        seed_entity_id: arcid,
+        item_type: itemType,
+        item_id: itemId,
+        interaction_type: interactionType,
+      });
+    } catch (err) {
+      logger.apiError(`track archive related ${interactionType}`, err);
+    }
+  };
 
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [editDialogOpen, setEditDialogOpen] = createSignal(false);
 
-  const openEditDialog = useCallback(() => {
-    if (!isAuthenticated) return;
+  const openEditDialog = () => {
+    if (!auth.isAuthenticated) return;
     setEditDialogOpen(true);
-  }, [isAuthenticated]);
+  };
 
-  const [isNewStatusLoading, setIsNewStatusLoading] = useState(false);
-  const handleMarkAsRead = useCallback(async () => {
-    if (!metadata) return;
+  const [isNewStatusLoading, setIsNewStatusLoading] = createSignal(false);
+  const handleMarkAsRead = async () => {
+    const current = archiveMetadata.metadata;
+    if (!current) return;
     setIsNewStatusLoading(true);
     try {
-      await ArchiveService.clearIsNew(metadata.arcid);
-      await refetch();
+      await ArchiveService.clearIsNew(current.arcid);
+      await archiveMetadata.refetch();
     } catch (err) {
       logger.operationFailed('mark as read', err);
       showError(t('archive.markAsReadFailed'));
     } finally {
       setIsNewStatusLoading(false);
     }
-  }, [metadata, refetch, showError, t]);
+  };
 
-  const handleMarkAsNew = useCallback(async () => {
-    if (!metadata) return;
+  const handleMarkAsNew = async () => {
+    const current = archiveMetadata.metadata;
+    if (!current) return;
     setIsNewStatusLoading(true);
     try {
-      await ArchiveService.setIsNew(metadata.arcid);
-      await refetch();
+      await ArchiveService.setIsNew(current.arcid);
+      await archiveMetadata.refetch();
     } catch (err) {
       logger.operationFailed('mark as new', err);
       showError(t('archive.markAsNewFailed'));
     } finally {
       setIsNewStatusLoading(false);
     }
-  }, [metadata, refetch, showError, t]);
+  };
 
-  const [deleteLoading, setDeleteLoading] = useState(false);
-  const handleDeleteArchive = useCallback(async () => {
-    if (!metadata) return;
-    if (!isAdmin) {
+  const [deleteLoading, setDeleteLoading] = createSignal(false);
+  const handleDeleteArchive = async () => {
+    const current = archiveMetadata.metadata;
+    if (!current) return;
+    if (!isAdmin()) {
       showError('只有管理员才能删除档案');
       return;
     }
 
     const confirmed = await confirm({
       title: '确认删除',
-      description: `确定要删除档案 "${metadata.title}" 吗？\n\n此操作不可恢复，将删除：\n- 档案数据库记录\n- 用户收藏记录\n- 阅读状态记录\n- 标签关联`,
+      description: `确定要删除档案 "${current.title}" 吗？\n\n此操作不可恢复，将删除：\n- 档案数据库记录\n- 用户收藏记录\n- 阅读状态记录\n- 标签关联`,
       confirmText: '删除',
       cancelText: '取消',
       variant: 'destructive',
@@ -314,9 +323,9 @@ export function ArchiveDetailContent() {
 
     setDeleteLoading(true);
     try {
-      await ArchiveService.deleteArchive(metadata.arcid);
+      await ArchiveService.deleteArchive(current.arcid);
       success('档案删除成功');
-      router.push('/');
+      navigate('/');
     } catch (err) {
       logger.operationFailed('delete archive', err);
       const errorMessage = extractApiError(err, '删除失败');
@@ -324,106 +333,87 @@ export function ArchiveDetailContent() {
     } finally {
       setDeleteLoading(false);
     }
-  }, [confirm, isAdmin, metadata, router, showError, success]);
+  };
 
-  if (!mounted || loading) {
-    return (
-      <div className="min-h-dvh">
-        <div className="mx-auto w-full max-w-[1400px] px-4 py-8">
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">{t('common.loading')}</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const md = () => archiveMetadata.metadata!;
+  const initialTags = () => {
+    const currentTags = md().tags;
+    return Array.isArray(currentTags) ? currentTags.join(', ') : (currentTags || '');
+  };
+  const coverAssetId = () => getArchiveAssetId(md(), 'cover');
+  const backdropAssetId = () => getArchiveAssetId(md(), 'backdrop');
+  const backdropUrl = () => (backdropAssetId() ? `/api/assets/${backdropAssetId()}` : '');
+  const clearlogoAssetId = () => getArchiveAssetId(md(), 'clearlogo');
+  const clearlogoUrl = () => (clearlogoAssetId() ? `/api/assets/${clearlogoAssetId()}` : '');
+  const readerHref = () => {
+    const sourceNs = sourceNamespace();
+    const remote = remoteId();
+    return isSourceMode() && sourceNs && remote
+      ? `/reader?source=${encodeURIComponent(sourceNs)}&remote_id=${encodeURIComponent(remote)}`
+      : `/reader?id=${encodeURIComponent(id() ?? md().arcid)}`;
+  };
 
-  if (error || !metadata) {
-    return (
-      <div className="min-h-dvh">
-        <div className="mx-auto w-full max-w-[1400px] px-4 py-8">
-          <div className="text-center py-12">
-            <p className="text-red-500 mb-4">{error || t('archive.notFound')}</p>
-            <Link href="/">
-              <Button variant="outline">{t('archive.backToHome')}</Button>
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const coverAssetId = getArchiveAssetId(metadata, 'cover');
-  const backdropAssetId = getArchiveAssetId(metadata, 'backdrop');
-  const backdropUrl = backdropAssetId ? `/api/assets/${backdropAssetId}` : '';
-  const clearlogoAssetId = getArchiveAssetId(metadata, 'clearlogo');
-  const clearlogoUrl = clearlogoAssetId ? `/api/assets/${clearlogoAssetId}` : '';
-  const readerHref =
-    isSourceMode && sourceNamespace && remoteId
-      ? `/reader?source=${encodeURIComponent(sourceNamespace)}&remote_id=${encodeURIComponent(remoteId)}`
-      : `/reader?id=${encodeURIComponent(rawId ?? metadata.arcid)}`;
-
-  const badges = (
+  const badges = () => (
     <>
-      <Badge className="bg-primary text-primary-foreground hover:bg-primary/90">
-        <BookOpen className="w-3 h-3 mr-1" />
+      <Badge class="bg-primary text-primary-foreground hover:bg-primary/90">
+        <BookOpen class="w-3 h-3 mr-1" />
         {t('archive.archiveLabel')}
       </Badge>
-      {isTvArchive && tvMetaSummary.season ? (
-        <Badge variant="secondary">S{tvMetaSummary.season.padStart(2, '0')}</Badge>
-      ) : null}
-      {isTvArchive && tvMetaSummary.status ? (
-        <Badge variant="outline" className="capitalize">
-          {tvMetaSummary.status}
+      <Show when={isTvArchive() && tvMetaSummary().season}>
+        <Badge variant="secondary">S{tvMetaSummary().season!.padStart(2, '0')}</Badge>
+      </Show>
+      <Show when={isTvArchive() && tvMetaSummary().status}>
+        <Badge variant="outline" class="capitalize">
+          {tvMetaSummary().status}
         </Badge>
-      ) : null}
-      {isTvArchive && tvMetaSummary.year ? (
-        <Badge variant="outline">{tvMetaSummary.year}</Badge>
-      ) : null}
+      </Show>
+      <Show when={isTvArchive() && tvMetaSummary().year}>
+        <Badge variant="outline">{tvMetaSummary().year}</Badge>
+      </Show>
     </>
   );
 
-  const metaRow = (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      <span className="tabular-nums">
-        {isTvArchive ? t('archive.episodeCount') : t('archive.pageCount')} {metadata.pagecount}
+  const metaRow = () => (
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <span class="tabular-nums">
+        {isTvArchive() ? t('archive.episodeCount') : t('archive.pageCount')} {md().pagecount}
       </span>
-      <span className="text-muted-foreground/60">•</span>
-      <span className="tabular-nums truncate" title={metadata.release_at}>
-        {t('archive.releaseAt')} {metadata.release_at ? formatDate(metadata.release_at) : t('archive.unknown')}
+      <span class="text-muted-foreground/60">•</span>
+      <span class="tabular-nums truncate" title={md().release_at}>
+        {t('archive.releaseAt')} {md().release_at ? formatDate(md().release_at!) : t('archive.unknown')}
       </span>
-      <span className="text-muted-foreground/60">•</span>
-      <span className="tabular-nums truncate" title={metadata.updated_at}>
-        {t('archive.updatedAt')} {metadata.updated_at ? formatDate(metadata.updated_at) : t('archive.unknown')}
+      <span class="text-muted-foreground/60">•</span>
+      <span class="tabular-nums truncate" title={md().updated_at}>
+        {t('archive.updatedAt')} {md().updated_at ? formatDate(md().updated_at!) : t('archive.unknown')}
       </span>
-      <span className="text-muted-foreground/60">•</span>
-      <span className="tabular-nums">{t('archive.progress')} {progressPercent}%</span>
-      {progressPercent > 0 ? (
-        <div className="w-full">
-          <Progress className="mt-2 h-1.5" value={progressPercent} />
+      <span class="text-muted-foreground/60">•</span>
+      <span class="tabular-nums">{t('archive.progress')} {progressPercent()}%</span>
+      <Show when={progressPercent() > 0}>
+        <div class="w-full">
+          <Progress class="mt-2 h-1.5" value={progressPercent()} />
         </div>
-      ) : null}
+      </Show>
     </div>
   );
 
-  const iconActions = [
-    !isSourceMode
+  const iconActions = () => [
+    !isSourceMode()
       ? {
           id: 'add-to-tankoubon',
-          icon: <FolderPlus className="w-4 h-4" />,
+          icon: <FolderPlus class="w-4 h-4" />,
           title: t('tankoubon.addToCollection'),
           dialog: (
             <AddToTankoubonDialog
-              archiveId={metadata.arcid}
+              archiveId={md().arcid}
               trigger={
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
-                  className="h-10 w-full rounded-xl"
+                  class="h-10 w-full rounded-xl"
                   title={t('tankoubon.addToCollection')}
                 >
-                  <FolderPlus className="w-4 h-4" />
+                  <FolderPlus class="w-4 h-4" />
                 </Button>
               }
             />
@@ -432,238 +422,265 @@ export function ArchiveDetailContent() {
       : null,
     {
       id: 'favorite',
-      icon: <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />,
-      title: isFavorite ? t('common.unfavorite') : t('common.favorite'),
+      icon: <Heart class={`w-4 h-4 ${archiveMetadata.isFavorite ? 'fill-current' : ''}`} />,
+      title: archiveMetadata.isFavorite ? t('common.unfavorite') : t('common.favorite'),
       onClick: handleFavoriteClick,
-      disabled: !isAuthenticated || favoriteLoading || isSourceMode,
-      className: isFavorite ? 'text-red-500 border-red-500' : '',
+      disabled: !auth.isAuthenticated || favoriteLoading() || isSourceMode(),
+      class: archiveMetadata.isFavorite ? 'text-red-500 border-red-500' : '',
     },
     {
       id: 'download',
-      icon: <Download className="w-4 h-4" />,
+      icon: <Download class="w-4 h-4" />,
       title: t('archive.download'),
       onClick: async () => {
-        if (isSourceMode && sourceNamespace && remoteId) {
+        if (isSourceMode() && sourceNamespace() && remoteId()) {
           try {
-            const sourceId = `source:${sourceNamespace}:${remoteId}`;
+            const sourceId = `source:${sourceNamespace()}:${remoteId()}`;
             await ArchiveService.downloadArchive(sourceId);
             success('下载任务已创建');
-            router.push('/settings/tasks');
+            navigate('/settings/tasks');
           } catch {
             showError('创建下载任务失败');
           }
           return;
         }
-        void ArchiveService.downloadArchive(metadata.arcid);
+        void ArchiveService.downloadArchive(md().arcid);
       },
     },
-    !isSourceMode
+    !isSourceMode()
       ? {
           id: 'read-status',
-          icon: metadata.isnew ? (
-            <CheckCircle className="w-4 h-4" />
+          icon: md().isnew ? (
+            <CheckCircle class="w-4 h-4" />
           ) : (
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw class="w-4 h-4" />
           ),
-          title: metadata.isnew ? t('archive.markAsRead') : t('archive.markAsNew'),
-          onClick: metadata.isnew ? handleMarkAsRead : handleMarkAsNew,
-          disabled: !isAuthenticated || isNewStatusLoading,
+          title: md().isnew ? t('archive.markAsRead') : t('archive.markAsNew'),
+          onClick: md().isnew ? handleMarkAsRead : handleMarkAsNew,
+          disabled: !auth.isAuthenticated || isNewStatusLoading(),
         }
       : null,
-    !isSourceMode
+    !isSourceMode()
       ? {
           id: 'edit',
-          icon: <Edit className="w-4 h-4" />,
+          icon: <Edit class="w-4 h-4" />,
           title: t('common.edit'),
           onClick: openEditDialog,
-          disabled: !isAuthenticated,
+          disabled: !auth.isAuthenticated,
         }
       : null,
-    !isSourceMode && isAdmin
+    !isSourceMode() && isAdmin()
       ? {
           id: 'delete',
-          icon: <Trash2 className="w-4 h-4" />,
+          icon: <Trash2 class="w-4 h-4" />,
           title: t('common.delete'),
           onClick: handleDeleteArchive,
-          disabled: deleteLoading,
+          disabled: deleteLoading(),
           destructive: true,
         }
       : null,
   ].filter(Boolean) as {
     id: string;
-    icon: React.ReactNode;
+    icon: JSX.Element;
     title: string;
-    dialog?: React.ReactNode;
+    dialog?: JSX.Element;
     onClick?: () => void;
     disabled?: boolean;
     destructive?: boolean;
-    className?: string;
+    class?: string;
   }[];
 
   return (
-    <div className="relative min-h-dvh bg-background overflow-hidden pb-[calc(env(safe-area-inset-bottom)+4rem)] lg:pb-0">
-      {/* Top-only backdrop, fading into the page background (mirrors the prototype).
-          Falls back to the cover image when no backdrop is available. */}
-      {backdropUrl || coverAssetId ? (
-        <div className="detail-backdrop" aria-hidden="true">
-          <Image
-            src={backdropUrl || `/api/assets/${coverAssetId}`}
-            alt=""
-            fill
-            className="object-cover saturate-110"
-            style={{ filter: 'blur(1px)' }}
-            sizes="100vw"
-            unoptimized
-          />
-          <div className="detail-backdrop-overlay" />
+    <Show
+      when={mounted && !archiveMetadata.loading}
+      fallback={
+        <div class="min-h-dvh">
+          <div class="mx-auto w-full max-w-[1400px] px-4 py-8">
+            <div class="text-center py-12">
+              <p class="text-muted-foreground">{t('common.loading')}</p>
+            </div>
+          </div>
         </div>
-      ) : null}
-
-      <main className="relative z-10 mx-auto w-full max-w-[1400px] px-4 pt-6 pb-2 sm:pb-6">
-        <div className="space-y-8">
-          <DetailHeroLayout
-            cover={
-              coverAssetId ? (
-                <Image
-                  src={`/api/assets/${coverAssetId}`}
-                  alt={metadata.title || ''}
-                  fill
-                  className="object-cover"
-                  sizes="(max-width: 640px) 112px, (max-width: 1024px) 164px, 232px"
-                  unoptimized
-                />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
-                  {t('archive.noCover')}
-                </div>
-              )
-            }
-            badges={badges}
-            title={metadata.title}
-            meta={metaRow}
-            description={metadata.description || undefined}
-            tags={tags.length > 0 ? <CollapsibleTagRow items={tags.map(renderTagBadge)} /> : undefined}
-            clearlogoUrl={clearlogoUrl || undefined}
-            clearlogoAlt={metadata.title || ''}
-            actions={
-              <DetailActionPanel
-                primary={{
-                  label: t('archive.startReading'),
-                  icon: <BookOpen className="w-4 h-4" />,
-                  href: readerHref,
-                }}
-                actions={iconActions}
+      }
+    >
+      <Show
+        when={archiveMetadata.metadata && !archiveMetadata.error}
+        fallback={
+          <div class="min-h-dvh">
+            <div class="mx-auto w-full max-w-[1400px] px-4 py-8">
+              <div class="text-center py-12">
+                <p class="text-red-500 mb-4">{archiveMetadata.error || t('archive.notFound')}</p>
+                <a href="/">
+                  <Button variant="outline">{t('archive.backToHome')}</Button>
+                </a>
+              </div>
+            </div>
+          </div>
+        }
+      >
+        <div class="relative min-h-dvh bg-background overflow-hidden pb-[calc(env(safe-area-inset-bottom)+4rem)] lg:pb-0">
+          {/* Top-only backdrop, fading into the page background (mirrors the prototype).
+              Falls back to the cover image when no backdrop is available. */}
+          <Show when={backdropUrl() || coverAssetId()}>
+            <div class="detail-backdrop" aria-hidden="true">
+              <img
+                src={backdropUrl() || `/api/assets/${coverAssetId()}`}
+                alt=""
+                class="absolute inset-0 h-full w-full object-cover saturate-110"
+                style={{ filter: 'blur(1px)' }}
               />
-            }
-          />
+              <div class="detail-backdrop-overlay" />
+            </div>
+          </Show>
 
-          {editDialogOpen && metadata ? (
-            <BaseMediaCardEditController
-              id={metadata.arcid}
-              type="archive"
-              initialTitle={metadata.title || ''}
-              initialSummary={metadata.description || ''}
-              initialTags={
-                Array.isArray(metadata.tags) ? metadata.tags.join(', ') : (metadata.tags || '')
-              }
-              thumbnailAssetId={metadata.assets?.cover}
-              onOpenChange={setEditDialogOpen}
-              onSaved={() => {
-                setEditDialogOpen(false);
-                refetch();
-              }}
-            />
-          ) : null}
-
-          <DetailContentGrid
-            main={
-              <>
-                <ArchivePreviewCard
-                  metadata={metadata}
-                  t={t}
-                  previewLoading={previewLoading}
-                  previewError={previewError}
-                  pages={pages}
-                />
-
-                {tankoubonsLoading || tankoubons.length > 0 ? (
-                  <ArchiveCollectionsCard
-                    t={t}
-                    currentArchiveId={metadata.arcid}
-                    tankoubons={tankoubons}
-                    previewArchivesByTankoubonId={tankoubonPreviewArchives}
-                    loading={tankoubonsLoading}
-                  />
-                ) : null}
-
-                {relatedLoading || relatedArchives.length > 0 ? (
-                  <section className="rounded-2xl border-none bg-transparent p-0 shadow-none dark:bg-transparent min-w-0">
-                    <div className="mb-4">
-                      <h2 className="text-lg font-semibold">{t('archive.relatedTitle')}</h2>
-                      <p className="text-sm text-muted-foreground">{t('archive.relatedDescription')}</p>
+          <main class="relative z-10 mx-auto w-full max-w-[1400px] px-4 pt-6 pb-2 sm:pb-6">
+            <div class="space-y-8">
+              <DetailHeroLayout
+                cover={
+                  coverAssetId() ? (
+                    <img
+                      src={`/api/assets/${coverAssetId()}`}
+                      alt={md().title || ''}
+                      class="absolute inset-0 h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div class="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
+                      {t('archive.noCover')}
                     </div>
+                  )
+                }
+                badges={badges()}
+                title={md().title}
+                meta={metaRow()}
+                description={md().description || undefined}
+                tags={tags().length > 0 ? <CollapsibleTagRow items={tags().map(renderTagBadge)} /> : undefined}
+                clearlogoUrl={clearlogoUrl() || undefined}
+                clearlogoAlt={md().title || ''}
+                actions={
+                  <DetailActionPanel
+                    primary={{
+                      label: t('archive.startReading'),
+                      icon: <BookOpen class="w-4 h-4" />,
+                      href: readerHref(),
+                    }}
+                    actions={iconActions()}
+                  />
+                }
+              />
 
-                    {relatedLoading ? (
-                      <div className="flex min-h-32 items-center justify-center">
-                        <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
-                      </div>
-                    ) : relatedArchives.length > 0 ? (
-                      <RecommendationCardRow
-                        items={relatedArchives}
-                        scene="archive_related"
-                        seedEntityType="archive"
-                        seedEntityId={metadata.arcid}
-                        cardSurfaceClassName="border-none shadow-none bg-transparent"
-                        onOpenReader={(itemType, itemId) => {
-                          void trackRelatedInteraction('open_reader', itemType, itemId);
-                        }}
-                        onOpenDetails={(itemType, itemId) => {
-                          void trackRelatedInteraction('click', itemType, itemId);
-                        }}
-                        onFavorite={(itemType, itemId) => {
-                          void trackRelatedInteraction('favorite', itemType, itemId);
-                        }}
+              <Show when={editDialogOpen() && md()}>
+                <BaseMediaCardEditController
+                  id={md().arcid}
+                  type="archive"
+                  initialTitle={md().title || ''}
+                  initialSummary={md().description || ''}
+                  initialTags={initialTags()}
+                  thumbnailAssetId={md().assets?.cover}
+                  onOpenChange={setEditDialogOpen}
+                  onSaved={() => {
+                    setEditDialogOpen(false);
+                    void archiveMetadata.refetch();
+                  }}
+                />
+              </Show>
+
+              <DetailContentGrid
+                main={
+                  <>
+                    <ArchivePreviewCard
+                      metadata={md()}
+                      t={t}
+                      previewLoading={preview.previewLoading}
+                      previewError={preview.previewError}
+                      pages={pages()}
+                    />
+
+                    <Show when={archiveTankoubons.loading || archiveTankoubons.tankoubons.length > 0}>
+                      <ArchiveCollectionsCard
+                        t={t}
+                        currentArchiveId={md().arcid}
+                        tankoubons={archiveTankoubons.tankoubons}
+                        previewArchivesByTankoubonId={archiveTankoubons.tankoubonPreviewArchives}
+                        loading={archiveTankoubons.loading}
                       />
-                    ) : (
-                      <p className="text-sm text-muted-foreground">{t('archive.noRelated')}</p>
-                    )}
-                  </section>
-                ) : null}
-              </>
-            }
-            side={
-              <>
-                {tags.length > 0 ? (
-                  <DetailSectionCard title={t('archive.tagsAndMetadata') || '标签与元数据'} variant="glass">
-                    <ArchiveTagGroups tags={tags} renderTag={renderTagBadge} />
-                  </DetailSectionCard>
-                ) : null}
-                <ArchiveBasicInfoCard metadata={metadata} t={t} />
-              </>
-            }
+                    </Show>
+
+                    <Show when={relatedLoading() || relatedArchives().length > 0}>
+                      <section class="rounded-2xl border-none bg-transparent p-0 shadow-none dark:bg-transparent min-w-0">
+                        <div class="mb-4">
+                          <h2 class="text-lg font-semibold">{t('archive.relatedTitle')}</h2>
+                          <p class="text-sm text-muted-foreground">{t('archive.relatedDescription')}</p>
+                        </div>
+
+                        <Show
+                          when={!relatedLoading()}
+                          fallback={
+                            <div class="flex min-h-32 items-center justify-center">
+                              <p class="text-sm text-muted-foreground">{t('common.loading')}</p>
+                            </div>
+                          }
+                        >
+                          <Show
+                            when={relatedArchives().length > 0}
+                            fallback={<p class="text-sm text-muted-foreground">{t('archive.noRelated')}</p>}
+                          >
+                            <RecommendationCardRow
+                              items={relatedArchives()}
+                              scene="archive_related"
+                              seedEntityType="archive"
+                              seedEntityId={md().arcid}
+                              cardSurfaceClassName="border-none shadow-none bg-transparent"
+                              onOpenReader={(itemType, itemId) => {
+                                void trackRelatedInteraction('open_reader', itemType, itemId);
+                              }}
+                              onOpenDetails={(itemType, itemId) => {
+                                void trackRelatedInteraction('click', itemType, itemId);
+                              }}
+                              onFavorite={(itemType, itemId) => {
+                                void trackRelatedInteraction('favorite', itemType, itemId);
+                              }}
+                            />
+                          </Show>
+                        </Show>
+                      </section>
+                    </Show>
+                  </>
+                }
+                side={
+                  <>
+                    <Show when={tags().length > 0}>
+                      <DetailSectionCard title={t('archive.tagsAndMetadata') || '标签与元数据'} variant="glass">
+                        <ArchiveTagGroups tags={tags()} renderTag={renderTagBadge} />
+                      </DetailSectionCard>
+                    </Show>
+                    <ArchiveBasicInfoCard metadata={md()} t={t} />
+                  </>
+                }
+              />
+            </div>
+          </main>
+
+          <ArchiveMobileActions
+            metadata={md()}
+            t={t}
+            isEditing={false}
+            isAuthenticated={auth.isAuthenticated}
+            isAdmin={isAdmin()}
+            isFavorite={archiveMetadata.isFavorite}
+            favoriteLoading={favoriteLoading()}
+            isNewStatusLoading={isNewStatusLoading()}
+            deleteLoading={deleteLoading()}
+            isSourceMode={isSourceMode()}
+            sourceNamespace={sourceNamespace()}
+            remoteId={remoteId()}
+            onFavoriteClick={handleFavoriteClick}
+            onMarkAsRead={handleMarkAsRead}
+            onMarkAsNew={handleMarkAsNew}
+            onStartEdit={openEditDialog}
+            onDeleteArchive={handleDeleteArchive}
           />
         </div>
-      </main>
-
-      <ArchiveMobileActions
-        metadata={metadata}
-        t={t}
-        isEditing={false}
-        isAuthenticated={isAuthenticated}
-        isAdmin={isAdmin}
-        isFavorite={isFavorite}
-        favoriteLoading={favoriteLoading}
-        isNewStatusLoading={isNewStatusLoading}
-        deleteLoading={deleteLoading}
-        isSourceMode={isSourceMode}
-        sourceNamespace={sourceNamespace}
-        remoteId={remoteId}
-        onFavoriteClick={handleFavoriteClick}
-        onMarkAsRead={handleMarkAsRead}
-        onMarkAsNew={handleMarkAsNew}
-        onStartEdit={openEditDialog}
-        onDeleteArchive={handleDeleteArchive}
-      />
-    </div>
+      </Show>
+    </Show>
   );
 }

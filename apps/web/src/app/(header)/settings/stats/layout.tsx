@@ -1,9 +1,8 @@
+import type { ParentComponent } from 'solid-js';
 import { ServerInfoProvider } from '@/contexts/ServerInfoContext';
 
-export default function SettingsStatsLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return <ServerInfoProvider>{children}</ServerInfoProvider>;
-}
+const SettingsStatsLayout: ParentComponent = (props) => {
+  return <ServerInfoProvider>{props.children}</ServerInfoProvider>;
+};
+
+export default SettingsStatsLayout;

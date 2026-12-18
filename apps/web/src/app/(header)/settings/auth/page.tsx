@@ -1,15 +1,12 @@
-'use client';
-
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { createMemo, createSignal, createTrackedEffect, For, onSettled, Show } from 'solid-js';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Slider } from '@/components/ui/slider';
-import { KeyRound } from 'lucide-react';
-import { QrCode, ShieldCheck } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import { KeyRound, QrCode, ShieldCheck, User } from '@lucide/solid';
+import QRCode from 'qrcode';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { AuthService } from '@/lib/services/auth-service';
@@ -22,81 +19,79 @@ import { useStepUpDialog } from '@/hooks/use-step-up-dialog';
 import { useConfirmContext } from '@/contexts/ConfirmProvider';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { User } from 'lucide-react';
 import { extractApiError } from '@/lib/utils/api-utils';
 import { formatDate } from '@/lib/utils/utils';
 
 export default function AuthSettingsPage() {
   const { t } = useLanguage();
-  const { user, isAuthenticated, logout, refreshMe } = useAuth();
+  const auth = useAuth();
+  const { logout, refreshMe } = auth;
   const { success: toastSuccess, error: toastError } = useToast();
   const { requestStepUp, stepUpDialog } = useStepUpDialog();
   const { confirm } = useConfirmContext();
 
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [loading, setLoading] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  const [successMsg, setSuccessMsg] = createSignal<string | null>(null);
 
   // API Tokens
-  const [tokens, setTokens] = useState<AuthToken[]>([]);
-  const [tokensLoading, setTokensLoading] = useState(false);
-  const [newTokenName, setNewTokenName] = useState('');
-  const [newTokenValue, setNewTokenValue] = useState<string | null>(null);
+  const [tokens, setTokens] = createSignal<AuthToken[]>([]);
+  const [tokensLoading, setTokensLoading] = createSignal(false);
+  const [newTokenName, setNewTokenName] = createSignal('');
+  const [newTokenValue, setNewTokenValue] = createSignal<string | null>(null);
 
   // 登录设备
-  const [sessions, setSessions] = useState<AuthSession[]>([]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessions, setSessions] = createSignal<AuthSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = createSignal(false);
 
   // Passkeys
-  const [passkeys, setPasskeys] = useState<PasskeyCredential[]>([]);
-  const [passkeysLoading, setPasskeysLoading] = useState(false);
-  const [passkeySupported, setPasskeySupported] = useState(false);
-  const [registeringPasskey, setRegisteringPasskey] = useState(false);
-  const [newPasskeyName, setNewPasskeyName] = useState('');
-  const [totpStatus, setTotpStatus] = useState<TotpStatus | null>(null);
-  const [totpLoading, setTotpLoading] = useState(false);
-  const [enrollingTotp, setEnrollingTotp] = useState(false);
-  const [confirmingTotp, setConfirmingTotp] = useState(false);
-  const [regeneratingRecoveryCodes, setRegeneratingRecoveryCodes] = useState(false);
-  const [disablingTotp, setDisablingTotp] = useState(false);
-  const [totpEnrollment, setTotpEnrollment] = useState<TotpEnrollmentPayload | null>(null);
-  const [totpName, setTotpName] = useState('');
-  const [totpCode, setTotpCode] = useState('');
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [passkeys, setPasskeys] = createSignal<PasskeyCredential[]>([]);
+  const [passkeysLoading, setPasskeysLoading] = createSignal(false);
+  const [passkeySupported, setPasskeySupported] = createSignal(false);
+  const [registeringPasskey, setRegisteringPasskey] = createSignal(false);
+  const [newPasskeyName, setNewPasskeyName] = createSignal('');
+  const [totpStatus, setTotpStatus] = createSignal<TotpStatus | null>(null);
+  const [totpLoading, setTotpLoading] = createSignal(false);
+  const [enrollingTotp, setEnrollingTotp] = createSignal(false);
+  const [confirmingTotp, setConfirmingTotp] = createSignal(false);
+  const [regeneratingRecoveryCodes, setRegeneratingRecoveryCodes] = createSignal(false);
+  const [disablingTotp, setDisablingTotp] = createSignal(false);
+  const [totpEnrollment, setTotpEnrollment] = createSignal<TotpEnrollmentPayload | null>(null);
+  const [qrDataUrl, setQrDataUrl] = createSignal<string | null>(null);
+  const [totpName, setTotpName] = createSignal('');
+  const [totpCode, setTotpCode] = createSignal('');
+  const [recoveryCodes, setRecoveryCodes] = createSignal<string[]>([]);
 
   // 修改凭据表单
-  const [newUsername, setNewUsername] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [avatarLoading, setAvatarLoading] = useState(false);
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [avatarZoom, setAvatarZoom] = useState(1);
-  const [avatarPan, setAvatarPan] = useState({ x: 0, y: 0 });
-  const [avatarNaturalSize, setAvatarNaturalSize] = useState<{ w: number; h: number } | null>(null);
-  const [dragState, setDragState] = useState<{ dragging: boolean; startX: number; startY: number; startPanX: number; startPanY: number } | null>(null);
-  const [avatarDialogOpen, setAvatarDialogOpen] = useState(false);
-  const [fileInputEl, setFileInputEl] = useState<HTMLInputElement | null>(null);
+  const [newUsername, setNewUsername] = createSignal('');
+  const [newPassword, setNewPassword] = createSignal('');
+  const [confirmPassword, setConfirmPassword] = createSignal('');
+  const [avatarLoading, setAvatarLoading] = createSignal(false);
+  const [avatarFile, setAvatarFile] = createSignal<File | null>(null);
+  const [avatarUrl, setAvatarUrl] = createSignal<string | null>(null);
+  const [avatarZoom, setAvatarZoom] = createSignal(1);
+  const [avatarPan, setAvatarPan] = createSignal({ x: 0, y: 0 });
+  const [avatarNaturalSize, setAvatarNaturalSize] = createSignal<{ w: number; h: number } | null>(null);
+  const [dragState, setDragState] = createSignal<{ dragging: boolean; startX: number; startY: number; startPanX: number; startPanY: number } | null>(null);
+  const [avatarDialogOpen, setAvatarDialogOpen] = createSignal(false);
+  let fileInputEl: HTMLInputElement | undefined;
 
-  const canChangeUsername = useMemo(
-    () => newUsername && newUsername.length >= 3 && newUsername !== user?.username,
-    [newUsername, user?.username]
-  );
+  const canChangeUsername = createMemo(() => {
+    const value = newUsername();
+    return !!value && value.length >= 3 && value !== auth.user?.username;
+  });
 
-  const canChangePassword = useMemo(
-    () => newPassword && newPassword.length >= 6 && newPassword === confirmPassword,
-    [newPassword, confirmPassword]
-  );
+  const canChangePassword = createMemo(() => {
+    const value = newPassword();
+    return !!value && value.length >= 6 && value === confirmPassword();
+  });
 
-  const canSave = useMemo(
-    () => canChangeUsername || canChangePassword,
-    [canChangeUsername, canChangePassword]
-  );
+  const canSave = createMemo(() => canChangeUsername() || canChangePassword());
 
   const getErrorMessage = (error: unknown, fallback: string) => extractApiError(error, fallback);
 
   const loadTokens = async () => {
-    if (!isAuthenticated) return;
+    if (!auth.isAuthenticated) return;
     setTokensLoading(true);
     try {
       const resp = await AuthService.listTokens();
@@ -109,7 +104,7 @@ export default function AuthSettingsPage() {
   };
 
   const loadSessions = async () => {
-    if (!isAuthenticated) return;
+    if (!auth.isAuthenticated) return;
     setSessionsLoading(true);
     try {
       const resp = await AuthService.listSessions();
@@ -122,7 +117,7 @@ export default function AuthSettingsPage() {
   };
 
   const loadPasskeys = async () => {
-    if (!isAuthenticated || !passkeySupported) return;
+    if (!auth.isAuthenticated || !passkeySupported()) return;
     setPasskeysLoading(true);
     try {
       const resp = await WebauthnAuthService.listCredentials();
@@ -135,7 +130,7 @@ export default function AuthSettingsPage() {
   };
 
   const loadTotpStatus = async () => {
-    if (!isAuthenticated) return;
+    if (!auth.isAuthenticated) return;
     setTotpLoading(true);
     try {
       const resp = await TotpAuthService.getStatus();
@@ -147,43 +142,45 @@ export default function AuthSettingsPage() {
     }
   };
 
-  useEffect(() => {
+  onSettled(() => {
     setPasskeySupported(WebauthnAuthService.isSupported());
-  }, []);
-
-  const syncAuthSecurityData = useEffectEvent(async () => {
-    if (!isAuthenticated) return;
-
-    try {
-      await refreshMe();
-    } catch {
-      // ignore
-    }
-
-    await Promise.all([loadTokens(), loadSessions(), loadPasskeys(), loadTotpStatus()]);
   });
 
-  useEffect(() => {
-    void syncAuthSecurityData();
-  }, [isAuthenticated, passkeySupported]);
+  createTrackedEffect(() => {
+    if (!auth.isAuthenticated) return;
+    passkeySupported();
+    let cancelled = false;
+    void (async () => {
+      try {
+        await refreshMe();
+      } catch {
+        // ignore
+      }
+      if (cancelled) return;
+      await Promise.all([loadTokens(), loadSessions(), loadPasskeys(), loadTotpStatus()]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
 
   const handleSave = async () => {
-    if (!canSave) return;
+    if (!canSave()) return;
     setLoading(true);
     setError(null);
     setSuccessMsg(null);
 
     try {
-      if (canChangeUsername) {
-        await AuthService.changeUsername(newUsername);
+      if (canChangeUsername()) {
+        await AuthService.changeUsername(newUsername());
         setNewUsername('');
       }
 
-      if (canChangePassword) {
+      if (canChangePassword()) {
         if (!(await requestStepUp())) {
           return;
         }
-        await AuthService.changePassword({ newPassword });
+        await AuthService.changePassword({ newPassword: newPassword() });
         setNewPassword('');
         setConfirmPassword('');
         await logout();
@@ -200,12 +197,12 @@ export default function AuthSettingsPage() {
   };
 
   const createToken = async () => {
-    if (!newTokenName.trim()) return;
+    if (!newTokenName().trim()) return;
     setLoading(true);
     setError(null);
     setNewTokenValue(null);
     try {
-      const resp = await AuthService.createToken(newTokenName.trim());
+      const resp = await AuthService.createToken(newTokenName().trim());
       setNewTokenValue(resp.data.token.token || null);
       setNewTokenName('');
       await loadTokens();
@@ -239,7 +236,7 @@ export default function AuthSettingsPage() {
   };
 
   const revokeSession = async (id: number) => {
-    const targetSession = sessions.find((session) => session.id === id) || null;
+    const targetSession = sessions().find((session) => session.id === id) || null;
     const confirmed = await confirm({
       title: targetSession?.current ? t('auth.confirmLogoutCurrentSessionTitle') : t('auth.confirmRevokeSessionTitle'),
       description: targetSession?.current ? t('auth.confirmLogoutCurrentSessionDescription') : t('auth.confirmRevokeSessionDescription'),
@@ -292,7 +289,7 @@ export default function AuthSettingsPage() {
   };
 
   const registerPasskey = async () => {
-    if (!passkeySupported) return;
+    if (!passkeySupported()) return;
     setRegisteringPasskey(true);
     setError(null);
     setSuccessMsg(null);
@@ -300,7 +297,7 @@ export default function AuthSettingsPage() {
       if (!(await requestStepUp())) {
         return;
       }
-      await WebauthnAuthService.registerPasskey(newPasskeyName.trim());
+      await WebauthnAuthService.registerPasskey(newPasskeyName().trim());
       setNewPasskeyName('');
       await loadPasskeys();
       setSuccessMsg(t('auth.passkeyRegistered'));
@@ -350,7 +347,7 @@ export default function AuthSettingsPage() {
       if (!(await requestStepUp())) {
         return;
       }
-      const resp = await TotpAuthService.startEnrollment(totpName.trim());
+      const resp = await TotpAuthService.startEnrollment(totpName().trim());
       setTotpEnrollment(resp.data);
       setRecoveryCodes([]);
       setSuccessMsg(null);
@@ -364,14 +361,15 @@ export default function AuthSettingsPage() {
   };
 
   const confirmTotpEnrollment = async () => {
-    if (!totpEnrollment || !totpCode.trim()) return;
+    const enrollment = totpEnrollment();
+    if (!enrollment || !totpCode().trim()) return;
     setConfirmingTotp(true);
     setError(null);
     try {
       const resp = await TotpAuthService.confirmEnrollment({
-        challengeId: totpEnrollment.challengeId,
-        code: totpCode.trim(),
-        name: totpName.trim(),
+        challengeId: enrollment.challengeId,
+        code: totpCode().trim(),
+        name: totpName().trim(),
       });
       setRecoveryCodes(resp.data.recoveryCodes || []);
       setTotpEnrollment(null);
@@ -389,7 +387,7 @@ export default function AuthSettingsPage() {
   };
 
   const regenerateTotpRecoveryCodes = async () => {
-    if (!totpCode.trim()) return;
+    if (!totpCode().trim()) return;
     const confirmed = await confirm({
       title: t('auth.confirmRegenerateRecoveryCodesTitle'),
       description: t('auth.confirmRegenerateRecoveryCodesDescription'),
@@ -405,7 +403,7 @@ export default function AuthSettingsPage() {
       if (!(await requestStepUp())) {
         return;
       }
-      const resp = await TotpAuthService.regenerateRecoveryCodes(totpCode.trim());
+      const resp = await TotpAuthService.regenerateRecoveryCodes(totpCode().trim());
       setRecoveryCodes(resp.data.recoveryCodes || []);
       setTotpCode('');
       await loadTotpStatus();
@@ -444,9 +442,9 @@ export default function AuthSettingsPage() {
   };
 
   const copyRecoveryCodes = async () => {
-    if (recoveryCodes.length === 0) return;
+    if (recoveryCodes().length === 0) return;
     try {
-      await navigator.clipboard.writeText(recoveryCodes.join('\n'));
+      await navigator.clipboard.writeText(recoveryCodes().join('\n'));
       toastSuccess(t('auth.recoveryCodesCopied'));
     } catch {
       toastError(t('auth.recoveryCodesCopyFailed'));
@@ -454,8 +452,8 @@ export default function AuthSettingsPage() {
   };
 
   const downloadRecoveryCodes = () => {
-    if (recoveryCodes.length === 0) return;
-    const blob = new Blob([recoveryCodes.join('\n')], { type: 'text/plain;charset=utf-8' });
+    if (recoveryCodes().length === 0) return;
+    const blob = new Blob([recoveryCodes().join('\n')], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -476,15 +474,17 @@ export default function AuthSettingsPage() {
   };
 
   // Cleanup object URLs
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const url = avatarUrl();
     return () => {
-      if (avatarUrl) URL.revokeObjectURL(avatarUrl);
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [avatarUrl]);
+  });
 
   // Load image natural size
-  useEffect(() => {
-    if (!avatarUrl) {
+  createTrackedEffect(() => {
+    const url = avatarUrl();
+    if (!url) {
       setAvatarNaturalSize(null);
       return;
     }
@@ -492,8 +492,11 @@ export default function AuthSettingsPage() {
     img.onload = () => {
       setAvatarNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
     };
-    img.src = avatarUrl;
-  }, [avatarUrl]);
+    img.src = url;
+    return () => {
+      img.onload = null;
+    };
+  });
 
   const renderAvatarPreview = (canvas: HTMLCanvasElement) => {
     const ctx = canvas.getContext('2d');
@@ -502,22 +505,27 @@ export default function AuthSettingsPage() {
     const size = canvas.width; // square
     ctx.clearRect(0, 0, size, size);
 
-    if (!avatarUrl || !avatarNaturalSize) {
+    const url = avatarUrl();
+    const naturalSize = avatarNaturalSize();
+    if (!url || !naturalSize) {
       return;
     }
 
+    const zoom = avatarZoom();
+    const pan = avatarPan();
+
     const img = new Image();
     img.onload = () => {
-      const w = avatarNaturalSize.w;
-      const h = avatarNaturalSize.h;
+      const w = naturalSize.w;
+      const h = naturalSize.h;
       const baseScale = Math.max(size / w, size / h);
-      const scale = baseScale * avatarZoom;
+      const scale = baseScale * zoom;
       const dw = w * scale;
       const dh = h * scale;
 
       // centered position + pan
-      let dx = (size - dw) / 2 + avatarPan.x;
-      let dy = (size - dh) / 2 + avatarPan.y;
+      let dx = (size - dw) / 2 + pan.x;
+      let dy = (size - dh) / 2 + pan.y;
 
       // clamp so image always covers the square
       const minDx = size - dw;
@@ -538,22 +546,45 @@ export default function AuthSettingsPage() {
 
       // Don't mutate state here; this function can be used by multiple preview canvases.
     };
-    img.src = avatarUrl;
+    img.src = url;
   };
 
-  const [avatarCanvasEl, setAvatarCanvasEl] = useState<HTMLCanvasElement | null>(null);
-  const [avatarPreview100El, setAvatarPreview100El] = useState<HTMLCanvasElement | null>(null);
-  const [avatarPreview50El, setAvatarPreview50El] = useState<HTMLCanvasElement | null>(null);
+  const [avatarCanvasEl, setAvatarCanvasEl] = createSignal<HTMLCanvasElement | null>(null);
+  const [avatarPreview100El, setAvatarPreview100El] = createSignal<HTMLCanvasElement | null>(null);
+  const [avatarPreview50El, setAvatarPreview50El] = createSignal<HTMLCanvasElement | null>(null);
 
-  const syncAvatarPreviews = useEffectEvent(() => {
-    if (avatarCanvasEl) renderAvatarPreview(avatarCanvasEl);
-    if (avatarPreview100El) renderAvatarPreview(avatarPreview100El);
-    if (avatarPreview50El) renderAvatarPreview(avatarPreview50El);
+  createTrackedEffect(() => {
+    const main = avatarCanvasEl();
+    const preview100 = avatarPreview100El();
+    const preview50 = avatarPreview50El();
+    avatarUrl();
+    avatarZoom();
+    avatarPan();
+    avatarNaturalSize();
+    if (main) renderAvatarPreview(main);
+    if (preview100) renderAvatarPreview(preview100);
+    if (preview50) renderAvatarPreview(preview50);
   });
 
-  useEffect(() => {
-    syncAvatarPreviews();
-  }, [avatarCanvasEl, avatarPreview100El, avatarPreview50El, avatarUrl, avatarZoom, avatarPan, avatarNaturalSize]);
+  createTrackedEffect(() => {
+    const enrollment = totpEnrollment();
+    if (!enrollment?.otpauthUri) {
+      setQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setQrDataUrl(null);
+    QRCode.toDataURL(enrollment.otpauthUri, { width: 160, margin: 0, errorCorrectionLevel: 'M' })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch((err) => {
+        console.error('Failed to generate TOTP QR code:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   const exportAvatarAsFile = async (): Promise<File> => {
     const size = 256;
@@ -564,23 +595,27 @@ export default function AuthSettingsPage() {
     // Render using current settings into export canvas.
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('canvas not supported');
-    if (!avatarUrl || !avatarNaturalSize) throw new Error('no avatar selected');
+    const url = avatarUrl();
+    const naturalSize = avatarNaturalSize();
+    if (!url || !naturalSize) throw new Error('no avatar selected');
 
     const img = new Image();
-    img.src = avatarUrl;
+    img.src = url;
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
       img.onerror = () => reject(new Error('failed to load image'));
     });
 
-    const w = avatarNaturalSize.w;
-    const h = avatarNaturalSize.h;
+    const zoom = avatarZoom();
+    const pan = avatarPan();
+    const w = naturalSize.w;
+    const h = naturalSize.h;
     const baseScale = Math.max(size / w, size / h);
-    const scale = baseScale * avatarZoom;
+    const scale = baseScale * zoom;
     const dw = w * scale;
     const dh = h * scale;
-    let dx = (size - dw) / 2 + avatarPan.x;
-    let dy = (size - dh) / 2 + avatarPan.y;
+    let dx = (size - dw) / 2 + pan.x;
+    let dy = (size - dh) / 2 + pan.y;
     const minDx = size - dw;
     const minDy = size - dh;
     dx = Math.min(0, Math.max(minDx, dx));
@@ -599,7 +634,7 @@ export default function AuthSettingsPage() {
   };
 
   const handleAvatarUpload = async () => {
-    if (!avatarFile) return;
+    if (!avatarFile()) return;
     setAvatarLoading(true);
     setError(null);
     setSuccessMsg(null);
@@ -610,7 +645,8 @@ export default function AuthSettingsPage() {
       toastSuccess(t('auth.avatarUpdated'));
       // Keep the editor open, but you can clear selection if you prefer.
       setAvatarFile(null);
-      if (avatarUrl) URL.revokeObjectURL(avatarUrl);
+      const url = avatarUrl();
+      if (url) URL.revokeObjectURL(url);
       setAvatarUrl(null);
       setAvatarNaturalSize(null);
     } catch (e) {
@@ -624,7 +660,8 @@ export default function AuthSettingsPage() {
 
   const resetAvatarEditor = () => {
     setAvatarFile(null);
-    if (avatarUrl) URL.revokeObjectURL(avatarUrl);
+    const url = avatarUrl();
+    if (url) URL.revokeObjectURL(url);
     setAvatarUrl(null);
     setAvatarNaturalSize(null);
     setAvatarZoom(1);
@@ -638,64 +675,66 @@ export default function AuthSettingsPage() {
 
   return (
     <AuthGuard
-      isAuthenticated={isAuthenticated}
+      isAuthenticated={auth.isAuthenticated}
       title={t('settings.auth')}
       description={t('settings.authDescription')}
       icon={KeyRound}
       t={t}
     >
-      <div className="space-y-6">
+      <div class="space-y-6">
         {stepUpDialog}
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              <KeyRound className="w-5 h-5" />
+        <div class="flex items-center justify-between">
+          <div class="space-y-1">
+            <h2 class="text-xl font-semibold flex items-center gap-2">
+              <KeyRound class="w-5 h-5" />
               {t('settings.auth')}
             </h2>
-            <p className="text-sm text-muted-foreground">{t('settings.authDescription')}</p>
+            <p class="text-sm text-muted-foreground">{t('settings.authDescription')}</p>
           </div>
         </div>
 
       <Card>
-        <CardContent className="py-4 space-y-3">
+        <CardContent class="py-4 space-y-3">
           {/* Hidden file input for avatar selection; triggered by "Change Avatar" buttons. */}
           <input
-            ref={setFileInputEl}
+            ref={(node) => { fileInputEl = node; }}
             type="file"
             accept="image/*"
-            className="hidden"
-            disabled={avatarLoading}
+            class="hidden"
+            disabled={avatarLoading()}
             onChange={async (e) => {
-              const f = e.target.files?.[0] || null;
-              e.target.value = '';
+              const target = e.target as HTMLInputElement;
+              const f = target.files?.[0] || null;
+              target.value = '';
               if (!f) return; // user canceled
-              if (avatarUrl) URL.revokeObjectURL(avatarUrl);
+              const currentUrl = avatarUrl();
+              if (currentUrl) URL.revokeObjectURL(currentUrl);
               await handleAvatarSelected(f);
               setAvatarDialogOpen(true);
             }}
           />
 
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-4 min-w-0">
-              <Avatar className="h-14 w-14">
-                <AvatarImage src={user?.avatarAssetId ? `/api/assets/${user.avatarAssetId}` : ''} alt={user?.username || ''} />
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex items-center gap-4 min-w-0">
+              <Avatar class="h-14 w-14">
+                <AvatarImage src={auth.user?.avatarAssetId ? `/api/assets/${auth.user.avatarAssetId}` : ''} alt={auth.user?.username || ''} />
                 <AvatarFallback>
-                  <User className="h-6 w-6" />
+                  <User class="h-6 w-6" />
                 </AvatarFallback>
               </Avatar>
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
                   <Badge variant="secondary">{t('auth.loggedInAs')}</Badge>
-                  <span className="font-medium truncate">{user?.username || user?.id || '-'}</span>
-                  {user?.isAdmin ? <Badge variant="outline">{t('auth.admin')}</Badge> : null}
+                  <span class="font-medium truncate">{auth.user?.username || auth.user?.id || '-'}</span>
+                  {auth.user?.isAdmin ? <Badge variant="outline">{t('auth.admin')}</Badge> : null}
                 </div>
-                <p className="text-sm text-muted-foreground truncate">
-                  ID: {user?.id ?? '-'}{user?.avatarAssetId ? ` • avatar #${user.avatarAssetId}` : ''}
+                <p class="text-sm text-muted-foreground truncate">
+                  ID: {auth.user?.id ?? '-'}{auth.user?.avatarAssetId ? ` • avatar #${auth.user.avatarAssetId}` : ''}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" onClick={triggerAvatarFilePicker} disabled={loading || avatarLoading}>
+            <div class="flex items-center gap-2">
+              <Button type="button" variant="outline" onClick={triggerAvatarFilePicker} disabled={loading() || avatarLoading()}>
                 {t('auth.changeAvatar')}
               </Button>
               <Button variant="outline" onClick={logout}>
@@ -704,12 +743,12 @@ export default function AuthSettingsPage() {
             </div>
           </div>
 
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          {successMsg ? <p className="text-sm text-green-600">{successMsg}</p> : null}
+          {error() ? <p class="text-sm text-destructive">{error()}</p> : null}
+          {successMsg() ? <p class="text-sm text-green-600">{successMsg()}</p> : null}
         </CardContent>
       </Card>
 
-      <Dialog open={avatarDialogOpen} onOpenChange={(open) => {
+      <Dialog open={avatarDialogOpen()} onOpenChange={(open) => {
         setAvatarDialogOpen(open);
         if (!open) resetAvatarEditor();
       }}>
@@ -718,85 +757,87 @@ export default function AuthSettingsPage() {
             <DialogTitle>{t('auth.editAvatar')}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm text-muted-foreground">{t('auth.avatarDragHint')}</p>
+            <div class="grid gap-6 lg:grid-cols-[1fr_320px]">
+              <div class="space-y-3">
+                <div class="flex items-center justify-between gap-3">
+                  <p class="text-sm text-muted-foreground">{t('auth.avatarDragHint')}</p>
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={avatarLoading}
+                    disabled={avatarLoading()}
                     onClick={triggerAvatarFilePicker}
                   >
                     {t('auth.avatarUpload')}
                   </Button>
                 </div>
 
-                <div className="w-full max-w-[640px]">
+                <div class="w-full max-w-[640px]">
                   <canvas
                     width={420}
                     height={420}
-                    ref={setAvatarCanvasEl}
-                    className="w-full h-auto rounded-md border bg-muted cursor-move touch-none select-none"
+                    ref={(node) => setAvatarCanvasEl(node)}
+                    class="w-full h-auto rounded-md border bg-muted cursor-move touch-none select-none"
                     onPointerDown={(e) => {
-                      if (!avatarUrl) return;
-                      (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
+                      if (!avatarUrl()) return;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      const pan = avatarPan();
                       setDragState({
                         dragging: true,
                         startX: e.clientX,
                         startY: e.clientY,
-                        startPanX: avatarPan.x,
-                        startPanY: avatarPan.y,
+                        startPanX: pan.x,
+                        startPanY: pan.y,
                       });
                     }}
                     onPointerMove={(e) => {
-                      if (!dragState?.dragging) return;
-                      const dx = e.clientX - dragState.startX;
-                      const dy = e.clientY - dragState.startY;
-                      setAvatarPan({ x: dragState.startPanX + dx, y: dragState.startPanY + dy });
+                      const drag = dragState();
+                      if (!drag?.dragging) return;
+                      const dx = e.clientX - drag.startX;
+                      const dy = e.clientY - drag.startY;
+                      setAvatarPan({ x: drag.startPanX + dx, y: drag.startPanY + dy });
                     }}
                     onPointerUp={(e) => {
-                      (e.currentTarget as HTMLCanvasElement).releasePointerCapture(e.pointerId);
+                      e.currentTarget.releasePointerCapture(e.pointerId);
                       setDragState(null);
                     }}
                     onPointerCancel={() => setDragState(null)}
                   />
                 </div>
 
-                <div className="space-y-2">
+                <div class="space-y-2">
                   <Label>{t('auth.avatarZoom')}</Label>
                   <Slider
                     min={1}
                     max={3}
                     step={0.01}
-                    value={[avatarZoom]}
-                    onValueChange={(v) => setAvatarZoom(v[0] ?? 1)}
-                    disabled={!avatarUrl || avatarLoading}
+                    value={[avatarZoom()]}
+                    onValueChange={(v: number[]) => setAvatarZoom(v[0] ?? 1)}
+                    disabled={!avatarUrl() || avatarLoading()}
                   />
                 </div>
               </div>
 
-              <div className="rounded-lg border bg-muted/30 p-4 space-y-5">
-                <div className="space-y-3 text-center">
-                  <p className="font-medium">{t('auth.avatarPreview')}</p>
-                  <div className="flex flex-col items-center gap-4">
-                    <div className="space-y-2">
+              <div class="rounded-lg border bg-muted/30 p-4 space-y-5">
+                <div class="space-y-3 text-center">
+                  <p class="font-medium">{t('auth.avatarPreview')}</p>
+                  <div class="flex flex-col items-center gap-4">
+                    <div class="space-y-2">
                       <canvas
                         width={100}
                         height={100}
-                        className="rounded-full border bg-muted"
-                        ref={setAvatarPreview100El}
+                        class="rounded-full border bg-muted"
+                        ref={(node) => setAvatarPreview100El(node)}
                       />
-                      <p className="text-xs text-muted-foreground">100x100px</p>
+                      <p class="text-xs text-muted-foreground">100x100px</p>
                     </div>
-                    <div className="space-y-2">
+                    <div class="space-y-2">
                       <canvas
                         width={50}
                         height={50}
-                        className="rounded-full border bg-muted"
-                        ref={setAvatarPreview50El}
+                        class="rounded-full border bg-muted"
+                        ref={(node) => setAvatarPreview50El(node)}
                       />
-                      <p className="text-xs text-muted-foreground">50x50px</p>
+                      <p class="text-xs text-muted-foreground">50x50px</p>
                     </div>
                   </div>
                 </div>
@@ -804,11 +845,11 @@ export default function AuthSettingsPage() {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={avatarLoading} onClick={() => setAvatarDialogOpen(false)}>
+            <Button type="button" variant="outline" disabled={avatarLoading()} onClick={() => setAvatarDialogOpen(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="button" disabled={!avatarUrl || avatarLoading} onClick={handleAvatarUpload}>
-              {avatarLoading ? t('common.saving') : t('common.save')}
+            <Button type="button" disabled={!avatarUrl() || avatarLoading()} onClick={handleAvatarUpload}>
+              {avatarLoading() ? t('common.saving') : t('common.save')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -819,53 +860,53 @@ export default function AuthSettingsPage() {
           <CardTitle>{t('auth.changeCredentials')}</CardTitle>
           <CardDescription>{t('auth.changeCredentialsDescription')}</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-2">
-            <Label htmlFor="newUsername">{t('auth.username')}</Label>
+        <CardContent class="space-y-6">
+          <div class="space-y-2">
+            <Label for="newUsername">{t('auth.username')}</Label>
             <Input
               id="newUsername"
               type="text"
-              value={newUsername}
-              onChange={(e) => setNewUsername(e.target.value)}
-              placeholder={user?.username || ''}
-              disabled={loading}
+              value={newUsername()}
+              onChange={(e: any) => setNewUsername(e.target.value)}
+              placeholder={auth.user?.username || ''}
+              disabled={loading()}
               maxLength={64}
             />
-            {newUsername && newUsername.length < 3 && (
-              <p className="text-sm text-destructive">{t('auth.usernameTooShort')}</p>
+            {newUsername() && newUsername().length < 3 && (
+              <p class="text-sm text-destructive">{t('auth.usernameTooShort')}</p>
             )}
-            {newUsername === user?.username && newUsername.length >= 3 && (
-              <p className="text-sm text-muted-foreground">{t('auth.usernameUnchanged')}</p>
+            {newUsername() === auth.user?.username && newUsername().length >= 3 && (
+              <p class="text-sm text-muted-foreground">{t('auth.usernameUnchanged')}</p>
             )}
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="newPassword">{t('auth.newPassword')}</Label>
+          <div class="space-y-2">
+            <Label for="newPassword">{t('auth.newPassword')}</Label>
             <Input
               id="newPassword"
               type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
+              value={newPassword()}
+              onChange={(e: any) => setNewPassword(e.target.value)}
               placeholder={t('auth.newPasswordPlaceholder')}
-              disabled={loading}
+              disabled={loading()}
             />
             <Input
               type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
+              value={confirmPassword()}
+              onChange={(e: any) => setConfirmPassword(e.target.value)}
               placeholder={t('auth.confirmPasswordPlaceholder')}
-              disabled={loading}
+              disabled={loading()}
             />
-            {newPassword && confirmPassword && newPassword !== confirmPassword && (
-              <p className="text-sm text-destructive">{t('auth.passwordMismatch')}</p>
+            {newPassword() && confirmPassword() && newPassword() !== confirmPassword() && (
+              <p class="text-sm text-destructive">{t('auth.passwordMismatch')}</p>
             )}
-            {newPassword && newPassword.length < 6 && (
-              <p className="text-sm text-destructive">{t('auth.passwordTooShort')}</p>
+            {newPassword() && newPassword().length < 6 && (
+              <p class="text-sm text-destructive">{t('auth.passwordTooShort')}</p>
             )}
           </div>
 
-          <Button onClick={handleSave} disabled={loading || !canSave} className="w-full">
-            {loading ? t('common.saving') : t('common.save')}
+          <Button onClick={handleSave} disabled={loading() || !canSave()} class="w-full">
+            {loading() ? t('common.saving') : t('common.save')}
           </Button>
         </CardContent>
       </Card>
@@ -875,141 +916,151 @@ export default function AuthSettingsPage() {
           <CardTitle>{t('auth.totpManagement')}</CardTitle>
           <CardDescription>{t('auth.totpManagementDescription')}</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-                <span className="font-medium">
-                  {totpStatus?.enabled ? t('auth.totpEnabledLabel') : t('auth.totpDisabledLabel')}
+        <CardContent class="space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <ShieldCheck class="h-4 w-4 text-muted-foreground" />
+                <span class="font-medium">
+                  {totpStatus()?.enabled ? t('auth.totpEnabledLabel') : t('auth.totpDisabledLabel')}
                 </span>
               </div>
-              {totpStatus?.enabled ? (
-                <p className="text-sm text-muted-foreground">
-                  {totpStatus.credentialName || t('auth.totpDefaultCredential')}
-                  {totpStatus.createdAt ? ` · ${formatDate(totpStatus.createdAt)}` : ''}
+              {totpStatus()?.enabled ? (
+                <p class="text-sm text-muted-foreground">
+                  {totpStatus()!.credentialName || t('auth.totpDefaultCredential')}
+                  {totpStatus()!.createdAt ? ` · ${formatDate(totpStatus()!.createdAt!)}` : ''}
                 </p>
               ) : (
-                <p className="text-sm text-muted-foreground">{t('auth.totpSetupHint')}</p>
+                <p class="text-sm text-muted-foreground">{t('auth.totpSetupHint')}</p>
               )}
             </div>
-            <Button variant="ghost" size="sm" onClick={loadTotpStatus} disabled={totpLoading}>
+            <Button variant="ghost" size="sm" onClick={loadTotpStatus} disabled={totpLoading()}>
               {t('common.refresh')}
             </Button>
           </div>
 
-          {!totpStatus?.enabled ? (
-            <div className="space-y-4 rounded-md border p-4">
-              <div className="space-y-2">
-                <Label htmlFor="totpName">{t('auth.totpAppName')}</Label>
+          {!totpStatus()?.enabled ? (
+            <div class="space-y-4 rounded-md border p-4">
+              <div class="space-y-2">
+                <Label for="totpName">{t('auth.totpAppName')}</Label>
                 <Input
                   id="totpName"
-                  value={totpName}
-                  onChange={(e) => setTotpName(e.target.value)}
+                  value={totpName()}
+                  onChange={(e: any) => setTotpName(e.target.value)}
                   placeholder={t('auth.totpAppNamePlaceholder')}
-                  disabled={enrollingTotp || confirmingTotp}
+                  disabled={enrollingTotp() || confirmingTotp()}
                 />
               </div>
-              {!totpEnrollment ? (
-                <Button onClick={startTotpEnrollment} disabled={enrollingTotp}>
-                  {enrollingTotp ? t('auth.totpGenerating') : t('auth.totpStartEnrollment')}
-                </Button>
-              ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-col gap-4 md:flex-row">
-                    <div className="rounded-lg border bg-white p-3">
-                      <QRCodeSVG value={totpEnrollment.otpauthUri} size={160} />
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-3">
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium flex items-center gap-2">
-                          <QrCode className="h-4 w-4" />
-                          {t('auth.scanQrCode')}
-                        </p>
-                        <p className="text-sm text-muted-foreground">{t('auth.scanQrCodeDescription')}</p>
+              <Show
+                when={totpEnrollment()}
+                keyed
+                fallback={
+                  <Button onClick={startTotpEnrollment} disabled={enrollingTotp()}>
+                    {enrollingTotp() ? t('auth.totpGenerating') : t('auth.totpStartEnrollment')}
+                  </Button>
+                }
+              >
+                {(enrollment) => (
+                  <div class="space-y-4">
+                    <div class="flex flex-col gap-4 md:flex-row">
+                      <div class="rounded-lg border bg-white p-3">
+                        {qrDataUrl() ? (
+                          <img src={qrDataUrl()!} width={160} height={160} alt="TOTP QR code" />
+                        ) : (
+                          <div class="h-[160px] w-[160px]" />
+                        )}
                       </div>
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium">{t('auth.manualEntryKey')}</p>
-                        <p className="break-all rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm">
-                          {totpEnrollment.manualEntryKey}
-                        </p>
+                      <div class="min-w-0 flex-1 space-y-3">
+                        <div class="space-y-1">
+                          <p class="text-sm font-medium flex items-center gap-2">
+                            <QrCode class="h-4 w-4" />
+                            {t('auth.scanQrCode')}
+                          </p>
+                          <p class="text-sm text-muted-foreground">{t('auth.scanQrCodeDescription')}</p>
+                        </div>
+                        <div class="space-y-1">
+                          <p class="text-sm font-medium">{t('auth.manualEntryKey')}</p>
+                          <p class="break-all rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm">
+                            {enrollment.manualEntryKey}
+                          </p>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="totpCode">{t('auth.totpCode')}</Label>
-                    <Input
-                      id="totpCode"
-                      name="totp"
-                      type="text"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      placeholder={t('auth.totpCodePlaceholder')}
-                      disabled={confirmingTotp}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                    />
+                    <div class="space-y-2">
+                      <Label for="totpCode">{t('auth.totpCode')}</Label>
+                      <Input
+                        id="totpCode"
+                        name="totp"
+                        type="text"
+                        value={totpCode()}
+                        onChange={(e: any) => setTotpCode(e.target.value)}
+                        placeholder={t('auth.totpCodePlaceholder')}
+                        disabled={confirmingTotp()}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                      />
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      <Button onClick={confirmTotpEnrollment} disabled={confirmingTotp() || !totpCode().trim()}>
+                        {confirmingTotp() ? t('auth.totpConfirming') : t('auth.totpConfirmEnrollment')}
+                      </Button>
+                      <Button variant="ghost" onClick={() => setTotpEnrollment(null)} disabled={confirmingTotp()}>
+                        {t('common.cancel')}
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button onClick={confirmTotpEnrollment} disabled={confirmingTotp || !totpCode.trim()}>
-                      {confirmingTotp ? t('auth.totpConfirming') : t('auth.totpConfirmEnrollment')}
-                    </Button>
-                    <Button variant="ghost" onClick={() => setTotpEnrollment(null)} disabled={confirmingTotp}>
-                      {t('common.cancel')}
-                    </Button>
-                  </div>
-                </div>
-              )}
+                )}
+              </Show>
             </div>
           ) : (
-            <div className="space-y-4 rounded-md border p-4">
-              <p className="text-sm text-muted-foreground">
-                {t('auth.recoveryCodesRemaining')}: {totpStatus?.recoveryCodesRemaining ?? 0}
+            <div class="space-y-4 rounded-md border p-4">
+              <p class="text-sm text-muted-foreground">
+                {t('auth.recoveryCodesRemaining')}: {totpStatus()?.recoveryCodesRemaining ?? 0}
               </p>
 
-              <div className="space-y-2">
-                <Label htmlFor="totpCurrentCode">{t('auth.totpCode')}</Label>
+              <div class="space-y-2">
+                <Label for="totpCurrentCode">{t('auth.totpCode')}</Label>
                 <Input
                   id="totpCurrentCode"
                   name="totp"
                   type="text"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
+                  value={totpCode()}
+                  onChange={(e: any) => setTotpCode(e.target.value)}
                   placeholder={t('auth.totpCodePlaceholder')}
-                  disabled={regeneratingRecoveryCodes}
+                  disabled={regeneratingRecoveryCodes()}
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   autoCapitalize="none"
                   autoCorrect="off"
                 />
-                <Button onClick={regenerateTotpRecoveryCodes} disabled={regeneratingRecoveryCodes || !totpCode.trim()}>
-                  {regeneratingRecoveryCodes ? t('auth.totpRegeneratingRecoveryCodes') : t('auth.regenerateRecoveryCodes')}
+                <Button onClick={regenerateTotpRecoveryCodes} disabled={regeneratingRecoveryCodes() || !totpCode().trim()}>
+                  {regeneratingRecoveryCodes() ? t('auth.totpRegeneratingRecoveryCodes') : t('auth.regenerateRecoveryCodes')}
                 </Button>
               </div>
 
-              <div className="space-y-2">
+              <div class="space-y-2">
                 <Button
                   variant="destructive"
                   onClick={disableTotp}
-                  disabled={disablingTotp}
+                  disabled={disablingTotp()}
                 >
-                  {disablingTotp ? t('auth.disablingTotp') : t('auth.disableTotp')}
+                  {disablingTotp() ? t('auth.disablingTotp') : t('auth.disableTotp')}
                 </Button>
               </div>
             </div>
           )}
 
-          {recoveryCodes.length > 0 ? (
-            <div className="space-y-3 rounded-md border border-dashed p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          {recoveryCodes().length > 0 ? (
+            <div class="space-y-3 rounded-md border border-dashed p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="font-medium">{t('auth.recoveryCodes')}</p>
-                  <p className="text-sm text-muted-foreground">{t('auth.recoveryCodesDescription')}</p>
+                  <p class="font-medium">{t('auth.recoveryCodes')}</p>
+                  <p class="text-sm text-muted-foreground">{t('auth.recoveryCodesDescription')}</p>
                 </div>
-                <div className="flex gap-2">
+                <div class="flex gap-2">
                   <Button variant="secondary" size="sm" onClick={copyRecoveryCodes}>
                     {t('auth.copyRecoveryCodes')}
                   </Button>
@@ -1018,12 +1069,14 @@ export default function AuthSettingsPage() {
                   </Button>
                 </div>
               </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {recoveryCodes.map((code) => (
-                  <div key={code} className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm">
-                    {code}
-                  </div>
-                ))}
+              <div class="grid gap-2 sm:grid-cols-2">
+                <For each={recoveryCodes()}>
+                  {(code) => (
+                    <div class="rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm">
+                      {code}
+                    </div>
+                  )}
+                </For>
               </div>
             </div>
           ) : null}
@@ -1035,69 +1088,69 @@ export default function AuthSettingsPage() {
           <CardTitle>{t('auth.passkeyManagement')}</CardTitle>
           <CardDescription>{t('auth.passkeyManagementDescription')}</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          {passkeySupported ? (
-            <>
-              <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-                <div className="space-y-2">
-                  <Label htmlFor="newPasskeyName">{t('auth.passkeyName')}</Label>
-                  <Input
-                    id="newPasskeyName"
-                    value={newPasskeyName}
-                    onChange={(e) => setNewPasskeyName(e.target.value)}
-                    placeholder={t('auth.passkeyNamePlaceholder')}
-                    disabled={registeringPasskey}
-                  />
-                </div>
-                <Button onClick={registerPasskey} disabled={registeringPasskey}>
-                  {registeringPasskey ? t('auth.passkeyRegistering') : t('auth.passkeyRegister')}
-                </Button>
+        <CardContent class="space-y-4">
+          <Show
+            when={passkeySupported()}
+            fallback={<p class="text-sm text-muted-foreground">{t('auth.passkeyUnavailable')}</p>}
+          >
+            <div class="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+              <div class="space-y-2">
+                <Label for="newPasskeyName">{t('auth.passkeyName')}</Label>
+                <Input
+                  id="newPasskeyName"
+                  value={newPasskeyName()}
+                  onChange={(e: any) => setNewPasskeyName(e.target.value)}
+                  placeholder={t('auth.passkeyNamePlaceholder')}
+                  disabled={registeringPasskey()}
+                />
               </div>
+              <Button onClick={registerPasskey} disabled={registeringPasskey()}>
+                {registeringPasskey() ? t('auth.passkeyRegistering') : t('auth.passkeyRegister')}
+              </Button>
+            </div>
 
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">{t('auth.passkeys')}</p>
-                <Button variant="ghost" size="sm" onClick={loadPasskeys} disabled={passkeysLoading}>
-                  {t('common.refresh')}
-                </Button>
-              </div>
+            <div class="flex items-center justify-between">
+              <p class="text-sm text-muted-foreground">{t('auth.passkeys')}</p>
+              <Button variant="ghost" size="sm" onClick={loadPasskeys} disabled={passkeysLoading()}>
+                {t('common.refresh')}
+              </Button>
+            </div>
 
-              {passkeysLoading ? (
-                <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
-              ) : passkeys.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t('auth.noPasskeys')}</p>
-              ) : (
-                <div className="space-y-2">
-                  {passkeys.map((passkey) => (
+            {passkeysLoading() ? (
+              <p class="text-sm text-muted-foreground">{t('common.loading')}</p>
+            ) : passkeys().length === 0 ? (
+              <p class="text-sm text-muted-foreground">{t('auth.noPasskeys')}</p>
+            ) : (
+              <div class="space-y-2">
+                <For each={passkeys()}>
+                  {(passkey) => (
                     <div
-                      key={passkey.id}
-                      className="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+                      class="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium">{passkey.name || t('auth.unnamedPasskey')}</span>
+                      <div class="min-w-0 space-y-1">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="font-medium">{passkey.name || t('auth.unnamedPasskey')}</span>
                           <Badge variant="outline">{passkey.algorithm}</Badge>
                           {passkey.userVerified ? <Badge variant="secondary">{t('auth.passkeyUserVerified')}</Badge> : null}
                         </div>
-                        <p className="text-xs text-muted-foreground break-all">
+                        <p class="text-xs text-muted-foreground break-all">
                           {passkey.credentialId}
                         </p>
                         {passkey.lastUsedAt ? (
-                          <p className="text-xs text-muted-foreground">
+                          <p class="text-xs text-muted-foreground">
                             {t('auth.lastUsed')}: {formatDate(passkey.lastUsedAt)}
                           </p>
                         ) : null}
                       </div>
-                      <Button variant="destructive" size="sm" onClick={() => revokePasskey(passkey.id)} disabled={loading}>
+                      <Button variant="destructive" size="sm" onClick={() => revokePasskey(passkey.id)} disabled={loading()}>
                         {t('common.delete')}
                       </Button>
                     </div>
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('auth.passkeyUnavailable')}</p>
-          )}
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
         </CardContent>
       </Card>
 
@@ -1106,69 +1159,70 @@ export default function AuthSettingsPage() {
           <CardTitle>{t('auth.sessionManagement')}</CardTitle>
           <CardDescription>{t('auth.sessionManagementDescription')}</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">{t('auth.sessions')}</p>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={revokeOtherSessions} disabled={loading || sessionsLoading || sessions.length <= 1}>
+        <CardContent class="space-y-4">
+          <div class="flex items-center justify-between">
+            <p class="text-sm text-muted-foreground">{t('auth.sessions')}</p>
+            <div class="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={revokeOtherSessions} disabled={loading() || sessionsLoading() || sessions().length <= 1}>
                 {t('auth.revokeOtherSessions')}
               </Button>
-              <Button variant="ghost" size="sm" onClick={loadSessions} disabled={sessionsLoading}>
+              <Button variant="ghost" size="sm" onClick={loadSessions} disabled={sessionsLoading()}>
                 {t('common.refresh')}
               </Button>
             </div>
           </div>
-          {sessionsLoading ? (
-            <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
-          ) : sessions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('auth.noSessions')}</p>
+          {sessionsLoading() ? (
+            <p class="text-sm text-muted-foreground">{t('common.loading')}</p>
+          ) : sessions().length === 0 ? (
+            <p class="text-sm text-muted-foreground">{t('auth.noSessions')}</p>
           ) : (
-            <div className="space-y-2">
-              {sessions.map((session) => (
-                <div
-                  key={session.id}
-                  className="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{session.name || t('auth.unnamedSession')}</span>
-                      <Badge variant="outline">{session.prefix}</Badge>
-                      {session.current ? <Badge>{t('auth.currentSession')}</Badge> : null}
+            <div class="space-y-2">
+              <For each={sessions()}>
+                {(session) => (
+                  <div
+                    class="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div class="min-w-0 space-y-1">
+                      <div class="flex items-center gap-2">
+                        <span class="font-medium">{session.name || t('auth.unnamedSession')}</span>
+                        <Badge variant="outline">{session.prefix}</Badge>
+                        {session.current ? <Badge>{t('auth.currentSession')}</Badge> : null}
+                      </div>
+                      {session.createdAt && (
+                        <p class="text-xs text-muted-foreground">
+                          {t('auth.createdAt')}: {formatDate(session.createdAt)}
+                        </p>
+                      )}
+                      {session.lastUsedAt && (
+                        <p class="text-xs text-muted-foreground">
+                          {t('auth.lastUsed')}: {formatDate(session.lastUsedAt)}
+                        </p>
+                      )}
+                      {session.lastUsedIp ? (
+                        <p class="text-xs text-muted-foreground">
+                          IP: {session.lastUsedIp}
+                        </p>
+                      ) : null}
                     </div>
-                    {session.createdAt && (
-                      <p className="text-xs text-muted-foreground">
-                        {t('auth.createdAt')}: {formatDate(session.createdAt)}
-                      </p>
-                    )}
-                    {session.lastUsedAt && (
-                      <p className="text-xs text-muted-foreground">
-                        {t('auth.lastUsed')}: {formatDate(session.lastUsedAt)}
-                      </p>
-                    )}
-                    {session.lastUsedIp ? (
-                      <p className="text-xs text-muted-foreground">
-                        IP: {session.lastUsedIp}
-                      </p>
-                    ) : null}
+                    <Button variant="destructive" size="sm" onClick={() => revokeSession(session.id)} disabled={loading()}>
+                      {session.current ? t('auth.logout') : t('auth.revokeSession')}
+                    </Button>
                   </div>
-                  <Button variant="destructive" size="sm" onClick={() => revokeSession(session.id)} disabled={loading}>
-                    {session.current ? t('auth.logout') : t('auth.revokeSession')}
-                  </Button>
-                </div>
-              ))}
+                )}
+              </For>
             </div>
           )}
         </CardContent>
       </Card>
 
-      {newTokenValue ? (
-        <Card className="border-dashed">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">{t('auth.newToken')}</CardTitle>
+      {newTokenValue() ? (
+        <Card class="border-dashed">
+          <CardHeader class="pb-2">
+            <CardTitle class="text-base">{t('auth.newToken')}</CardTitle>
             <CardDescription>{t('auth.newTokenHint')}</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
-            <Input readOnly value={newTokenValue} />
+          <CardContent class="space-y-2">
+            <Input readOnly value={newTokenValue()} />
           </CardContent>
         </Card>
       ) : null}
@@ -1178,54 +1232,55 @@ export default function AuthSettingsPage() {
           <CardTitle>{t('auth.tokenManagement')}</CardTitle>
           <CardDescription>{t('auth.tokenManagementDescription')}</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-            <div className="space-y-2">
-              <Label htmlFor="newTokenName">{t('auth.tokenName')}</Label>
+        <CardContent class="space-y-4">
+          <div class="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+            <div class="space-y-2">
+              <Label for="newTokenName">{t('auth.tokenName')}</Label>
               <Input
                 id="newTokenName"
-                value={newTokenName}
-                onChange={(e) => setNewTokenName(e.target.value)}
+                value={newTokenName()}
+                onChange={(e: any) => setNewTokenName(e.target.value)}
                 placeholder={t('auth.tokenNamePlaceholder')}
-                disabled={loading}
+                disabled={loading()}
               />
             </div>
-            <Button onClick={createToken} disabled={loading || !newTokenName.trim()}>
+            <Button onClick={createToken} disabled={loading() || !newTokenName().trim()}>
               {t('auth.createToken')}
             </Button>
           </div>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">{t('auth.tokens')}</p>
-              <Button variant="ghost" size="sm" onClick={loadTokens} disabled={tokensLoading}>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <p class="text-sm text-muted-foreground">{t('auth.tokens')}</p>
+              <Button variant="ghost" size="sm" onClick={loadTokens} disabled={tokensLoading()}>
                 {t('common.refresh')}
               </Button>
             </div>
-            {tokensLoading ? (
-              <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
-            ) : tokens.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t('auth.noTokens')}</p>
+            {tokensLoading() ? (
+              <p class="text-sm text-muted-foreground">{t('common.loading')}</p>
+            ) : tokens().length === 0 ? (
+              <p class="text-sm text-muted-foreground">{t('auth.noTokens')}</p>
             ) : (
-              <div className="space-y-2">
-                {tokens.map((tk) => (
-                  <div
-                    key={tk.id}
-                    className="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{tk.name || t('auth.unnamedToken')}</span>
-                        <Badge variant="outline">{tk.prefix}</Badge>
+              <div class="space-y-2">
+                <For each={tokens()}>
+                  {(tk) => (
+                    <div
+                      class="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                          <span class="font-medium">{tk.name || t('auth.unnamedToken')}</span>
+                          <Badge variant="outline">{tk.prefix}</Badge>
+                        </div>
+                      </div>
+                      <div class="flex gap-2">
+                        <Button variant="destructive" size="sm" onClick={() => revokeToken(tk.id)} disabled={loading()}>
+                          {t('common.delete')}
+                        </Button>
                       </div>
                     </div>
-                    <div className="flex gap-2">
-                      <Button variant="destructive" size="sm" onClick={() => revokeToken(tk.id)} disabled={loading}>
-                        {t('common.delete')}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                  )}
+                </For>
               </div>
             )}
           </div>

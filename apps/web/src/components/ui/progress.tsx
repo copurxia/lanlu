@@ -1,35 +1,18 @@
-"use client"
+import { progressFillClassName, progressSurfaceClassName } from '@/components/ui/progress-theme';
+import { omit } from 'solid-js';
+import { cn } from '@/lib/utils/utils';
 
-import * as React from "react"
-
-import { progressFillClassName, progressSurfaceClassName } from "@/components/ui/progress-theme"
-import { cn } from "@/lib/utils/utils"
-
-interface ProgressProps extends React.HTMLAttributes<HTMLDivElement> {
-  value?: number
-}
-
-const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
-  ({ className, value, ...props }, ref) => (
+export function Progress(props: Record<string, any>) {
+  const rest = omit(props, 'class', 'value');
+  return (
     <div
-      ref={ref}
-      className={cn(
-        "relative h-2 w-full overflow-hidden rounded-full",
-        progressSurfaceClassName,
-        className
-      )}
-      {...props}
+      class={cn('relative h-2 w-full overflow-hidden rounded-full', progressSurfaceClassName, props.class)}
+      {...rest}
     >
       <div
-        className={cn(
-          "h-full transition-all duration-300 ease-in-out",
-          progressFillClassName
-        )}
-        style={{ width: `${value || 0}%` }}
+        class={cn('h-full transition-all duration-300 ease-in-out', progressFillClassName)}
+        style={{ width: (props.value || 0) + '%' }}
       />
     </div>
-  )
-)
-Progress.displayName = "Progress"
-
-export { Progress }
+  );
+}

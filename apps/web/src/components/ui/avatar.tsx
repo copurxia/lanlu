@@ -1,50 +1,44 @@
-"use client"
+import { omit, createContext, createSignal, Show, useContext } from 'solid-js';
+import { cn } from '@/lib/utils/utils';
 
-import * as React from "react"
-import * as AvatarPrimitive from "@radix-ui/react-avatar"
+const AvatarContext = createContext<{ loaded: () => boolean; setLoaded: (v: boolean) => void; failed: () => boolean; setFailed: (v: boolean) => void } | null>(null);
 
-import { cn } from "@/lib/utils/utils"
+export function Avatar(props: Record<string, any>) {
+  const rest = omit(props, 'class');
+  const [loaded, setLoaded] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  return (
+    <AvatarContext value={{ loaded, setLoaded, failed, setFailed }}>
+      <span class={cn('relative flex h-10 w-10 shrink-0 overflow-hidden rounded-full', props.class)} {...rest}>
+        {rest.children}
+      </span>
+    </AvatarContext>
+  );
+}
 
-const Avatar = React.forwardRef<
-  React.ElementRef<typeof AvatarPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Root>
->(({ className, ...props }, ref) => (
-  <AvatarPrimitive.Root
-    ref={ref}
-    className={cn(
-      "relative flex h-10 w-10 shrink-0 overflow-hidden rounded-full",
-      className
-    )}
-    {...props}
-  />
-))
-Avatar.displayName = AvatarPrimitive.Root.displayName
+export function AvatarImage(props: Record<string, any>) {
+  const ctx = useContext(AvatarContext);
+  const rest = omit(props, 'class', 'src');
+  return (
+    <Show when={props.src}>
+      <img
+        class={cn('aspect-square h-full w-full', props.class)}
+        onLoad={() => ctx?.setLoaded(true)}
+        onError={() => ctx?.setFailed(true)}
+        {...rest}
+      />
+    </Show>
+  );
+}
 
-const AvatarImage = React.forwardRef<
-  React.ElementRef<typeof AvatarPrimitive.Image>,
-  React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Image>
->(({ className, ...props }, ref) => (
-  <AvatarPrimitive.Image
-    ref={ref}
-    className={cn("aspect-square h-full w-full", className)}
-    {...props}
-  />
-))
-AvatarImage.displayName = AvatarPrimitive.Image.displayName
-
-const AvatarFallback = React.forwardRef<
-  React.ElementRef<typeof AvatarPrimitive.Fallback>,
-  React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Fallback>
->(({ className, ...props }, ref) => (
-  <AvatarPrimitive.Fallback
-    ref={ref}
-    className={cn(
-      "flex h-full w-full items-center justify-center rounded-full bg-muted",
-      className
-    )}
-    {...props}
-  />
-))
-AvatarFallback.displayName = AvatarPrimitive.Fallback.displayName
-
-export { Avatar, AvatarImage, AvatarFallback }
+export function AvatarFallback(props: Record<string, any>) {
+  const ctx = useContext(AvatarContext);
+  const rest = omit(props, 'class');
+  return (
+    <Show when={!ctx?.loaded() || ctx?.failed()}>
+      <span class={cn('flex h-full w-full items-center justify-center rounded-full bg-muted', props.class)} {...rest}>
+        {rest.children}
+      </span>
+    </Show>
+  );
+}

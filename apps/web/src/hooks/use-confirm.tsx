@@ -1,6 +1,4 @@
-'use client';
-
-import * as React from 'react';
+import { createSignal, Show } from 'solid-js';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type SimpleConfirmOptions = {
@@ -11,64 +9,52 @@ type SimpleConfirmOptions = {
   variant?: 'default' | 'destructive';
 };
 
+type ConfirmState = {
+  options: SimpleConfirmOptions | null;
+  resolve: ((value: boolean) => void) | null;
+};
+
 export const useConfirm = () => {
-  const [confirmState, setConfirmState] = React.useState<{
-    options: SimpleConfirmOptions | null;
-    resolve: ((value: boolean) => void) | null;
-  }>({
-    options: null,
-    resolve: null,
-  });
+  const [state, setState] = createSignal<ConfirmState>({ options: null, resolve: null });
 
-  const confirmStateRef = React.useRef(confirmState);
-  React.useEffect(() => {
-    confirmStateRef.current = confirmState;
-  }, [confirmState]);
-
-  const confirm = React.useCallback((options: SimpleConfirmOptions): Promise<boolean> => {
+  const confirm = (options: SimpleConfirmOptions): Promise<boolean> => {
     return new Promise((resolve) => {
-      setConfirmState({ options, resolve });
+      setState({ options, resolve });
     });
-  }, []);
-
-  const handleClose = React.useCallback(() => {
-    setConfirmState({ options: null, resolve: null });
-  }, []);
-
-  const handleConfirm = React.useCallback(async () => {
-    if (confirmStateRef.current.resolve) {
-      confirmStateRef.current.resolve(true);
-    }
-    handleClose();
-  }, [handleClose]);
-
-  const ConfirmComponent = React.useCallback(() => {
-    if (!confirmState.options) return null;
-
-    return (
-      <ConfirmDialog
-        open={true}
-        onOpenChange={(open) => {
-          if (!open) {
-            // 处理取消：resolve Promise 为 false
-            if (confirmStateRef.current.resolve) {
-              confirmStateRef.current.resolve(false);
-            }
-            handleClose();
-          }
-        }}
-        title={confirmState.options.title}
-        description={confirmState.options.description}
-        confirmText={confirmState.options.confirmText}
-        cancelText={confirmState.options.cancelText}
-        variant={confirmState.options.variant}
-        onConfirm={handleConfirm}
-      />
-    );
-  }, [confirmState.options, handleClose, handleConfirm]);
-
-  return {
-    confirm,
-    ConfirmComponent,
   };
+
+  const handleClose = () => {
+    setState({ options: null, resolve: null });
+  };
+
+  const handleConfirm = async () => {
+    state().resolve?.(true);
+    handleClose();
+  };
+
+  function ConfirmComponent() {
+    return (
+      <Show when={state().options}>
+        {(opts) => (
+          <ConfirmDialog
+            open={true}
+            onOpenChange={(open) => {
+              if (!open) {
+                state().resolve?.(false);
+                handleClose();
+              }
+            }}
+            title={opts().title}
+            description={opts().description}
+            confirmText={opts().confirmText}
+            cancelText={opts().cancelText}
+            variant={opts().variant}
+            onConfirm={handleConfirm}
+          />
+        )}
+      </Show>
+    );
+  }
+
+  return { confirm, ConfirmComponent };
 };

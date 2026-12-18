@@ -1,6 +1,5 @@
-'use client';
-
-import { Info } from 'lucide-react';
+import { createMemo } from 'solid-js';
+import { Info } from '@lucide/solid';
 import { DetailSectionCard } from '@/components/detail/DetailSectionCard';
 import { DetailInfoList } from '@/components/detail/DetailInfoList';
 import type { ArchiveMetadata } from '@/types/archive';
@@ -12,62 +11,64 @@ type Props = {
   t: (key: string) => string;
 };
 
-export function ArchiveBasicInfoCard({ metadata, t }: Props) {
-  const isTvArchive = isTvArchiveMetadata(metadata);
+export function ArchiveBasicInfoCard(props: Props) {
+  const isTvArchive = createMemo(() => isTvArchiveMetadata(props.metadata));
 
-  const fileName = [metadata.relative_path, metadata.filename].filter(Boolean).join('/') || t('archive.unknown');
-  const lastRead = metadata.lastreadtime
-    ? new Date(metadata.lastreadtime * 1000).toLocaleDateString()
-    : t('archive.neverRead');
+  const fileName = createMemo(() => [props.metadata.relative_path, props.metadata.filename].filter(Boolean).join('/') || props.t('archive.unknown'));
+  const lastRead = createMemo(() => (
+    props.metadata.lastreadtime
+      ? new Date(props.metadata.lastreadtime * 1000).toLocaleDateString()
+      : props.t('archive.neverRead')
+  ));
 
-  const items = [
-    { label: t('archive.fileName'), value: fileName, title: fileName },
+  const items = createMemo(() => [
+    { label: props.t('archive.fileName'), value: fileName(), title: fileName() },
     {
-      label: isTvArchive ? t('archive.episodeCount') : t('archive.pageCount'),
-      value: metadata.pagecount ?? 0,
+      label: isTvArchive() ? props.t('archive.episodeCount') : props.t('archive.pageCount'),
+      value: props.metadata.pagecount ?? 0,
     },
     {
-      label: t('archive.progress'),
-      value: `${metadata.progress ?? 0}/${metadata.pagecount ?? 0}`,
+      label: props.t('archive.progress'),
+      value: `${props.metadata.progress ?? 0}/${props.metadata.pagecount ?? 0}`,
     },
     {
-      label: t('archive.releaseAt'),
-      value: formatDate(metadata.release_at || '', t('archive.unknown')),
+      label: props.t('archive.releaseAt'),
+      value: formatDate(props.metadata.release_at || '', props.t('archive.unknown')),
     },
-    { label: t('archive.lastRead'), value: lastRead },
+    { label: props.t('archive.lastRead'), value: lastRead() },
     {
-      label: t('archive.status'),
-      value: metadata.isnew ? t('archive.statusNew') : t('archive.statusRead'),
-    },
-    {
-      label: t('archive.fileSize'),
-      value: formatFileSize(metadata.file_size || 0),
+      label: props.t('archive.status'),
+      value: props.metadata.isnew ? props.t('archive.statusNew') : props.t('archive.statusRead'),
     },
     {
-      label: t('archive.fileType'),
-      value: metadata.archivetype ? metadata.archivetype.toUpperCase() : t('archive.unknown'),
+      label: props.t('archive.fileSize'),
+      value: formatFileSize(props.metadata.file_size || 0),
     },
     {
-      label: t('archive.createdAt'),
-      value: formatDate(metadata.created_at || '', t('archive.unknown')),
+      label: props.t('archive.fileType'),
+      value: props.metadata.archivetype ? props.metadata.archivetype.toUpperCase() : props.t('archive.unknown'),
     },
     {
-      label: t('archive.updatedAt'),
-      value: formatDate(metadata.updated_at || '', t('archive.unknown')),
+      label: props.t('archive.createdAt'),
+      value: formatDate(props.metadata.created_at || '', props.t('archive.unknown')),
     },
-  ];
+    {
+      label: props.t('archive.updatedAt'),
+      value: formatDate(props.metadata.updated_at || '', props.t('archive.unknown')),
+    },
+  ]);
 
   return (
     <DetailSectionCard
       title={
-        <span className="flex items-center gap-2">
-          <Info className="w-4 h-4" />
-          {t('archive.basicInfo')}
+        <span class="flex items-center gap-2">
+          <Info class="w-4 h-4" />
+          {props.t('archive.basicInfo')}
         </span>
       }
       variant="glass"
     >
-      <DetailInfoList items={items} />
+      <DetailInfoList items={items()} />
     </DetailSectionCard>
   );
 }

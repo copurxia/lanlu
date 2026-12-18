@@ -1,5 +1,3 @@
-'use client';
-
 import { apiClient, uploadClient } from '../api';
 import { ChunkedUploadService } from './chunked-upload-service';
 import { buildQueryParams } from '@/lib/utils/api-utils';

@@ -26,7 +26,7 @@ UnifiedMenu 是一个通用的菜单组件，提供统一的 API 接口，支持
 
 ```tsx
 import { UnifiedMenu } from '@/components/ui/unified-menu'
-import { Edit, Trash2 } from 'lucide-react'
+import { Edit, Trash2 } from '@lucide/solid'
 
 function MyComponent() {
   const handleSelect = (id: string) => {
@@ -131,7 +131,7 @@ function MyComponent() {
           id: 'custom',
           label: 'Custom Item',
           customRender: (item, close) => (
-            <div className="p-2 bg-blue-100" onClick={close}>
+            <div class="p-2 bg-blue-100" onClick={close}>
               {item.label} - Custom Rendered
             </div>
           ),
@@ -157,10 +157,10 @@ function MyComponent() {
 | `title` | `string` | - | 菜单标题（移动端使用） |
 | `onSelect` | `(id: string) => void` | - | 菜单选择回调 |
 | `onOpenChange` | `(open: boolean) => void` | - | 菜单打开状态变化回调 |
-| `triggerElement` | `React.ReactNode` | - | 自定义触发元素 |
+| `triggerElement` | `JSX.Element` | - | 自定义触发元素 |
 | `width` | `string \| number` | `'auto'` | 菜单宽度（仅桌面端） |
 | `forceMode` | `'desktop' \| 'mobile'` | - | 强制使用指定模式 |
-| `children` | `React.ReactNode` | - | 子元素（作为触发源） |
+| `children` | `JSX.Element` | - | 子元素（作为触发源） |
 
 ### MenuItem
 
@@ -175,7 +175,7 @@ function MyComponent() {
 | `group` | `string` | - | 分组标识 |
 | `separator` | `boolean` | `false` | 是否显示分隔线 |
 | `children` | `MenuItem[]` | - | 子菜单项 |
-| `customRender` | `(item, close) => ReactNode` | - | 自定义渲染函数 |
+| `customRender` | `(item, close) => JSX.Element` | - | 自定义渲染函数 |
 | `onClick` | `() => void \| Promise<void>` | - | 点击回调（覆盖 onSelect） |
 
 ## 迁移指南
@@ -231,9 +231,9 @@ import { UserMenu } from '@/components/user/UserMenuUnified'
 
 ## 依赖
 
-- @radix-ui/react-dropdown-menu
-- @radix-ui/react-dialog
-- lucide-react
+- solid-js
+- @solidjs/web
+- @lucide/solid
 - class-variance-authority
 - tailwind-merge
 

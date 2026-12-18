@@ -1,6 +1,4 @@
-'use client';
-
-import { useState, useEffect } from 'react';
+import { createSignal, onSettled, Show } from 'solid-js';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -11,11 +9,11 @@ import { useToast } from '@/hooks/use-toast';
 export function StartupTaskSettings() {
   const { t } = useLanguage();
   const { success, error: toastError } = useToast();
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [enableInitialScan, setEnableInitialScan] = useState(false);
-  const [enableInitialDbCheck, setEnableInitialDbCheck] = useState(false);
-  const [enableInitialPluginScan, setEnableInitialPluginScan] = useState(true);
+  const [loading, setLoading] = createSignal(true);
+  const [saving, setSaving] = createSignal(false);
+  const [enableInitialScan, setEnableInitialScan] = createSignal(false);
+  const [enableInitialDbCheck, setEnableInitialDbCheck] = createSignal(false);
+  const [enableInitialPluginScan, setEnableInitialPluginScan] = createSignal(true);
 
   const loadSettings = async () => {
     setLoading(true);
@@ -27,7 +25,6 @@ export function StartupTaskSettings() {
 
       setEnableInitialScan(scanSetting?.value === 'true');
       setEnableInitialDbCheck(dbCheckSetting?.value === 'true');
-      // 默认为 true，如果设置不存在或值为 'true'
       setEnableInitialPluginScan(pluginScanSetting?.value !== 'false');
     } catch (e) {
       console.error('Failed to load startup settings:', e);
@@ -36,9 +33,9 @@ export function StartupTaskSettings() {
     }
   };
 
-  useEffect(() => {
+  onSettled(() => {
     void loadSettings();
-  }, []);
+  });
 
   const handleToggleScan = async (checked: boolean) => {
     setSaving(true);
@@ -82,77 +79,75 @@ export function StartupTaskSettings() {
     }
   };
 
-  if (loading) {
-    return (
+  return (
+    <Show
+      when={!loading()}
+      fallback={
+        <Card>
+          <CardContent class="py-8 text-center text-muted-foreground">
+            {t('common.loading')}
+          </CardContent>
+        </Card>
+      }
+    >
       <Card>
-        <CardContent className="py-8 text-center text-muted-foreground">
-          {t('common.loading')}
+        <CardHeader>
+          <CardTitle class="text-base">{t('settings.cronManagement.startupSettings.title')}</CardTitle>
+          <CardDescription>{t('settings.cronManagement.startupSettings.description')}</CardDescription>
+        </CardHeader>
+        <CardContent class="space-y-6">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="space-y-0.5 min-w-0">
+              <Label for="enableInitialScan" class="text-base">
+                {t('settings.cronManagement.startupSettings.enableInitialScan')}
+              </Label>
+              <p class="text-sm text-muted-foreground">
+                {t('settings.cronManagement.startupSettings.enableInitialScanDesc')}
+              </p>
+            </div>
+            <Switch
+              id="enableInitialScan"
+              checked={enableInitialScan()}
+              onCheckedChange={handleToggleScan}
+              disabled={saving()}
+            />
+          </div>
+
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="space-y-0.5 min-w-0">
+              <Label for="enableInitialDbCheck" class="text-base">
+                {t('settings.cronManagement.startupSettings.enableInitialDbCheck')}
+              </Label>
+              <p class="text-sm text-muted-foreground">
+                {t('settings.cronManagement.startupSettings.enableInitialDbCheckDesc')}
+              </p>
+            </div>
+            <Switch
+              id="enableInitialDbCheck"
+              checked={enableInitialDbCheck()}
+              onCheckedChange={handleToggleDbCheck}
+              disabled={saving()}
+            />
+          </div>
+
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="space-y-0.5 min-w-0">
+              <Label for="enableInitialPluginScan" class="text-base">
+                {t('settings.cronManagement.startupSettings.enableInitialPluginScan')}
+              </Label>
+              <p class="text-sm text-muted-foreground">
+                {t('settings.cronManagement.startupSettings.enableInitialPluginScanDesc')}
+              </p>
+            </div>
+            <Switch
+              id="enableInitialPluginScan"
+              checked={enableInitialPluginScan()}
+              onCheckedChange={handleTogglePluginScan}
+              disabled={saving()}
+            />
+          </div>
         </CardContent>
       </Card>
-    );
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('settings.cronManagement.startupSettings.title')}</CardTitle>
-        <CardDescription>{t('settings.cronManagement.startupSettings.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* Enable Initial Scan */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-0.5 min-w-0">
-            <Label htmlFor="enableInitialScan" className="text-base">
-              {t('settings.cronManagement.startupSettings.enableInitialScan')}
-            </Label>
-            <p className="text-sm text-muted-foreground">
-              {t('settings.cronManagement.startupSettings.enableInitialScanDesc')}
-            </p>
-          </div>
-          <Switch
-            id="enableInitialScan"
-            checked={enableInitialScan}
-            onCheckedChange={handleToggleScan}
-            disabled={saving}
-          />
-        </div>
-
-        {/* Enable Initial DB Check */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-0.5 min-w-0">
-            <Label htmlFor="enableInitialDbCheck" className="text-base">
-              {t('settings.cronManagement.startupSettings.enableInitialDbCheck')}
-            </Label>
-            <p className="text-sm text-muted-foreground">
-              {t('settings.cronManagement.startupSettings.enableInitialDbCheckDesc')}
-            </p>
-          </div>
-          <Switch
-            id="enableInitialDbCheck"
-            checked={enableInitialDbCheck}
-            onCheckedChange={handleToggleDbCheck}
-            disabled={saving}
-          />
-        </div>
-
-        {/* Enable Initial Plugin Scan */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-0.5 min-w-0">
-            <Label htmlFor="enableInitialPluginScan" className="text-base">
-              {t('settings.cronManagement.startupSettings.enableInitialPluginScan')}
-            </Label>
-            <p className="text-sm text-muted-foreground">
-              {t('settings.cronManagement.startupSettings.enableInitialPluginScanDesc')}
-            </p>
-          </div>
-          <Switch
-            id="enableInitialPluginScan"
-            checked={enableInitialPluginScan}
-            onCheckedChange={handleTogglePluginScan}
-            disabled={saving}
-          />
-        </div>
-      </CardContent>
-    </Card>
+    </Show>
   );
 }

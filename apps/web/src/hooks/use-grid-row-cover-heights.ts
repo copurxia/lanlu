@@ -1,6 +1,4 @@
-'use client';
-
-import * as React from 'react';
+import { createMemo, createSignal, createTrackedEffect, onSettled, type Accessor } from 'solid-js';
 import { useGridColumnCount } from '@/hooks/common-hooks';
 
 const DEFAULT_COVER_ASPECT_RATIO = 3 / 4;
@@ -13,48 +11,68 @@ function normalizeAspectRatio(value?: number): number {
   return value as number;
 }
 
-export function useGridRowCoverHeights(itemKeys: string[]) {
+export function useGridRowCoverHeights(itemKeys: string[] | Accessor<string[]>) {
   const columnCount = useGridColumnCount();
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = React.useState(0);
-  const [aspectRatios, setAspectRatios] = React.useState<Record<string, number>>({});
+  const [containerWidth, setContainerWidth] = createSignal(0);
+  const [aspectRatios, setAspectRatios] = createSignal<Record<string, number>>({});
+  const keys = createMemo(() => (typeof itemKeys === 'function' ? itemKeys() : itemKeys));
 
-  React.useEffect(() => {
-    const element = containerRef.current;
+  let containerElement: HTMLDivElement | null = null;
+  let observer: ResizeObserver | null = null;
+
+  const updateWidth = () => {
+    const element = containerElement;
     if (!element) return;
 
-    const updateWidth = () => {
-      const nextWidth = element.getBoundingClientRect().width;
-      setContainerWidth((current) => (Math.abs(current - nextWidth) < 0.5 ? current : nextWidth));
-    };
+    const nextWidth = element.getBoundingClientRect().width;
+    setContainerWidth((current) => (Math.abs(current - nextWidth) < 0.5 ? current : nextWidth));
+  };
 
+  const observeElement = () => {
+    if (!containerElement) return;
     updateWidth();
-
-    const observer = new ResizeObserver(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    observer?.disconnect();
+    observer = new ResizeObserver(() => {
       updateWidth();
     });
+    observer.observe(containerElement);
+  };
 
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const containerRef = (element: HTMLDivElement | null | undefined) => {
+    if (containerElement === (element ?? null)) return;
+    observer?.disconnect();
+    observer = null;
+    containerElement = element ?? null;
+    if (containerElement) observeElement();
+  };
 
-  React.useEffect(() => {
+  onSettled(() => {
+    if (containerElement && !observer) observeElement();
+    return () => {
+      observer?.disconnect();
+      observer = null;
+    };
+  });
+
+  createTrackedEffect(() => {
+    const currentKeys = keys();
     setAspectRatios((current) => {
       const next: Record<string, number> = {};
 
-      for (const key of itemKeys) {
+      for (const key of currentKeys) {
         if (current[key] != null) {
           next[key] = current[key];
         }
       }
 
-      const currentKeys = Object.keys(current);
+      const currentKeysList = Object.keys(current);
       const nextKeys = Object.keys(next);
-      if (currentKeys.length !== nextKeys.length) {
+      if (currentKeysList.length !== nextKeys.length) {
         return next;
       }
 
-      for (const key of currentKeys) {
+      for (const key of currentKeysList) {
         if (!(key in next)) {
           return next;
         }
@@ -62,9 +80,9 @@ export function useGridRowCoverHeights(itemKeys: string[]) {
 
       return current;
     });
-  }, [itemKeys]);
+  });
 
-  const reportCoverAspectRatio = React.useCallback((key: string, aspectRatio: number) => {
+  const reportCoverAspectRatio = (key: string, aspectRatio: number) => {
     const normalized = normalizeAspectRatio(aspectRatio);
     setAspectRatios((current) => {
       if (Math.abs((current[key] ?? DEFAULT_COVER_ASPECT_RATIO) - normalized) < 0.001) {
@@ -75,27 +93,32 @@ export function useGridRowCoverHeights(itemKeys: string[]) {
         [key]: normalized,
       };
     });
-  }, []);
+  };
 
-  const coverHeights = React.useMemo(() => {
-    if (itemKeys.length === 0 || containerWidth <= 0 || columnCount <= 0) {
+  const coverHeights = createMemo(() => {
+    const currentKeys = keys();
+    const width = containerWidth();
+    const columns = columnCount();
+    const ratios = aspectRatios();
+
+    if (currentKeys.length === 0 || width <= 0 || columns <= 0) {
       return {} as Record<string, number>;
     }
 
-    const totalGapWidth = GRID_GAP_PX * Math.max(columnCount - 1, 0);
-    const itemWidth = Math.max((containerWidth - totalGapWidth) / columnCount, 0);
+    const totalGapWidth = GRID_GAP_PX * Math.max(columns - 1, 0);
+    const itemWidth = Math.max((width - totalGapWidth) / columns, 0);
     if (itemWidth <= 0) {
       return {} as Record<string, number>;
     }
 
     const nextHeights: Record<string, number> = {};
 
-    for (let start = 0; start < itemKeys.length; start += columnCount) {
-      const rowKeys = itemKeys.slice(start, start + columnCount);
+    for (let start = 0; start < currentKeys.length; start += columns) {
+      const rowKeys = currentKeys.slice(start, start + columns);
       let rowMaxHeight = 0;
 
       for (const key of rowKeys) {
-        const ratio = normalizeAspectRatio(aspectRatios[key]);
+        const ratio = normalizeAspectRatio(ratios[key]);
         rowMaxHeight = Math.max(rowMaxHeight, itemWidth / ratio);
       }
 
@@ -106,11 +129,34 @@ export function useGridRowCoverHeights(itemKeys: string[]) {
     }
 
     return nextHeights;
-  }, [aspectRatios, columnCount, containerWidth, itemKeys]);
+  });
+
+  const coverHeightsProxy = new Proxy({} as Record<string, number>, {
+    get(_target, prop) {
+      if (typeof prop !== 'string') return undefined;
+      return coverHeights()[prop];
+    },
+    has(_target, prop) {
+      return typeof prop === 'string' && prop in coverHeights();
+    },
+    ownKeys() {
+      return Reflect.ownKeys(coverHeights());
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop !== 'string') return undefined;
+      const value = coverHeights()[prop];
+      if (value === undefined) return undefined;
+      return { configurable: true, enumerable: true, value, writable: false };
+    },
+  });
 
   return {
-    containerRef,
-    coverHeights,
+    get containerRef() {
+      return containerRef;
+    },
+    get coverHeights() {
+      return coverHeightsProxy;
+    },
     reportCoverAspectRatio,
   };
 }

@@ -1,11 +1,8 @@
-'use client';
-
-import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
-import { Film, FileText, Music } from 'lucide-react';
+import { createMemo, createSignal, For, onSettled, type Accessor } from 'solid-js';
+import { Film, FileText, Music } from '@lucide/solid';
 import { MemoizedImage } from '@/components/reader/components/MemoizedMedia';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 import { useVirtualMasonryLayout, type VirtualMasonryLayoutItem } from '@/components/ui/hooks/useVirtualMasonryLayout';
-import type React from 'react';
 import { getPageReleaseAt } from '@/lib/utils/tv-media';
 import { formatDate } from '@/lib/utils/utils';
 
@@ -28,7 +25,7 @@ type MasonryThumbnailGridProps = {
   isLink?: boolean;
   archiveId?: string;
   t: (key: string) => string;
-  className?: string;
+  class?: string;
   contentClassName?: string;
 };
 
@@ -52,31 +49,22 @@ function getColumnCount(contentWidth: number): number {
   return 7;
 }
 
-export function MasonryThumbnailGrid({
-  pages,
-  currentPage,
-  onSelectPage,
-  isLink = false,
-  archiveId,
-  t,
-  className = '',
-  contentClassName = CONTENT_PADDING_CLASS,
-}: MasonryThumbnailGridProps) {
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [contentWidth, setContentWidth] = useState(0);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [aspectRatios, setAspectRatios] = useState<Record<string, number>>({});
-  const [videoReadyMap, setVideoReadyMap] = useState<Record<string, boolean>>({});
+export function MasonryThumbnailGrid(props: MasonryThumbnailGridProps) {
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewportHeight, setViewportHeight] = createSignal(0);
+  const [contentWidth, setContentWidth] = createSignal(0);
+  let scrollRef: HTMLDivElement | undefined;
+  let containerRef: HTMLDivElement | undefined;
+  const [aspectRatios, setAspectRatios] = createSignal<Record<string, number>>({});
+  const [videoReadyMap, setVideoReadyMap] = createSignal<Record<string, boolean>>({});
 
-  const getLayoutKey = useCallback((page: PageInfo, index: number) => {
+  const getLayoutKey = (page: PageInfo, index: number) => {
     const pageKey = ArchiveService.getPagePrimaryKey(page);
     if (pageKey) return pageKey;
     return `page-${index}`;
-  }, []);
+  };
 
-  const handleImageLoad = useCallback((page: PageInfo, index: number, image: HTMLImageElement) => {
+  const handleImageLoad = (page: PageInfo, index: number, image: HTMLImageElement) => {
     const naturalWidth = image.naturalWidth || image.width;
     const naturalHeight = image.naturalHeight || image.height;
     if (!naturalWidth || !naturalHeight) return;
@@ -95,9 +83,9 @@ export function MasonryThumbnailGrid({
         [key]: nextRatio,
       };
     });
-  }, [getLayoutKey]);
+  };
 
-  const handleVideoMetadataLoad = useCallback((page: PageInfo, index: number, video: HTMLVideoElement) => {
+  const handleVideoMetadataLoad = (page: PageInfo, index: number, video: HTMLVideoElement) => {
     const naturalWidth = video.videoWidth;
     const naturalHeight = video.videoHeight;
     if (!naturalWidth || !naturalHeight) return;
@@ -116,9 +104,9 @@ export function MasonryThumbnailGrid({
         [key]: nextRatio,
       };
     });
-  }, [getLayoutKey]);
+  };
 
-  const handleVideoReady = useCallback((page: PageInfo, index: number) => {
+  const handleVideoReady = (page: PageInfo, index: number) => {
     const key = getLayoutKey(page, index);
     setVideoReadyMap((prev) => {
       if (prev[key]) return prev;
@@ -127,31 +115,24 @@ export function MasonryThumbnailGrid({
         [key]: true,
       };
     });
-  }, [getLayoutKey]);
+  };
 
-  const updateViewport = useCallback(() => {
-    const scrollElement = scrollRef.current;
+  const updateViewport = () => {
+    const scrollElement = scrollRef;
     if (!scrollElement) return;
 
     // 获取实际的内容宽度（减去padding）
     const computedStyle = window.getComputedStyle(scrollElement);
     const paddingLeft = parseFloat(computedStyle.paddingLeft) || 0;
     const paddingRight = parseFloat(computedStyle.paddingRight) || 0;
-    const contentWidth = scrollElement.clientWidth - paddingLeft - paddingRight;
+    const nextContentWidth = scrollElement.clientWidth - paddingLeft - paddingRight;
 
     setViewportHeight(scrollElement.clientHeight);
-    setContentWidth(Math.max(0, contentWidth));
-  }, []);
+    setContentWidth(Math.max(0, nextContentWidth));
+  };
 
-  // 初始化时也要更新viewport
-  useEffect(() => {
-    if (scrollRef.current) {
-      updateViewport();
-    }
-  }, [updateViewport]);
-
-  useEffect(() => {
-    const scrollElement = scrollRef.current;
+  onSettled(() => {
+    const scrollElement = scrollRef;
     if (!scrollElement) return;
 
     updateViewport();
@@ -171,83 +152,88 @@ export function MasonryThumbnailGrid({
       observer.disconnect();
       window.removeEventListener('resize', updateViewport);
     };
-  }, [updateViewport]);
+  });
 
-  const gridLayout = useVirtualMasonryLayout({
-    items: pages,
-    containerWidth: contentWidth,
-    scrollTop,
-    viewportHeight,
+  const gridLayout = useVirtualMasonryLayout<PageInfo>({
+    items: () => props.pages,
+    containerWidth: () => contentWidth(),
+    scrollTop: () => scrollTop(),
+    viewportHeight: () => viewportHeight(),
     gap: GRID_GAP_PX,
     overscan: OVERSCAN_PX,
     getColumns: getColumnCount,
     getItemKey: getLayoutKey,
     getItemHeight: (page, index, itemWidth) => {
       const key = getLayoutKey(page, index);
-      const aspectRatio = aspectRatios[key] || DEFAULT_ASPECT_RATIO;
+      const aspectRatio = aspectRatios()[key] || DEFAULT_ASPECT_RATIO;
       const mediaHeight = Math.max(64, Math.round(itemWidth / Math.max(aspectRatio, 0.05)));
       return mediaHeight + THUMB_CAPTION_HEIGHT_PX;
     },
   });
 
-  const visibleItems = useMemo(() => {
+  const visibleItems = createMemo(() => {
     return gridLayout.visibleItems.map((layoutItem) => ({
       layout: layoutItem,
       mediaHeight: Math.max(64, layoutItem.height - THUMB_CAPTION_HEIGHT_PX),
     }));
-  }, [gridLayout.visibleItems]);
+  });
 
-  const renderThumbnailItem = (item: ThumbnailLayoutItem) => {
-    const { layout, mediaHeight } = item;
-    const { item: page, index, top, left, width, height } = layout;
-    const isCurrentPage = currentPage === index;
-    const metadataThumb = ArchiveService.getPageDisplayMetadata(page)?.thumb?.trim() || '';
-    const isVideoPage = page.type === 'video';
-    const pageUrl = ArchiveService.getResolvedPageUrl(page);
-    const thumbSrc = isVideoPage ? '' : metadataThumb || (page.type === 'image' ? pageUrl : '');
-    const showImageThumb = Boolean(thumbSrc);
-    const itemKey = layout.key;
-    const isVideoReady = Boolean(videoReadyMap[itemKey]);
-    const displayTitle = getPageDisplayTitle(page, index, t);
-    const displayDescription = getPageDisplayDescription(page);
-    const hasCustomTitle = ArchiveService.getPageDisplayTitle(page).length > 0;
-    const captionText = hasCustomTitle ? displayTitle : String(index + 1);
+  const renderThumbnailItem = (entry: Accessor<ThumbnailLayoutItem>) => {
+    const layout = () => entry().layout;
+    const mediaHeight = () => entry().mediaHeight;
+    const page = () => layout().item;
+    const index = () => layout().index;
+    const top = () => layout().top;
+    const left = () => layout().left;
+    const width = () => layout().width;
+    const height = () => layout().height;
+    const isCurrentPage = () => props.currentPage === index();
+    const metadataThumb = () => ArchiveService.getPageDisplayMetadata(page())?.thumb?.trim() || '';
+    const isVideoPage = () => page().type === 'video';
+    const pageUrl = () => ArchiveService.getResolvedPageUrl(page());
+    const thumbSrc = () => (isVideoPage() ? '' : metadataThumb() || (page().type === 'image' ? pageUrl() : ''));
+    const showImageThumb = () => Boolean(thumbSrc());
+    const isVideoReady = () => Boolean(videoReadyMap()[layout().key]);
+    const displayTitle = () => getPageDisplayTitle(page(), index(), props.t);
+    const displayDescription = () => getPageDisplayDescription(page());
+    const hasCustomTitle = () => ArchiveService.getPageDisplayTitle(page()).length > 0;
+    const captionText = () => (hasCustomTitle() ? displayTitle() : String(index() + 1));
 
     const content = (
       <>
-        {isCurrentPage ? <div className="pointer-events-none absolute inset-0 z-10 bg-primary/10" /> : null}
+        {isCurrentPage() ? <div class="pointer-events-none absolute inset-0 z-10 bg-primary/10" /> : null}
 
-        <div className="pointer-events-none absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-1 text-[11px] font-medium text-white shadow-xs backdrop-blur-xs">
-          <span>{index + 1}</span>
-          {page.type === 'video' ? <Film className="h-3 w-3" /> : null}
-          {page.type === 'audio' ? <Music className="h-3 w-3" /> : null}
-          {page.type === 'html' ? <FileText className="h-3 w-3" /> : null}
+        <div class="pointer-events-none absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-1 text-[11px] font-medium text-white shadow-xs backdrop-blur-xs">
+          <span>{index() + 1}</span>
+          {page().type === 'video' ? <Film class="h-3 w-3" /> : null}
+          {page().type === 'audio' ? <Music class="h-3 w-3" /> : null}
+          {page().type === 'html' ? <FileText class="h-3 w-3" /> : null}
         </div>
 
-        <div className="w-full overflow-hidden bg-muted/70" style={{ height: `${mediaHeight}px` }}>
-          {isVideoPage ? (
-            <div className="relative h-full w-full bg-muted/80">
-              {!isVideoReady ? (
-                <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-muted/85 text-muted-foreground">
-                  <div className="flex flex-col items-center gap-2 px-3 text-center">
-                    <Film className="h-8 w-8" />
-                    <span className="line-clamp-2 text-xs font-medium">{displayTitle}</span>
+        <div class="w-full overflow-hidden bg-muted/70" style={{ height: `${mediaHeight()}px` }}>
+          {isVideoPage() ? (
+            <div class="relative h-full w-full bg-muted/80">
+              {!isVideoReady() ? (
+                <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-muted/85 text-muted-foreground">
+                  <div class="flex flex-col items-center gap-2 px-3 text-center">
+                    <Film class="h-8 w-8" />
+                    <span class="line-clamp-2 text-xs font-medium">{displayTitle()}</span>
                   </div>
                 </div>
               ) : null}
               <video
-                src={pageUrl}
-                poster={metadataThumb || undefined}
-                className="block h-full w-full object-cover"
+                src={pageUrl()}
+                poster={metadataThumb() || undefined}
+                class="block h-full w-full object-cover"
                 muted
                 loop
-                playsInline
-                preload={metadataThumb ? 'metadata' : 'auto'}
-                onLoadedMetadata={(e) => handleVideoMetadataLoad(page, index, e.currentTarget)}
+                playsinline
+                preload={metadataThumb() ? 'metadata' : 'auto'}
+                onLoadedMetadata={(e) => handleVideoMetadataLoad(page(), index(), e.currentTarget)}
                 onLoadedData={(e) => {
                   const video = e.currentTarget;
-                  handleVideoReady(page, index);
-                  if (metadataThumb || video.dataset.previewBootstrapped === '1') return;
+                  handleVideoReady(page(), index());
+                  if (metadataThumb() || video.dataset.previewBootstrapped === '1') return;
                   video.dataset.previewBootstrapped = '1';
                   void video.play()
                     .then(() => {
@@ -267,47 +253,46 @@ export function MasonryThumbnailGrid({
                 }}
               />
             </div>
-          ) : showImageThumb ? (
+          ) : showImageThumb() ? (
             <MemoizedImage
-              src={thumbSrc}
-              alt={displayTitle || t('archive.previewPage').replace('{current}', String(index + 1)).replace('{total}', String(pages.length))}
-              className={THUMB_IMAGE_CLASS}
+              src={thumbSrc()}
+              alt={displayTitle() || props.t('archive.previewPage').replace('{current}', String(index() + 1)).replace('{total}', String(props.pages.length))}
+              class={THUMB_IMAGE_CLASS}
               decoding="async"
               loading="lazy"
               draggable={false}
-              onLoad={(e) => handleImageLoad(page, index, e.currentTarget)}
+              onLoad={(e: Event) => handleImageLoad(page(), index(), e.currentTarget as HTMLImageElement)}
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-muted-foreground/80">
-              {page.type === 'audio' ? <Music className="h-7 w-7" /> : <FileText className="h-7 w-7" />}
+            <div class="flex h-full w-full items-center justify-center text-muted-foreground/80">
+              {page().type === 'audio' ? <Music class="h-7 w-7" /> : <FileText class="h-7 w-7" />}
             </div>
           )}
         </div>
 
-        <div className="flex min-h-[34px] items-center justify-center border-t border-black/5 bg-background/84 px-2 py-1 text-center backdrop-blur-xs">
-          <span className={`block max-w-full text-[11px] leading-snug tracking-tight ${hasCustomTitle ? 'line-clamp-2 font-normal text-foreground/80' : 'truncate text-[10px] text-muted-foreground/80'}`}>
-            {captionText}
+        <div class="flex min-h-[34px] items-center justify-center border-t border-black/5 bg-background/84 px-2 py-1 text-center backdrop-blur-xs">
+          <span class={`block max-w-full text-[11px] leading-snug tracking-tight ${hasCustomTitle() ? 'line-clamp-2 font-normal text-foreground/80' : 'truncate text-[10px] text-muted-foreground/80'}`}>
+            {captionText()}
           </span>
         </div>
       </>
     );
 
-    const baseClassName = `group absolute overflow-hidden rounded-lg bg-muted shadow-xs hover:ring-2 hover:ring-primary transition-all duration-200 ${
-      isCurrentPage ? 'ring-2 ring-primary' : ''
+    const baseClassName = () => `group absolute overflow-hidden rounded-lg bg-muted shadow-xs hover:ring-2 hover:ring-primary transition-all duration-200 ${
+      isCurrentPage() ? 'ring-2 ring-primary' : ''
     }`;
 
-    if (isLink && archiveId) {
+    if (props.isLink && props.archiveId) {
       return (
         <a
-          key={itemKey}
-          href={`/reader?id=${archiveId}&page=${index + 1}`}
-          className={baseClassName}
-          title={displayDescription || displayTitle}
+          href={`/reader?id=${props.archiveId}&page=${index() + 1}`}
+          class={baseClassName()}
+          title={displayDescription() || displayTitle()}
           style={{
-            top,
-            left,
-            width: `${width}px`,
-            height: `${height}px`,
+            top: `${top()}px`,
+            left: `${left()}px`,
+            width: `${width()}px`,
+            height: `${height()}px`,
           }}
         >
           {content}
@@ -317,16 +302,15 @@ export function MasonryThumbnailGrid({
 
     return (
       <button
-        key={itemKey}
         type="button"
-        onClick={() => onSelectPage?.(index)}
-        className={baseClassName}
-        title={displayDescription || displayTitle}
+        onClick={() => props.onSelectPage?.(index())}
+        class={baseClassName()}
+        title={displayDescription() || displayTitle()}
         style={{
-          top,
-          left,
-          width: `${width}px`,
-          height: `${height}px`,
+          top: `${top()}px`,
+          left: `${left()}px`,
+          width: `${width()}px`,
+          height: `${height()}px`,
         }}
       >
         {content}
@@ -335,15 +319,17 @@ export function MasonryThumbnailGrid({
   };
 
   return (
-    <div ref={containerRef} className={className}>
+    <div ref={(el) => { containerRef = el; }} class={props.class ?? ''}>
       <div
-        ref={scrollRef}
-        className="overflow-y-auto h-full"
+        ref={(el) => { scrollRef = el; }}
+        class="overflow-y-auto h-full"
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       >
-        <div className={contentClassName}>
-          <div className="relative" style={{ height: `${gridLayout.totalHeight}px` }}>
-            {visibleItems.map(renderThumbnailItem)}
+        <div class={props.contentClassName ?? CONTENT_PADDING_CLASS}>
+          <div class="relative" style={{ height: `${gridLayout.totalHeight}px` }}>
+            <For each={visibleItems()} keyed={(item) => item.layout.key}>
+              {(item) => renderThumbnailItem(item)}
+            </For>
           </div>
         </div>
       </div>

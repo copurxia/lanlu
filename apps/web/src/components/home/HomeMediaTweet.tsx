@@ -1,10 +1,5 @@
-'use client';
-
-import type { MouseEvent } from 'react';
-import { memo, useState } from 'react';
-import Image from 'next/image';
-import Link from 'next/link';
-import { Check, Eye, Heart, Square } from 'lucide-react';
+import { For, Show, createSignal } from 'solid-js';
+import { Check, Eye, Heart, Square } from '@lucide/solid';
 import { FeedPreviewPlaceholder } from '@/components/home/HomeFeedLoading';
 import { HomeMediaItemMenu } from '@/components/home/HomeMediaItemMenu';
 import { useArchivePreviewFeed } from '@/components/home/useArchivePreviewFeed';
@@ -128,315 +123,274 @@ async function loadTweetPreviewSources(archiveId: string): Promise<TweetPreviewS
     .slice(0, TWEET_PREVIEW_LIMIT);
 }
 
-const TweetPreviewTile = memo(function TweetPreviewTile({
-  item,
-  className,
-}: {
+function TweetPreviewTile(props: {
   item: TweetPreviewItem;
-  className?: string;
+  class?: string;
 }) {
   return (
-    <div className={cn('relative h-full w-full overflow-hidden bg-muted', className)}>
-      <Image
-        src={item.src}
-        alt={item.alt}
-        fill
-        className="object-cover"
-        sizes="(max-width: 768px) 100vw, 720px"
+    <div class={cn('relative h-full w-full overflow-hidden bg-muted', props.class)}>
+      <img
+        src={props.item.src}
+        alt={props.item.alt}
+        class="absolute inset-0 h-full w-full object-cover"
         decoding="async"
-        unoptimized
       />
     </div>
   );
-});
+}
 
-const TweetPreviewMedia = memo(function TweetPreviewMedia({
-  emptyLabel,
-  items,
-  loading,
-  ready,
-}: {
+function TweetPreviewMedia(props: {
   emptyLabel: string;
   items: TweetPreviewItem[];
   loading: boolean;
   ready: boolean;
 }) {
-  if (!ready && loading) {
-    return <FeedPreviewPlaceholder className="aspect-16/10 w-full rounded-none" label={emptyLabel} />;
-  }
-
-  if (items.length === 0) {
-    return (
-      <div className="flex aspect-16/10 items-center justify-center bg-muted px-4 text-center text-sm text-muted-foreground">
-        {loading ? <Spinner size="sm" /> : emptyLabel}
-      </div>
-    );
-  }
-
-  if (items.length === 1) {
-    return (
-      <div className="feed-media-fade aspect-16/10 bg-border">
-        <TweetPreviewTile item={items[0]} />
-      </div>
-    );
-  }
-
-  if (items.length === 2) {
-    return (
-      <div className="feed-media-fade grid aspect-16/10 grid-cols-2 gap-px bg-border">
-        {items.map((item) => (
-          <TweetPreviewTile key={item.id} item={item} />
-        ))}
-      </div>
-    );
-  }
-
-  if (items.length === 3) {
-    return (
-      <div className="feed-media-fade grid aspect-16/10 grid-cols-2 grid-rows-2 gap-px bg-border">
-        <TweetPreviewTile item={items[0]} className="row-span-2" />
-        <TweetPreviewTile item={items[1]} />
-        <TweetPreviewTile item={items[2]} />
-      </div>
-    );
-  }
-
   return (
-    items.length === 4 ? (
-      <div className="feed-media-fade grid aspect-16/10 grid-cols-2 grid-rows-2 gap-px bg-border">
-        {items.map((item) => (
-          <TweetPreviewTile key={item.id} item={item} />
-        ))}
-      </div>
-    ) : items.length <= 6 ? (
-      <div className="feed-media-fade grid aspect-3/2 grid-cols-3 grid-rows-2 gap-px bg-border">
-        {items.map((item) => (
-          <TweetPreviewTile key={item.id} item={item} />
-        ))}
-      </div>
-    ) : (
-      <div className="feed-media-fade grid aspect-square grid-cols-3 grid-rows-3 gap-px bg-border">
-        {items.slice(0, TWEET_PREVIEW_LIMIT).map((item) => (
-          <TweetPreviewTile key={item.id} item={item} />
-        ))}
-      </div>
-    )
+    <Show
+      when={!(!props.ready && props.loading)}
+      fallback={<FeedPreviewPlaceholder class="aspect-16/10 w-full rounded-none" label={props.emptyLabel} />}
+    >
+      {props.items.length === 0 ? (
+        <div class="flex aspect-16/10 items-center justify-center bg-muted px-4 text-center text-sm text-muted-foreground">
+          {props.loading ? <Spinner size="sm" /> : props.emptyLabel}
+        </div>
+      ) : props.items.length === 1 ? (
+        <div class="feed-media-fade aspect-16/10 bg-border">
+          <TweetPreviewTile item={props.items[0]} />
+        </div>
+      ) : props.items.length === 2 ? (
+        <div class="feed-media-fade grid aspect-16/10 grid-cols-2 gap-px bg-border">
+          <For each={props.items}>
+            {(item) => (
+              <TweetPreviewTile item={item} />
+            )}
+          </For>
+        </div>
+      ) : props.items.length === 3 ? (
+        <div class="feed-media-fade grid aspect-16/10 grid-cols-2 grid-rows-2 gap-px bg-border">
+          <TweetPreviewTile item={props.items[0]} class="row-span-2" />
+          <TweetPreviewTile item={props.items[1]} />
+          <TweetPreviewTile item={props.items[2]} />
+        </div>
+      ) : props.items.length === 4 ? (
+        <div class="feed-media-fade grid aspect-16/10 grid-cols-2 grid-rows-2 gap-px bg-border">
+          <For each={props.items}>
+            {(item) => (
+              <TweetPreviewTile item={item} />
+            )}
+          </For>
+        </div>
+      ) : props.items.length <= 6 ? (
+        <div class="feed-media-fade grid aspect-3/2 grid-cols-3 grid-rows-2 gap-px bg-border">
+          <For each={props.items}>
+            {(item) => (
+              <TweetPreviewTile item={item} />
+            )}
+          </For>
+        </div>
+      ) : (
+        <div class="feed-media-fade grid aspect-square grid-cols-3 grid-rows-3 gap-px bg-border">
+          <For each={props.items.slice(0, TWEET_PREVIEW_LIMIT)}>
+            {(item) => (
+              <TweetPreviewTile item={item} />
+            )}
+          </For>
+        </div>
+      )}
+    </Show>
   );
-});
+}
 
-function HomeMediaTweetCard({
-  description,
-  detailPath,
-  id,
-  isFavorite,
-  isNew = false,
-  progress,
-  rawTags,
-  readerTargetId,
-  previewArchiveId,
-  contentMeta,
-  selectionMode,
-  selected,
-  thumbnailAssetId,
-  title,
-  type,
-  previewPriority = false,
-  onToggleSelected,
-  onRequestEnterSelection,
-}: HomeMediaTweetCardProps) {
+function HomeMediaTweetCard(props: HomeMediaTweetCardProps) {
   const { t } = useLanguage();
-  const [contentExpanded, setContentExpanded] = useState(false);
+  const [contentExpanded, setContentExpanded] = createSignal(false);
   const {
     items: previewSources,
     loading: previewLoading,
     ready: previewReady,
     targetRef: previewRef,
   } = useArchivePreviewFeed<TweetPreviewSource, HTMLButtonElement>({
-    archiveId: previewArchiveId,
-    eager: previewPriority,
-    enabled: Boolean(previewArchiveId),
+    get archiveId() {
+      return props.previewArchiveId;
+    },
+    get eager() {
+      return props.previewPriority ?? false;
+    },
+    get enabled() {
+      return Boolean(props.previewArchiveId);
+    },
     loaderKey: 'tweet-preview',
     loadItems: loadTweetPreviewSources,
   });
 
   return (
     <HomeMediaItemMenu
-      id={id}
-      type={type}
-      title={title}
-      description={description}
-      tags={rawTags}
-      thumbnailAssetId={thumbnailAssetId}
-      readerTargetId={readerTargetId}
-      isFavorite={isFavorite}
-      isNew={isNew}
-      progress={progress}
+      id={props.id}
+      type={props.type}
+      title={props.title}
+      description={props.description}
+      tags={props.rawTags}
+      thumbnailAssetId={props.thumbnailAssetId}
+      readerTargetId={props.readerTargetId}
+      isFavorite={props.isFavorite}
+      isNew={props.isNew ?? false}
+      progress={props.progress}
       selectable
-      selectionMode={selectionMode}
-      selected={selected}
-      onToggleSelect={onToggleSelected}
-      onRequestEnterSelection={onRequestEnterSelection}
-    >
-      {({
-        displayDescription,
-        displayTags,
-        displayTitle,
-        favoriteLoading,
-        handleContextMenu,
-        handleContextMenuCapture,
-        isFavorite: nextIsFavorite,
-        navigateToReader,
-        toggleFavorite,
-        toggleSelected,
-      }) => {
-        const author = extractAuthor(displayTags, type === 'archive' ? t('home.unknownArtist') : t('tankoubon.collection'));
-        const tags = buildTweetTags(displayTags);
-        const contentText = [displayTitle.trim(), displayDescription.trim()].filter(Boolean).join('\n\n');
-        const canToggleContent = contentText.length > 180 || contentText.includes('\n');
-        const previewItems: TweetPreviewItem[] = previewSources.map((item, index) => ({
-          alt: item.label || `${displayTitle || author} ${index + 1}`,
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      onToggleSelect={props.onToggleSelected}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      children={(state) => {
+        const author = () => extractAuthor(state.displayTags, props.type === 'archive' ? t('home.unknownArtist') : t('tankoubon.collection'));
+        const tags = () => buildTweetTags(state.displayTags);
+        const contentText = () => [state.displayTitle.trim(), state.displayDescription.trim()].filter(Boolean).join('\n\n');
+        const canToggleContent = () => {
+          const text = contentText();
+          return text.length > 180 || text.includes('\n');
+        };
+        const previewItems = () => previewSources().map((item, index) => ({
+          alt: item.label || `${state.displayTitle || author()} ${index + 1}`,
           id: item.id,
           src: item.src,
         }));
 
         return (
           <article
-            className={cn(
+            class={cn(
               'feed-card-enter rounded-2xl border bg-card px-4 py-4 shadow-xs transition-colors hover:bg-card/95 sm:px-5',
-              selected && 'border-primary ring-1 ring-primary/30'
+              props.selected && 'border-primary ring-1 ring-primary/30'
             )}
             style={{
-              contentVisibility: 'auto',
-              containIntrinsicSize: '340px 620px',
+              'content-visibility': 'auto',
+              'contain-intrinsic-size': '340px 620px',
             }}
-            onContextMenuCapture={handleContextMenuCapture}
-            onContextMenu={handleContextMenu}
+            onContextMenu={state.handleContextMenu}
           >
-            <div className="flex items-start gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                {getAuthorInitial(author)}
+            <div class="flex items-start gap-3">
+              <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                {getAuthorInitial(author())}
               </div>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-foreground">{author}</div>
-                    <div className="text-xs text-muted-foreground">{contentMeta}</div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="truncate text-sm font-semibold text-foreground">{author()}</div>
+                    <div class="text-xs text-muted-foreground">{props.contentMeta}</div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div class="flex items-center gap-2">
                     <Button
                       asChild
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 rounded-full text-muted-foreground"
+                      class="h-8 w-8 rounded-full text-muted-foreground"
                       title={t('archive.details')}
                     >
-                      <Link href={detailPath} prefetch={false} onClick={(event) => event.stopPropagation()}>
-                        <Eye className="h-4 w-4" />
-                      </Link>
+                      <a href={props.detailPath} onClick={(event: MouseEvent) => event.stopPropagation()}>
+                        <Eye class="h-4 w-4" />
+                      </a>
                     </Button>
 
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className={cn('h-8 w-8 rounded-full text-muted-foreground', nextIsFavorite && 'text-red-500')}
-                      title={nextIsFavorite ? t('common.unfavorite') : t('common.favorite')}
-                      disabled={favoriteLoading}
-                      onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                      class={cn('h-8 w-8 rounded-full text-muted-foreground', state.isFavorite && 'text-red-500')}
+                      title={state.isFavorite ? t('common.unfavorite') : t('common.favorite')}
+                      disabled={state.favoriteLoading}
+                      onClick={(event: MouseEvent) => {
                         event.stopPropagation();
-                        void toggleFavorite();
+                        void state.toggleFavorite();
                       }}
                     >
-                      {favoriteLoading ? <Spinner size="sm" /> : <Heart className={cn('h-4 w-4', nextIsFavorite && 'fill-current')} />}
+                      {state.favoriteLoading ? <Spinner size="sm" /> : <Heart class={cn('h-4 w-4', state.isFavorite && 'fill-current')} />}
                     </Button>
 
                     <Button
                       type="button"
-                      variant={selected ? 'default' : 'ghost'}
+                      variant={props.selected ? 'default' : 'ghost'}
                       size="icon"
-                      className="h-8 w-8 rounded-full"
-                      aria-label={selected ? t('home.unselectItem') : t('home.selectItem')}
-                      title={selected ? t('home.unselectItem') : t('home.selectItem')}
-                      onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                      class="h-8 w-8 rounded-full"
+                      aria-label={props.selected ? t('home.unselectItem') : t('home.selectItem')}
+                      title={props.selected ? t('home.unselectItem') : t('home.selectItem')}
+                      onClick={(event: MouseEvent) => {
                         event.stopPropagation();
-                        toggleSelected(!selected);
+                        state.toggleSelected(!props.selected);
                       }}
                     >
-                      {selected ? <Check className="h-4 w-4" /> : <Square className="h-4 w-4" />}
+                      {props.selected ? <Check class="h-4 w-4" /> : <Square class="h-4 w-4" />}
                     </Button>
                   </div>
                 </div>
 
-                {contentText ? (
-                  <div className="mt-3">
+                {contentText() ? (
+                  <div class="mt-3">
                     <div
-                      className={cn(
+                      class={cn(
                         'whitespace-pre-wrap wrap-break-word text-[15px] leading-6 text-foreground',
-                        !contentExpanded && canToggleContent && 'line-clamp-5'
+                        !contentExpanded() && canToggleContent() && 'line-clamp-5'
                       )}
                     >
-                      {contentText}
+                      {contentText()}
                     </div>
-                    {canToggleContent ? (
+                    {canToggleContent() ? (
                       <button
                         type="button"
-                        className="mt-2 text-sm font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+                        class="mt-2 text-sm font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
                         onClick={(event) => {
                           event.stopPropagation();
                           setContentExpanded((current) => !current);
                         }}
                       >
-                        {contentExpanded ? t('common.collapse') : t('common.expand')}
+                        {contentExpanded() ? t('common.collapse') : t('common.expand')}
                       </button>
                     ) : null}
                   </div>
                 ) : null}
 
-                {tags.length > 0 ? (
-                  <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                    {tags.map((tag) => {
-                      const exactQuery = buildExactTagSearchQuery(tag.canonical);
-                      const href = exactQuery ? `/?q=${encodeURIComponent(exactQuery)}` : '/';
-                      return (
-                        <Link
-                          key={`${id}-${tag.canonical}`}
-                          href={href}
-                          prefetch={false}
-                          className="font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
-                        >
-                          {tag.label}
-                        </Link>
-                      );
-                    })}
+                {tags().length > 0 ? (
+                  <div class="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                    <For each={tags()}>
+                      {(tag) => {
+                        const exactQuery = buildExactTagSearchQuery(tag.canonical);
+                        const href = exactQuery ? `/?q=${encodeURIComponent(exactQuery)}` : '/';
+                        return (
+                          <a
+                            href={href}
+                            class="font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+                          >
+                            {tag.label}
+                          </a>
+                        );
+                      }}
+                    </For>
                   </div>
                 ) : null}
 
                 <button
                   type="button"
                   ref={previewRef}
-                  className="mt-4 block w-full overflow-hidden rounded-2xl border bg-muted/40 text-left transition hover:border-sky-300 hover:bg-muted/55"
+                  class="mt-4 block w-full overflow-hidden rounded-2xl border bg-muted/40 text-left transition hover:border-sky-300 hover:bg-muted/55"
                   onClick={() => {
-                    if (selectionMode) {
-                      toggleSelected(!selected);
+                    if (props.selectionMode) {
+                      state.toggleSelected(!props.selected);
                       return;
                     }
-                    navigateToReader();
+                    state.navigateToReader();
                   }}
                 >
                   <TweetPreviewMedia
-                    items={previewItems}
-                    loading={previewLoading}
-                    ready={previewReady}
-                    emptyLabel={displayTitle || author}
+                    items={previewItems()}
+                    loading={previewLoading()}
+                    ready={previewReady()}
+                    emptyLabel={state.displayTitle || author()}
                   />
-                  <div className="flex items-center justify-between gap-3 px-4 py-3">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-foreground">{displayTitle || author}</div>
-                      <div className="truncate text-xs text-muted-foreground">{contentMeta}</div>
+                  <div class="flex items-center justify-between gap-3 px-4 py-3">
+                    <div class="min-w-0">
+                      <div class="truncate text-sm font-medium text-foreground">{state.displayTitle || author()}</div>
+                      <div class="truncate text-xs text-muted-foreground">{props.contentMeta}</div>
                     </div>
-                    <span className="shrink-0 text-sm font-medium text-sky-600 dark:text-sky-400">
+                    <span class="shrink-0 text-sm font-medium text-sky-600 dark:text-sky-400">
                       {t('archive.startReading')}
                     </span>
                   </div>
@@ -446,18 +400,11 @@ function HomeMediaTweetCard({
           </article>
         );
       }}
-    </HomeMediaItemMenu>
+    />
   );
 }
 
-const HomeArchiveTweetRow = memo(function HomeArchiveTweetRow({
-  archive,
-  selectionMode,
-  selected,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  previewPriority,
-}: {
+function HomeArchiveTweetRow(props: {
   archive: Archive;
   selectionMode: boolean;
   selected: boolean;
@@ -466,41 +413,34 @@ const HomeArchiveTweetRow = memo(function HomeArchiveTweetRow({
   previewPriority: boolean;
 }) {
   const { t } = useLanguage();
-  const contentMeta = `${t('archive.pages').replace('{count}', String(archive.pagecount))}${archive.progress > 0 && archive.pagecount > 0 ? ` · ${Math.round((archive.progress / archive.pagecount) * 100)}% ${t('common.read')}` : ''}`;
-  const coverAssetId = getArchiveAssetId(archive, 'cover');
+  const contentMeta = () => `${t('archive.pages').replace('{count}', String(props.archive.pagecount))}${props.archive.progress > 0 && props.archive.pagecount > 0 ? ` · ${Math.round((props.archive.progress / props.archive.pagecount) * 100)}% ${t('common.read')}` : ''}`;
+  const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
 
   return (
     <HomeMediaTweetCard
-      id={archive.arcid}
+      id={props.archive.arcid}
       type="archive"
-      title={archive.title}
-      description={archive.description}
-      rawTags={archive.tags}
-      detailPath={`/archive?id=${archive.arcid}`}
-      readerTargetId={archive.arcid}
-      previewArchiveId={archive.arcid}
-      contentMeta={contentMeta}
-      selectionMode={selectionMode}
-      selected={selected}
-      isFavorite={Boolean(archive.isfavorite)}
-      isNew={archive.isnew}
-      progress={archive.progress}
-      thumbnailAssetId={coverAssetId}
-      previewPriority={previewPriority}
-      onToggleSelected={(nextSelected) => onToggleArchiveSelect(archive.arcid, nextSelected)}
-      onRequestEnterSelection={onRequestEnterSelection}
+      title={props.archive.title}
+      description={props.archive.description}
+      rawTags={props.archive.tags}
+      detailPath={`/archive?id=${props.archive.arcid}`}
+      readerTargetId={props.archive.arcid}
+      previewArchiveId={props.archive.arcid}
+      contentMeta={contentMeta()}
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      isFavorite={Boolean(props.archive.isfavorite)}
+      isNew={props.archive.isnew}
+      progress={props.archive.progress}
+      thumbnailAssetId={coverAssetId()}
+      previewPriority={props.previewPriority}
+      onToggleSelected={(nextSelected) => props.onToggleArchiveSelect(props.archive.arcid, nextSelected)}
+      onRequestEnterSelection={props.onRequestEnterSelection}
     />
   );
-});
+}
 
-const HomeTankoubonTweetRow = memo(function HomeTankoubonTweetRow({
-  tankoubon,
-  selectionMode,
-  selected,
-  onRequestEnterSelection,
-  onToggleTankoubonSelect,
-  previewPriority,
-}: {
+function HomeTankoubonTweetRow(props: {
   tankoubon: Tankoubon;
   selectionMode: boolean;
   selected: boolean;
@@ -509,71 +449,64 @@ const HomeTankoubonTweetRow = memo(function HomeTankoubonTweetRow({
   previewPriority: boolean;
 }) {
   const { t } = useLanguage();
-  const firstArchiveId = typeof tankoubon.children?.[0] === 'string' ? tankoubon.children[0] : '';
-  const pageCount = typeof tankoubon.pagecount === 'number' ? tankoubon.pagecount : 0;
-  const archiveCount = typeof tankoubon.archive_count === 'number' ? tankoubon.archive_count : 0;
-  const coverAssetId = getCoverAssetId(tankoubon);
+  const firstArchiveId = () => typeof props.tankoubon.children?.[0] === 'string' ? props.tankoubon.children[0] : '';
+  const pageCount = () => typeof props.tankoubon.pagecount === 'number' ? props.tankoubon.pagecount : 0;
+  const archiveCount = () => typeof props.tankoubon.archive_count === 'number' ? props.tankoubon.archive_count : 0;
+  const coverAssetId = () => getCoverAssetId(props.tankoubon);
+  const contentMeta = () => `${archiveCount()} ${t('tankoubon.archives')} · ${t('tankoubon.totalPages').replace('{count}', String(pageCount()))}`;
   return (
     <HomeMediaTweetCard
-      id={tankoubon.tankoubon_id}
+      id={props.tankoubon.tankoubon_id}
       type="tankoubon"
-      title={tankoubon.title}
-      description={tankoubon.description}
-      rawTags={tankoubon.tags}
-      detailPath={`/tankoubon?id=${tankoubon.tankoubon_id}`}
-      readerTargetId={firstArchiveId || undefined}
-      previewArchiveId={firstArchiveId || undefined}
-      contentMeta={`${archiveCount} ${t('tankoubon.archives')} · ${t('tankoubon.totalPages').replace('{count}', String(pageCount))}`}
-      selectionMode={selectionMode}
-      selected={selected}
-      isFavorite={Boolean(tankoubon.isfavorite)}
-      isNew={Boolean(tankoubon.isnew)}
-      thumbnailAssetId={coverAssetId}
-      previewPriority={previewPriority}
-      onToggleSelected={(nextSelected) => onToggleTankoubonSelect(tankoubon.tankoubon_id, nextSelected)}
-      onRequestEnterSelection={onRequestEnterSelection}
+      title={props.tankoubon.title}
+      description={props.tankoubon.description}
+      rawTags={props.tankoubon.tags}
+      detailPath={`/tankoubon?id=${props.tankoubon.tankoubon_id}`}
+      readerTargetId={firstArchiveId() || undefined}
+      previewArchiveId={firstArchiveId() || undefined}
+      contentMeta={contentMeta()}
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      isFavorite={Boolean(props.tankoubon.isfavorite)}
+      isNew={Boolean(props.tankoubon.isnew)}
+      thumbnailAssetId={coverAssetId()}
+      previewPriority={props.previewPriority}
+      onToggleSelected={(nextSelected) => props.onToggleTankoubonSelect(props.tankoubon.tankoubon_id, nextSelected)}
+      onRequestEnterSelection={props.onRequestEnterSelection}
     />
   );
-});
+}
 
-export const HomeMediaTweet = memo(function HomeMediaTweet({
-  items,
-  selectionMode,
-  selectedArchiveIds,
-  selectedTankoubonIds,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  onToggleTankoubonSelect,
-}: HomeMediaTweetProps) {
+export function HomeMediaTweet(props: HomeMediaTweetProps) {
   return (
-    <div className="space-y-4">
-      {items.map((item, index) => {
-        if (isTankoubonItem(item)) {
+    <div class="space-y-4">
+      <For each={props.items}>
+        {(item, index) => {
+          if (isTankoubonItem(item)) {
+            return (
+              <HomeTankoubonTweetRow
+                tankoubon={item}
+                previewPriority={index() < 2}
+                selectionMode={props.selectionMode}
+                selected={props.selectedTankoubonIds.has(item.tankoubon_id)}
+                onRequestEnterSelection={props.onRequestEnterSelection}
+                onToggleTankoubonSelect={props.onToggleTankoubonSelect}
+              />
+            );
+          }
+
           return (
-            <HomeTankoubonTweetRow
-              key={`tankoubon:${item.tankoubon_id}`}
-              tankoubon={item}
-              previewPriority={index < 2}
-              selectionMode={selectionMode}
-              selected={selectedTankoubonIds.has(item.tankoubon_id)}
-              onRequestEnterSelection={onRequestEnterSelection}
-              onToggleTankoubonSelect={onToggleTankoubonSelect}
+            <HomeArchiveTweetRow
+              archive={item}
+              previewPriority={index() < 2}
+              selectionMode={props.selectionMode}
+              selected={props.selectedArchiveIds.has(item.arcid)}
+              onRequestEnterSelection={props.onRequestEnterSelection}
+              onToggleArchiveSelect={props.onToggleArchiveSelect}
             />
           );
-        }
-
-        return (
-            <HomeArchiveTweetRow
-              key={`archive:${item.arcid}`}
-              archive={item}
-              previewPriority={index < 2}
-              selectionMode={selectionMode}
-              selected={selectedArchiveIds.has(item.arcid)}
-              onRequestEnterSelection={onRequestEnterSelection}
-            onToggleArchiveSelect={onToggleArchiveSelect}
-          />
-        );
-      })}
+        }}
+      </For>
     </div>
   );
-});
+}

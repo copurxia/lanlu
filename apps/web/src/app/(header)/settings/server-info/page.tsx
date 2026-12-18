@@ -1,6 +1,10 @@
-import { redirect } from 'next/navigation';
+import { onSettled } from 'solid-js';
+import { useNavigate } from '@solidjs/router';
 
 export default function ServerInfoRedirectPage() {
-  redirect('/settings/stats');
+  const navigate = useNavigate();
+  onSettled(() => {
+    navigate('/settings/stats', { replace: true });
+  });
+  return null;
 }
-

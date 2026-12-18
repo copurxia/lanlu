@@ -1,11 +1,13 @@
-'use client';
-
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type React from 'react';
+import { createMemo, createSignal, createTrackedEffect, onSettled, untrack } from 'solid-js';
 import type { PageInfo } from '@/lib/services/archive-service';
 import type { ReadingMode } from '@/hooks/use-reader-settings';
 
 type VisibleRange = { start: number; end: number };
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 type ReaderVirtualEndPage = {
   type: 'virtual-end';
@@ -26,147 +28,151 @@ export function useReaderWebtoonVirtualization({
   imageRefs,
   htmlContents,
 }: {
-  readingMode: ReadingMode;
-  pages: ReaderWebtoonPage[];
-  currentPage: number;
-  setCurrentPage: React.Dispatch<React.SetStateAction<number>>;
-  resetKey?: string | null;
-  contentWidth: number;
+  readingMode: MaybeAccessor<ReadingMode>;
+  pages: MaybeAccessor<ReaderWebtoonPage[]>;
+  currentPage: MaybeAccessor<number>;
+  setCurrentPage: (page: number | ((prev: number) => number)) => void;
+  resetKey?: MaybeAccessor<string | null>;
+  contentWidth: MaybeAccessor<number>;
   getImageHeight: (naturalWidth: number, naturalHeight: number) => number;
-  webtoonPageElementRefs: React.MutableRefObject<(HTMLDivElement | null)[]>;
-  imageRefs: React.MutableRefObject<(HTMLImageElement | null)[]>;
-  htmlContents: Record<number, string>;
+  webtoonPageElementRefs: { current: (HTMLDivElement | null)[] };
+  imageRefs: { current: (HTMLImageElement | null)[] };
+  htmlContents: MaybeAccessor<Record<number, string>>;
 }) {
-  const [visibleRange, setVisibleRange] = useState<VisibleRange>({ start: 0, end: 2 });
-  const [imageHeights, setImageHeights] = useState<number[]>([]);
-  const [containerHeight, setContainerHeight] = useState(0);
+  const [visibleRange, setVisibleRange] = createSignal<VisibleRange>({ start: 0, end: 2 });
+  const [imageHeights, setImageHeights] = createSignal<number[]>([]);
+  const [containerHeight, setContainerHeight] = createSignal(0);
 
-  const effectiveLength = Math.max(0, pages.length);
+  const effectiveLength = createMemo(() => Math.max(0, readValue(pages).length));
 
-  const rafRef = useRef<number | null>(null);
-  const lastVisibleRangeRef = useRef<VisibleRange>(visibleRange);
-  const currentPageRef = useRef(currentPage);
-  const containerHeightRef = useRef(containerHeight);
+  const rafRef: { current: number | null } = { current: null };
+  const lastVisibleRangeRef: { current: VisibleRange } = { current: untrack(visibleRange) };
+  const currentPageRef = { current: untrack(() => readValue(currentPage)) };
+  const containerHeightRef = { current: untrack(containerHeight) };
 
-  useEffect(() => {
-    lastVisibleRangeRef.current = visibleRange;
-  }, [visibleRange]);
+  createTrackedEffect(() => {
+    lastVisibleRangeRef.current = visibleRange();
+  });
 
-  useEffect(() => {
-    currentPageRef.current = currentPage;
-  }, [currentPage]);
+  createTrackedEffect(() => {
+    currentPageRef.current = readValue(currentPage);
+  });
 
-  useEffect(() => {
-    setImageHeights([]);
+  createTrackedEffect(() => {
+    readValue(resetKey);
+    setImageHeights(() => []);
     setVisibleRange({ start: 0, end: 2 });
     setContainerHeight(0);
-  }, [resetKey]);
+  });
 
-  useEffect(() => {
-    containerHeightRef.current = containerHeight;
-  }, [containerHeight]);
+  createTrackedEffect(() => {
+    containerHeightRef.current = containerHeight();
+  });
 
-  const prefixHeights = useMemo(() => {
-    const out = new Array(imageHeights.length + 1);
+  const prefixHeights = createMemo(() => {
+    const heights = imageHeights();
+    const out = new Array(heights.length + 1);
     out[0] = 0;
-    for (let i = 0; i < imageHeights.length; i += 1) {
-      out[i + 1] = out[i] + (imageHeights[i] || 0);
+    for (let i = 0; i < heights.length; i += 1) {
+      out[i + 1] = out[i] + (heights[i] || 0);
     }
     return out;
-  }, [imageHeights]);
+  });
 
-  const totalHeight = prefixHeights[prefixHeights.length - 1] || 0;
+  const totalHeight = createMemo(() => {
+    const prefix = prefixHeights();
+    return prefix[prefix.length - 1] || 0;
+  });
 
-  const findIndexAtOffset = useCallback(
-    (offset: number) => {
-      const n = effectiveLength;
-      if (n <= 0) return 0;
-      if (offset <= 0) return 0;
-      if (offset >= totalHeight) return n - 1;
+  const findIndexAtOffset = (offset: number) => {
+    const n = effectiveLength();
+    if (n <= 0) return 0;
+    if (offset <= 0) return 0;
+    const total = totalHeight();
+    if (offset >= total) return n - 1;
 
-      // Binary search for the greatest i such that prefixHeights[i] <= offset.
-      let lo = 0;
-      let hi = n;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (prefixHeights[mid] <= offset) lo = mid + 1;
-        else hi = mid;
+    const prefix = prefixHeights();
+    // Binary search for the greatest i such that prefixHeights[i] <= offset.
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (prefix[mid] <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return Math.max(0, Math.min(n - 1, lo - 1));
+  };
+
+  const calculateVisibleRange = (scrollTop: number, containerHeightInput: number) => {
+    const length = effectiveLength();
+    if (length === 0 || imageHeights().length === 0) {
+      return { start: 0, end: Math.min(2, length - 1) };
+    }
+
+    const bufferHeight = containerHeightInput * 3;
+    const startIndex = Math.max(0, findIndexAtOffset(scrollTop - bufferHeight) - 4);
+    const endIndex = Math.min(length - 1, findIndexAtOffset(scrollTop + containerHeightInput + bufferHeight) + 4);
+
+    if (endIndex - startIndex < 2 && length > 2) {
+      const center = Math.floor((startIndex + endIndex) / 2);
+      return {
+        start: Math.max(0, center - 1),
+        end: Math.min(length - 1, center + 1),
+      };
+    }
+
+    return { start: Math.max(0, startIndex), end: Math.min(length - 1, endIndex) };
+  };
+
+  const handleWebtoonScroll = (e: { currentTarget: HTMLDivElement }) => {
+    const container = e.currentTarget;
+    if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+
+      const scrollTop = container.scrollTop;
+      const clientHeight = container.clientHeight;
+      const threshold = scrollTop + clientHeight * 0.3;
+      const newPageIndex = findIndexAtOffset(threshold);
+      const length = effectiveLength();
+
+      if (newPageIndex !== currentPageRef.current && newPageIndex >= 0 && newPageIndex < length) {
+        setCurrentPage(newPageIndex);
       }
-      return Math.max(0, Math.min(n - 1, lo - 1));
-    },
-    [effectiveLength, prefixHeights, totalHeight]
-  );
 
-  const calculateVisibleRange = useCallback(
-    (scrollTop: number, containerHeightInput: number) => {
-      if (effectiveLength === 0 || imageHeights.length === 0) {
-        return { start: 0, end: Math.min(2, effectiveLength - 1) };
+      const newVisibleRange = calculateVisibleRange(scrollTop, clientHeight);
+      const prevRange = lastVisibleRangeRef.current;
+      if (newVisibleRange.start !== prevRange.start || newVisibleRange.end !== prevRange.end) {
+        setVisibleRange(newVisibleRange);
       }
 
-      const bufferHeight = containerHeightInput * 3;
-      const startIndex = Math.max(0, findIndexAtOffset(scrollTop - bufferHeight) - 4);
-      const endIndex = Math.min(effectiveLength - 1, findIndexAtOffset(scrollTop + containerHeightInput + bufferHeight) + 4);
-
-      if (endIndex - startIndex < 2 && effectiveLength > 2) {
-        const center = Math.floor((startIndex + endIndex) / 2);
-        return {
-          start: Math.max(0, center - 1),
-          end: Math.min(effectiveLength - 1, center + 1),
-        };
+      if (Math.abs(clientHeight - containerHeightRef.current) > 1) {
+        setContainerHeight(clientHeight);
       }
+    });
+  };
 
-      return { start: Math.max(0, startIndex), end: Math.min(effectiveLength - 1, endIndex) };
-    },
-    [effectiveLength, findIndexAtOffset, imageHeights.length]
-  );
-
-  const handleWebtoonScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      const container = e.currentTarget;
-      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
-      rafRef.current = requestAnimationFrame(() => {
-        rafRef.current = null;
-
-        const scrollTop = container.scrollTop;
-        const clientHeight = container.clientHeight;
-        const threshold = scrollTop + clientHeight * 0.3;
-        const newPageIndex = findIndexAtOffset(threshold);
-
-        if (newPageIndex !== currentPageRef.current && newPageIndex >= 0 && newPageIndex < effectiveLength) {
-          setCurrentPage(newPageIndex);
-        }
-
-        const newVisibleRange = calculateVisibleRange(scrollTop, clientHeight);
-        const prevRange = lastVisibleRangeRef.current;
-        if (newVisibleRange.start !== prevRange.start || newVisibleRange.end !== prevRange.end) {
-          setVisibleRange(newVisibleRange);
-        }
-
-        if (Math.abs(clientHeight - containerHeightRef.current) > 1) {
-          setContainerHeight(clientHeight);
-        }
-      });
-    },
-    [calculateVisibleRange, effectiveLength, findIndexAtOffset, setCurrentPage]
-  );
-
-  useEffect(() => {
+  onSettled(() => {
     return () => {
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
     };
-  }, []);
+  });
 
-  useEffect(() => {
-    if (readingMode !== 'webtoon') return;
+  createTrackedEffect(() => {
+    const mode = readValue(readingMode);
+    if (mode !== 'webtoon') return;
+    const range = visibleRange();
+    const pageList = readValue(pages);
+    readValue(htmlContents);
 
-    requestAnimationFrame(() => {
-      for (let i = visibleRange.start; i <= visibleRange.end; i += 1) {
+    const rafId = requestAnimationFrame(() => {
+      for (let i = range.start; i <= range.end; i += 1) {
         const el = webtoonPageElementRefs.current[i];
         if (!el) continue;
         const measured = Math.ceil(el.getBoundingClientRect().height);
         if (!measured || measured <= 0) continue;
 
-        const pageType = pages[i]?.type;
+        const pageType = pageList[i]?.type;
         if (pageType === 'image' || pageType === 'video') continue;
 
         setImageHeights((prev) => {
@@ -178,10 +184,13 @@ export function useReaderWebtoonVirtualization({
         });
       }
     });
-  }, [readingMode, visibleRange, pages, htmlContents, webtoonPageElementRefs]);
+    return () => cancelAnimationFrame(rafId);
+  });
 
-  useEffect(() => {
-    if (effectiveLength <= 0) {
+  createTrackedEffect(() => {
+    const width = readValue(contentWidth);
+    const length = effectiveLength();
+    if (length <= 0) {
       setImageHeights((prev) => (prev.length === 0 ? prev : []));
       setVisibleRange({ start: 0, end: 2 });
       return;
@@ -191,14 +200,14 @@ export function useReaderWebtoonVirtualization({
       window.innerWidth >= 1024
         ? Math.min(800, window.innerWidth * 0.8)
         : Math.min(window.innerWidth * 0.95, window.innerWidth);
-    const effectiveWidth = contentWidth > 0 ? contentWidth : fallbackWidth;
+    const effectiveWidth = width > 0 ? width : fallbackWidth;
     const defaultHeight = Math.min(window.innerHeight * 0.7, effectiveWidth * 1.5);
 
     // Keep measured heights for existing pages and only append defaults for newly appended pages.
     // Full reset here would make the scroll-anchor jump backward when seamless pages are appended.
     setImageHeights((prev) => {
-      const next = prev.slice(0, effectiveLength);
-      while (next.length < effectiveLength) {
+      const next = prev.slice(0, length);
+      while (next.length < length) {
         next.push(defaultHeight);
       }
       if (next.length === prev.length && next.every((h, idx) => h === prev[idx])) {
@@ -213,23 +222,26 @@ export function useReaderWebtoonVirtualization({
     });
 
     setVisibleRange((prev) => {
-      const maxIndex = effectiveLength - 1;
+      const maxIndex = length - 1;
       const start = Math.max(0, Math.min(prev.start, maxIndex));
       const end = Math.max(start, Math.min(prev.end, maxIndex));
       if (prev.start === start && prev.end === end) return prev;
       return { start, end };
     });
-  }, [contentWidth, effectiveLength]);
+  });
 
-  useEffect(() => {
-    if (readingMode !== 'webtoon') return;
+  createTrackedEffect(() => {
+    const mode = readValue(readingMode);
+    if (mode !== 'webtoon') return;
+    readValue(contentWidth);
+    const pageList = readValue(pages);
 
     setImageHeights((prev) => {
       let changed = false;
       const next = [...prev];
 
       imageRefs.current.forEach((img, index) => {
-        const page = pages[index];
+        const page = pageList[index];
         if (!page || page.type !== 'image') return;
         if (!img || !img.complete || img.naturalHeight <= 0) return;
 
@@ -242,15 +254,25 @@ export function useReaderWebtoonVirtualization({
 
       return changed ? next : prev;
     });
-  }, [readingMode, contentWidth, getImageHeight, imageRefs, pages]);
+  });
 
   return {
-    visibleRange,
-    imageHeights,
+    get visibleRange() {
+      return visibleRange();
+    },
+    get imageHeights() {
+      return imageHeights();
+    },
     setImageHeights,
-    containerHeight,
-    prefixHeights,
-    totalHeight,
+    get containerHeight() {
+      return containerHeight();
+    },
+    get prefixHeights() {
+      return prefixHeights();
+    },
+    get totalHeight() {
+      return totalHeight();
+    },
     handleWebtoonScroll,
     getIndexAtOffset: findIndexAtOffset,
     setVisibleRange,

@@ -1,8 +1,6 @@
-'use client';
-
-import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { useCallback, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import type { JSX } from '@solidjs/web';
+import { createMemo, createSignal } from 'solid-js';
+import { useNavigate } from '@solidjs/router';
 import {
   BookOpen,
   CheckCircle,
@@ -12,7 +10,7 @@ import {
   RotateCcw,
   Square,
   Trash2,
-} from 'lucide-react';
+} from '@lucide/solid';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,14 +32,14 @@ import { buildReaderPath } from '@/lib/utils/reader';
 type HomeMediaItemType = 'archive' | 'tankoubon';
 
 type RenderState = {
-  displayDescription: string;
-  displayTags: string;
-  displayTitle: string;
-  favoriteLoading: boolean;
-  handleContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
-  handleContextMenuCapture: (event: ReactMouseEvent<HTMLElement>) => void;
-  isFavorite: boolean;
-  isNew: boolean;
+  readonly displayDescription: string;
+  readonly displayTags: string;
+  readonly displayTitle: string;
+  readonly favoriteLoading: boolean;
+  handleContextMenu: (event: MouseEvent) => void;
+  handleContextMenuCapture: (event: MouseEvent) => void;
+  readonly isFavorite: boolean;
+  readonly isNew: boolean;
   navigateToReader: () => void;
   toggleFavorite: () => Promise<void>;
   toggleSelected: (nextSelected?: boolean) => void;
@@ -53,7 +51,7 @@ type SyncedValue<T> = {
 } | null;
 
 type Props = {
-  children: (state: RenderState) => ReactNode;
+  children: (state: RenderState) => JSX.Element;
   description: string;
   id: string;
   isFavorite?: boolean;
@@ -75,159 +73,142 @@ function resolveSyncedValue<T>(state: SyncedValue<T>, source: T): T {
   return state !== null && Object.is(state.source, source) ? state.value : source;
 }
 
-export function HomeMediaItemMenu({
-  children,
-  description,
-  id,
-  isFavorite: initialFavorite = false,
-  isNew: initialIsNew = false,
-  progress,
-  readerTargetId,
-  selectable = false,
-  selected = false,
-  selectionMode = false,
-  tags,
-  thumbnailAssetId,
-  title,
-  type,
-  onRequestEnterSelection,
-  onToggleSelect,
-}: Props) {
-  const router = useRouter();
+export function HomeMediaItemMenu(props: Props) {
+  const navigate = useNavigate();
   const { t } = useLanguage();
-  const { isAuthenticated, user } = useAuth();
+  const auth = useAuth();
   const { error: showError } = useToast();
   const { confirm } = useConfirmContext();
-  const baseDescription = description || '';
-  const baseTags = tags || '';
-  const baseFavorite = Boolean(initialFavorite);
-  const baseIsNew = Boolean(initialIsNew);
+  const baseDescription = () => props.description || '';
+  const baseTags = () => props.tags || '';
+  const baseFavorite = () => Boolean(props.isFavorite);
+  const baseIsNew = () => Boolean(props.isNew);
 
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
-  const [displayTitleState, setDisplayTitleState] = useState<SyncedValue<string>>(null);
-  const [displayDescriptionState, setDisplayDescriptionState] = useState<SyncedValue<string>>(null);
-  const [displayTagsState, setDisplayTagsState] = useState<SyncedValue<string>>(null);
-  const [favoriteState, setFavoriteState] = useState<SyncedValue<boolean>>(null);
-  const [isNewState, setIsNewState] = useState<SyncedValue<boolean>>(null);
-  const [favoriteLoading, setFavoriteLoading] = useState(false);
-  const [isNewStatusLoading, setIsNewStatusLoading] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [menuPosition, setMenuPosition] = createSignal({ x: 0, y: 0 });
+  const [displayTitleState, setDisplayTitleState] = createSignal<SyncedValue<string>>(null);
+  const [displayDescriptionState, setDisplayDescriptionState] = createSignal<SyncedValue<string>>(null);
+  const [displayTagsState, setDisplayTagsState] = createSignal<SyncedValue<string>>(null);
+  const [favoriteState, setFavoriteState] = createSignal<SyncedValue<boolean>>(null);
+  const [isNewState, setIsNewState] = createSignal<SyncedValue<boolean>>(null);
+  const [favoriteLoading, setFavoriteLoading] = createSignal(false);
+  const [isNewStatusLoading, setIsNewStatusLoading] = createSignal(false);
+  const [deleting, setDeleting] = createSignal(false);
+  const [editOpen, setEditOpen] = createSignal(false);
 
-  const isAdmin = user?.isAdmin === true;
-  const canEdit = isAuthenticated;
-  const canDelete = type === 'archive' ? isAdmin : isAuthenticated;
-  const detailPath = type === 'archive' ? `/archive?id=${id}` : `/tankoubon?id=${id}`;
-  const readerPath = readerTargetId
-    ? buildReaderPath(readerTargetId, type === 'archive' ? progress : undefined, type !== 'archive' ? id : undefined)
-    : detailPath;
-  const menuActionDisabled = deleting;
-  const displayTitle = resolveSyncedValue(displayTitleState, title);
-  const displayDescription = resolveSyncedValue(displayDescriptionState, baseDescription);
-  const displayTags = resolveSyncedValue(displayTagsState, baseTags);
-  const isFavorite = resolveSyncedValue(favoriteState, baseFavorite);
-  const isNew = resolveSyncedValue(isNewState, baseIsNew);
+  const isAdmin = () => auth.user?.isAdmin === true;
+  const canEdit = () => auth.isAuthenticated;
+  const canDelete = () => props.type === 'archive' ? isAdmin() : auth.isAuthenticated;
+  const detailPath = () => props.type === 'archive' ? `/archive?id=${props.id}` : `/tankoubon?id=${props.id}`;
+  const readerPath = () => props.readerTargetId
+    ? buildReaderPath(props.readerTargetId, props.type === 'archive' ? props.progress : undefined, props.type !== 'archive' ? props.id : undefined)
+    : detailPath();
+  const menuActionDisabled = () => deleting();
+  const displayTitle = createMemo(() => resolveSyncedValue(displayTitleState(), props.title));
+  const displayDescription = createMemo(() => resolveSyncedValue(displayDescriptionState(), baseDescription()));
+  const displayTags = createMemo(() => resolveSyncedValue(displayTagsState(), baseTags()));
+  const isFavorite = createMemo(() => resolveSyncedValue(favoriteState(), baseFavorite()));
+  const isNew = createMemo(() => resolveSyncedValue(isNewState(), baseIsNew()));
 
-  const emitRefresh = useCallback(() => {
+  const emitRefresh = () => {
     appEvents.emit(AppEvents.ARCHIVES_REFRESH);
-  }, []);
+  };
 
-  const navigateToReader = useCallback(() => {
-    router.push(readerPath);
-  }, [readerPath, router]);
+  const navigateToReader = () => {
+    navigate(readerPath());
+  };
 
-  const toggleSelected = useCallback((nextSelected?: boolean) => {
-    if (!selectable || !onToggleSelect) return;
-    const value = typeof nextSelected === 'boolean' ? nextSelected : !selected;
-    if (value && !selectionMode) onRequestEnterSelection?.();
-    onToggleSelect(value);
-  }, [onRequestEnterSelection, onToggleSelect, selectable, selected, selectionMode]);
+  const toggleSelected = (nextSelected?: boolean) => {
+    if (!props.selectable || !props.onToggleSelect) return;
+    const value = typeof nextSelected === 'boolean' ? nextSelected : !(props.selected ?? false);
+    if (value && !(props.selectionMode ?? false)) props.onRequestEnterSelection?.();
+    props.onToggleSelect(value);
+  };
 
-  const toggleFavorite = useCallback(async () => {
-    if (favoriteLoading) return;
+  const toggleFavorite = async () => {
+    if (favoriteLoading()) return;
     setFavoriteLoading(true);
+    const currentFavorite = isFavorite();
     try {
-      const success = type === 'archive'
-        ? await FavoriteService.setFavorite('archive', id, !isFavorite)
-        : await FavoriteService.setFavorite('tankoubon', id, !isFavorite);
+      const success = props.type === 'archive'
+        ? await FavoriteService.setFavorite('archive', props.id, !currentFavorite)
+        : await FavoriteService.setFavorite('tankoubon', props.id, !currentFavorite);
       if (success) {
-        setFavoriteState({ source: baseFavorite, value: !isFavorite });
+        setFavoriteState({ source: baseFavorite(), value: !currentFavorite });
       }
     } catch (error) {
-      logger.operationFailed('toggle favorite from home menu', error, { id, type });
+      logger.operationFailed('toggle favorite from home menu', error, { id: props.id, type: props.type });
     } finally {
       setFavoriteLoading(false);
     }
-  }, [baseFavorite, favoriteLoading, id, isFavorite, type]);
+  };
 
-  const handleContextMenuCapture = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+  const handleContextMenuCapture = (event: MouseEvent) => {
     event.preventDefault();
-  }, []);
+  };
 
-  const handleContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+  const handleContextMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    if (selectionMode) return;
+    if (props.selectionMode) return;
     setMenuPosition({ x: event.clientX, y: event.clientY });
     setMenuOpen(true);
-  }, [selectionMode]);
+  };
 
-  const handleDownload = useCallback(() => {
-    if (type !== 'archive') return;
-    void ArchiveService.downloadArchive(id);
-  }, [id, type]);
+  const handleDownload = () => {
+    if (props.type !== 'archive') return;
+    void ArchiveService.downloadArchive(props.id);
+  };
 
-  const handleToggleReadStatus = useCallback(async () => {
-    if (type !== 'archive' || isNewStatusLoading) return;
+  const handleToggleReadStatus = async () => {
+    if (props.type !== 'archive' || isNewStatusLoading()) return;
+    const currentIsNew = isNew();
     setIsNewStatusLoading(true);
     try {
-      if (isNew) {
-        await ArchiveService.clearIsNew(id);
+      if (currentIsNew) {
+        await ArchiveService.clearIsNew(props.id);
       } else {
-        await ArchiveService.setIsNew(id);
+        await ArchiveService.setIsNew(props.id);
       }
-      setIsNewState({ source: baseIsNew, value: !isNew });
+      setIsNewState({ source: baseIsNew(), value: !currentIsNew });
       emitRefresh();
     } catch (error) {
-      logger.operationFailed('toggle archive read status from home menu', error, { id });
-      showError(isNew ? t('archive.markAsReadFailed') : t('archive.markAsNewFailed'));
+      logger.operationFailed('toggle archive read status from home menu', error, { id: props.id });
+      showError(currentIsNew ? t('archive.markAsReadFailed') : t('archive.markAsNewFailed'));
     } finally {
       setIsNewStatusLoading(false);
     }
-  }, [baseIsNew, emitRefresh, id, isNew, isNewStatusLoading, showError, t, type]);
+  };
 
-  const handleOpenEdit = useCallback(() => {
-    if (!canEdit) {
+  const handleOpenEdit = () => {
+    if (!canEdit()) {
       showError(t('library.loginRequired'));
       return;
     }
     setEditOpen(true);
-  }, [canEdit, showError, t]);
+  };
 
   // Optimistically update the card display after the shared edit controller saves.
   // The controller itself handles metadata fetching, uploads, saving and emits
   // ARCHIVES_REFRESH, so here we only mirror the saved values onto the card.
-  const handleEditSaved = useCallback(
-    (next: { summary: string; tags: string; title: string }) => {
-      if (next.title) setDisplayTitleState({ source: title, value: next.title });
-      setDisplayDescriptionState({ source: baseDescription, value: next.summary });
-      setDisplayTagsState({ source: baseTags, value: next.tags });
-    },
-    [baseDescription, baseTags, title]
-  );
+  const handleEditSaved = (next: { summary: string; tags: string; title: string }) => {
+    if (next.title) setDisplayTitleState({ source: props.title, value: next.title });
+    setDisplayDescriptionState({ source: baseDescription(), value: next.summary });
+    setDisplayTagsState({ source: baseTags(), value: next.tags });
+  };
 
-  const handleDelete = useCallback(async () => {
-    if (!canDelete) {
-      showError(type === 'archive' ? t('common.accessDenied') : t('library.loginRequired'));
+  const handleDelete = async () => {
+    if (!canDelete()) {
+      showError(props.type === 'archive' ? t('common.accessDenied') : t('library.loginRequired'));
       return;
     }
-    if (deleting) return;
+    if (deleting()) return;
 
+    const currentTitle = displayTitle();
     const confirmed = await confirm({
-      title: type === 'archive' ? t('common.delete') : t('tankoubon.deleteConfirmTitle'),
-      description: type === 'archive'
-        ? `${t('common.delete')} ${t('archive.archiveLabel')}: "${displayTitle}"`
+      title: props.type === 'archive' ? t('common.delete') : t('tankoubon.deleteConfirmTitle'),
+      description: props.type === 'archive'
+        ? `${t('common.delete')} ${t('archive.archiveLabel')}: "${currentTitle}"`
         : t('tankoubon.deleteConfirmMessage'),
       confirmText: t('common.delete'),
       cancelText: t('common.cancel'),
@@ -237,124 +218,138 @@ export function HomeMediaItemMenu({
 
     setDeleting(true);
     try {
-      if (type === 'archive') {
-        await ArchiveService.deleteArchive(id);
+      if (props.type === 'archive') {
+        await ArchiveService.deleteArchive(props.id);
       } else {
-        await TankoubonService.deleteTankoubon(id);
+        await TankoubonService.deleteTankoubon(props.id);
       }
       emitRefresh();
     } catch (error) {
-      logger.operationFailed('delete from home menu', error, { id, type });
+      logger.operationFailed('delete from home menu', error, { id: props.id, type: props.type });
       showError(t('common.error'));
     } finally {
       setDeleting(false);
     }
-  }, [canDelete, confirm, deleting, displayTitle, emitRefresh, id, showError, t, type]);
+  };
 
-  const readStatusLabel = isNew ? t('archive.markAsRead') : t('archive.markAsNew');
+  const readStatusLabel = () => isNew() ? t('archive.markAsRead') : t('archive.markAsNew');
+
+  const renderState: RenderState = {
+    get displayDescription() {
+      return displayDescription();
+    },
+    get displayTags() {
+      return displayTags();
+    },
+    get displayTitle() {
+      return displayTitle();
+    },
+    get favoriteLoading() {
+      return favoriteLoading();
+    },
+    handleContextMenu,
+    handleContextMenuCapture,
+    get isFavorite() {
+      return isFavorite();
+    },
+    get isNew() {
+      return isNew();
+    },
+    navigateToReader,
+    toggleFavorite,
+    toggleSelected,
+  };
 
   return (
     <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenu open={menuOpen()} onOpenChange={(open: boolean) => setMenuOpen(open)}>
         <DropdownMenuContent
           align="start"
           side="bottom"
-          className="w-52"
+          class="w-52"
           style={{
             position: 'fixed',
-            left: menuPosition.x,
-            top: menuPosition.y,
+            left: menuPosition().x,
+            top: menuPosition().y,
           }}
         >
-          {selectable && !selectionMode ? (
+          {props.selectable && !props.selectionMode ? (
             <>
               <DropdownMenuItem
                 onSelect={() => {
                   toggleSelected(true);
                 }}
               >
-                <Square className="mr-2 h-4 w-4" />
+                <Square class="mr-2 h-4 w-4" />
                 {t('home.useMultiSelect')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
           ) : null}
 
-          <DropdownMenuItem disabled={!readerTargetId} onSelect={() => navigateToReader()}>
-            <BookOpen className="mr-2 h-4 w-4" />
+          <DropdownMenuItem disabled={!props.readerTargetId} onSelect={() => navigateToReader()}>
+            <BookOpen class="mr-2 h-4 w-4" />
             {t('archive.startReading')}
           </DropdownMenuItem>
 
-          {type === 'archive' ? (
+          {props.type === 'archive' ? (
             <>
               <DropdownMenuItem onSelect={handleDownload}>
-                <Download className="mr-2 h-4 w-4" />
+                <Download class="mr-2 h-4 w-4" />
                 {t('archive.download')}
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={menuActionDisabled || isNewStatusLoading}
+                disabled={menuActionDisabled() || isNewStatusLoading()}
                 onSelect={() => {
                   void handleToggleReadStatus();
                 }}
               >
-                {isNew ? <CheckCircle className="mr-2 h-4 w-4" /> : <RotateCcw className="mr-2 h-4 w-4" />}
-                {isNewStatusLoading ? t('common.loading') : readStatusLabel}
+                {isNew() ? <CheckCircle class="mr-2 h-4 w-4" /> : <RotateCcw class="mr-2 h-4 w-4" />}
+                {isNewStatusLoading() ? t('common.loading') : readStatusLabel()}
               </DropdownMenuItem>
             </>
           ) : null}
 
           <DropdownMenuItem
-            disabled={menuActionDisabled || favoriteLoading}
+            disabled={menuActionDisabled() || favoriteLoading()}
             onSelect={() => {
               void toggleFavorite();
             }}
           >
-            <Heart className={`mr-2 h-4 w-4 ${isFavorite ? 'fill-current text-red-500' : ''}`} />
-            {favoriteLoading ? t('common.loading') : isFavorite ? t('common.unfavorite') : t('common.favorite')}
+            <Heart class={`mr-2 h-4 w-4 ${isFavorite() ? 'fill-current text-red-500' : ''}`} />
+            {favoriteLoading() ? t('common.loading') : isFavorite() ? t('common.unfavorite') : t('common.favorite')}
           </DropdownMenuItem>
 
           <DropdownMenuSeparator />
 
-          <DropdownMenuItem disabled={menuActionDisabled || !canEdit} onSelect={handleOpenEdit}>
-            <Edit className="mr-2 h-4 w-4" />
+          <DropdownMenuItem disabled={menuActionDisabled() || !canEdit()} onSelect={handleOpenEdit}>
+            <Edit class="mr-2 h-4 w-4" />
             {t('common.edit')}
           </DropdownMenuItem>
           <DropdownMenuItem
-            disabled={menuActionDisabled || !canDelete}
-            className="text-destructive focus:text-destructive"
+            disabled={menuActionDisabled() || !canDelete()}
+            class="text-destructive focus:text-destructive"
             onSelect={() => {
               void handleDelete();
             }}
           >
-            <Trash2 className="mr-2 h-4 w-4" />
-            {deleting ? t('common.loading') : t('common.delete')}
+            <Trash2 class="mr-2 h-4 w-4" />
+            {deleting() ? t('common.loading') : t('common.delete')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {children({
-        displayDescription,
-        displayTags,
-        displayTitle,
-        favoriteLoading,
-        handleContextMenu,
-        handleContextMenuCapture,
-        isFavorite,
-        isNew,
-        navigateToReader,
-        toggleFavorite,
-        toggleSelected,
-      })}
+      {props.children(renderState)}
 
-      {editOpen ? (
+      {editOpen() ? (
         <BaseMediaCardEditController
-          id={id}
-          type={type}
-          initialTitle={displayTitle}
-          initialSummary={displayDescription}
-          initialTags={displayTags}
-          thumbnailAssetId={thumbnailAssetId}
-          onOpenChange={setEditOpen}
+          id={props.id}
+          type={props.type}
+          initialTitle={displayTitle()}
+          initialSummary={displayDescription()}
+          initialTags={displayTags()}
+          thumbnailAssetId={props.thumbnailAssetId}
+          onOpenChange={(open) => setEditOpen(open)}
           onSaved={handleEditSaved}
         />
       ) : null}

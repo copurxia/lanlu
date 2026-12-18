@@ -1,5 +1,3 @@
-'use client';
-
 export interface HtmlSpreadMetrics {
   maxScrollLeft: number;
   scrollLeft: number;

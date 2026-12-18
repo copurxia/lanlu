@@ -1,146 +1,146 @@
-"use client"
+import { omit, createContext, createSignal, onSettled, Show, useContext } from 'solid-js';
+import { Portal } from '@solidjs/web';
+import { X } from '@lucide/solid';
+import { cva, type VariantProps } from 'class-variance-authority';
+import { cn } from '@/lib/utils/utils';
 
-import * as React from "react"
-import * as SheetPrimitive from "@radix-ui/react-dialog"
-import { Cross2Icon } from "@radix-ui/react-icons"
-import { cva, type VariantProps } from "class-variance-authority"
+const SheetContext = createContext<{ open: () => boolean; setOpen: (open: boolean) => void } | null>(null);
 
-import { cn } from "@/lib/utils/utils"
+export function Sheet(props: Record<string, any>) {
+  const rest = omit(props, 'open', 'defaultOpen', 'onOpenChange', 'children');
+  const [internal, setInternal] = createSignal(!!props.defaultOpen);
+  const open = () => (props.open !== undefined ? !!props.open : internal());
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) setInternal(next);
+    props.onOpenChange?.(next);
+  };
+  return (
+    <SheetContext value={{ open, setOpen }}>
+      <div style={{ display: 'contents' }} {...rest}>{props.children}</div>
+    </SheetContext>
+  );
+}
 
-const Sheet = SheetPrimitive.Root
+export function SheetTrigger(props: Record<string, any>) {
+  const ctx = useContext(SheetContext);
+  const handleClick = (e: any) => {
+    props.onClick?.(e);
+    if (!e?.defaultPrevented) ctx?.setOpen(true);
+  };
+  if (props.asChild) {
+    return <span style={{ display: 'contents' }} onClick={handleClick}>{props.children}</span>;
+  }
+  return <button type="button" class={props.class} onClick={handleClick}>{props.children}</button>;
+}
 
-const SheetTrigger = SheetPrimitive.Trigger
+export function SheetClose(props: Record<string, any>) {
+  const ctx = useContext(SheetContext);
+  const handleClick = (e: any) => {
+    props.onClick?.(e);
+    if (!e?.defaultPrevented) ctx?.setOpen(false);
+  };
+  if (props.asChild) {
+    return <span style={{ display: 'contents' }} onClick={handleClick}>{props.children}</span>;
+  }
+  return <button type="button" class={props.class} onClick={handleClick}>{props.children}</button>;
+}
 
-const SheetClose = SheetPrimitive.Close
+export function SheetPortal(props: { children?: any }) {
+  return <>{props.children}</>;
+}
 
-const SheetPortal = SheetPrimitive.Portal
+export function SheetOverlay(props: Record<string, any>) {
+  const ctx = useContext(SheetContext);
+  const rest = omit(props, 'class');
+  return (
+    <Show when={ctx?.open()}>
+      <div
+        class={cn(
+          'fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm motion-reduce:animate-none',
+          props.class
+        )}
+        onClick={() => ctx?.setOpen(false)}
+        {...rest}
+      />
+    </Show>
+  );
+}
 
 const sheetVariants = cva(
-  "fixed z-50 gap-4 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl border-white/22 dark:border-white/12 p-6 shadow-[0_18px_45px_rgba(15,23,42,0.18)] will-change-transform motion-reduce:animate-none max-h-dvh overflow-y-auto overscroll-contain touch-pan-y",
+  'fixed z-50 gap-4 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl border-white/22 dark:border-white/12 p-6 shadow-[0_18px_45px_rgba(15,23,42,0.18)] will-change-transform motion-reduce:animate-none max-h-dvh overflow-y-auto overscroll-contain touch-pan-y',
   {
     variants: {
       side: {
-        top: "inset-x-0 top-0 border-b data-[state=open]:animate-sheet-top-in data-[state=closed]:animate-sheet-top-out",
-        bottom:
-          "inset-x-0 bottom-0 border-t data-[state=open]:animate-sheet-bottom-in data-[state=closed]:animate-sheet-bottom-out",
-        left: "inset-y-0 left-0 h-full w-3/4 border-r data-[state=open]:animate-sheet-left-in data-[state=closed]:animate-sheet-left-out sm:max-w-sm",
-        right:
-          "inset-y-0 right-0 h-full w-3/4 border-l data-[state=open]:animate-sheet-right-in data-[state=closed]:animate-sheet-right-out",
+        top: 'inset-x-0 top-0 border-b',
+        bottom: 'inset-x-0 bottom-0 border-t',
+        left: 'inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm',
+        right: 'inset-y-0 right-0 h-full w-3/4 border-l',
       },
     },
-    defaultVariants: {
-      side: "right",
-    },
+    defaultVariants: { side: 'right' },
   }
-)
+);
 
-interface SheetContentProps
-  extends React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>,
-    VariantProps<typeof sheetVariants> {
-  showCloseButton?: boolean
+export function SheetContent(props: Record<string, any> & VariantProps<typeof sheetVariants> & { showCloseButton?: boolean }) {
+  const ctx = useContext(SheetContext);
+  const rest = omit(props, 'side', 'class', 'children', 'showCloseButton');
+
+  onSettled(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && ctx?.open()) ctx.setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  return (
+    <Show when={ctx?.open()}>
+      <Portal>
+        <div
+          class="fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm"
+          onClick={() => ctx?.setOpen(false)}
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-reader-overlay="true"
+          data-state="open"
+          class={cn(sheetVariants({ side: props.side ?? 'right' }), props.class)}
+          {...rest}
+        >
+          {props.children}
+          {props.showCloseButton !== false ? (
+            <button
+              type="button"
+              class="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-2"
+              onClick={() => ctx?.setOpen(false)}
+            >
+              <X class="h-4 w-4" />
+              <span class="sr-only">Close</span>
+            </button>
+          ) : null}
+        </div>
+      </Portal>
+    </Show>
+  );
 }
 
-const SheetContent = React.forwardRef<
-  React.ElementRef<typeof SheetPrimitive.Content>,
-  SheetContentProps
->(({ side = "right", className, children, showCloseButton = true, ...props }, ref) => (
-  <SheetPortal>
-    <SheetOverlay />
-    <SheetPrimitive.Content
-      ref={ref}
-      className={cn(sheetVariants({ side }), className)}
-      // Used by reader navigation hooks to ignore wheel/tap events originating from overlays.
-      data-reader-overlay="true"
-      {...props}
-    >
-      {children}
-      {showCloseButton ? (
-        <SheetPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">
-          <Cross2Icon className="h-4 w-4" />
-          <span className="sr-only">Close</span>
-        </SheetPrimitive.Close>
-      ) : null}
-    </SheetPrimitive.Content>
-  </SheetPortal>
-))
-SheetContent.displayName = SheetPrimitive.Content.displayName
+export function SheetHeader(props: Record<string, any>) {
+  const rest = omit(props, 'class', 'children');
+  return <div class={cn('flex flex-col space-y-2 text-center sm:text-left', props.class)} {...rest}>{props.children}</div>;
+}
 
-const SheetOverlay = React.forwardRef<
-  React.ElementRef<typeof SheetPrimitive.Overlay>,
-  React.ComponentPropsWithoutRef<typeof SheetPrimitive.Overlay>
->(({ className, ...props }, ref) => (
-  <SheetPrimitive.Overlay
-    className={cn(
-      "fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm data-[state=open]:animate-sheet-overlay-in data-[state=closed]:animate-sheet-overlay-out motion-reduce:animate-none",
-      className
-    )}
-    {...props}
-    ref={ref}
-  />
-))
-SheetOverlay.displayName = SheetPrimitive.Overlay.displayName
+export function SheetFooter(props: Record<string, any>) {
+  const rest = omit(props, 'class', 'children');
+  return <div class={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', props.class)} {...rest}>{props.children}</div>;
+}
 
-const SheetHeader = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "flex flex-col space-y-2 text-center sm:text-left",
-      className
-    )}
-    {...props}
-  />
-)
-SheetHeader.displayName = "SheetHeader"
+export function SheetTitle(props: Record<string, any>) {
+  const rest = omit(props, 'class', 'children');
+  return <h2 class={cn('text-lg font-semibold text-foreground', props.class)} {...rest}>{props.children}</h2>;
+}
 
-const SheetFooter = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-      className
-    )}
-    {...props}
-  />
-)
-SheetFooter.displayName = "SheetFooter"
-
-const SheetTitle = React.forwardRef<
-  React.ElementRef<typeof SheetPrimitive.Title>,
-  React.ComponentPropsWithoutRef<typeof SheetPrimitive.Title>
->(({ className, ...props }, ref) => (
-  <SheetPrimitive.Title
-    ref={ref}
-    className={cn("text-lg font-semibold text-foreground", className)}
-    {...props}
-  />
-))
-SheetTitle.displayName = SheetPrimitive.Title.displayName
-
-const SheetDescription = React.forwardRef<
-  React.ElementRef<typeof SheetPrimitive.Description>,
-  React.ComponentPropsWithoutRef<typeof SheetPrimitive.Description>
->(({ className, ...props }, ref) => (
-  <SheetPrimitive.Description
-    ref={ref}
-    className={cn("text-sm text-muted-foreground", className)}
-    {...props}
-  />
-))
-SheetDescription.displayName = SheetPrimitive.Description.displayName
-
-export {
-  Sheet,
-  SheetPortal,
-  SheetOverlay,
-  SheetTrigger,
-  SheetClose,
-  SheetContent,
-  SheetHeader,
-  SheetFooter,
-  SheetTitle,
-  SheetDescription,
+export function SheetDescription(props: Record<string, any>) {
+  const rest = omit(props, 'class', 'children');
+  return <p class={cn('text-sm text-muted-foreground', props.class)} {...rest}>{props.children}</p>;
 }

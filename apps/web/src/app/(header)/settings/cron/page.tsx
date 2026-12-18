@@ -1,7 +1,5 @@
-'use client';
-
-import { useMemo, useState, useEffect } from 'react';
-import { Clock, RefreshCw, Plus, Play, Square } from 'lucide-react';
+import { createSignal, createTrackedEffect, Show } from 'solid-js';
+import { Clock, RefreshCw, Plus, Play, Square } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,24 +15,22 @@ import { useToast } from '@/hooks/use-toast';
 
 export default function SettingsCronPage() {
   const { t } = useLanguage();
-  const { user, isAuthenticated } = useAuth();
+  const auth = useAuth();
   const { success, error: toastError } = useToast();
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [status, setStatus] = useState<CronServiceStatus | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [refreshKey, setRefreshKey] = createSignal(0);
+  const [status, setStatus] = createSignal<CronServiceStatus | null>(null);
+  const [dialogOpen, setDialogOpen] = createSignal(false);
+  const [editingTaskId, setEditingTaskId] = createSignal<number | null>(null);
 
-  const isAdmin = useMemo(() => {
-    return isAuthenticated && user?.isAdmin === true;
-  }, [isAuthenticated, user?.isAdmin]);
+  const isAdmin = () => auth.isAuthenticated && auth.user?.isAdmin === true;
 
-  useEffect(() => {
-    if (isAdmin) {
-      CronService.getStatus()
-        .then(setStatus)
-        .catch((e) => console.error('Failed to fetch cron service status:', e));
-    }
-  }, [isAdmin, refreshKey]);
+  createTrackedEffect(() => {
+    if (!isAdmin()) return;
+    refreshKey();
+    CronService.getStatus()
+      .then((next) => setStatus(next))
+      .catch((e) => console.error('Failed to fetch cron service status:', e));
+  });
 
   const handleRefresh = () => {
     setRefreshKey(prev => prev + 1);
@@ -81,32 +77,32 @@ export default function SettingsCronPage() {
   };
 
   const actions = (
-    <div className="flex items-center gap-2">
+    <div class="flex items-center gap-2">
       <Button
         variant="outline"
         size="icon"
         onClick={handleRefresh}
-        className="sm:hidden"
+        class="sm:hidden"
         aria-label={t('common.refresh')}
         title={t('common.refresh')}
       >
-        <RefreshCw className="w-4 h-4" />
+        <RefreshCw class="w-4 h-4" />
       </Button>
       <Button
         size="icon"
         onClick={handleCreateTask}
-        className="sm:hidden"
+        class="sm:hidden"
         aria-label={t('settings.cronManagement.createTask')}
         title={t('settings.cronManagement.createTask')}
       >
-        <Plus className="w-4 h-4" />
+        <Plus class="w-4 h-4" />
       </Button>
-      <Button variant="outline" onClick={handleRefresh} className="hidden sm:inline-flex">
-        <RefreshCw className="w-4 h-4 mr-2" />
+      <Button variant="outline" onClick={handleRefresh} class="hidden sm:inline-flex">
+        <RefreshCw class="w-4 h-4 mr-2" />
         {t('common.refresh')}
       </Button>
-      <Button onClick={handleCreateTask} className="hidden sm:inline-flex">
-        <Plus className="w-4 h-4 mr-2" />
+      <Button onClick={handleCreateTask} class="hidden sm:inline-flex">
+        <Plus class="w-4 h-4 mr-2" />
         {t('settings.cronManagement.createTask')}
       </Button>
     </div>
@@ -116,50 +112,56 @@ export default function SettingsCronPage() {
     <SettingsPageWrapper
       title={t('settings.cronManagement.title')}
       description={t('settings.cronManagement.description')}
-      icon={<Clock className="w-5 h-5" />}
+      icon={<Clock class="w-5 h-5" />}
       requireAuth
       requireAdmin
       actions={actions}
     >
       {/* Service Status Card */}
       <Card>
-        <CardHeader className="pb-4">
+        <CardHeader class="pb-4">
           {/* Row 1: title + badge */}
-          <div className="flex items-center gap-2">
-            <CardTitle className="text-base">{t('settings.cronManagement.serviceStatus')}</CardTitle>
-            {status?.running ? (
-              <Badge variant="default" className="bg-green-500 whitespace-nowrap">
+          <div class="flex items-center gap-2">
+            <CardTitle class="text-base">{t('settings.cronManagement.serviceStatus')}</CardTitle>
+            <Show
+              when={status()?.running}
+              fallback={
+                <Badge variant="secondary" class="whitespace-nowrap">
+                  {t('settings.cronManagement.serviceStopped')}
+                </Badge>
+              }
+            >
+              <Badge variant="default" class="bg-green-500 whitespace-nowrap">
                 {t('settings.cronManagement.serviceRunning')}
               </Badge>
-            ) : (
-              <Badge variant="secondary" className="whitespace-nowrap">
-                {t('settings.cronManagement.serviceStopped')}
-              </Badge>
-            )}
+            </Show>
           </div>
 
           {/* Row 2: action + stats */}
-          <div className="flex items-center justify-between gap-3">
-            {status?.running ? (
-              <Button variant="outline" size="sm" onClick={handleStopService} className="whitespace-nowrap">
-                <Square className="w-4 h-4 mr-1" />
+          <div class="flex items-center justify-between gap-3">
+            <Show
+              when={status()?.running}
+              fallback={
+                <Button variant="outline" size="sm" onClick={handleStartService} class="whitespace-nowrap">
+                  <Play class="w-4 h-4 mr-1" />
+                  {t('settings.cronManagement.startService')}
+                </Button>
+              }
+            >
+              <Button variant="outline" size="sm" onClick={handleStopService} class="whitespace-nowrap">
+                <Square class="w-4 h-4 mr-1" />
                 {t('settings.cronManagement.stopService')}
               </Button>
-            ) : (
-              <Button variant="outline" size="sm" onClick={handleStartService} className="whitespace-nowrap">
-                <Play className="w-4 h-4 mr-1" />
-                {t('settings.cronManagement.startService')}
-              </Button>
-            )}
+            </Show>
 
-            <div className="grid grid-cols-2 gap-4 text-sm">
-              <div className="text-right">
-                <span className="text-muted-foreground">{t('settings.cronManagement.totalTasks')}: </span>
-                <span className="font-medium">{status?.totalTasks ?? 0}</span>
+            <div class="grid grid-cols-2 gap-4 text-sm">
+              <div class="text-right">
+                <span class="text-muted-foreground">{t('settings.cronManagement.totalTasks')}: </span>
+                <span class="font-medium">{status()?.totalTasks ?? 0}</span>
               </div>
-              <div className="text-right">
-                <span className="text-muted-foreground">{t('settings.cronManagement.enabledTasks')}: </span>
-                <span className="font-medium">{status?.enabledTasks ?? 0}</span>
+              <div class="text-right">
+                <span class="text-muted-foreground">{t('settings.cronManagement.enabledTasks')}: </span>
+                <span class="font-medium">{status()?.enabledTasks ?? 0}</span>
               </div>
             </div>
           </div>
@@ -167,33 +169,33 @@ export default function SettingsCronPage() {
       </Card>
 
       {/* Tabs for Scheduled Tasks and Startup Settings */}
-      <Tabs defaultValue="scheduled" className="w-full">
-        <TabsList className="w-full justify-start overflow-x-auto">
-          <TabsTrigger value="scheduled" className="flex-1 sm:flex-none">
+      <Tabs defaultValue="scheduled" class="w-full">
+        <TabsList class="w-full justify-start overflow-x-auto">
+          <TabsTrigger value="scheduled" class="flex-1 sm:flex-none">
             {t('settings.cronManagement.scheduledTasks')}
           </TabsTrigger>
-          <TabsTrigger value="startup" className="flex-1 sm:flex-none">
+          <TabsTrigger value="startup" class="flex-1 sm:flex-none">
             {t('settings.cronManagement.startupTasks')}
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="scheduled" className="mt-4">
+        <TabsContent value="scheduled" class="mt-4">
           <ScheduledTaskList
-            key={refreshKey}
+            refreshToken={refreshKey()}
             onEdit={handleEditTask}
             onRefresh={handleRefresh}
           />
         </TabsContent>
 
-        <TabsContent value="startup" className="mt-4">
+        <TabsContent value="startup" class="mt-4">
           <StartupTaskSettings />
         </TabsContent>
       </Tabs>
 
       {/* Create/Edit Dialog */}
       <ScheduledTaskDialog
-        open={dialogOpen}
-        taskId={editingTaskId}
+        open={dialogOpen()}
+        taskId={editingTaskId()}
         onClose={handleDialogClose}
         onSaved={handleTaskSaved}
       />

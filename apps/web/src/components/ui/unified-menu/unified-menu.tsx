@@ -4,9 +4,7 @@
  * @module unified-menu
  */
 
-"use client"
-
-import * as React from "react"
+import { createMemo, createSignal } from "solid-js"
 import type { UnifiedMenuProps } from "./unified-menu.types"
 import { useMediaQuery } from "./hooks/use-media-query"
 import { groupMenuItems } from "./utils/group-menu-items"
@@ -43,138 +41,114 @@ import { MobileMenuRenderer } from "./mobile-menu-renderer"
  *   onSelect={handleOption}
  * />
  */
-export function UnifiedMenu({
-  items,
-  trigger = "click",
-  align = "start",
-  title,
-  subtitle,
-  onSelect,
-  onOpenChange,
-  triggerElement,
-  width = "auto",
-  forceMode,
-  children,
-  open: controlledOpen,
-  menuPosition: controlledMenuPosition,
-}: UnifiedMenuProps) {
+export function UnifiedMenu(props: UnifiedMenuProps) {
   // 状态管理（支持受控和非受控模式）
-  const [internalOpen, setInternalOpen] = React.useState(false)
-  const [internalMenuPosition, setInternalMenuPosition] = React.useState({ x: 0, y: 0 })
+  const [internalOpen, setInternalOpen] = createSignal(false)
+  const [internalMenuPosition, setInternalMenuPosition] = createSignal({ x: 0, y: 0 })
 
   // 使用受控值或内部状态
-  const open = controlledOpen ?? internalOpen
-  const menuPosition = controlledMenuPosition ?? internalMenuPosition
-  const setOpen = React.useCallback(
-    (newOpen: boolean) => {
-      if (controlledOpen === undefined) {
-        setInternalOpen(newOpen)
-      }
-    },
-    [controlledOpen]
-  )
-  const setMenuPosition = React.useCallback(
-    (newPosition: { x: number; y: number }) => {
-      if (controlledMenuPosition === undefined) {
-        setInternalMenuPosition(newPosition)
-      }
-    },
-    [controlledMenuPosition]
-  )
-
-  // 响应式检测
-  const isDesktop = useMediaQuery("(min-width: 768px)")
-  const effectiveMode = forceMode ?? (isDesktop ? "desktop" : "mobile")
-
-  // 菜单项分组处理
-  const groupedItems = React.useMemo(() => groupMenuItems(items), [items])
-
-  // 事件处理
-  const handleSelect = React.useCallback(
-    (id: string) => {
-      onSelect?.(id)
-      setOpen(false)
-    },
-    [onSelect, setOpen]
-  )
-
-  const handleOpenChange = React.useCallback(
-    (newOpen: boolean) => {
-      setOpen(newOpen)
-      onOpenChange?.(newOpen)
-    },
-    [onOpenChange, setOpen]
-  )
-
-  // 右键菜单处理
-  const handleContextMenu = React.useCallback(
-    (event: React.MouseEvent) => {
-      if (trigger === "context-menu") {
-        event.preventDefault()
-        setMenuPosition({ x: event.clientX, y: event.clientY })
-        setOpen(true)
-      }
-    },
-    [setMenuPosition, setOpen, trigger]
-  )
-
-  // 根据模式渲染不同组件
-  if (effectiveMode === "desktop") {
-    // 对于右键菜单，不需要外层div，直接渲染菜单内容
-    if (trigger === "context-menu") {
-      return (
-        <DesktopMenuRenderer
-          items={groupedItems}
-          trigger={trigger}
-          align={align}
-          width={width}
-          open={open}
-          onOpenChange={handleOpenChange}
-          onSelect={handleSelect}
-          menuPosition={menuPosition}
-          triggerElement={triggerElement}
-          title={title}
-          subtitle={subtitle}
-        >
-          {children}
-        </DesktopMenuRenderer>
-      )
+  const open = () => props.open ?? internalOpen()
+  const menuPosition = () => props.menuPosition ?? internalMenuPosition()
+  const setOpen = (newOpen: boolean) => {
+    if (props.open === undefined) {
+      setInternalOpen(newOpen)
     }
-
-    return (
-      <div onContextMenu={handleContextMenu}>
-        <DesktopMenuRenderer
-          items={groupedItems}
-          trigger={trigger}
-          align={align}
-          width={width}
-          open={open}
-          onOpenChange={handleOpenChange}
-          onSelect={handleSelect}
-          menuPosition={menuPosition}
-          triggerElement={triggerElement}
-          title={title}
-          subtitle={subtitle}
-        >
-          {children}
-        </DesktopMenuRenderer>
-      </div>
-    )
+  }
+  const setMenuPosition = (newPosition: { x: number; y: number }) => {
+    if (props.menuPosition === undefined) {
+      setInternalMenuPosition(newPosition)
+    }
   }
 
+  // 响应式检测
+  const desktopQuery = useMediaQuery("(min-width: 768px)")
+  const isDesktop = () => {
+    const value: unknown = desktopQuery
+    return typeof value === "function" ? Boolean((value as () => boolean)()) : Boolean(value)
+  }
+  const effectiveMode = () => props.forceMode ?? (isDesktop() ? "desktop" : "mobile")
+
+  // 菜单项分组处理
+  const groupedItems = createMemo(() => groupMenuItems(props.items))
+
+  // 事件处理
+  const handleSelect = (id: string) => {
+    props.onSelect?.(id)
+    setOpen(false)
+  }
+
+  const handleOpenChange = (newOpen: boolean) => {
+    setOpen(newOpen)
+    props.onOpenChange?.(newOpen)
+  }
+
+  // 右键菜单处理
+  const handleContextMenu = (event: MouseEvent) => {
+    if (props.trigger === "context-menu") {
+      event.preventDefault()
+      setMenuPosition({ x: event.clientX, y: event.clientY })
+      setOpen(true)
+    }
+  }
+
+  const trigger = () => props.trigger ?? "click"
+  const align = () => props.align ?? "start"
+  const width = () => props.width ?? "auto"
+
+  // 根据模式渲染不同组件
   return (
-    <div onContextMenu={handleContextMenu}>
-      <MobileMenuRenderer
-        items={groupedItems}
-        title={title}
-        subtitle={subtitle}
-        open={open}
-        onOpenChange={handleOpenChange}
-        onSelect={handleSelect}
-        triggerElement={triggerElement}
-      >
-        {children}
-      </MobileMenuRenderer>
-    </div>
+    <>
+      {effectiveMode() === "desktop" ? (
+        trigger() === "context-menu" ? (
+          <DesktopMenuRenderer
+            items={groupedItems()}
+            trigger={trigger()}
+            align={align()}
+            width={width()}
+            open={open()}
+            onOpenChange={handleOpenChange}
+            onSelect={handleSelect}
+            menuPosition={menuPosition()}
+            triggerElement={props.triggerElement}
+            title={props.title}
+            subtitle={props.subtitle}
+          >
+            {props.children}
+          </DesktopMenuRenderer>
+        ) : (
+          <div onContextMenu={handleContextMenu}>
+            <DesktopMenuRenderer
+              items={groupedItems()}
+              trigger={trigger()}
+              align={align()}
+              width={width()}
+              open={open()}
+              onOpenChange={handleOpenChange}
+              onSelect={handleSelect}
+              menuPosition={menuPosition()}
+              triggerElement={props.triggerElement}
+              title={props.title}
+              subtitle={props.subtitle}
+            >
+              {props.children}
+            </DesktopMenuRenderer>
+          </div>
+        )
+      ) : (
+        <div onContextMenu={handleContextMenu}>
+          <MobileMenuRenderer
+            items={groupedItems()}
+            title={props.title}
+            subtitle={props.subtitle}
+            open={open()}
+            onOpenChange={handleOpenChange}
+            onSelect={handleSelect}
+            triggerElement={props.triggerElement}
+          >
+            {props.children}
+          </MobileMenuRenderer>
+        </div>
+      )}
+    </>
   )
 }

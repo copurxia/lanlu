@@ -1,9 +1,6 @@
-"use client"
-
-import * as React from 'react'
-import Image from 'next/image'
-import { useRouter } from 'next/navigation'
-import { Check, Eye, Heart, Square } from 'lucide-react'
+import { createMemo, createSignal, For, onSettled } from 'solid-js'
+import { useNavigate } from '@solidjs/router'
+import { Check, Eye, Heart, Square } from '@lucide/solid'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -21,76 +18,111 @@ import { parseTags, stripNamespace } from '@/lib/utils/tag-utils'
 
 export type { BaseMediaCardProps } from '@/components/ui/base-media-card.types'
 
-export function BaseMediaCard({
-  id,
-  title,
-  thumbnailId,
-  thumbnailAssetId,
-  thumbnailUrl,
-  tags,
-  summary,
-  pagecount,
-  progress = 0,
-  isnew = false,
-  isfavorite = false,
-  type,
-  index = 0,
-  badge,
-  extraBadge,
-  detailsLabel,
-  pagesLabel,
-  detailPath: detailPathOverride,
-  readerPath: readerPathOverride,
-  priority = false,
-  hideMetaOnMobile = false,
-  disableContentVisibility = false,
-  coverHeight,
-  surfaceClassName,
-  onDownload,
-  canDownload,
-  disableFavorite = false,
-  disableEdit = false,
-  disableDelete = false,
-  disableReadStatus = false,
-  onFavoriteToggle,
-  selectable = false,
-  selectionMode = false,
-  selected = false,
-  onToggleSelect,
-  onRequestEnterSelection,
-  extraMenuItems,
-  onCoverAspectRatioChange,
-  recommendationContext,
-  onRecommendationOpenReader,
-  onRecommendationOpenDetails,
-  onRecommendationFavorite,
-}: BaseMediaCardProps) {
-  const imageSrc =
-    thumbnailUrl && thumbnailUrl.trim().length > 0
-      ? thumbnailUrl
-      : ArchiveService.getAssetUrl(thumbnailAssetId)
-  const hasImage = imageSrc.trim().length > 0
+export function BaseMediaCard(props: BaseMediaCardProps) {
+  const progress = () => props.progress ?? 0
+  const isnew = () => props.isnew ?? false
+  const isfavorite = () => props.isfavorite ?? false
+  const index = () => props.index ?? 0
+  const priority = () => props.priority ?? false
+  const hideMetaOnMobile = () => props.hideMetaOnMobile ?? false
+  const disableContentVisibility = () => props.disableContentVisibility ?? false
+  const disableFavorite = () => props.disableFavorite ?? false
+  const disableEdit = () => props.disableEdit ?? false
+  const disableDelete = () => props.disableDelete ?? false
+  const disableReadStatus = () => props.disableReadStatus ?? false
+  const selectable = () => props.selectable ?? false
+  const selectionMode = () => props.selectionMode ?? false
+  const selected = () => props.selected ?? false
 
-  const router = useRouter()
-  const { t } = useLanguage()
-  const { trackOpenDetails, trackOpenReader, trackFavorite } = useRecommendationTracker({
-    id,
-    type,
-    recommendationContext,
-    onOpenReader: onRecommendationOpenReader,
-    onOpenDetails: onRecommendationOpenDetails,
-    onFavorite: onRecommendationFavorite,
+  const imageSrc = createMemo(() =>
+    props.thumbnailUrl && props.thumbnailUrl.trim().length > 0
+      ? props.thumbnailUrl
+      : ArchiveService.getAssetUrl(props.thumbnailAssetId)
+  )
+  const hasImage = createMemo(() => imageSrc().trim().length > 0)
+
+  const navigate = useNavigate()
+  const language = useLanguage()
+  const t = language.t
+  const tracker = useRecommendationTracker({
+    get id() {
+      return props.id
+    },
+    get type() {
+      return props.type
+    },
+    get recommendationContext() {
+      return props.recommendationContext
+    },
+    get onOpenReader() {
+      return props.onRecommendationOpenReader
+    },
+    get onOpenDetails() {
+      return props.onRecommendationOpenDetails
+    },
+    get onFavorite() {
+      return props.onRecommendationFavorite
+    },
+  })
+  const { trackOpenDetails, trackOpenReader, trackFavorite } = tracker
+
+  const controller = useBaseMediaCardController({
+    get hasImage() {
+      return hasImage()
+    },
+    get id() {
+      return props.id
+    },
+    get imageSrc() {
+      return imageSrc()
+    },
+    get isfavorite() {
+      return isfavorite()
+    },
+    get isnew() {
+      return isnew()
+    },
+    get onCoverAspectRatioChange() {
+      return props.onCoverAspectRatioChange
+    },
+    get onFavoriteToggle() {
+      return props.onFavoriteToggle
+    },
+    get onRequestEnterSelection() {
+      return props.onRequestEnterSelection
+    },
+    get onToggleSelect() {
+      return props.onToggleSelect
+    },
+    get selectable() {
+      return selectable()
+    },
+    get selected() {
+      return selected()
+    },
+    get selectionMode() {
+      return selectionMode()
+    },
+    get summary() {
+      return props.summary
+    },
+    get t() {
+      return t
+    },
+    get tags() {
+      return props.tags
+    },
+    get title() {
+      return props.title
+    },
+    get trackFavorite() {
+      return trackFavorite
+    },
+    get type() {
+      return props.type
+    },
   })
   const {
-    canDelete,
-    canEdit,
-    coverNaturalAspectRatio,
-    deleting,
-    displaySummary,
-    displayTags,
-    displayTitle,
-    editOpen,
-    favoriteLoading,
     handleContextMenu,
     handleDelete,
     handleDownload,
@@ -99,277 +131,264 @@ export function BaseMediaCard({
     handleImageLoad,
     handleOpenEdit,
     handleToggleReadStatus,
-    imageError,
-    isFavorite,
-    isNew,
-    isNewStatusLoading,
-    menuOpen,
-    menuPosition,
-    previewOpen,
-    readStatusText,
     setEditOpen,
     setMenuOpen,
     setPreviewOpen,
     toggleFavorite,
     toggleSelected,
-  } = useBaseMediaCardController({
-    hasImage,
-    id,
-    imageSrc,
-    isfavorite,
-    isnew,
-    onCoverAspectRatioChange,
-    onFavoriteToggle,
-    onRequestEnterSelection,
-    onToggleSelect,
-    selectable,
-    selected,
-    selectionMode,
-    summary,
-    t,
-    tags,
-    title,
-    trackFavorite,
-    type,
-  })
+  } = controller
 
-  const allTags = React.useMemo(() => parseTags(displayTags), [displayTags])
-  const displayAllTags = React.useMemo(() => allTags.map(stripNamespace), [allTags])
-  const maxHoverTags = React.useMemo(() => (displaySummary ? 5 : 8), [displaySummary])
-  const hoverTags = React.useMemo(() => {
-    return allTags
+  const allTags = createMemo(() => parseTags(controller.displayTags))
+  const displayAllTags = createMemo(() => allTags().map(stripNamespace))
+  const maxHoverTags = createMemo(() => (controller.displaySummary ? 5 : 8))
+  const hoverTags = createMemo(() => {
+    return allTags()
       .filter((tag) => {
         const stripped = stripNamespace(tag).toLowerCase()
         return !stripped.includes('source') && !tag.toLowerCase().includes('source')
       })
-      .slice(0, maxHoverTags)
-  }, [allTags, maxHoverTags])
-  const hoverTitleParts = React.useMemo(() => {
+      .slice(0, maxHoverTags())
+  })
+  const hoverTitleParts = createMemo(() => {
     return [
-      displayAllTags.length > 0 ? `${t('archive.tags')}: ${displayAllTags.join(', ')}` : '',
-      displaySummary ? `${t('archive.summary')}: ${displaySummary}` : '',
+      displayAllTags().length > 0 ? `${t('archive.tags')}: ${displayAllTags().join(', ')}` : '',
+      controller.displaySummary ? `${t('archive.summary')}: ${controller.displaySummary}` : '',
     ].filter(Boolean)
-  }, [displayAllTags, displaySummary, t])
+  })
 
-  const shouldEntranceAnimate = index < 24
-  const animationDelay = shouldEntranceAnimate ? Math.min(index * 50, 500) : 0
-  const detailPath = detailPathOverride || (type === 'archive' ? `/archive?id=${id}` : `/tankoubon?id=${id}`)
-  const readerTargetId = type === 'archive' ? id : thumbnailId
-  const readerPath = readerPathOverride || (readerTargetId
-    ? buildReaderPath(readerTargetId, type === 'archive' ? progress : undefined, type !== 'archive' ? id : undefined)
-    : detailPath)
-  const progressPercent = pagecount > 0 ? Math.round((progress / pagecount) * 100) : 0
-  const [touchInputEnabled, setTouchInputEnabled] = React.useState(false)
-  const effectiveCanDelete = !disableDelete && canDelete
-  const effectiveCanEdit = !disableEdit && canEdit
-  const effectiveCanToggleFavorite = !disableFavorite && Boolean(onFavoriteToggle)
-  const effectiveCanDownload = canDownload ?? (type === 'archive' || Boolean(onDownload))
+  const shouldEntranceAnimate = () => index() < 24
+  const animationDelay = () => (shouldEntranceAnimate() ? Math.min(index() * 50, 500) : 0)
+  const detailPath = () =>
+    props.detailPath || (props.type === 'archive' ? `/archive?id=${props.id}` : `/tankoubon?id=${props.id}`)
+  const readerTargetId = () => (props.type === 'archive' ? props.id : props.thumbnailId)
+  const readerPath = () =>
+    props.readerPath ||
+    (readerTargetId()
+      ? buildReaderPath(
+          readerTargetId(),
+          props.type === 'archive' ? progress() : undefined,
+          props.type !== 'archive' ? props.id : undefined
+        )
+      : detailPath())
+  const progressPercent = () => (props.pagecount > 0 ? Math.round((progress() / props.pagecount) * 100) : 0)
+  const [touchInputEnabled, setTouchInputEnabled] = createSignal(false)
+  const effectiveCanDelete = () => !disableDelete() && controller.canDelete
+  const effectiveCanEdit = () => !disableEdit() && controller.canEdit
+  const effectiveCanToggleFavorite = () => !disableFavorite() && Boolean(props.onFavoriteToggle)
+  const effectiveCanDownload = () => props.canDownload ?? (props.type === 'archive' || Boolean(props.onDownload))
 
-  React.useEffect(() => {
-    if (typeof window === 'undefined') return
-    const mediaQuery = window.matchMedia?.('(pointer: coarse)')
+  let previewTimer: ReturnType<typeof setTimeout> | null = null
+
+  onSettled(() => {
+    let mediaQuery: MediaQueryList | undefined
     const update = () => {
       setTouchInputEnabled(Boolean(mediaQuery?.matches || navigator.maxTouchPoints > 0))
     }
-    update()
-    mediaQuery?.addEventListener?.('change', update)
-    return () => mediaQuery?.removeEventListener?.('change', update)
-  }, [])
+    if (typeof window !== 'undefined') {
+      mediaQuery = window.matchMedia?.('(pointer: coarse)')
+      update()
+      mediaQuery?.addEventListener?.('change', update)
+    }
+    return () => {
+      mediaQuery?.removeEventListener?.('change', update)
+      if (previewTimer) {
+        clearTimeout(previewTimer)
+        previewTimer = null
+      }
+    }
+  })
 
-  const navigateToReader = React.useCallback(() => {
+  const navigateToReader = () => {
     trackOpenReader()
-    router.push(readerPath)
-  }, [readerPath, router, trackOpenReader])
+    navigate(readerPath())
+  }
 
-  const navigateToDetails = React.useCallback(() => {
+  const navigateToDetails = () => {
     trackOpenDetails()
-    router.push(detailPath)
-  }, [detailPath, router, trackOpenDetails])
+    navigate(detailPath())
+  }
 
   // 移动端长按处理：显示菜单
-  const handleLongPressMenu = React.useCallback(() => {
-    if (selectionMode) return
+  const handleLongPressMenu = () => {
+    if (selectionMode()) return
     setPreviewOpen(false)
     setMenuOpen(true)
-  }, [selectionMode, setMenuOpen, setPreviewOpen])
+  }
 
   // 长按菜单的触摸事件（1500ms触发）
   const longPressMenuHandlers = useLongPress(handleLongPressMenu, { threshold: 1500 })
 
-  // 预览浮层的定时器
-  const previewTimerRef = React.useRef<NodeJS.Timeout | null>(null)
-
   // 触摸开始：启动预览定时器（200ms后显示预览）
-  const handleTouchStart = React.useCallback((event: React.TouchEvent) => {
-    if (selectionMode) return
+  const handleTouchStart = (event: TouchEvent) => {
+    if (selectionMode()) return
     longPressMenuHandlers.onTouchStart(event)
 
     // 200ms后显示预览浮层
-    previewTimerRef.current = setTimeout(() => {
+    previewTimer = setTimeout(() => {
       setPreviewOpen(true)
     }, 200)
-  }, [selectionMode, longPressMenuHandlers, setPreviewOpen])
+  }
 
   // 触摸结束：清除预览定时器（但不关闭浮层）
-  const handleTouchEnd = React.useCallback(() => {
+  const handleTouchEnd = () => {
     longPressMenuHandlers.onTouchEnd()
-    if (previewTimerRef.current) {
-      clearTimeout(previewTimerRef.current)
-      previewTimerRef.current = null
+    if (previewTimer) {
+      clearTimeout(previewTimer)
+      previewTimer = null
     }
     // 不关闭浮层，让用户可以继续查看
-  }, [longPressMenuHandlers])
+  }
 
   // 触摸移动：清除预览定时器（但不关闭浮层）
-  const handleTouchMove = React.useCallback(() => {
+  const handleTouchMove = () => {
     longPressMenuHandlers.onTouchMove()
-    if (previewTimerRef.current) {
-      clearTimeout(previewTimerRef.current)
-      previewTimerRef.current = null
+    if (previewTimer) {
+      clearTimeout(previewTimer)
+      previewTimer = null
     }
     // 不关闭浮层，让用户可以继续查看
-  }, [longPressMenuHandlers])
+  }
 
   // 菜单打开状态变化处理
-  const handleMenuOpenChange = React.useCallback((open: boolean) => {
+  const handleMenuOpenChange = (open: boolean) => {
     setMenuOpen(open)
     // 菜单打开时关闭预览浮层
     if (open) {
       setPreviewOpen(false)
     }
-  }, [setMenuOpen, setPreviewOpen])
+  }
+
+  const rootStyle = (): Record<string, string | undefined> => ({
+    'animation-delay': shouldEntranceAnimate() ? `${animationDelay()}ms` : undefined,
+    ...(disableContentVisibility()
+      ? {}
+      : {
+          'content-visibility': 'auto',
+          'contain-intrinsic-size': '220px 420px',
+        }),
+  })
 
   return (
     <>
-      {menuOpen ? (
+      {controller.menuOpen ? (
         <MediaCardActions
-          canDelete={effectiveCanDelete}
-          canDownload={effectiveCanDownload}
-          canEdit={effectiveCanEdit}
-          canToggleFavorite={effectiveCanToggleFavorite}
-          deleting={deleting}
-          favoriteLoading={favoriteLoading}
-          isFavorite={isFavorite}
-          isNew={isNew}
-          isNewStatusLoading={isNewStatusLoading}
-          menuOpen={menuOpen}
-          menuPosition={menuPosition}
+          canDelete={effectiveCanDelete()}
+          canDownload={effectiveCanDownload()}
+          canEdit={effectiveCanEdit()}
+          canToggleFavorite={effectiveCanToggleFavorite()}
+          deleting={controller.deleting}
+          favoriteLoading={controller.favoriteLoading}
+          isFavorite={controller.isFavorite}
+          isNew={controller.isNew}
+          isNewStatusLoading={controller.isNewStatusLoading}
+          menuOpen={controller.menuOpen}
+          menuPosition={controller.menuPosition}
           onDelete={handleDelete}
-          onDownload={onDownload || handleDownload}
+          onDownload={props.onDownload || handleDownload}
           onOpenChange={handleMenuOpenChange}
           onOpenEdit={handleOpenEdit}
           onToggleFavorite={toggleFavorite}
-          onToggleReadStatus={disableReadStatus ? async () => {} : handleToggleReadStatus}
+          onToggleReadStatus={disableReadStatus() ? async () => {} : handleToggleReadStatus}
           onUseMultiSelect={() => toggleSelected(true)}
           onStartReading={navigateToReader}
-          readStatusText={readStatusText}
-          readerTargetId={readerTargetId}
-          extraMenuItems={extraMenuItems}
-          selectable={selectable}
-          selectionMode={selectionMode}
-          showDeleteAction={!disableDelete}
-          showEditAction={!disableEdit}
-          showFavoriteAction={!disableFavorite}
-          showReadStatusAction={!disableReadStatus}
+          readStatusText={controller.readStatusText}
+          readerTargetId={readerTargetId()}
+          extraMenuItems={props.extraMenuItems}
+          selectable={selectable()}
+          selectionMode={selectionMode()}
+          showDeleteAction={!disableDelete()}
+          showEditAction={!disableEdit()}
+          showFavoriteAction={!disableFavorite()}
+          showReadStatusAction={!disableReadStatus()}
           t={t}
-          type={type}
+          type={props.type}
         />
       ) : null}
 
       <div
-        className={[
+        class={[
           'group cursor-pointer motion-reduce:animate-none',
-          shouldEntranceAnimate ? 'motion-safe:animate-archive-card-in' : '',
+          shouldEntranceAnimate() ? 'motion-safe:animate-archive-card-in' : '',
         ].filter(Boolean).join(' ')}
-        style={{
-          animationDelay: shouldEntranceAnimate ? `${animationDelay}ms` : undefined,
-          ...(disableContentVisibility
-            ? {}
-            : {
-                contentVisibility: 'auto',
-                containIntrinsicSize: '220px 420px',
-              }),
-        }}
-        title={hoverTitleParts.length > 0 ? `${displayTitle}\n${hoverTitleParts.join('\n')}` : displayTitle}
+        style={rootStyle()}
+        title={hoverTitleParts().length > 0 ? `${controller.displayTitle}\n${hoverTitleParts().join('\n')}` : controller.displayTitle}
         onClick={(event) => {
           // 关闭预览浮层
           setPreviewOpen(false)
 
-          if (selectionMode && selectable) {
+          if (selectionMode() && selectable()) {
             event.preventDefault()
             toggleSelected()
             return
           }
           navigateToReader()
         }}
-        onContextMenuCapture={(event) => {
+        onContextMenu={(event) => {
           event.preventDefault()
+          handleContextMenu(event)
         }}
-        onContextMenu={handleContextMenu}
-        onTouchStart={touchInputEnabled ? handleTouchStart : undefined}
-        onTouchEnd={touchInputEnabled ? handleTouchEnd : undefined}
-        onTouchMove={touchInputEnabled ? handleTouchMove : undefined}
+        onTouchStart={touchInputEnabled() ? handleTouchStart : undefined}
+        onTouchEnd={touchInputEnabled() ? handleTouchEnd : undefined}
+        onTouchMove={touchInputEnabled() ? handleTouchMove : undefined}
       >
-        <Card className={cn('overflow-hidden bg-transparent transition-shadow hover:shadow-lg dark:bg-transparent', surfaceClassName)}>
+        <Card class={cn('overflow-hidden bg-transparent transition-shadow hover:shadow-lg dark:bg-transparent', props.surfaceClassName)}>
           <div
-            className="bg-muted relative group"
-            style={coverHeight != null ? { height: `${coverHeight}px` } : { aspectRatio: String(coverNaturalAspectRatio) }}
+            class="bg-muted relative group"
+            style={props.coverHeight != null ? { height: `${props.coverHeight}px` } : { 'aspect-ratio': String(controller.coverNaturalAspectRatio) }}
           >
-            {!imageError && hasImage ? (
-              <Image
-                src={imageSrc}
-                alt={displayTitle}
-                fill
-                className="object-cover select-none transition-transform duration-300 ease-out group-hover:scale-105"
-                priority={priority}
-                sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, (max-width: 1024px) 25vw, (max-width: 1280px) 20vw, 16vw"
+            {!controller.imageError && hasImage() ? (
+              <img
+                src={imageSrc()}
+                alt={controller.displayTitle}
+                class="absolute inset-0 h-full w-full object-cover select-none transition-transform duration-300 ease-out group-hover:scale-105"
+                loading={priority() ? 'eager' : undefined}
                 decoding="async"
                 draggable={false}
                 style={{
-                  WebkitTouchCallout: 'none',
-                  WebkitUserSelect: 'none',
-                  userSelect: 'none',
+                  '-webkit-touch-callout': 'none',
+                  '-webkit-user-select': 'none',
+                  'user-select': 'none',
                 }}
                 onLoad={handleImageLoad}
-                onContextMenu={(event) => event.preventDefault()}
-                onDragStart={(event) => event.preventDefault()}
+                onContextMenu={(event: Event) => event.preventDefault()}
+                onDragStart={(event: Event) => event.preventDefault()}
                 onError={handleImageError}
               />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-muted-foreground">{t('archive.noCover')}</span>
+              <div class="absolute inset-0 flex items-center justify-center">
+                <span class="text-muted-foreground">{t('archive.noCover')}</span>
               </div>
             )}
 
-            {selectionMode && !selected && (
-              <div className="absolute inset-0 z-1 bg-black/45 pointer-events-none" />
+            {selectionMode() && !selected() && (
+              <div class="absolute inset-0 z-1 bg-black/45 pointer-events-none" />
             )}
 
-            {badge && (
+            {props.badge && (
               <div
-                className={[
+                class={[
                   'absolute top-2 z-30 transition-[left]',
-                  selectable ? (selectionMode || selected ? 'left-11' : 'left-2 md:group-hover:left-11') : 'left-2',
+                  selectable() ? (selectionMode() || selected() ? 'left-11' : 'left-2 md:group-hover:left-11') : 'left-2',
                 ].join(' ')}
               >
-                {badge}
+                {props.badge}
               </div>
             )}
 
-            {selectable && (
+            {selectable() && (
               <div
-                className={[
+                class={[
                   'absolute top-2 left-2 z-40 transition-all',
-                  selectionMode || selected
+                  selectionMode() || selected()
                     ? 'opacity-100 translate-y-0 pointer-events-auto'
                     : 'opacity-0 -translate-y-1 pointer-events-none md:group-hover:opacity-100 md:group-hover:translate-y-0 md:group-hover:pointer-events-auto',
                 ].join(' ')}
               >
                 <button
                   type="button"
-                  className={[
+                  class={[
                     'inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
-                    selected
+                    selected()
                       ? 'bg-primary text-primary-foreground border-primary/60 shadow-xs'
                       : 'bg-black/50 text-white border-white/40 hover:bg-black/65',
                   ].join(' ')}
@@ -377,94 +396,96 @@ export function BaseMediaCard({
                     event.stopPropagation()
                     toggleSelected()
                   }}
-                  aria-label={selected ? t('home.unselectItem') : t('home.selectItem')}
-                  title={selected ? t('home.unselectItem') : t('home.selectItem')}
+                  aria-label={selected() ? t('home.unselectItem') : t('home.selectItem')}
+                  title={selected() ? t('home.unselectItem') : t('home.selectItem')}
                 >
-                  {selected ? <Check className="h-4 w-4" /> : <Square className="h-4 w-4" />}
+                  {selected() ? <Check class="h-4 w-4" /> : <Square class="h-4 w-4" />}
                 </button>
               </div>
             )}
 
-            {isNew && (
-              <Badge className="absolute top-2 right-2 z-30 bg-red-500">
+            {controller.isNew && (
+              <Badge class="absolute top-2 right-2 z-30 bg-red-500">
                 {t('archive.new')}
               </Badge>
             )}
 
-            {extraBadge && <div className="absolute bottom-2 right-2 z-30">{extraBadge}</div>}
+            {props.extraBadge && <div class="absolute bottom-2 right-2 z-30">{props.extraBadge}</div>}
 
             <div
-              className={[
+              class={[
                 'absolute bottom-3 left-3 z-20 items-center gap-2',
                 'flex',
                 'opacity-0 translate-y-1 transition-all',
                 'group-hover:opacity-100 group-hover:translate-y-0',
-                previewOpen ? 'opacity-100 translate-y-0' : '',
+                controller.previewOpen ? 'opacity-100 translate-y-0' : '',
               ].join(' ')}
               onClick={(event) => event.stopPropagation()}
             >
               <Button
                 size="icon"
                 variant="secondary"
-                className="h-8 w-8 bg-white/15 text-white hover:bg-white/25"
-                aria-label={detailsLabel || t('archive.details')}
-                title={detailsLabel || t('archive.details')}
+                class="h-8 w-8 bg-white/15 text-white hover:bg-white/25"
+                aria-label={props.detailsLabel || t('archive.details')}
+                title={props.detailsLabel || t('archive.details')}
                 onClick={navigateToDetails}
               >
-                <Eye className="h-4 w-4" />
+                <Eye class="h-4 w-4" />
               </Button>
-              {!disableFavorite && (
+              {!disableFavorite() && (
                 <Button
                   type="button"
                   size="icon"
                   variant="secondary"
-                  className={[
+                  class={[
                     'h-8 w-8 bg-white/15 text-white hover:bg-white/25',
-                    isFavorite ? 'text-red-400' : '',
+                    controller.isFavorite ? 'text-red-400' : '',
                   ].filter(Boolean).join(' ')}
-                  aria-label={isFavorite ? t('common.unfavorite') : t('common.favorite')}
-                  title={isFavorite ? t('common.unfavorite') : t('common.favorite')}
-                  disabled={favoriteLoading || !effectiveCanToggleFavorite}
-                  onClick={async (event) => {
+                  aria-label={controller.isFavorite ? t('common.unfavorite') : t('common.favorite')}
+                  title={controller.isFavorite ? t('common.unfavorite') : t('common.favorite')}
+                  disabled={controller.favoriteLoading || !effectiveCanToggleFavorite()}
+                  onClick={async (event: MouseEvent) => {
                     event.stopPropagation()
                     await toggleFavorite()
                   }}
                 >
-                  <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} />
+                  <Heart class={`h-4 w-4 ${controller.isFavorite ? 'fill-current' : ''}`} />
                 </Button>
               )}
             </div>
 
             <div
-              className={[
+              class={[
                 'pointer-events-none absolute inset-0 z-10 flex items-end bg-linear-to-t from-black/70 via-black/30 to-transparent transition-opacity',
                 'opacity-0 group-hover:opacity-100',
-                previewOpen ? 'opacity-100' : '',
+                controller.previewOpen ? 'opacity-100' : '',
               ].join(' ')}
             >
-              {(allTags.length > 0 || displaySummary) && (
-                <div className="w-full p-3 pb-12 space-y-2">
-                  {allTags.length > 0 && (
+              {(allTags().length > 0 || controller.displaySummary) && (
+                <div class="w-full p-3 pb-12 space-y-2">
+                  {allTags().length > 0 && (
                     <div
-                      className={[
+                      class={[
                         'flex flex-wrap gap-1 overflow-hidden',
-                        displaySummary ? 'max-h-[48px]' : 'max-h-[72px]',
+                        controller.displaySummary ? 'max-h-[48px]' : 'max-h-[72px]',
                       ].join(' ')}
                     >
-                      {hoverTags.map((tag) => (
-                        <span key={tag} className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white">
-                          {stripNamespace(tag)}
-                        </span>
-                      ))}
-                      {allTags.length > hoverTags.length && (
-                        <span className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white">
-                          +{allTags.length - hoverTags.length}
+                      <For each={hoverTags()}>
+                        {(tag) => (
+                          <span class="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white">
+                            {stripNamespace(tag)}
+                          </span>
+                        )}
+                      </For>
+                      {allTags().length > hoverTags().length && (
+                        <span class="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white">
+                          +{allTags().length - hoverTags().length}
                         </span>
                       )}
                     </div>
                   )}
-                  {displaySummary && (
-                    <div className="text-[11px] leading-snug text-white/90 line-clamp-3">{displaySummary}</div>
+                  {controller.displaySummary && (
+                    <div class="text-[11px] leading-snug text-white/90 line-clamp-3">{controller.displaySummary}</div>
                   )}
                 </div>
               )}
@@ -472,38 +493,38 @@ export function BaseMediaCard({
           </div>
         </Card>
 
-        <div className="pt-4">
-          <div className="h-5 mb-2">
+        <div class="pt-4">
+          <div class="h-5 mb-2">
             <button
               type="button"
-              className="block w-full truncate text-left font-semibold text-sm transition-colors hover:underline hover:decoration-current hover:underline-offset-4"
-              title={displayTitle}
-              aria-label={displayTitle}
+              class="block w-full truncate text-left font-semibold text-sm transition-colors hover:underline hover:decoration-current hover:underline-offset-4"
+              title={controller.displayTitle}
+              aria-label={controller.displayTitle}
               onClick={(event) => {
                 event.stopPropagation()
                 navigateToDetails()
               }}
             >
-              {displayTitle}
+              {controller.displayTitle}
             </button>
           </div>
-          <div className={['text-xs text-muted-foreground', hideMetaOnMobile ? 'hidden sm:block' : '', 'mt-1'].join(' ')}>
-            {pagesLabel || t('archive.pages').replace('{count}', String(pagecount))}
-            {progress > 0 && pagecount > 0 && ` • ${progressPercent}% ${t('common.read')}`}
+          <div class={['text-xs text-muted-foreground', hideMetaOnMobile() ? 'hidden sm:block' : '', 'mt-1'].join(' ')}>
+            {props.pagesLabel || t('archive.pages').replace('{count}', String(props.pagecount))}
+            {progress() > 0 && props.pagecount > 0 && ` • ${progressPercent()}% ${t('common.read')}`}
           </div>
         </div>
       </div>
 
-      {editOpen ? (
+      {controller.editOpen ? (
         <BaseMediaCardEditController
-          id={id}
-          initialSummary={displaySummary}
-          initialTags={displayTags}
-          initialTitle={displayTitle}
+          id={props.id}
+          initialSummary={controller.displaySummary}
+          initialTags={controller.displayTags}
+          initialTitle={controller.displayTitle}
           onOpenChange={setEditOpen}
           onSaved={handleEditSaved}
-          thumbnailAssetId={thumbnailAssetId}
-          type={type}
+          thumbnailAssetId={props.thumbnailAssetId}
+          type={props.type}
         />
       ) : null}
     </>

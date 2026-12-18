@@ -1,5 +1,3 @@
-'use client';
-
 import { apiClient } from '../api';
 import { extractApiError } from '@/lib/utils/api-utils';
 import {
@@ -123,7 +121,7 @@ export class SourcePluginService {
         {},
         'Failed to get source filters'
       );
-      if (!Boolean(parsed.success)) {
+      if (!parsed.success) {
         return { success: false, error: (typeof parsed.error === 'string' ? parsed.error : undefined) };
       }
       const data = isRecord(parsed.data) ? parsed.data : parsed;
@@ -192,7 +190,7 @@ export class SourcePluginService {
   }
 
   private static parseBrowseResult(parsed: Record<string, unknown>, fallbackError: string): SourceBrowseResult {
-    if (!Boolean(parsed.success)) {
+    if (!parsed.success) {
       return { success: false, error: (typeof parsed.error === 'string' ? parsed.error : undefined) || fallbackError };
     }
 
@@ -260,7 +258,7 @@ export class SourcePluginService {
   }
 
   private static parseDetailResult(parsed: Record<string, unknown>, fallbackError: string): SourceDetailResult {
-    if (!Boolean(parsed.success)) {
+    if (!parsed.success) {
       return { success: false, error: (typeof parsed.error === 'string' ? parsed.error : undefined) || fallbackError };
     }
 

@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createSignal, createTrackedEffect, onSettled, untrack } from 'solid-js';
 import type { PageInfo } from '@/lib/services/archive-service';
 
 const INITIAL_SIDEBAR_PAGE_COUNT = 20;
 const SIDEBAR_LOAD_MORE_STEP = 10;
 const SIDEBAR_AUTO_EXPAND_AHEAD = 10;
+
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 export function useReaderSidebar({
   pages,
@@ -13,98 +19,110 @@ export function useReaderSidebar({
   onSelectPage,
   resetTransform,
 }: {
-  pages: PageInfo[];
-  currentPage: number;
-  resetKey?: string | null;
-  loading: boolean;
+  pages: MaybeAccessor<PageInfo[]>;
+  currentPage: MaybeAccessor<number>;
+  resetKey?: MaybeAccessor<string | null>;
+  loading: MaybeAccessor<boolean>;
   onSelectPage: (pageIndex: number) => void;
   resetTransform: () => void;
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarDisplayPages, setSidebarDisplayPages] = useState<PageInfo[]>([]);
-  const [sidebarLoadedCount, setSidebarLoadedCount] = useState(INITIAL_SIDEBAR_PAGE_COUNT);
-  const [sidebarLoading, setSidebarLoading] = useState(false);
-  const [isEpub, setIsEpub] = useState(false);
-  const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
-  const previousResetKeyRef = useRef<string | null | undefined>(resetKey);
+  const [sidebarOpen, setSidebarOpen] = createSignal(false);
+  const [sidebarDisplayPages, setSidebarDisplayPages] = createSignal<PageInfo[]>([]);
+  const [sidebarLoadedCount, setSidebarLoadedCount] = createSignal(INITIAL_SIDEBAR_PAGE_COUNT);
+  const [sidebarLoading, setSidebarLoading] = createSignal(false);
+  const [isEpub, setIsEpub] = createSignal(false);
+  const sidebarScrollRef: { current: HTMLDivElement | null } = { current: null };
+  const previousResetKeyRef = { current: untrack(() => (resetKey !== undefined ? readValue(resetKey) : undefined as string | null | undefined)) };
 
-  useEffect(() => {
+  onSettled(() => {
     if (typeof window !== 'undefined') {
       const savedSidebarState = localStorage.getItem('reader_sidebar_open');
       if (savedSidebarState !== null) {
         setSidebarOpen(savedSidebarState === 'true');
       }
     }
-  }, []);
+  });
 
-  useEffect(() => {
-    setIsEpub(pages.length > 0 && pages[0]?.type === 'html');
-  }, [pages]);
+  createTrackedEffect(() => {
+    const pageList = readValue(pages);
+    setIsEpub(pageList.length > 0 && pageList[0]?.type === 'html');
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('reader_sidebar_open', sidebarOpen.toString());
+      localStorage.setItem('reader_sidebar_open', sidebarOpen().toString());
     }
-  }, [sidebarOpen]);
+  });
 
-  useEffect(() => {
-    if (previousResetKeyRef.current !== resetKey) {
-      previousResetKeyRef.current = resetKey;
-      setSidebarDisplayPages([]);
+  createTrackedEffect(() => {
+    const currentResetKey = resetKey !== undefined ? readValue(resetKey) : undefined;
+    const isLoading = readValue(loading);
+    const pageList = readValue(pages);
+    const displayPages = sidebarDisplayPages();
+    const loadedCount = sidebarLoadedCount();
+
+    if (previousResetKeyRef.current !== currentResetKey) {
+      previousResetKeyRef.current = currentResetKey;
+      setSidebarDisplayPages(() => []);
       setSidebarLoadedCount(INITIAL_SIDEBAR_PAGE_COUNT);
       setSidebarLoading(false);
       return;
     }
 
-    if (loading) return;
+    if (isLoading) return;
 
-    if (pages.length > 0 && sidebarDisplayPages.length === 0) {
-      const initialCount = Math.min(pages.length, sidebarLoadedCount);
-      setSidebarDisplayPages(pages.slice(0, initialCount));
+    if (pageList.length > 0 && displayPages.length === 0) {
+      const initialCount = Math.min(pageList.length, loadedCount);
+      setSidebarDisplayPages(() => pageList.slice(0, initialCount));
       setSidebarLoading(false);
       return;
     }
 
-    if (sidebarLoadedCount > pages.length) {
-      setSidebarLoadedCount(pages.length);
+    if (loadedCount > pageList.length) {
+      setSidebarLoadedCount(pageList.length);
     }
-    if (sidebarDisplayPages.length > pages.length) {
-      setSidebarDisplayPages((prev) => prev.slice(0, pages.length));
+    if (displayPages.length > pageList.length) {
+      setSidebarDisplayPages((prev) => prev.slice(0, pageList.length));
     }
-  }, [loading, pages, resetKey, sidebarDisplayPages.length, sidebarLoadedCount]);
+  });
 
-  useEffect(() => {
-    if (!sidebarOpen || loading || sidebarLoading) return;
-    if (currentPage < sidebarLoadedCount || sidebarLoadedCount >= pages.length) return;
+  createTrackedEffect(() => {
+    const isOpen = sidebarOpen();
+    const isLoading = readValue(loading);
+    const isSidebarLoading = sidebarLoading();
+    const page = readValue(currentPage);
+    const pageList = readValue(pages);
+    const loadedCount = sidebarLoadedCount();
+    if (!isOpen || isLoading || isSidebarLoading) return;
+    if (page < loadedCount || loadedCount >= pageList.length) return;
 
-    const targetCount = Math.min(pages.length, currentPage + SIDEBAR_AUTO_EXPAND_AHEAD);
-    if (targetCount <= sidebarLoadedCount) return;
+    const targetCount = Math.min(pageList.length, page + SIDEBAR_AUTO_EXPAND_AHEAD);
+    if (targetCount <= loadedCount) return;
 
-    setSidebarDisplayPages(pages.slice(0, targetCount));
+    setSidebarDisplayPages(() => pageList.slice(0, targetCount));
     setSidebarLoadedCount(targetCount);
-  }, [currentPage, loading, pages, sidebarLoadedCount, sidebarLoading, sidebarOpen]);
+  });
 
-  const handleSidebarPageSelect = useCallback(
-    (pageIndex: number) => {
-      onSelectPage(pageIndex);
-      resetTransform();
+  const handleSidebarPageSelect = (pageIndex: number) => {
+    onSelectPage(pageIndex);
+    resetTransform();
 
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setSidebarOpen(false);
-      }
-    },
-    [onSelectPage, resetTransform]
-  );
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  };
 
-  const handleLoadMoreSidebarPages = useCallback(() => {
+  const handleLoadMoreSidebarPages = () => {
+    const pageList = readValue(pages);
+    const loadedCount = sidebarLoadedCount();
     const scrollElement = sidebarScrollRef.current;
     const scrollTop = scrollElement?.scrollTop || 0;
 
-    if (sidebarLoadedCount >= pages.length) return;
+    if (loadedCount >= pageList.length) return;
 
     setSidebarLoading(true);
-    const newCount = Math.min(pages.length, sidebarLoadedCount + SIDEBAR_LOAD_MORE_STEP);
-    setSidebarDisplayPages(pages.slice(0, newCount));
+    const newCount = Math.min(pageList.length, loadedCount + SIDEBAR_LOAD_MORE_STEP);
+    setSidebarDisplayPages(() => pageList.slice(0, newCount));
 
     setSidebarLoadedCount(newCount);
     setSidebarLoading(false);
@@ -114,16 +132,26 @@ export function useReaderSidebar({
         scrollElement.scrollTop = scrollTop;
       }
     });
-  }, [pages, sidebarLoadedCount]);
+  };
 
   return {
-    sidebarOpen,
+    get sidebarOpen() {
+      return sidebarOpen();
+    },
     setSidebarOpen,
     sidebarScrollRef,
-    sidebarDisplayPages,
-    sidebarLoadedCount,
-    sidebarLoading,
-    isEpub,
+    get sidebarDisplayPages() {
+      return sidebarDisplayPages();
+    },
+    get sidebarLoadedCount() {
+      return sidebarLoadedCount();
+    },
+    get sidebarLoading() {
+      return sidebarLoading();
+    },
+    get isEpub() {
+      return isEpub();
+    },
     handleSidebarPageSelect,
     handleLoadMoreSidebarPages,
   };

@@ -1,11 +1,9 @@
-'use client';
-
-import { useState, useEffect, useCallback } from 'react';
-import dynamic from 'next/dynamic';
+import { createSignal, createTrackedEffect } from 'solid-js';
+import { clientOnly } from '@solidjs/web';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { logger } from '@/lib/utils/logger';
-import { LayoutGrid, Heart, BookOpen, FileText, Database } from 'lucide-react';
+import { LayoutGrid, Heart, BookOpen, FileText, Database } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { UserStatsService, UserStats, ReadingTrendItem } from '@/lib/services/user-stats-service';
@@ -14,36 +12,22 @@ import { RecentActivity } from '@/components/dashboard/RecentActivity';
 import { SettingsPageWrapper } from '@/components/settings/SettingsPageWrapper';
 import { Archive } from '@/types/archive';
 
-const ReadingTrendChart = dynamic(
-  () => import('@/components/dashboard/ReadingTrendChart').then((m) => m.ReadingTrendChart),
-  {
-    ssr: false,
-    loading: () => (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Skeleton className="h-5 w-36" />
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Skeleton className="h-[200px] w-full" />
-        </CardContent>
-      </Card>
-    ),
-  }
-);
+const ReadingTrendChart = clientOnly(() => import('@/components/dashboard/ReadingTrendChart'), {
+  export: 'ReadingTrendChart',
+  lazy: true,
+});
 
 export default function SettingsPage() {
   const { t } = useLanguage();
-  const { isAuthenticated } = useAuth();
+  const auth = useAuth();
 
-  const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState<UserStats | null>(null);
-  const [trend, setTrend] = useState<ReadingTrendItem[]>([]);
-  const [recentRead, setRecentRead] = useState<Archive[]>([]);
-  const [recentFavorites, setRecentFavorites] = useState<Archive[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [stats, setStats] = createSignal<UserStats | null>(null);
+  const [trend, setTrend] = createSignal<ReadingTrendItem[]>([]);
+  const [recentRead, setRecentRead] = createSignal<Archive[]>([]);
+  const [recentFavorites, setRecentFavorites] = createSignal<Archive[]>([]);
 
-  const loadDashboardData = useCallback(async () => {
+  const loadDashboardData = async (isAuthenticated: boolean) => {
     if (!isAuthenticated) {
       setLoading(false);
       return;
@@ -67,55 +51,71 @@ export default function SettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated]);
+  };
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const isAuthenticated = auth.isAuthenticated;
     if (typeof window !== 'undefined') {
-      loadDashboardData();
+      void loadDashboardData(isAuthenticated);
     }
-  }, [loadDashboardData]);
+  });
 
   return (
     <SettingsPageWrapper
       title={t('settings.overview')}
       description={t('settings.overviewDescription')}
-      icon={<LayoutGrid className="w-5 h-5" />}
+      icon={<LayoutGrid class="w-5 h-5" />}
       requireAuth={false}
     >
-      <div className="space-y-6">
-        <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
+      <div class="space-y-6">
+        <div class="grid gap-4 grid-cols-2 lg:grid-cols-4">
           <StatsCard
             title={t('dashboard.favorites')}
-            value={stats?.favoriteCount ?? 0}
-            icon={<Heart className="w-5 h-5" />}
-            loading={loading}
+            value={stats()?.favoriteCount ?? 0}
+            icon={<Heart class="w-5 h-5" />}
+            loading={loading()}
           />
           <StatsCard
             title={t('dashboard.readArchives')}
-            value={stats?.readCount ?? 0}
-            icon={<BookOpen className="w-5 h-5" />}
-            loading={loading}
+            value={stats()?.readCount ?? 0}
+            icon={<BookOpen class="w-5 h-5" />}
+            loading={loading()}
           />
           <StatsCard
             title={t('dashboard.totalPagesRead')}
-            value={stats?.totalPagesRead ?? 0}
-            icon={<FileText className="w-5 h-5" />}
-            loading={loading}
+            value={stats()?.totalPagesRead ?? 0}
+            icon={<FileText class="w-5 h-5" />}
+            loading={loading()}
           />
           <StatsCard
             title={t('dashboard.totalArchives')}
-            value={stats?.totalArchives ?? 0}
-            icon={<Database className="w-5 h-5" />}
-            loading={loading}
+            value={stats()?.totalArchives ?? 0}
+            icon={<Database class="w-5 h-5" />}
+            loading={loading()}
           />
         </div>
 
-        <ReadingTrendChart data={trend} loading={loading} />
+        <ReadingTrendChart
+          data={trend()}
+          loading={loading()}
+          fallback={
+            <Card>
+              <CardHeader>
+                <CardTitle class="flex items-center gap-2">
+                  <Skeleton class="h-5 w-36" />
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Skeleton class="h-[200px] w-full" />
+              </CardContent>
+            </Card>
+          }
+        />
 
         <RecentActivity
-          recentRead={recentRead}
-          recentFavorites={recentFavorites}
-          loading={loading}
+          recentRead={recentRead()}
+          recentFavorites={recentFavorites()}
+          loading={loading()}
         />
       </div>
     </SettingsPageWrapper>

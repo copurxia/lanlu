@@ -1,6 +1,4 @@
-'use client';
-
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ChangeEvent } from 'react';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,7 +11,7 @@ import {
   type PluginCatalogEntry,
   type PluginCatalogSource,
 } from '@/lib/services/plugin-service';
-import { Download, Package, RefreshCw, Search, Check, AlertTriangle } from 'lucide-react';
+import { Download, Package, RefreshCw, Search, Check, AlertTriangle } from '@lucide/solid';
 import { extractApiError } from '@/lib/utils/api-utils';
 import { Badge } from '@/components/ui/badge';
 
@@ -76,42 +74,62 @@ function catalogRichness(entry: PluginCatalogEntry): number {
     + ((entry.pre?.length ?? 0) > 0 ? 1 : 0);
 }
 
-export function PluginInstallDialog({
-  open,
-  onOpenChange,
-  onInstalled,
-}: PluginInstallDialogProps) {
+function EntryIcon(props: {
+  entry: CatalogEntry;
+  size: 'sm' | 'lg';
+  broken: boolean;
+  onBroken: (key: string) => void;
+}) {
+  const key = () => entryKey(props.entry);
+  const icon = () => (props.entry.icon || '').trim();
+  const letter = () => (props.entry.name || entryName(props.entry) || '?').trim().charAt(0).toUpperCase();
+  const box = () => (props.size === 'lg' ? 'h-12 w-12' : 'h-9 w-9');
+  return (
+    <Show
+      when={icon() && !props.broken}
+      fallback={
+        <div class={`${box()} flex shrink-0 items-center justify-center rounded-md bg-muted text-base font-semibold text-muted-foreground`}>
+          {letter() || <Package class="h-4 w-4" />}
+        </div>
+      }
+    >
+      <img
+        src={icon()}
+        alt=""
+        class={`${box()} shrink-0 rounded-md border object-cover`}
+        onError={() => props.onBroken(key())}
+      />
+    </Show>
+  );
+}
+
+export function PluginInstallDialog(props: PluginInstallDialogProps) {
   const { t } = useLanguage();
-  const tRef = useRef(t);
-  const [activeTab, setActiveTab] = useState('store');
+  const [activeTab, setActiveTab] = createSignal('store');
 
   // 自定义安装（URL / 上传）
-  const [url, setUrl] = useState('');
-  const [installing, setInstalling] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [error, setError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [url, setUrl] = createSignal('');
+  const [installing, setInstalling] = createSignal(false);
+  const [uploading, setUploading] = createSignal(false);
+  const [dragging, setDragging] = createSignal(false);
+  const [file, setFile] = createSignal<File | null>(null);
+  const [error, setError] = createSignal('');
+  let fileInputRef: HTMLInputElement | undefined;
 
   // 插件商店
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [catalogError, setCatalogError] = useState('');
-  const [sources, setSources] = useState<PluginCatalogSource[]>([]);
-  const [failedSources, setFailedSources] = useState<PluginCatalogSource[]>([]);
-  const [entries, setEntries] = useState<CatalogEntry[]>([]);
-  const [sourceFilter, setSourceFilter] = useState('');
-  const [query, setQuery] = useState('');
-  const [installingKey, setInstallingKey] = useState('');
-  const [installedNamespaces, setInstalledNamespaces] = useState<Set<string>>(new Set());
-  const [installedAssets, setInstalledAssets] = useState<Record<string, boolean>>({});
-  const [brokenIcons, setBrokenIcons] = useState<Record<string, boolean>>({});
+  const [catalogLoading, setCatalogLoading] = createSignal(false);
+  const [catalogError, setCatalogError] = createSignal('');
+  const [sources, setSources] = createSignal<PluginCatalogSource[]>([]);
+  const [failedSources, setFailedSources] = createSignal<PluginCatalogSource[]>([]);
+  const [entries, setEntries] = createSignal<CatalogEntry[]>([]);
+  const [sourceFilter, setSourceFilter] = createSignal('');
+  const [query, setQuery] = createSignal('');
+  const [installingKey, setInstallingKey] = createSignal('');
+  const [installedNamespaces, setInstalledNamespaces] = createSignal<Set<string>>(new Set());
+  const [installedAssets, setInstalledAssets] = createSignal<Record<string, boolean>>({});
+  const [brokenIcons, setBrokenIcons] = createSignal<Record<string, boolean>>({});
 
-  useEffect(() => {
-    tRef.current = t;
-  }, [t]);
-
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = async () => {
     setCatalogLoading(true);
     setCatalogError('');
     try {
@@ -128,12 +146,12 @@ export function PluginInstallDialog({
       const indexByAsset = new Map<string, number>();
       for (const source of okSources) {
         for (const plugin of source.catalog!.plugins) {
-          const key = releaseAsset(plugin).toLowerCase();
-          if (!key) continue;
+          const assetKey = releaseAsset(plugin).toLowerCase();
+          if (!assetKey) continue;
           const candidate: CatalogEntry = { ...plugin, source_url: source.url };
-          const existingIndex = indexByAsset.get(key);
+          const existingIndex = indexByAsset.get(assetKey);
           if (existingIndex === undefined) {
-            indexByAsset.set(key, merged.length);
+            indexByAsset.set(assetKey, merged.length);
             merged.push(candidate);
           } else if (catalogRichness(candidate) > catalogRichness(merged[existingIndex])) {
             merged[existingIndex] = candidate;
@@ -165,69 +183,72 @@ export function PluginInstallDialog({
       setSources([]);
       setFailedSources([]);
       setEntries([]);
-      setCatalogError(extractApiError(e, tRef.current('settings.pluginStoreLoadFailed')));
+      setCatalogError(extractApiError(e, t('settings.pluginStoreLoadFailed')));
     } finally {
       setCatalogLoading(false);
     }
-  }, []);
+  };
 
-  useEffect(() => {
-    if (!open) return;
-    setActiveTab('store');
-    setUrl('');
-    setFile(null);
-    setError('');
-    setQuery('');
-    void loadCatalog();
-  }, [open, loadCatalog]);
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      setActiveTab('store');
+      setUrl('');
+      setFile(null);
+      setError('');
+      setQuery('');
+      void loadCatalog();
+    }
+  );
 
-  const byNamespace = useMemo(() => {
+  const byNamespace = createMemo(() => {
     const map = new Map<string, CatalogEntry>();
-    for (const entry of entries) {
+    for (const entry of entries()) {
       const ns = entryNamespace(entry);
       if (ns && !map.has(ns)) map.set(ns, entry);
     }
     return map;
-  }, [entries]);
+  });
 
-  const resolvePlan = useCallback(
-    (entry: CatalogEntry): { plan: CatalogEntry[]; missing: string[] } => {
-      const plan: CatalogEntry[] = [];
-      const missing: string[] = [];
-      const visited = new Set<string>();
-      const walk = (current: CatalogEntry, depth: number) => {
-        if (depth > 5) return;
-        const selfNs = entryNamespace(current);
-        for (const raw of current.pre || []) {
-          const ns = (raw || '').trim().toLowerCase();
-          if (!ns || ns === selfNs || visited.has(ns)) continue;
-          if (installedNamespaces.has(ns)) continue;
-          const dep = byNamespace.get(ns);
-          if (!dep) {
-            if (!missing.includes(ns)) missing.push(ns);
-            continue;
-          }
-          visited.add(ns);
-          walk(dep, depth + 1);
-          plan.push(dep);
+  const resolvePlan = (entry: CatalogEntry): { plan: CatalogEntry[]; missing: string[] } => {
+    const plan: CatalogEntry[] = [];
+    const missing: string[] = [];
+    const visited = new Set<string>();
+    const namespaces = byNamespace();
+    const installed = installedNamespaces();
+    const walk = (current: CatalogEntry, depth: number) => {
+      if (depth > 5) return;
+      const selfNs = entryNamespace(current);
+      for (const raw of current.pre || []) {
+        const ns = (raw || '').trim().toLowerCase();
+        if (!ns || ns === selfNs || visited.has(ns)) continue;
+        if (installed.has(ns)) continue;
+        const dep = namespaces.get(ns);
+        if (!dep) {
+          if (!missing.includes(ns)) missing.push(ns);
+          continue;
         }
-      };
-      walk(entry, 0);
-      return { plan, missing };
-    },
-    [byNamespace, installedNamespaces]
-  );
+        visited.add(ns);
+        walk(dep, depth + 1);
+        plan.push(dep);
+      }
+    };
+    walk(entry, 0);
+    return { plan, missing };
+  };
 
-  const filteredEntries = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return entries.filter((entry) => {
-      if (sourceFilter && entry.source_url !== sourceFilter) return false;
+  const filteredEntries = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    const filter = sourceFilter();
+    return entries().filter((entry) => {
+      if (filter && entry.source_url !== filter) return false;
       if (!q) return true;
       return [entry.name, entry.namespace, entryName(entry), entry.description, entry.artifact]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(q));
     });
-  }, [entries, query, sourceFilter]);
+  });
 
   const markInstalled = (entry: PluginCatalogEntry) => {
     const ns = entryNamespace(entry);
@@ -265,7 +286,7 @@ export function PluginInstallDialog({
       }
       await PluginService.installPlugin(`${entry.source_url}/${asset}`);
       markInstalled(entry);
-      onInstalled?.();
+      props.onInstalled?.();
     } catch (e) {
       setCatalogError(extractApiError(e, t('settings.pluginInstallFailed')));
     } finally {
@@ -274,12 +295,13 @@ export function PluginInstallDialog({
   };
 
   const handleInstallFromUrl = async () => {
-    if (!url.trim()) {
+    const currentUrl = url();
+    if (!currentUrl.trim()) {
       setError(t('settings.pluginInstallUrlRequired') || 'URL is required');
       return;
     }
 
-    if (!url.toLowerCase().endsWith('.wasm')) {
+    if (!currentUrl.toLowerCase().endsWith('.wasm')) {
       setError(t('settings.pluginInstallUrlInvalid') || 'URL must point to a .wasm file');
       return;
     }
@@ -288,11 +310,11 @@ export function PluginInstallDialog({
     setError('');
 
     try {
-      await PluginService.installPlugin(url);
-      onOpenChange(false);
+      await PluginService.installPlugin(currentUrl);
+      props.onOpenChange(false);
       setUrl('');
       setFile(null);
-      onInstalled?.();
+      props.onInstalled?.();
     } catch (e) {
       setError(extractApiError(e, t('settings.pluginInstallFailed')));
     } finally {
@@ -314,45 +336,47 @@ export function PluginInstallDialog({
     setFile(next);
   };
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const next = event.target.files?.[0] ?? null;
-    event.target.value = '';
+  const handleFileChange = (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    const next = input.files?.[0] ?? null;
+    input.value = '';
     setSelectedFile(next);
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent) => {
     event.preventDefault();
     event.stopPropagation();
     setDragging(false);
-    const next = event.dataTransfer.files?.[0] ?? null;
+    const next = event.dataTransfer?.files?.[0] ?? null;
     setSelectedFile(next);
   };
 
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+  const handleDragOver = (event: DragEvent) => {
     event.preventDefault();
     event.stopPropagation();
     setDragging(true);
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+  const handleDragLeave = (event: DragEvent) => {
     event.preventDefault();
     event.stopPropagation();
     setDragging(false);
   };
 
   const handleUploadInstall = async () => {
-    if (!file) {
+    const currentFile = file();
+    if (!currentFile) {
       setError(t('settings.pluginUploadFileInvalid') || 'Please select a .wasm plugin file');
       return;
     }
     setUploading(true);
     setError('');
     try {
-      await PluginService.uploadPlugin(file);
-      onOpenChange(false);
+      await PluginService.uploadPlugin(currentFile);
+      props.onOpenChange(false);
       setUrl('');
       setFile(null);
-      onInstalled?.();
+      props.onInstalled?.();
     } catch (e) {
       setError(extractApiError(e, t('settings.pluginUploadFailed')));
     } finally {
@@ -364,59 +388,37 @@ export function PluginInstallDialog({
     setUrl('');
     setFile(null);
     setError('');
-    onOpenChange(false);
-  };
-
-  const renderIcon = (entry: CatalogEntry, size: 'sm' | 'lg' = 'sm') => {
-    const icon = (entry.icon || '').trim();
-    const key = entryKey(entry);
-    const letter = (entry.name || entryName(entry) || '?').trim().charAt(0).toUpperCase();
-    const box = size === 'lg' ? 'h-12 w-12' : 'h-9 w-9';
-    if (icon && !brokenIcons[key]) {
-      return (
-        <img
-          src={icon}
-          alt=""
-          className={`${box} shrink-0 rounded-md border object-cover`}
-          onError={() => setBrokenIcons((prev) => ({ ...prev, [key]: true }))}
-        />
-      );
-    }
-    return (
-      <div className={`${box} flex shrink-0 items-center justify-center rounded-md bg-muted text-base font-semibold text-muted-foreground`}>
-        {letter || <Package className="h-4 w-4" />}
-      </div>
-    );
+    props.onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" className="w-[min(92vw,72rem)]">
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent size="xl" class="w-[min(92vw,72rem)]">
         <DialogHeader>
-          <DialogTitle className="flex items-center space-x-2 text-base sm:text-lg">
-            <Download className="w-5 h-5" />
+          <DialogTitle class="flex items-center space-x-2 text-base sm:text-lg">
+            <Download class="w-5 h-5" />
             <span>{t('settings.pluginInstall')}</span>
           </DialogTitle>
         </DialogHeader>
 
-        <DialogBody className="flex min-h-[60vh] flex-col">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col">
-            <TabsList className="grid w-full grid-cols-2">
+        <DialogBody class="flex min-h-[60vh] flex-col">
+          <Tabs value={activeTab()} onValueChange={setActiveTab} class="flex flex-1 flex-col">
+            <TabsList class="grid w-full grid-cols-2">
               <TabsTrigger value="store">{t('settings.pluginStore')}</TabsTrigger>
               <TabsTrigger value="custom">{t('settings.pluginCustomInstall')}</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="store" className="mt-4 flex flex-1 flex-col gap-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 text-xs text-muted-foreground">
-                  {sources.length === 1 ? (
-                    <div className="truncate">
-                      {t('settings.pluginStoreSource')}: {sources[0].url}
+            <TabsContent value="store" class="mt-4 flex flex-1 flex-col gap-3">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0 text-xs text-muted-foreground">
+                  {sources().length === 1 ? (
+                    <div class="truncate">
+                      {t('settings.pluginStoreSource')}: {sources()[0].url}
                     </div>
-                  ) : sources.length > 1 ? (
-                    <div className="truncate">
-                      {t('settings.pluginStoreSource')}: {sources.length}
-                      {failedSources.length > 0 ? ` (+${failedSources.length} failed)` : ''}
+                  ) : sources().length > 1 ? (
+                    <div class="truncate">
+                      {t('settings.pluginStoreSource')}: {sources().length}
+                      {failedSources().length > 0 ? ` (+${failedSources().length} failed)` : ''}
                     </div>
                   ) : (
                     <div>{t('settings.pluginStoreSourceHint')}</div>
@@ -427,189 +429,213 @@ export function PluginInstallDialog({
                   variant="outline"
                   size="sm"
                   onClick={() => void loadCatalog()}
-                  disabled={catalogLoading}
+                  disabled={catalogLoading()}
                 >
-                  <RefreshCw className={`mr-1 h-4 w-4 ${catalogLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw class={`mr-1 h-4 w-4 ${catalogLoading() ? 'animate-spin' : ''}`} />
                   {t('settings.pluginStoreRefresh')}
                 </Button>
               </div>
 
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <div class="flex gap-2">
+                <div class="relative flex-1">
+                  <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    value={query()}
+                    onChange={(e: any) => setQuery(e.target.value)}
                     placeholder={t('settings.pluginStoreSearch')}
-                    className="pl-9"
+                    class="pl-9"
                   />
                 </div>
-                {sources.length > 1 && (
+                <Show when={sources().length > 1}>
                   <select
-                    value={sourceFilter}
-                    onChange={(e) => setSourceFilter(e.target.value)}
-                    className="h-9 max-w-[40%] rounded-md border border-input bg-background px-2 text-sm"
+                    value={sourceFilter()}
+                    onChange={(e: any) => setSourceFilter(e.target.value)}
+                    class="h-9 max-w-[40%] rounded-md border border-input bg-background px-2 text-sm"
                   >
                     <option value="">{t('settings.pluginStoreSourceFilterAll')}</option>
-                    {sources.map((source) => (
-                      <option key={source.url} value={source.url}>
-                        {source.url.replace(/^https?:\/\//, '').replace(/\/releases\/.*$/, '')}
-                      </option>
-                    ))}
+                    <For each={sources()}>
+                      {(source) => (
+                        <option value={source.url}>
+                          {source.url.replace(/^https?:\/\//, '').replace(/\/releases\/.*$/, '')}
+                        </option>
+                      )}
+                    </For>
                   </select>
-                )}
+                </Show>
               </div>
 
-              {failedSources.length > 0 && !catalogLoading && (
-                <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-300">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium">{t('settings.pluginStoreFailedSources')}</div>
-                    {failedSources.map((source) => (
-                      <div key={source.url} className="truncate">
-                        {source.url}: {source.error || 'failed'}
-                      </div>
-                    ))}
+              <Show when={failedSources().length > 0 && !catalogLoading()}>
+                <div class="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-300">
+                  <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div class="min-w-0">
+                    <div class="font-medium">{t('settings.pluginStoreFailedSources')}</div>
+                    <For each={failedSources()}>
+                      {(source) => (
+                        <div class="truncate">
+                          {source.url}: {source.error || 'failed'}
+                        </div>
+                      )}
+                    </For>
                   </div>
                 </div>
-              )}
+              </Show>
 
-              {catalogError && !catalogLoading && (
-                <div className="space-y-1 rounded-md border border-dashed p-4 text-sm">
-                  <p className="text-red-600 dark:text-red-400 whitespace-pre-line">{catalogError}</p>
-                  {entries.length === 0 && (
-                    <p className="text-muted-foreground">{t('settings.pluginStoreSourceHint')}</p>
-                  )}
+              <Show when={catalogError() && !catalogLoading()}>
+                <div class="space-y-1 rounded-md border border-dashed p-4 text-sm">
+                  <p class="text-red-600 dark:text-red-400 whitespace-pre-line">{catalogError()}</p>
+                  <Show when={entries().length === 0}>
+                    <p class="text-muted-foreground">{t('settings.pluginStoreSourceHint')}</p>
+                  </Show>
                 </div>
-              )}
+              </Show>
 
-              {catalogLoading ? (
-                <div className="flex h-56 items-center justify-center">
+              {catalogLoading() ? (
+                <div class="flex h-56 items-center justify-center">
                   <Spinner size="lg" />
                 </div>
-              ) : filteredEntries.length === 0 ? (
-                <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
+              ) : filteredEntries().length === 0 ? (
+                <div class="flex h-40 items-center justify-center text-sm text-muted-foreground">
                   {t('settings.pluginStoreEmpty')}
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto pr-1">
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {filteredEntries.map((entry) => {
-                    const key = entryKey(entry);
-                    const asset = releaseAsset(entry);
-                    const ns = entryNamespace(entry);
-                    const installed = !!installedAssets[asset] || (!!ns && installedNamespaces.has(ns));
-                    const isInstalling = installingKey === key;
-                    const { plan, missing } = resolvePlan(entry);
-                    const pre = (entry.pre || []).filter(Boolean);
-                    const meta = [
-                      entry.version ? `v${entry.version.replace(/^v/, '')}` : '',
-                      formatBytes(entry.size_bytes),
-                    ].filter(Boolean).join(' · ');
+                <div class="flex-1 overflow-y-auto pr-1">
+                  <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <For each={filteredEntries()}>
+                      {(entry) => {
+                        const key = entryKey(entry);
+                        const asset = releaseAsset(entry);
+                        const ns = entryNamespace(entry);
+                        const installed = () =>
+                          !!installedAssets()[asset] || (!!ns && installedNamespaces().has(ns));
+                        const isInstalling = () => installingKey() === key;
+                        const planInfo = () => resolvePlan(entry);
+                        const pre = (entry.pre || []).filter(Boolean);
+                        const meta = [
+                          entry.version ? `v${entry.version.replace(/^v/, '')}` : '',
+                          formatBytes(entry.size_bytes),
+                        ].filter(Boolean).join(' · ');
 
-                    return (
-                      <div
-                        key={key || asset}
-                        className="flex flex-col rounded-lg border p-4 transition-colors hover:bg-muted/30"
-                      >
-                        <div className="flex items-start gap-3">
-                          {renderIcon(entry, 'lg')}
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-semibold">
-                              {entry.name || entryName(entry)}
+                        return (
+                          <div class="flex flex-col rounded-lg border p-4 transition-colors hover:bg-muted/30">
+                            <div class="flex items-start gap-3">
+                              <EntryIcon
+                                entry={entry}
+                                size="lg"
+                                broken={!!brokenIcons()[key]}
+                                onBroken={(brokenKey) =>
+                                  setBrokenIcons((prev) => ({ ...prev, [brokenKey]: true }))
+                                }
+                              />
+                              <div class="min-w-0 flex-1">
+                                <div class="truncate text-sm font-semibold">
+                                  {entry.name || entryName(entry)}
+                                </div>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <Show when={entry.type}>
+                                    <Badge class={`text-[10px] px-1.5 py-0 ${pluginTypeColor(entry.type)}`}>
+                                      {entry.type}
+                                    </Badge>
+                                  </Show>
+                                  <Show when={meta}>
+                                    <span class="text-[11px] text-muted-foreground">{meta}</span>
+                                  </Show>
+                                </div>
+                              </div>
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              {entry.type && (
-                                <Badge className={`text-[10px] px-1.5 py-0 ${pluginTypeColor(entry.type)}`}>
-                                  {entry.type}
-                                </Badge>
+
+                            {entry.description ? (
+                              <p class="mt-2.5 line-clamp-2 min-h-[2rem] text-xs leading-5 text-muted-foreground">
+                                {entry.description}
+                              </p>
+                            ) : (
+                              <p class="mt-2.5 min-h-[2rem]" />
+                            )}
+
+                            <div class="mt-auto pt-2.5">
+                              {pre.length > 0 ? (
+                                <div
+                                  class={`mb-2 text-[11px] leading-4 ${
+                                    planInfo().missing.length > 0
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-muted-foreground'
+                                  }`}
+                                >
+                                  {t('settings.pluginStoreDepends')}: {pre.join(', ')}
+                                  {planInfo().missing.length > 0
+                                    ? ` · ${t('settings.pluginStoreMissingDep')}: ${planInfo().missing.join(', ')}`
+                                    : ''}
+                                  {planInfo().missing.length === 0 && planInfo().plan.length > 0
+                                    ? ` · ${t('settings.pluginStoreWillInstallDeps')}: ${planInfo().plan.map((d) => entryName(d)).join(', ')}`
+                                    : ''}
+                                </div>
+                              ) : (
+                                <div class="mb-2" />
                               )}
-                              {meta && (
-                                <span className="text-[11px] text-muted-foreground">{meta}</span>
-                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={installed() ? 'outline' : 'default'}
+                                class="w-full"
+                                disabled={installed() || isInstalling() || !asset || !entry.source_url}
+                                onClick={() => void handleCatalogInstall(entry)}
+                              >
+                                {installed() ? (
+                                  <>
+                                    <Check class="mr-1 h-4 w-4" />
+                                    {t('settings.pluginStoreInstalled')}
+                                  </>
+                                ) : isInstalling() ? (
+                                  t('settings.pluginInstalling')
+                                ) : (
+                                  <>
+                                    <Download class="mr-1 h-4 w-4" />
+                                    {t('settings.pluginStoreInstall')}
+                                  </>
+                                )}
+                              </Button>
                             </div>
                           </div>
-                        </div>
-
-                        {entry.description ? (
-                          <p className="mt-2.5 line-clamp-2 min-h-[2rem] text-xs leading-5 text-muted-foreground">
-                            {entry.description}
-                          </p>
-                        ) : (
-                          <p className="mt-2.5 min-h-[2rem]" />
-                        )}
-
-                        <div className="mt-auto pt-2.5">
-                          {pre.length > 0 ? (
-                            <div className={`mb-2 text-[11px] leading-4 ${missing.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>
-                              {t('settings.pluginStoreDepends')}: {pre.join(', ')}
-                              {missing.length > 0
-                                ? ` · ${t('settings.pluginStoreMissingDep')}: ${missing.join(', ')}`
-                                : ''}
-                              {missing.length === 0 && plan.length > 0
-                                ? ` · ${t('settings.pluginStoreWillInstallDeps')}: ${plan.map((d) => entryName(d)).join(', ')}`
-                                : ''}
-                            </div>
-                          ) : (
-                            <div className="mb-2" />
-                          )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={installed ? 'outline' : 'default'}
-                            className="w-full"
-                            disabled={installed || isInstalling || !asset || !entry.source_url}
-                            onClick={() => void handleCatalogInstall(entry)}
-                          >
-                            {installed ? (
-                              <>
-                                <Check className="mr-1 h-4 w-4" />
-                                {t('settings.pluginStoreInstalled')}
-                              </>
-                            ) : isInstalling ? (
-                              t('settings.pluginInstalling')
-                            ) : (
-                              <>
-                                <Download className="mr-1 h-4 w-4" />
-                                {t('settings.pluginStoreInstall')}
-                              </>
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        );
+                      }}
+                    </For>
                   </div>
                 </div>
               )}
             </TabsContent>
 
-            <TabsContent value="custom" className="mt-4 mx-auto w-full max-w-lg space-y-4">
-              <div className="space-y-2">
+            <TabsContent value="custom" class="mt-4 mx-auto w-full max-w-lg space-y-4">
+              <div class="space-y-2">
                 <Label>{t('settings.pluginUpload')}</Label>
                 <div
-                  className={`rounded-md border border-dashed p-4 text-sm cursor-pointer transition-colors ${
-                    dragging ? 'border-primary bg-primary/5' : 'border-border'
+                  class={`rounded-md border border-dashed p-4 text-sm cursor-pointer transition-colors ${
+                    dragging() ? 'border-primary bg-primary/5' : 'border-border'
                   }`}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => fileInputRef?.click()}
                   onDrop={handleDrop}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                 >
                   <input
-                    ref={fileInputRef}
+                    ref={(el) => {
+                      fileInputRef = el;
+                    }}
                     type="file"
                     accept=".wasm,application/wasm"
-                    className="hidden"
+                    class="hidden"
                     onChange={handleFileChange}
                   />
-                  {file ? (
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="truncate">{file.name}</span>
-                      <Button type="button" variant="outline" size="sm" onClick={(e) => {
-                        e.stopPropagation();
-                        setFile(null);
-                      }}>
+                  {file() ? (
+                    <div class="flex items-center justify-between gap-3">
+                      <span class="truncate">{file()!.name}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={(e: MouseEvent) => {
+                          e.stopPropagation();
+                          setFile(null);
+                        }}
+                      >
                         {t('common.clear') || 'Clear'}
                       </Button>
                     </div>
@@ -617,38 +643,48 @@ export function PluginInstallDialog({
                     <span>{t('settings.pluginUploadDropHint') || 'Drag and drop .wasm file here, or click to select'}</span>
                   )}
                 </div>
-                <Button type="button" onClick={handleUploadInstall} disabled={uploading || installing || !file} className="w-full">
-                  {uploading ? (t('settings.pluginUploading') || 'Uploading...') : (t('settings.pluginUpload') || 'Upload Plugin')}
+                <Button
+                  type="button"
+                  onClick={handleUploadInstall}
+                  disabled={uploading() || installing() || !file()}
+                  class="w-full"
+                >
+                  {uploading() ? (t('settings.pluginUploading') || 'Uploading...') : (t('settings.pluginUpload') || 'Upload Plugin')}
                 </Button>
               </div>
 
-              <div className="text-center text-xs text-muted-foreground">{t('settings.pluginInstallOr') || 'OR'}</div>
+              <div class="text-center text-xs text-muted-foreground">{t('settings.pluginInstallOr') || 'OR'}</div>
 
-              <div className="space-y-2">
-                <Label htmlFor="plugin-url">{t('settings.pluginInstallUrl')}</Label>
+              <div class="space-y-2">
+                <Label for="plugin-url">{t('settings.pluginInstallUrl')}</Label>
                 <Input
                   id="plugin-url"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
+                  value={url()}
+                  onChange={(e: any) => setUrl(e.target.value)}
                   placeholder={t('settings.pluginInstallUrlPlaceholder')}
                 />
               </div>
 
-              <Button type="button" onClick={handleInstallFromUrl} disabled={installing || uploading} className="w-full">
-                {installing ? t('settings.pluginInstalling') : t('settings.pluginInstall')}
+              <Button
+                type="button"
+                onClick={handleInstallFromUrl}
+                disabled={installing() || uploading()}
+                class="w-full"
+              >
+                {installing() ? t('settings.pluginInstalling') : t('settings.pluginInstall')}
               </Button>
 
-              {error && (
-                <div className="text-sm text-red-600 dark:text-red-400">
-                  {error}
+              <Show when={error()}>
+                <div class="text-sm text-red-600 dark:text-red-400">
+                  {error()}
                 </div>
-              )}
+              </Show>
             </TabsContent>
           </Tabs>
         </DialogBody>
 
         <DialogFooter>
-          <Button variant="outline" onClick={handleCancel} disabled={installing || uploading}>
+          <Button variant="outline" onClick={handleCancel} disabled={installing() || uploading()}>
             {t('common.cancel')}
           </Button>
         </DialogFooter>

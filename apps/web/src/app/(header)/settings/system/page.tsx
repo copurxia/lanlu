@@ -1,6 +1,4 @@
-'use client';
-
-import { useState, useCallback, useEffect, useEffectEvent, useRef } from 'react';
+import { createSignal, createTrackedEffect, For, Show } from 'solid-js';
 import { Card, CardContent } from '@/components/ui/card';
 import { logger } from '@/lib/utils/logger';
 import { Button } from '@/components/ui/button';
@@ -9,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Settings, Save, RefreshCw } from 'lucide-react';
+import { Settings, Save, RefreshCw } from '@lucide/solid';
 import { useToast } from '@/hooks/use-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -41,16 +39,17 @@ const getLocalizedDescription = (description: Record<string, string> | string, c
 };
 
 export default function SystemSettingsPage() {
-  const { t, language } = useLanguage();
-  const { isAuthenticated } = useAuth();
+  const langCtx = useLanguage();
+  const t = langCtx.t;
+  const auth = useAuth();
   const { error: showError, success: showSuccess } = useToast();
 
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [settings, setSettings] = useState<SettingsByCategory>({} as SettingsByCategory);
-  const [activeTab, setActiveTab] = useState('storage');
+  const [loading, setLoading] = createSignal(true);
+  const [saving, setSaving] = createSignal(false);
+  const [settings, setSettings] = createSignal<SettingsByCategory>({});
+  const [activeTab, setActiveTab] = createSignal('storage');
 
-  const categories = [
+  const categories = () => [
     { id: 'storage', name: t('settings.system.storage'), icon: '📁' },
     { id: 'webui', name: t('settings.system.webui'), icon: '🌐' },
     { id: 'plugins', name: t('settings.system.plugins'), icon: '🧩' },
@@ -59,18 +58,9 @@ export default function SystemSettingsPage() {
     { id: 'ssl', name: t('settings.system.ssl'), icon: '🔒' },
   ];
 
-  // 使用 useRef 稳定函数引用，避免 useEffect 无限循环
-  const tRef = useRef(t);
-  const showErrorRef = useRef(showError);
-
-  useEffect(() => {
-    tRef.current = t;
-    showErrorRef.current = showError;
-  }, [t, showError]);
-
-  function groupSettingsByCategory(settings: SystemSetting[]): SettingsByCategory {
+  function groupSettingsByCategory(list: SystemSetting[]): SettingsByCategory {
     const grouped: SettingsByCategory = {};
-    settings.forEach(setting => {
+    list.forEach(setting => {
       if (!grouped[setting.category]) {
         grouped[setting.category] = [];
       }
@@ -79,7 +69,7 @@ export default function SystemSettingsPage() {
     return grouped;
   }
 
-  const loadSettings = useCallback(async () => {
+  const loadSettings = async () => {
     try {
       setLoading(true);
       const response = await fetch('/api/admin/system/settings');
@@ -89,29 +79,26 @@ export default function SystemSettingsPage() {
         const grouped = groupSettingsByCategory(data.data);
         setSettings(grouped);
       } else {
-        showErrorRef.current?.(data.message || tRef.current('settings.system.loadError'));
+        showError(data.message || t('settings.system.loadError'));
       }
     } catch (error) {
       logger.apiError('load system settings', error as Error);
-      showErrorRef.current?.(tRef.current('settings.system.loadError'));
+      showError(t('settings.system.loadError'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   // 使用防抖避免频繁调用
   const debouncedLoadSettings = useDebounceCallback(loadSettings, 300);
 
-  const scheduleSettingsLoad = useEffectEvent(() => {
+  // 初始加载 - 只在 isAuthenticated 变化时执行一次
+  createTrackedEffect(() => {
+    const isAuthenticated = auth.isAuthenticated;
     if (typeof window !== 'undefined' && isAuthenticated) {
       debouncedLoadSettings();
     }
   });
-
-  // 初始加载 - 只在 isAuthenticated 变化时执行一次
-  useEffect(() => {
-    scheduleSettingsLoad();
-  }, [isAuthenticated]);
 
   const handleValueChange = (category: string, key: string, value: string) => {
     setSettings(prev => ({
@@ -125,7 +112,7 @@ export default function SystemSettingsPage() {
   const handleSave = async (category: string) => {
     try {
       setSaving(true);
-      const categorySettings = settings[category] || [];
+      const categorySettings = settings()[category] || [];
 
       const updates = categorySettings.map(setting => ({
         key: setting.key,
@@ -162,34 +149,32 @@ export default function SystemSettingsPage() {
 
   const renderSettingInput = (setting: SystemSetting) => {
     const { key, value, valueType, description } = setting;
-    // 使用LanguageContext中的language
-    const currentLang = language;
     // 解析本地化描述
-    const localizedDesc = getLocalizedDescription(description, currentLang);
+    const localizedDesc = () => getLocalizedDescription(description, langCtx.language);
 
     switch (valueType) {
       case 'boolean':
         return (
-          <div className="flex items-center space-x-2">
+          <div class="flex items-center space-x-2">
             <Switch
               checked={value === 'true'}
-              onCheckedChange={(checked) =>
+              onCheckedChange={(checked: boolean) =>
                 handleValueChange(setting.category, key, checked.toString())
               }
             />
-            <span className="text-sm text-muted-foreground">{localizedDesc}</span>
+            <span class="text-sm text-muted-foreground">{localizedDesc()}</span>
           </div>
         );
 
       case 'integer':
         return (
-          <div className="space-y-2">
-            <Label htmlFor={key}>{localizedDesc}</Label>
+          <div class="space-y-2">
+            <Label for={key}>{localizedDesc()}</Label>
             <Input
               id={key}
               type="number"
               value={value}
-              onChange={(e) =>
+              onChange={(e: any) =>
                 handleValueChange(setting.category, key, e.target.value)
               }
             />
@@ -198,17 +183,17 @@ export default function SystemSettingsPage() {
 
       case 'long':
         return (
-          <div className="space-y-2">
-            <Label htmlFor={key}>{localizedDesc}</Label>
+          <div class="space-y-2">
+            <Label for={key}>{localizedDesc()}</Label>
             <Input
               id={key}
               type="number"
               value={value}
-              onChange={(e) =>
+              onChange={(e: any) =>
                 handleValueChange(setting.category, key, e.target.value)
               }
             />
-            <p className="text-xs text-muted-foreground">
+            <p class="text-xs text-muted-foreground">
               {t('settings.system.longHint')}
             </p>
           </div>
@@ -216,13 +201,13 @@ export default function SystemSettingsPage() {
 
       case 'text':
         return (
-          <div className="space-y-2">
-            <Label htmlFor={key}>{localizedDesc}</Label>
+          <div class="space-y-2">
+            <Label for={key}>{localizedDesc()}</Label>
             <Textarea
               id={key}
               rows={4}
               value={value}
-              onChange={(e) =>
+              onChange={(e: any) =>
                 handleValueChange(setting.category, key, e.target.value)
               }
               placeholder={t('settings.system.sourceListPlaceholder')}
@@ -232,13 +217,13 @@ export default function SystemSettingsPage() {
 
       case 'path':
         return (
-          <div className="space-y-2">
-            <Label htmlFor={key}>{localizedDesc}</Label>
+          <div class="space-y-2">
+            <Label for={key}>{localizedDesc()}</Label>
             <Input
               id={key}
               type="text"
               value={value}
-              onChange={(e) =>
+              onChange={(e: any) =>
                 handleValueChange(setting.category, key, e.target.value)
               }
               placeholder={t('settings.system.pathPlaceholder')}
@@ -248,13 +233,13 @@ export default function SystemSettingsPage() {
 
       default:
         return (
-          <div className="space-y-2">
-            <Label htmlFor={key}>{localizedDesc}</Label>
+          <div class="space-y-2">
+            <Label for={key}>{localizedDesc()}</Label>
             <Input
               id={key}
               type="text"
               value={value}
-              onChange={(e) =>
+              onChange={(e: any) =>
                 handleValueChange(setting.category, key, e.target.value)
               }
             />
@@ -263,111 +248,119 @@ export default function SystemSettingsPage() {
     }
   };
 
-  if (!isAuthenticated) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">{t('common.unauthorized')}</p>
-      </div>
-    );
-  }
-
-  if (loading) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              <Settings className="w-5 h-5" />
-              {t('settings.system.title')}
-            </h2>
-            <p className="text-sm text-muted-foreground">{t('settings.system.description')}</p>
-          </div>
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-center h-64">
-              <RefreshCw className="w-8 h-8 animate-spin text-muted-foreground" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-6">
-      {/* 页面标题 */}
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            <Settings className="w-5 h-5" />
-            {t('settings.system.title')}
-          </h2>
-          <p className="text-sm text-muted-foreground">{t('settings.system.description')}</p>
+    <Show
+      when={auth.isAuthenticated}
+      fallback={
+        <div class="flex items-center justify-center h-64">
+          <p class="text-muted-foreground">{t('common.unauthorized')}</p>
         </div>
-      </div>
-
-      {/* 设置选项卡 */}
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList
-          className="grid w-full mb-4"
-          style={{ gridTemplateColumns: `repeat(${categories.length}, minmax(0, 1fr))` }}
-        >
-          {categories.map((category) => (
-            <TabsTrigger key={category.id} value={category.id}>
-              <span className="mr-2">{category.icon}</span>
-              {category.name}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-
-        {categories.map((category) => (
-          <TabsContent key={category.id} value={category.id} className="mt-6">
+      }
+    >
+      <Show
+        when={!loading()}
+        fallback={
+          <div class="space-y-6">
+            <div class="flex items-center justify-between">
+              <div class="space-y-1">
+                <h2 class="text-xl font-semibold flex items-center gap-2">
+                  <Settings class="w-5 h-5" />
+                  {t('settings.system.title')}
+                </h2>
+                <p class="text-sm text-muted-foreground">{t('settings.system.description')}</p>
+              </div>
+            </div>
             <Card>
-              <CardContent className="p-6 space-y-6">
-                {category.id === 'ssl' && (
-                  <div className="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
-                    <p>{t('settings.system.sslNotice')}</p>
-                    <p className="mt-2">{t('settings.system.sslRestartHint')}</p>
-                  </div>
-                )}
-
-                {category.id === 'performance' && (
-                  <div className="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
-                    <p>{t('settings.system.performanceNotice')}</p>
-                    <p className="mt-2">{t('settings.system.performanceRestartHint')}</p>
-                  </div>
-                )}
-
-                {category.id === 'plugins' && (
-                  <div className="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
-                    <p>{t('settings.system.pluginsNotice')}</p>
-                  </div>
-                )}
-
-                {settings[category.id]?.map((setting) => (
-                  <div key={setting.key}>
-                    {renderSettingInput(setting)}
-                  </div>
-                ))}
-
-                {settings[category.id] && settings[category.id].length > 0 && (
-                  <div className="flex justify-end">
-                    <Button
-                      onClick={() => handleSave(category.id)}
-                      disabled={saving}
-                      className="flex items-center gap-2"
-                    >
-                      <Save className="w-4 h-4" />
-                      {saving ? t('common.saving') : t('common.save')}
-                    </Button>
-                  </div>
-                )}
+              <CardContent class="pt-6">
+                <div class="flex items-center justify-center h-64">
+                  <RefreshCw class="w-8 h-8 animate-spin text-muted-foreground" />
+                </div>
               </CardContent>
             </Card>
-          </TabsContent>
-        ))}
-      </Tabs>
-    </div>
+          </div>
+        }
+      >
+        <div class="space-y-6">
+          {/* 页面标题 */}
+          <div class="flex items-center justify-between">
+            <div class="space-y-1">
+              <h2 class="text-xl font-semibold flex items-center gap-2">
+                <Settings class="w-5 h-5" />
+                {t('settings.system.title')}
+              </h2>
+              <p class="text-sm text-muted-foreground">{t('settings.system.description')}</p>
+            </div>
+          </div>
+
+          {/* 设置选项卡 */}
+          <Tabs value={activeTab()} onValueChange={setActiveTab}>
+            <TabsList
+              class="grid w-full mb-4"
+              style={{ 'grid-template-columns': `repeat(${categories().length}, minmax(0, 1fr))` }}
+            >
+              <For each={categories()}>
+                {(category) => (
+                  <TabsTrigger value={category.id}>
+                    <span class="mr-2">{category.icon}</span>
+                    {category.name}
+                  </TabsTrigger>
+                )}
+              </For>
+            </TabsList>
+
+            <For each={categories()}>
+              {(category) => (
+                <TabsContent value={category.id} class="mt-6">
+                  <Card>
+                    <CardContent class="p-6 space-y-6">
+                      {category.id === 'ssl' && (
+                        <div class="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
+                          <p>{t('settings.system.sslNotice')}</p>
+                          <p class="mt-2">{t('settings.system.sslRestartHint')}</p>
+                        </div>
+                      )}
+
+                      {category.id === 'performance' && (
+                        <div class="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
+                          <p>{t('settings.system.performanceNotice')}</p>
+                          <p class="mt-2">{t('settings.system.performanceRestartHint')}</p>
+                        </div>
+                      )}
+
+                      {category.id === 'plugins' && (
+                        <div class="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
+                          <p>{t('settings.system.pluginsNotice')}</p>
+                        </div>
+                      )}
+
+                      <For each={settings()[category.id] ?? []}>
+                        {(setting) => (
+                          <div>
+                            {renderSettingInput(setting)}
+                          </div>
+                        )}
+                      </For>
+
+                      {(settings()[category.id]?.length ?? 0) > 0 && (
+                        <div class="flex justify-end">
+                          <Button
+                            onClick={() => handleSave(category.id)}
+                            disabled={saving()}
+                            class="flex items-center gap-2"
+                          >
+                            <Save class="w-4 h-4" />
+                            {saving() ? t('common.saving') : t('common.save')}
+                          </Button>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+              )}
+            </For>
+          </Tabs>
+        </div>
+      </Show>
+    </Show>
   );
 }

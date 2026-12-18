@@ -7,7 +7,7 @@ import {
   Star,
   Filter,
   LucideIcon
-} from 'lucide-react';
+} from '@lucide/solid';
 
 // 图标选项
 export interface IconOption {

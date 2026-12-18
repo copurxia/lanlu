@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createSignal } from 'solid-js';
+import { cleanup, render } from '@solidjs/testing-library';
+import { fireEvent, screen } from '@testing-library/dom';
 
 import { SourceSelectFilter } from './SourceSelectFilter';
 import type { SourceFilter } from '@/lib/services/source-plugin-service';
@@ -29,29 +31,24 @@ describe('SourceSelectFilter', () => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
+  afterEach(() => {
+    cleanup();
+  });
+
   it('shows the plugin empty-option label while collapsed and maps selection back to an empty value', async () => {
     const onValueChange = vi.fn();
-    const view = render(
-      <SourceSelectFilter filter={filter} value="" onValueChange={onValueChange} />
-    );
+    const [value, setValue] = createSignal('');
+    render(() => (
+      <SourceSelectFilter filter={filter} value={value()} onValueChange={onValueChange} />
+    ));
 
     const trigger = screen.getByRole('combobox');
     expect(trigger).toHaveTextContent('同人志: 选择');
 
-    view.rerender(
-      <SourceSelectFilter
-        filter={filter}
-        value="doujinshi"
-        onValueChange={onValueChange}
-      />
-    );
+    setValue('doujinshi');
     expect(trigger).toHaveTextContent('同人志');
 
-    fireEvent.pointerDown(trigger, {
-      button: 0,
-      ctrlKey: false,
-      pointerType: 'mouse',
-    });
+    fireEvent.click(trigger);
     const emptyOption = await screen.findByRole('option', { name: '同人志: 选择' });
     fireEvent.click(emptyOption);
 

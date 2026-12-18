@@ -1,6 +1,4 @@
-'use client';
-
-import { useMemo } from 'react';
+import { createMemo, type Accessor } from 'solid-js';
 
 export type VirtualMasonryLayoutItem<T> = {
   item: T;
@@ -11,6 +9,12 @@ export type VirtualMasonryLayoutItem<T> = {
   width: number;
   height: number;
 };
+
+type MaybeAccessor<T> = T | Accessor<T>;
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as Accessor<T>)() : value;
+}
 
 type BuildVirtualMasonryLayoutInput<T> = {
   items: T[];
@@ -83,12 +87,12 @@ export function buildVisibleMasonryItems<T>(
 }
 
 type UseVirtualMasonryLayoutInput<T> = {
-  items: T[];
-  containerWidth: number;
-  scrollTop: number;
-  viewportHeight: number;
-  gap?: number;
-  overscan?: number;
+  items: MaybeAccessor<T[]>;
+  containerWidth: MaybeAccessor<number>;
+  scrollTop: MaybeAccessor<number>;
+  viewportHeight: MaybeAccessor<number>;
+  gap?: MaybeAccessor<number>;
+  overscan?: MaybeAccessor<number>;
   getColumns: (containerWidth: number) => number;
   getItemKey: (item: T, index: number) => string;
   getItemHeight: (item: T, index: number, itemWidth: number) => number;
@@ -98,45 +102,62 @@ type UseVirtualMasonryLayoutOutput<T> = BuildVirtualMasonryLayoutOutput<T> & {
   visibleItems: VirtualMasonryLayoutItem<T>[];
 };
 
+/**
+ * Wraps a reactive array source in a stable proxy so that indexing/iteration
+ * remains reactive even if the returned reference is captured early.
+ */
+function createReactiveArray<T>(source: () => T[]): T[] {
+  const target: T[] = [];
+  return new Proxy(target, {
+    get(_target, prop) {
+      const current = source();
+      const value = Reflect.get(current as any, prop, current);
+      return typeof value === 'function' ? value.bind(current) : value;
+    },
+  });
+}
+
 export function useVirtualMasonryLayout<T>(
   input: UseVirtualMasonryLayoutInput<T>,
 ): UseVirtualMasonryLayoutOutput<T> {
-  const {
-    items,
-    containerWidth,
-    scrollTop,
-    viewportHeight,
-    gap = 8,
-    overscan = 480,
-    getColumns,
-    getItemKey,
-    getItemHeight,
-  } = input;
-
-  const layout = useMemo(
-    () => buildVirtualMasonryLayout({
-      items,
-      containerWidth,
-      gap,
-      getColumns,
-      getItemKey,
-      getItemHeight,
+  const layout = createMemo(() =>
+    buildVirtualMasonryLayout({
+      items: readValue(input.items),
+      containerWidth: readValue(input.containerWidth),
+      gap: input.gap === undefined ? 8 : readValue(input.gap),
+      getColumns: input.getColumns,
+      getItemKey: input.getItemKey,
+      getItemHeight: input.getItemHeight,
     }),
-    [containerWidth, gap, getColumns, getItemHeight, getItemKey, items],
   );
 
-  const visibleItems = useMemo(
-    () => buildVisibleMasonryItems({
-      layoutItems: layout.layoutItems,
-      scrollTop,
-      viewportHeight,
-      overscan,
+  const visibleItems = createMemo(() =>
+    buildVisibleMasonryItems({
+      layoutItems: layout().layoutItems,
+      scrollTop: readValue(input.scrollTop),
+      viewportHeight: readValue(input.viewportHeight),
+      overscan: input.overscan === undefined ? 480 : readValue(input.overscan),
     }),
-    [layout.layoutItems, overscan, scrollTop, viewportHeight],
   );
+
+  const layoutItemsProxy = createReactiveArray(() => layout().layoutItems);
+  const visibleItemsProxy = createReactiveArray(() => visibleItems());
 
   return {
-    ...layout,
-    visibleItems,
+    get layoutItems() {
+      return layoutItemsProxy;
+    },
+    get totalHeight() {
+      return layout().totalHeight;
+    },
+    get columns() {
+      return layout().columns;
+    },
+    get itemWidth() {
+      return layout().itemWidth;
+    },
+    get visibleItems() {
+      return visibleItemsProxy;
+    },
   };
 }

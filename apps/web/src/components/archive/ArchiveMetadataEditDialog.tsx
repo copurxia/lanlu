@@ -1,7 +1,5 @@
-'use client';
-
-import { useMemo, useState } from 'react';
-import { Play } from 'lucide-react';
+import { createMemo, createSignal, For, Show } from 'solid-js';
+import { Play } from '@lucide/solid';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -88,75 +86,42 @@ type Props = {
 
 const MOBILE_BREAKPOINT = '(max-width: 767px)';
 
-export function ArchiveMetadataEditDialog({
-  open,
-  onOpenChange,
-  t,
-  titleLabel,
-  summaryLabel,
-  tagsLabel,
-  summaryPlaceholder,
-  tagsPlaceholder,
-  title,
-  onTitleChange,
-  summary,
-  onSummaryChange,
-  assetCoverId = '',
-  onAssetCoverIdChange,
-  assetBackdropId = '',
-  onAssetBackdropIdChange,
-  assetClearlogoId = '',
-  onAssetClearlogoIdChange,
-  assetCoverValue = '',
-  assetBackdropValue = '',
-  assetClearlogoValue = '',
-  onUploadAssetCover,
-  onUploadAssetBackdrop,
-  onUploadAssetClearlogo,
-  uploadingAssetCover = false,
-  uploadingAssetBackdrop = false,
-  uploadingAssetClearlogo = false,
-  showAssetFields = true,
-  tags,
-  onTagsChange,
-  isSaving,
-  saveDisabled = false,
-  onSave,
-  showMetadataPlugin = true,
-  metadataPlugins = [],
-  selectedMetadataPlugin = '',
-  onSelectedMetadataPluginChange,
-  metadataPluginParam = '',
-  onMetadataPluginParamChange,
-  isMetadataPluginRunning = false,
-  metadataPluginProgress = null,
-  metadataPluginMessage = '',
-  onRunMetadataPlugin,
-  rpcSelect,
-  archives,
-  onArchiveEdit,
-  onArchiveRemove,
-  isRemovingArchiveId,
-  archiveMetadataPatches = [],
-  pages,
-  previewPages,
-  onPageEdit,
-  onPageRemove,
-}: Props) {
+export function ArchiveMetadataEditDialog(props: Props) {
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT);
-  const [mobileView, setMobileView] = useState<'list' | 'form'>('form');
-  const showArchiveSidebar = Boolean(
-    archives && archives.length > 0 && (onArchiveEdit || onArchiveRemove)
+  const [mobileView, setMobileView] = createSignal<'list' | 'form'>('form');
+  const assetCoverId = () => props.assetCoverId ?? '';
+  const assetBackdropId = () => props.assetBackdropId ?? '';
+  const assetClearlogoId = () => props.assetClearlogoId ?? '';
+  const assetCoverValue = () => props.assetCoverValue ?? '';
+  const assetBackdropValue = () => props.assetBackdropValue ?? '';
+  const assetClearlogoValue = () => props.assetClearlogoValue ?? '';
+  const uploadingAssetCover = () => props.uploadingAssetCover ?? false;
+  const uploadingAssetBackdrop = () => props.uploadingAssetBackdrop ?? false;
+  const uploadingAssetClearlogo = () => props.uploadingAssetClearlogo ?? false;
+  const showAssetFields = () => props.showAssetFields ?? true;
+  const saveDisabled = () => props.saveDisabled ?? false;
+  const showMetadataPlugin = () => props.showMetadataPlugin ?? true;
+  const metadataPlugins = () => props.metadataPlugins ?? [];
+  const selectedMetadataPlugin = () => props.selectedMetadataPlugin ?? '';
+  const metadataPluginParam = () => props.metadataPluginParam ?? '';
+  const isMetadataPluginRunning = () => props.isMetadataPluginRunning ?? false;
+  const metadataPluginProgress = () => props.metadataPluginProgress ?? null;
+  const metadataPluginMessage = () => props.metadataPluginMessage ?? '';
+  const archiveMetadataPatches = () => props.archiveMetadataPatches ?? [];
+  const showArchiveSidebar = () => Boolean(
+    props.archives && props.archives.length > 0 && (props.onArchiveEdit || props.onArchiveRemove)
   );
-  const showPagesSidebar = Boolean(pages && pages.length > 0 && !archives);
-  const showSidebar = showArchiveSidebar || showPagesSidebar;
+  const showPagesSidebar = () => Boolean(props.pages && props.pages.length > 0 && !props.archives);
+  const showSidebar = () => showArchiveSidebar() || showPagesSidebar();
 
-  const displayedArchives = useMemo(() => {
+  const displayedArchives = createMemo(() => {
+    const archives = props.archives;
     if (!archives || archives.length === 0) return archives;
-    if (!archiveMetadataPatches || archiveMetadataPatches.length === 0) return archives;
+    const patches = archiveMetadataPatches();
+    if (!patches || patches.length === 0) return archives;
 
     const patchMap = new Map(
-      archiveMetadataPatches
+      patches
         .filter((patch) => patch.entity_id)
         .map((patch) => [patch.entity_id!, patch])
     );
@@ -184,312 +149,326 @@ export function ArchiveMetadataEditDialog({
 
       return merged;
     });
-  }, [archives, archiveMetadataPatches]);
-  const dialogSize = showSidebar ? 'xl' : 'md';
+  });
+  const dialogSize = () => (showSidebar() ? 'xl' : 'md');
 
-  const archiveSidebarContent = showArchiveSidebar ? (
-    <div className="flex h-full flex-col">
-      <div className="border-b px-4 py-3">
-        <h3 className="font-semibold">{t('tankoubon.archiveList')}</h3>
-        <p className="text-xs text-muted-foreground">
-          {t('tankoubon.archiveCount')}: {displayedArchives!.length}
+  const sidebarPages = createMemo(() => {
+    const pages = props.pages;
+    if (!pages) return [] as MetadataPagePatch[];
+    const previewPages = props.previewPages;
+    const source = previewPages && previewPages.length > 0 ? previewPages : pages;
+    return [...source].sort((a, b) => {
+      const aOrder = typeof a.order_index === 'number' ? a.order_index : 999999;
+      const bOrder = typeof b.order_index === 'number' ? b.order_index : 999999;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+      const aNum = typeof a.page_number === 'number' ? a.page_number : 999999;
+      const bNum = typeof b.page_number === 'number' ? b.page_number : 999999;
+      return aNum - bNum;
+    });
+  });
+
+  const archiveSidebarContent = () => (
+    <div class="flex h-full flex-col">
+      <div class="border-b px-4 py-3">
+        <h3 class="font-semibold">{props.t('tankoubon.archiveList')}</h3>
+        <p class="text-xs text-muted-foreground">
+          {props.t('tankoubon.archiveCount')}: {(displayedArchives() ?? []).length}
         </p>
       </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        <div className="space-y-1">
-          {displayedArchives!.map((archive) => (
-            <TankoubonArchiveListItem
-              key={archive.arcid}
-              archive={archive}
-              isRemoving={isRemovingArchiveId === archive.arcid}
-              onEdit={onArchiveEdit!}
-              onRemove={onArchiveRemove!}
-            />
-          ))}
+      <div class="flex-1 overflow-y-auto p-2">
+        <div class="space-y-1">
+          <For each={displayedArchives() ?? []}>
+            {(archive) => (
+              <TankoubonArchiveListItem
+                archive={archive}
+                isRemoving={props.isRemovingArchiveId === archive.arcid}
+                onEdit={props.onArchiveEdit!}
+                onRemove={props.onArchiveRemove!}
+              />
+            )}
+          </For>
         </div>
       </div>
     </div>
-  ) : null;
+  );
 
-  const pageSidebarContent = showPagesSidebar ? (
-    <div className="flex h-full flex-col">
-      <div className="border-b px-4 py-3">
-        <h3 className="font-semibold">{t('archive.pageMetadata')}</h3>
-        <p className="text-xs text-muted-foreground">
-          {pages!.length} {t('archive.pages').replace('{count}', '')}
+  const pageSidebarContent = () => (
+    <div class="flex h-full flex-col">
+      <div class="border-b px-4 py-3">
+        <h3 class="font-semibold">{props.t('archive.pageMetadata')}</h3>
+        <p class="text-xs text-muted-foreground">
+          {(props.pages ?? []).length} {props.t('archive.pages').replace('{count}', '')}
         </p>
       </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        <div className="space-y-1">
-          {(() => {
-            const source = previewPages && previewPages.length > 0 ? previewPages : pages!;
-            const sorted = [...source].sort((a, b) => {
-              const aOrder = typeof a.order_index === 'number' ? a.order_index : 999999;
-              const bOrder = typeof b.order_index === 'number' ? b.order_index : 999999;
-              if (aOrder !== bOrder) return aOrder - bOrder;
-              const aNum = typeof a.page_number === 'number' ? a.page_number : 999999;
-              const bNum = typeof b.page_number === 'number' ? b.page_number : 999999;
-              return aNum - bNum;
-            });
-            return sorted.map((page, i) => (
-              <PageListItem key={`${page.page_number ?? i}`} page={page} index={i} onEdit={onPageEdit} onRemove={onPageRemove} />
-            ));
-          })()}
+      <div class="flex-1 overflow-y-auto p-2">
+        <div class="space-y-1">
+          <For each={sidebarPages()}>
+            {(page, index) => (
+              <PageListItem page={page} index={index()} onEdit={props.onPageEdit} onRemove={props.onPageRemove} />
+            )}
+          </For>
         </div>
       </div>
     </div>
-  ) : null;
+  );
 
-  const sidebarContent = showArchiveSidebar ? archiveSidebarContent : pageSidebarContent;
-  const sidebarLabel = showArchiveSidebar ? t('tankoubon.archiveList') : t('archive.pageMetadata');
-  const mobileToggle = showSidebar && isMobile ? (
+  const sidebarContent = () => (showArchiveSidebar() ? archiveSidebarContent() : pageSidebarContent());
+  const sidebarLabel = () => (showArchiveSidebar() ? props.t('tankoubon.archiveList') : props.t('archive.pageMetadata'));
+
+  const mobileToggle = () => (
     <Tabs
-      value={mobileView}
-      onValueChange={(v) => setMobileView(v as 'list' | 'form')}
-      className="w-full border-b"
+      value={mobileView()}
+      onValueChange={(v: any) => setMobileView(v as 'list' | 'form')}
+      class="w-full border-b"
     >
-      <TabsList className="mx-3 my-2 h-9 w-full gap-0 rounded-md bg-muted p-0.5">
+      <TabsList class="mx-3 my-2 h-9 w-full gap-0 rounded-md bg-muted p-0.5">
         <TabsTrigger
           value="list"
-          className="h-full flex-1 rounded-sm px-4 text-xs font-medium data-[state=active]:bg-background data-[state=active]:shadow-xs"
+          class="h-full flex-1 rounded-sm px-4 text-xs font-medium data-[state=active]:bg-background data-[state=active]:shadow-xs"
         >
-          {sidebarLabel}
+          {sidebarLabel()}
         </TabsTrigger>
         <TabsTrigger
           value="form"
-          className="h-full flex-1 rounded-sm px-4 text-xs font-medium data-[state=active]:bg-background data-[state=active]:shadow-xs"
+          class="h-full flex-1 rounded-sm px-4 text-xs font-medium data-[state=active]:bg-background data-[state=active]:shadow-xs"
         >
-          {t('common.edit')}
+          {props.t('common.edit')}
         </TabsTrigger>
       </TabsList>
     </Tabs>
-  ) : null;
+  );
 
-  const formContent = (
-    <div className="space-y-4">
-      {showAssetFields ? (
+  const formContent = () => (
+    <div class="space-y-4">
+      <Show when={showAssetFields()}>
         <MetadataAssetsEditor
-          t={t}
-          title={title}
-          disabled={isSaving || isMetadataPluginRunning}
-          coverAssetId={assetCoverId}
-          onCoverAssetIdChange={onAssetCoverIdChange}
-          backdropAssetId={assetBackdropId}
-          onBackdropAssetIdChange={onAssetBackdropIdChange}
-          clearlogoAssetId={assetClearlogoId}
-          onClearlogoAssetIdChange={onAssetClearlogoIdChange}
-          coverValue={assetCoverValue}
-          backdropValue={assetBackdropValue}
-          clearlogoValue={assetClearlogoValue}
+          t={props.t}
+          title={props.title}
+          disabled={props.isSaving || isMetadataPluginRunning()}
+          coverAssetId={assetCoverId()}
+          onCoverAssetIdChange={props.onAssetCoverIdChange}
+          backdropAssetId={assetBackdropId()}
+          onBackdropAssetIdChange={props.onAssetBackdropIdChange}
+          clearlogoAssetId={assetClearlogoId()}
+          onClearlogoAssetIdChange={props.onAssetClearlogoIdChange}
+          coverValue={assetCoverValue()}
+          backdropValue={assetBackdropValue()}
+          clearlogoValue={assetClearlogoValue()}
           onUploadCover={() => {
-            void onUploadAssetCover?.();
+            void props.onUploadAssetCover?.();
           }}
           onUploadBackdrop={() => {
-            void onUploadAssetBackdrop?.();
+            void props.onUploadAssetBackdrop?.();
           }}
           onUploadClearlogo={() => {
-            void onUploadAssetClearlogo?.();
+            void props.onUploadAssetClearlogo?.();
           }}
-          uploadingCover={uploadingAssetCover}
-          uploadingBackdrop={uploadingAssetBackdrop}
-          uploadingClearlogo={uploadingAssetClearlogo}
+          uploadingCover={uploadingAssetCover()}
+          uploadingBackdrop={uploadingAssetBackdrop()}
+          uploadingClearlogo={uploadingAssetClearlogo()}
         />
-      ) : null}
+      </Show>
       <div>
-        <label className="text-sm font-medium">{titleLabel || t('archive.titleField')}</label>
-        <Input value={title} onChange={(e) => onTitleChange(e.target.value)} disabled={isSaving} />
+        <label class="text-sm font-medium">{props.titleLabel || props.t('archive.titleField')}</label>
+        <Input value={props.title} onChange={(e: any) => props.onTitleChange(e.target.value)} disabled={props.isSaving} />
       </div>
       <div>
-        <label className="text-sm font-medium">{summaryLabel || t('archive.summary')}</label>
+        <label class="text-sm font-medium">{props.summaryLabel || props.t('archive.summary')}</label>
         <Textarea
-          value={summary}
-          onChange={(e) => onSummaryChange(e.target.value)}
-          placeholder={summaryPlaceholder || t('archive.summaryPlaceholder')}
+          value={props.summary}
+          onChange={(e: any) => props.onSummaryChange(e.target.value)}
+          placeholder={props.summaryPlaceholder || props.t('archive.summaryPlaceholder')}
           rows={3}
-          disabled={isSaving}
+          disabled={props.isSaving}
         />
       </div>
-      {showMetadataPlugin ? (
+      <Show when={showMetadataPlugin()}>
         <div>
-          <label className="text-sm font-medium">{t('tankoubon.metadataPluginLabel')}</label>
-          <div className="mt-2 flex flex-col gap-2">
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="sm:w-[220px]">
-                <Select value={selectedMetadataPlugin} onValueChange={(next) => onSelectedMetadataPluginChange?.(next)}>
-                  <SelectTrigger disabled={isSaving || isMetadataPluginRunning || metadataPlugins.length === 0}>
-                    <SelectValue placeholder={t('archive.metadataPluginSelectPlaceholder')} />
+          <label class="text-sm font-medium">{props.t('tankoubon.metadataPluginLabel')}</label>
+          <div class="mt-2 flex flex-col gap-2">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <div class="sm:w-[220px]">
+                <Select value={selectedMetadataPlugin()} onValueChange={(next: any) => props.onSelectedMetadataPluginChange?.(next)}>
+                  <SelectTrigger disabled={props.isSaving || isMetadataPluginRunning() || metadataPlugins().length === 0}>
+                    <SelectValue placeholder={props.t('archive.metadataPluginSelectPlaceholder')} />
                   </SelectTrigger>
                   <SelectContent>
-                    {metadataPlugins.map((p) => (
-                      <SelectItem key={p.namespace} value={p.namespace}>
-                        {p.name} ({p.namespace})
-                      </SelectItem>
-                    ))}
+                    <For each={metadataPlugins()}>
+                      {(p) => (
+                        <SelectItem value={p.namespace}>
+                          {p.name} ({p.namespace})
+                        </SelectItem>
+                      )}
+                    </For>
                   </SelectContent>
                 </Select>
               </div>
               <Input
-                value={metadataPluginParam}
-                onChange={(e) => onMetadataPluginParamChange?.(e.target.value)}
-                disabled={isSaving || isMetadataPluginRunning}
-                placeholder={t('archive.metadataPluginParamPlaceholder')}
+                value={metadataPluginParam()}
+                onChange={(e: any) => props.onMetadataPluginParamChange?.(e.target.value)}
+                disabled={props.isSaving || isMetadataPluginRunning()}
+                placeholder={props.t('archive.metadataPluginParamPlaceholder')}
               />
               <Button
                 type="button"
                 onClick={() => {
-                  void onRunMetadataPlugin?.();
+                  void props.onRunMetadataPlugin?.();
                 }}
                 disabled={
-                  isSaving || isMetadataPluginRunning || metadataPlugins.length === 0 || !selectedMetadataPlugin || !onRunMetadataPlugin
+                  props.isSaving || isMetadataPluginRunning() || metadataPlugins().length === 0 || !selectedMetadataPlugin() || !props.onRunMetadataPlugin
                 }
               >
-                <Play className="w-4 h-4 mr-2" />
-                {isMetadataPluginRunning ? t('archive.metadataPluginRunning') : t('archive.metadataPluginRun')}
+                <Play class="w-4 h-4 mr-2" />
+                {isMetadataPluginRunning() ? props.t('archive.metadataPluginRunning') : props.t('archive.metadataPluginRun')}
               </Button>
             </div>
-            {(metadataPluginProgress !== null || metadataPluginMessage) && (
-              <div className="text-xs text-muted-foreground flex items-center justify-between gap-2">
-                <span className="truncate" title={metadataPluginMessage}>
-                  {metadataPluginMessage || ''}
+            <Show when={metadataPluginProgress() !== null || metadataPluginMessage()}>
+              <div class="text-xs text-muted-foreground flex items-center justify-between gap-2">
+                <span class="truncate" title={metadataPluginMessage()}>
+                  {metadataPluginMessage() || ''}
                 </span>
-                {metadataPluginProgress !== null && (
-                  <span className="tabular-nums">{Math.max(0, Math.min(100, metadataPluginProgress))}%</span>
-                )}
+                <Show when={metadataPluginProgress() !== null}>
+                  <span class="tabular-nums">{Math.max(0, Math.min(100, metadataPluginProgress()!))}%</span>
+                </Show>
               </div>
-            )}
-            {metadataPlugins.length === 0 && (
-              <div className="text-xs text-muted-foreground">{t('archive.metadataPluginNoPlugins')}</div>
-            )}
+            </Show>
+            <Show when={metadataPlugins().length === 0}>
+              <div class="text-xs text-muted-foreground">{props.t('archive.metadataPluginNoPlugins')}</div>
+            </Show>
           </div>
         </div>
-      ) : null}
+      </Show>
       <div>
-        <label className="text-sm font-medium">{tagsLabel || t('archive.tags')}</label>
-        <TagInput value={tags} onChange={onTagsChange} placeholder={tagsPlaceholder || t('archive.tagsPlaceholder')} disabled={isSaving} />
+        <label class="text-sm font-medium">{props.tagsLabel || props.t('archive.tags')}</label>
+        <TagInput value={props.tags} onChange={props.onTagsChange} placeholder={props.tagsPlaceholder || props.t('archive.tagsPlaceholder')} disabled={props.isSaving} />
       </div>
     </div>
   );
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog open={props.open} onOpenChange={props.onOpenChange}>
         <DialogContent
-          size={dialogSize}
-          style={showSidebar ? { width: 'min(94vw, 1080px)', maxWidth: '1080px', height: '82vh' } : undefined}
+          size={dialogSize()}
+          style={showSidebar() ? { width: 'min(94vw, 1080px)', maxWidth: '1080px', height: '82vh' } : undefined}
         >
-          {showSidebar && !isMobile ? (
-            <DialogBody className="h-full min-h-0 flex-1 overflow-hidden p-0">
-              <div className="flex h-full max-h-full min-h-0 gap-0 overflow-hidden">
-                <div className="h-full max-h-full min-h-0 min-w-0 flex-1 overflow-y-scroll px-0 py-5">
-                  {formContent}
+          <Show when={showSidebar() && !isMobile()}>
+            <DialogBody class="h-full min-h-0 flex-1 overflow-hidden p-0">
+              <div class="flex h-full max-h-full min-h-0 gap-0 overflow-hidden">
+                <div class="h-full max-h-full min-h-0 min-w-0 flex-1 overflow-y-scroll px-0 py-5">
+                  {formContent()}
                 </div>
-                <aside className="h-full max-h-full min-h-0 w-80 shrink-0 overflow-y-scroll border-l">
-                  {sidebarContent}
+                <aside class="h-full max-h-full min-h-0 w-80 shrink-0 overflow-y-scroll border-l">
+                  {sidebarContent()}
                 </aside>
               </div>
             </DialogBody>
-          ) : showSidebar && isMobile ? (
-            <DialogBody className="p-0 overflow-hidden">
-              <div className="flex h-full min-h-0 flex-col">
-                {mobileToggle}
-                <div className="flex-1 min-h-0 overflow-y-auto">
-                  {mobileView === 'list' ? (
-                    sidebarContent
-                  ) : (
-                    <div className="px-5 py-5">{formContent}</div>
-                  )}
+          </Show>
+          <Show when={showSidebar() && isMobile()}>
+            <DialogBody class="p-0 overflow-hidden">
+              <div class="flex h-full min-h-0 flex-col">
+                {mobileToggle()}
+                <div class="flex-1 min-h-0 overflow-y-auto">
+                  <Show when={mobileView() === 'list'} fallback={<div class="px-5 py-5">{formContent()}</div>}>
+                    {sidebarContent()}
+                  </Show>
                 </div>
               </div>
             </DialogBody>
-          ) : (
-            <DialogBody className="pt-0 space-y-4">
-              {formContent}
+          </Show>
+          <Show when={!showSidebar()}>
+            <DialogBody class="pt-0 space-y-4">
+              {formContent()}
             </DialogBody>
-          )}
+          </Show>
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
-              {t('common.cancel')}
+            <Button variant="outline" onClick={() => props.onOpenChange(false)} disabled={props.isSaving}>
+              {props.t('common.cancel')}
             </Button>
             <Button
               onClick={() => {
-                void onSave();
+                void props.onSave();
               }}
-              disabled={saveDisabled || isSaving || isMetadataPluginRunning}
+              disabled={saveDisabled() || props.isSaving || isMetadataPluginRunning()}
             >
-              {isSaving ? t('common.saving') : t('common.save')}
+              {props.isSaving ? props.t('common.saving') : props.t('common.save')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {rpcSelect ? (
-        <Dialog open={!!rpcSelect.request} onOpenChange={() => {}}>
-          <DialogContent className="max-w-4xl h-[75vh] flex flex-col">
-            <DialogHeader>
-              <DialogTitle>{rpcSelect.request?.title || '请选择元数据匹配项'}</DialogTitle>
-            </DialogHeader>
-            <DialogBody className="pt-0">
-              <div
-                className="space-y-3 h-full flex flex-col"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && rpcSelect.selectedIndex != null && (rpcSelect.remainingSeconds ?? 1) > 0) {
-                    e.preventDefault();
-                    void rpcSelect.onSubmit();
-                  }
-                }}
-              >
-                {rpcSelect.request?.message ? (
-                  <p className="text-sm text-muted-foreground">{rpcSelect.request.message}</p>
-                ) : null}
-                <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
-                  {(rpcSelect.request?.options || []).map((opt) => (
-                    <Button
-                      key={`${rpcSelect.request?.request_id}-${opt.index}`}
-                      type="button"
-                      variant={rpcSelect.selectedIndex === opt.index ? 'default' : 'outline'}
-                      className="w-full h-auto py-3 px-3 flex-col items-start gap-1 text-left whitespace-normal"
-                      onClick={() => rpcSelect.onSelectIndex(opt.index)}
-                    >
-                        <div className="flex w-full items-start gap-3">
-                          {opt.cover ? (
-                          <RawImage
-                            src={opt.cover}
-                            alt={opt.label || `候选 ${opt.index + 1}`}
-                            className="w-20 h-28 shrink-0 object-cover rounded border"
-                            loading="lazy"
-                          />
-                        ) : null}
-                          <div className="min-w-0 flex-1 text-left">
-                            <div className="font-medium whitespace-normal wrap-break-word">{opt.label || `候选 ${opt.index + 1}`}</div>
-                            {opt.description ? (
-                              <div className="text-xs text-muted-foreground whitespace-normal">{opt.description}</div>
-                            ) : null}
+      <Show when={props.rpcSelect}>
+        {(rpcSelect) => (
+          <Dialog open={!!rpcSelect().request} onOpenChange={() => {}}>
+            <DialogContent class="max-w-4xl h-[75vh] flex flex-col">
+              <DialogHeader>
+                <DialogTitle>{rpcSelect().request?.title || '请选择元数据匹配项'}</DialogTitle>
+              </DialogHeader>
+              <DialogBody class="pt-0">
+                <div
+                  class="space-y-3 h-full flex flex-col"
+                  onKeyDown={(e) => {
+                    const current = rpcSelect();
+                    if (e.key === 'Enter' && current.selectedIndex != null && (current.remainingSeconds ?? 1) > 0) {
+                      e.preventDefault();
+                      void current.onSubmit();
+                    }
+                  }}
+                >
+                  <Show when={rpcSelect().request?.message}>
+                    <p class="text-sm text-muted-foreground">{rpcSelect().request?.message}</p>
+                  </Show>
+                  <div class="flex-1 min-h-0 overflow-y-auto space-y-2">
+                    <For each={rpcSelect().request?.options || []}>
+                      {(opt) => (
+                        <Button
+                          type="button"
+                          variant={rpcSelect().selectedIndex === opt.index ? 'default' : 'outline'}
+                          class="w-full h-auto py-3 px-3 flex-col items-start gap-1 text-left whitespace-normal"
+                          onClick={() => rpcSelect().onSelectIndex(opt.index)}
+                        >
+                          <div class="flex w-full items-start gap-3">
+                            <Show when={opt.cover}>
+                              <RawImage
+                                src={opt.cover || ''}
+                                alt={opt.label || `候选 ${opt.index + 1}`}
+                                class="w-20 h-28 shrink-0 object-cover rounded border"
+                                loading="lazy"
+                              />
+                            </Show>
+                            <div class="min-w-0 flex-1 text-left">
+                              <div class="font-medium whitespace-normal wrap-break-word">{opt.label || `候选 ${opt.index + 1}`}</div>
+                              <Show when={opt.description}>
+                                <div class="text-xs text-muted-foreground whitespace-normal">{opt.description}</div>
+                              </Show>
+                            </div>
                           </div>
-                        </div>
+                        </Button>
+                      )}
+                    </For>
+                  </div>
+                  <p class="text-xs text-muted-foreground">
+                    如果长时间不选择，本次预览任务会超时失败。
+                    {rpcSelect().remainingSeconds != null ? ` 剩余 ${Math.max(0, rpcSelect().remainingSeconds!)} 秒。` : ''}
+                  </p>
+                  <div class="flex justify-end gap-2">
+                    <Button type="button" variant="outline" onClick={() => void rpcSelect().onAbort()}>
+                      放弃
                     </Button>
-                  ))}
+                    <Button
+                      type="button"
+                      disabled={rpcSelect().selectedIndex == null || (rpcSelect().remainingSeconds ?? 1) <= 0}
+                      onClick={() => void rpcSelect().onSubmit()}
+                    >
+                      选择并提交
+                    </Button>
+                  </div>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  如果长时间不选择，本次预览任务会超时失败。
-                  {rpcSelect.remainingSeconds != null ? ` 剩余 ${Math.max(0, rpcSelect.remainingSeconds)} 秒。` : ''}
-                </p>
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" onClick={() => void rpcSelect.onAbort()}>
-                    放弃
-                  </Button>
-                  <Button
-                    type="button"
-                    disabled={rpcSelect.selectedIndex == null || (rpcSelect.remainingSeconds ?? 1) <= 0}
-                    onClick={() => void rpcSelect.onSubmit()}
-                  >
-                    选择并提交
-                  </Button>
-                </div>
-              </div>
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+              </DialogBody>
+            </DialogContent>
+          </Dialog>
+        )}
+      </Show>
     </>
   );
 }

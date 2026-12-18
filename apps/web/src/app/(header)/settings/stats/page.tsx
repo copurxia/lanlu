@@ -1,9 +1,7 @@
-'use client';
-
-import { useEffect, useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
-import { useRouter } from 'next/navigation';
-import { BarChart3 } from 'lucide-react';
+import { createSignal, createTrackedEffect, For, Show } from 'solid-js';
+import { clientOnly } from '@solidjs/web';
+import { useNavigate } from '@solidjs/router';
+import { BarChart3 } from '@lucide/solid';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -18,27 +16,27 @@ import { SettingsPageWrapper } from '@/components/settings/SettingsPageWrapper';
 
 type CloudItem = { tag: string; display: string; count: number };
 
-const WordCloud = dynamic(
-  () => import('@/components/charts/WordCloud').then((m) => m.WordCloud),
-  {
-    ssr: false,
-    loading: () => <Skeleton className="h-[320px] w-full rounded-xl" />,
-  }
-);
+const WordCloud = clientOnly(() => import('@/components/charts/WordCloud'), {
+  export: 'WordCloud',
+  lazy: true,
+});
 
 export default function ServerInfoSettingsPage() {
-  const { t, language } = useLanguage();
-  const router = useRouter();
-  const { user, isAuthenticated } = useAuth();
-  const { serverInfo, refresh } = useServerInfo();
+  const langCtx = useLanguage();
+  const t = langCtx.t;
+  const navigate = useNavigate();
+  const auth = useAuth();
+  const serverCtx = useServerInfo();
 
-  const isAdmin = useMemo(() => isAuthenticated && user?.isAdmin === true, [isAuthenticated, user?.isAdmin]);
+  const isAdmin = () => auth.isAuthenticated && auth.user?.isAdmin === true;
 
-  const [cloudLoading, setCloudLoading] = useState(false);
-  const [cloudItems, setCloudItems] = useState<CloudItem[]>([]);
+  const [cloudLoading, setCloudLoading] = createSignal(false);
+  const [cloudItems, setCloudItems] = createSignal<CloudItem[]>([]);
 
-  useEffect(() => {
-    if (!isAuthenticated || !isAdmin) return;
+  createTrackedEffect(() => {
+    const admin = isAdmin();
+    const language = langCtx.language;
+    if (!admin) return;
     let cancelled = false;
 
     (async () => {
@@ -57,10 +55,10 @@ export default function ServerInfoSettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, isAuthenticated, language]);
+  });
 
   const actions = (
-    <Button variant="outline" onClick={refresh}>
+    <Button variant="outline" onClick={serverCtx.refresh}>
       {t('common.refresh')}
     </Button>
   );
@@ -69,74 +67,74 @@ export default function ServerInfoSettingsPage() {
     <SettingsPageWrapper
       title={t('settings.stats')}
       description={t('settings.statsDescription')}
-      icon={<BarChart3 className="w-5 h-5" />}
+      icon={<BarChart3 class="w-5 h-5" />}
       requireAuth
       requireAdmin
       actions={actions}
     >
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">{t('settings.statsSystem')}</CardTitle>
+        <CardHeader class="pb-2">
+          <CardTitle class="text-base">{t('settings.statsSystem')}</CardTitle>
         </CardHeader>
-        <CardContent className="pt-0">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">{t('settings.serverName')}</span>
-              <span className="truncate">{serverInfo?.name ?? '-'}</span>
+        <CardContent class="pt-0">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-muted-foreground">{t('settings.serverName')}</span>
+              <span class="truncate">{serverCtx.serverInfo?.name ?? '-'}</span>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">{t('settings.serverVersion')}</span>
-              <span className="truncate">{serverInfo?.version_desc ?? serverInfo?.version ?? '-'}</span>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-muted-foreground">{t('settings.serverVersion')}</span>
+              <span class="truncate">{serverCtx.serverInfo?.version_desc ?? serverCtx.serverInfo?.version ?? '-'}</span>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">{t('settings.serverArchives')}</span>
-              <span>{serverInfo?.total_archives ?? '-'}</span>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-muted-foreground">{t('settings.serverArchives')}</span>
+              <span>{serverCtx.serverInfo?.total_archives ?? '-'}</span>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">{t('settings.serverPagesRead')}</span>
-              <span>{serverInfo?.total_pages_read ?? '-'}</span>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-muted-foreground">{t('settings.serverPagesRead')}</span>
+              <span>{serverCtx.serverInfo?.total_pages_read ?? '-'}</span>
             </div>
-            <div className="flex items-center justify-between gap-3 sm:col-span-2">
-              <span className="text-muted-foreground">{t('settings.dbExtensions')}</span>
-              {!serverInfo?.db_extensions || serverInfo.db_extensions.length === 0 ? (
-                <span>-</span>
-              ) : (
-                <span className="flex flex-wrap justify-end gap-1.5">
-                  {serverInfo.db_extensions.map((ext) => (
-                    <Badge
-                      key={ext.name}
-                      variant={ext.enabled ? 'default' : 'outline'}
-                      title={ext.enabled && ext.version ? `${ext.name} ${ext.version}` : ext.name}
-                    >
-                      {ext.name}
-                    </Badge>
-                  ))}
+            <div class="flex items-center justify-between gap-3 sm:col-span-2">
+              <span class="text-muted-foreground">{t('settings.dbExtensions')}</span>
+              <Show when={(serverCtx.serverInfo?.db_extensions?.length ?? 0) > 0} fallback={<span>-</span>}>
+                <span class="flex flex-wrap justify-end gap-1.5">
+                  <For each={serverCtx.serverInfo?.db_extensions ?? []}>
+                    {(ext) => (
+                      <Badge
+                        variant={ext.enabled ? 'default' : 'outline'}
+                        title={ext.enabled && ext.version ? `${ext.name} ${ext.version}` : ext.name}
+                      >
+                        {ext.name}
+                      </Badge>
+                    )}
+                  </For>
                 </span>
-              )}
+              </Show>
             </div>
           </div>
-          {serverInfo?.motd ? (
-            <div className="mt-3 text-sm text-muted-foreground whitespace-pre-wrap">{serverInfo.motd}</div>
-          ) : null}
+          <Show when={serverCtx.serverInfo?.motd}>
+            <div class="mt-3 text-sm text-muted-foreground whitespace-pre-wrap">{serverCtx.serverInfo?.motd}</div>
+          </Show>
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">{t('settings.tagCloud')}</CardTitle>
+        <CardHeader class="pb-2">
+          <CardTitle class="text-base">{t('settings.tagCloud')}</CardTitle>
         </CardHeader>
-        <CardContent className="pt-0">
-          {cloudLoading ? (
-            <div className="py-8 text-center text-muted-foreground">{t('common.loading')}</div>
-          ) : cloudItems.length === 0 ? (
-            <div className="py-8 text-center text-muted-foreground">{t('settings.tagCloudEmpty')}</div>
+        <CardContent class="pt-0">
+          {cloudLoading() ? (
+            <div class="py-8 text-center text-muted-foreground">{t('common.loading')}</div>
+          ) : cloudItems().length === 0 ? (
+            <div class="py-8 text-center text-muted-foreground">{t('settings.tagCloudEmpty')}</div>
           ) : (
             <WordCloud
-              items={cloudItems.map((i) => ({ id: i.tag, text: i.display, weight: i.count, meta: i.tag }))}
-              onWordClick={(meta) => {
+              fallback={<Skeleton class="h-[320px] w-full rounded-xl" />}
+              items={cloudItems().map((i) => ({ id: i.tag, text: i.display, weight: i.count, meta: i.tag }))}
+              onWordClick={(meta: any) => {
                 const exactQuery = buildExactTagSearchQuery(String(meta || ''));
                 if (!exactQuery) return;
-                router.push(`/?q=${encodeURIComponent(exactQuery)}`);
+                navigate(`/?q=${encodeURIComponent(exactQuery)}`);
               }}
               ariaLabel={t('settings.tagCloud')}
             />

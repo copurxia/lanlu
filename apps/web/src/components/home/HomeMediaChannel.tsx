@@ -1,9 +1,5 @@
-'use client';
-
-import type { MouseEvent } from 'react';
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
-import { Check, Eye, Film, Heart, Square } from 'lucide-react';
+import { For, Show, createMemo, createSignal, createTrackedEffect, onSettled } from 'solid-js';
+import { Check, Eye, Film, Heart, Square } from '@lucide/solid';
 import { FeedPreviewPlaceholder } from '@/components/home/HomeFeedLoading';
 import { HomeMediaItemMenu } from '@/components/home/HomeMediaItemMenu';
 import { useArchivePreviewFeed } from '@/components/home/useArchivePreviewFeed';
@@ -219,91 +215,77 @@ function preloadChannelPreviewImage(src: string): Promise<void> {
   });
 }
 
-const ChannelPreviewTile = memo(function ChannelPreviewTile({
-  item,
-  onMeasure,
-  onVideoReady,
-  videoReady,
-  className,
-  style,
-}: {
+function ChannelPreviewTile(props: {
   item: ChannelPreviewItem;
   onMeasure: (cacheKey: string, aspectRatio: number) => void;
   onVideoReady: (id: string) => void;
   videoReady: boolean;
-  className?: string;
-  style?: React.CSSProperties;
+  class?: string;
+  style?: any;
 }) {
   return (
     <div
-      className={cn('channel-layout-tile relative flex h-full items-center justify-center overflow-hidden bg-muted', className)}
-      data-ready={item.mediaKind === 'video' ? String(videoReady || Boolean(item.posterSrc)) : 'true'}
-      style={style}
+      class={cn('channel-layout-tile relative flex h-full items-center justify-center overflow-hidden bg-muted', props.class)}
+      data-ready={props.item.mediaKind === 'video' ? String(props.videoReady || Boolean(props.item.posterSrc)) : 'true'}
+      style={props.style}
     >
-      {item.mediaKind === 'video' ? (
+      {props.item.mediaKind === 'video' ? (
         <>
-          {!videoReady && !item.posterSrc ? (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-muted/85 text-muted-foreground">
-              <Film className="h-8 w-8" />
+          {!props.videoReady && !props.item.posterSrc ? (
+            <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-muted/85 text-muted-foreground">
+              <Film class="h-8 w-8" />
             </div>
           ) : null}
           <video
-            src={item.src}
-            poster={item.posterSrc || undefined}
-            className="block h-full w-auto max-w-none"
+            src={props.item.src}
+            poster={props.item.posterSrc || undefined}
+            class="block h-full w-auto max-w-none"
             muted
             loop
-            playsInline
+            playsinline
             preload="metadata"
             onLoadedMetadata={(event) => {
               const video = event.currentTarget;
               const naturalWidth = video.videoWidth;
               const naturalHeight = video.videoHeight;
               if (!naturalWidth || !naturalHeight) return;
-              onMeasure(item.measurementKey, naturalWidth / naturalHeight);
+              props.onMeasure(props.item.measurementKey, naturalWidth / naturalHeight);
             }}
             onLoadedData={() => {
-              onVideoReady(item.id);
+              props.onVideoReady(props.item.id);
             }}
           />
         </>
       ) : (
         <>
           <MemoizedImage
-            src={item.src}
-            alt={item.alt}
-            className="block h-full w-auto max-w-none"
+            src={props.item.src}
+            alt={props.item.alt}
+            class="block h-full w-auto max-w-none"
             decoding="async"
             fetchPriority="low"
             loading="lazy"
             draggable={false}
-            onLoad={(event) => {
+            onLoad={(event: Event & { currentTarget: HTMLImageElement }) => {
               const image = event.currentTarget;
               const naturalWidth = image.naturalWidth || image.width;
               const naturalHeight = image.naturalHeight || image.height;
               if (!naturalWidth || !naturalHeight) return;
-              onMeasure(item.measurementKey, naturalWidth / naturalHeight);
+              props.onMeasure(props.item.measurementKey, naturalWidth / naturalHeight);
             }}
           />
-          {item.mediaKind === 'video-poster' ? (
-            <div className="pointer-events-none absolute right-3 top-3 rounded-full bg-black/55 p-2 text-white shadow-xs backdrop-blur-xs">
-              <Film className="h-4 w-4" />
+          {props.item.mediaKind === 'video-poster' ? (
+            <div class="pointer-events-none absolute right-3 top-3 rounded-full bg-black/55 p-2 text-white shadow-xs backdrop-blur-xs">
+              <Film class="h-4 w-4" />
             </div>
           ) : null}
         </>
       )}
     </div>
   );
-});
+}
 
-const ChannelPreviewMedia = memo(function ChannelPreviewMedia({
-  contentWidth,
-  emptyLabel,
-  items,
-  loading,
-  onMeasure,
-  placeholderVisible,
-}: {
+function ChannelPreviewMedia(props: {
   contentWidth: number;
   emptyLabel: string;
   items: ChannelPreviewItem[];
@@ -311,19 +293,20 @@ const ChannelPreviewMedia = memo(function ChannelPreviewMedia({
   onMeasure: (cacheKey: string, aspectRatio: number) => void;
   placeholderVisible: boolean;
 }) {
-  const [videoReadyMap, setVideoReadyMap] = useState<Record<string, boolean>>({});
-  const itemIdsKey = useMemo(() => items.map((item) => item.id).join('|'), [items]);
+  const [videoReadyMap, setVideoReadyMap] = createSignal<Record<string, boolean>>({});
+  const itemIdsKey = createMemo(() => props.items.map((item) => item.id).join('|'));
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    itemIdsKey();
     setVideoReadyMap({});
-  }, [itemIdsKey]);
+  });
 
-  const effectiveWidth = Math.max(contentWidth, 320);
-  const layout = useMemo<ReturnType<typeof computeChannelPreviewLayout<ChannelPreviewItem & ChannelPreviewLayoutItem>>>(() => (
-    computeChannelPreviewLayout(items, effectiveWidth)
-  ), [effectiveWidth, items]);
+  const effectiveWidth = createMemo(() => Math.max(props.contentWidth, 320));
+  const layout = createMemo(() => (
+    computeChannelPreviewLayout<ChannelPreviewItem & ChannelPreviewLayoutItem>(props.items, effectiveWidth())
+  ));
 
-  const handleVideoReady = useCallback((id: string) => {
+  const handleVideoReady = (id: string) => {
     setVideoReadyMap((current) => {
       if (current[id]) return current;
       return {
@@ -331,189 +314,202 @@ const ChannelPreviewMedia = memo(function ChannelPreviewMedia({
         [id]: true,
       };
     });
-  }, []);
+  };
 
-  if (placeholderVisible) {
-    return <FeedPreviewPlaceholder className="aspect-16/10 w-full rounded-none" />;
-  }
-
-  return (
-    <div className="channel-layout-shell feed-media-fade w-full">
-      {items.length === 0 ? (
-        <div className="flex aspect-16/10 w-full items-center justify-center bg-muted px-4 text-center text-sm text-muted-foreground">
-          {loading ? <Spinner size="sm" /> : emptyLabel}
+  const renderLayout = () => {
+    if (props.items.length === 0) {
+      return (
+        <div class="flex aspect-16/10 w-full items-center justify-center bg-muted px-4 text-center text-sm text-muted-foreground">
+          {props.loading ? <Spinner size="sm" /> : props.emptyLabel}
         </div>
-      ) : layout.kind === 'single' ? (
+      );
+    }
+
+    const currentLayout = layout();
+    if (currentLayout.kind === 'single') {
+      return (
         <div
-          className="channel-layout-single flex w-full items-center justify-center overflow-hidden bg-muted"
+          class="channel-layout-single flex w-full items-center justify-center overflow-hidden bg-muted"
           style={{
-            height: `${layout.heroHeight}px`,
+            height: `${currentLayout.heroHeight}px`,
           }}
         >
           <ChannelPreviewTile
-            item={layout.hero}
-            onMeasure={onMeasure}
+            item={currentLayout.hero}
+            onMeasure={props.onMeasure}
             onVideoReady={handleVideoReady}
-            videoReady={Boolean(videoReadyMap[layout.hero.id])}
+            videoReady={Boolean(videoReadyMap()[currentLayout.hero.id])}
             style={{ width: '100%' }}
           />
         </div>
-      ) : layout.kind === 'rows' ? (
-        <div className="channel-layout-stack flex max-h-[460px] w-full flex-col gap-px overflow-hidden bg-border">
-          {layout.rows.map((row, rowIndex) => (
-            <div
-              key={`row-${rowIndex}`}
-              className="channel-layout-row flex gap-px"
-              style={{
-                height: `${row.height}px`,
-              }}
-            >
-              {row.items.map((item) => (
-                <ChannelPreviewTile
-                  key={item.id}
-                  item={item}
-                  className="shrink-0"
-                  onMeasure={onMeasure}
-                  onVideoReady={handleVideoReady}
-                  videoReady={Boolean(videoReadyMap[item.id])}
-                  style={{ width: `${item.width}px` }}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : layout.kind === 'hero-side' ? (
-        <div
-          className="channel-layout-split grid max-h-[460px] w-full gap-px overflow-hidden bg-border"
-          style={{
-            gridTemplateColumns: `${layout.heroWidth}px ${Math.max(0, effectiveWidth - layout.heroWidth - 1)}px`,
-            height: `${layout.totalHeight}px`,
-          }}
-        >
-          <ChannelPreviewTile
-            item={layout.hero}
-            onMeasure={onMeasure}
-            onVideoReady={handleVideoReady}
-            videoReady={Boolean(videoReadyMap[layout.hero.id])}
-            style={{ width: `${layout.heroWidth}px` }}
-          />
-          <div className="channel-layout-stack flex flex-col gap-px overflow-hidden">
-            {layout.rows.map((row, rowIndex) => (
+      );
+    }
+
+    if (currentLayout.kind === 'rows') {
+      return (
+        <div class="channel-layout-stack flex max-h-[460px] w-full flex-col gap-px overflow-hidden bg-border">
+          <For each={currentLayout.rows}>
+            {(row) => (
               <div
-                key={`side-row-${rowIndex}`}
-                className="channel-layout-row flex gap-px"
+                class="channel-layout-row flex gap-px"
                 style={{
                   height: `${row.height}px`,
                 }}
               >
-                {row.items.map((item) => (
-                  <ChannelPreviewTile
-                    key={item.id}
-                    item={item}
-                    className="shrink-0"
-                    onMeasure={onMeasure}
-                    onVideoReady={handleVideoReady}
-                    videoReady={Boolean(videoReadyMap[item.id])}
-                    style={{ width: `${item.width}px` }}
-                  />
-                ))}
+                <For each={row.items}>
+                  {(item) => (
+                    <ChannelPreviewTile
+                      item={item}
+                      class="shrink-0"
+                      onMeasure={props.onMeasure}
+                      onVideoReady={handleVideoReady}
+                      videoReady={Boolean(videoReadyMap()[item.id])}
+                      style={{ width: `${item.width}px` }}
+                    />
+                  )}
+                </For>
               </div>
-            ))}
+            )}
+          </For>
+        </div>
+      );
+    }
+
+    if (currentLayout.kind === 'hero-side') {
+      return (
+        <div
+          class="channel-layout-split grid max-h-[460px] w-full gap-px overflow-hidden bg-border"
+          style={{
+            'grid-template-columns': `${currentLayout.heroWidth}px ${Math.max(0, effectiveWidth() - currentLayout.heroWidth - 1)}px`,
+            height: `${currentLayout.totalHeight}px`,
+          }}
+        >
+          <ChannelPreviewTile
+            item={currentLayout.hero}
+            onMeasure={props.onMeasure}
+            onVideoReady={handleVideoReady}
+            videoReady={Boolean(videoReadyMap()[currentLayout.hero.id])}
+            style={{ width: `${currentLayout.heroWidth}px` }}
+          />
+          <div class="channel-layout-stack flex flex-col gap-px overflow-hidden">
+            <For each={currentLayout.rows}>
+              {(row) => (
+                <div
+                  class="channel-layout-row flex gap-px"
+                  style={{
+                    height: `${row.height}px`,
+                  }}
+                >
+                  <For each={row.items}>
+                    {(item) => (
+                      <ChannelPreviewTile
+                        item={item}
+                        class="shrink-0"
+                        onMeasure={props.onMeasure}
+                        onVideoReady={handleVideoReady}
+                        videoReady={Boolean(videoReadyMap()[item.id])}
+                        style={{ width: `${item.width}px` }}
+                      />
+                    )}
+                  </For>
+                </div>
+              )}
+            </For>
           </div>
         </div>
-      ) : (
-        <div className="channel-layout-stack flex max-h-[460px] w-full flex-col gap-px overflow-hidden bg-border">
-          <div
-            className="channel-layout-single flex"
-            style={{
-              height: `${layout.heroHeight}px`,
-            }}
-          >
-            <ChannelPreviewTile
-              item={layout.hero}
-              onMeasure={onMeasure}
-              onVideoReady={handleVideoReady}
-              videoReady={Boolean(videoReadyMap[layout.hero.id])}
-              style={{ width: '100%' }}
-            />
-          </div>
-          {layout.rows.map((row, rowIndex) => (
+      );
+    }
+
+    return (
+      <div class="channel-layout-stack flex max-h-[460px] w-full flex-col gap-px overflow-hidden bg-border">
+        <div
+          class="channel-layout-single flex"
+          style={{
+            height: `${currentLayout.heroHeight}px`,
+          }}
+        >
+          <ChannelPreviewTile
+            item={currentLayout.hero}
+            onMeasure={props.onMeasure}
+            onVideoReady={handleVideoReady}
+            videoReady={Boolean(videoReadyMap()[currentLayout.hero.id])}
+            style={{ width: '100%' }}
+          />
+        </div>
+        <For each={currentLayout.rows}>
+          {(row) => (
             <div
-              key={`row-${rowIndex}`}
-              className="channel-layout-row flex gap-px"
+              class="channel-layout-row flex gap-px"
               style={{
                 height: `${row.height}px`,
               }}
             >
-              {row.items.map((item) => (
-                <ChannelPreviewTile
-                  key={item.id}
-                  item={item}
-                  className="shrink-0"
-                  onMeasure={onMeasure}
-                  onVideoReady={handleVideoReady}
-                  videoReady={Boolean(videoReadyMap[item.id])}
-                  style={{ width: `${item.width}px` }}
-                />
-              ))}
+              <For each={row.items}>
+                {(item) => (
+                  <ChannelPreviewTile
+                    item={item}
+                    class="shrink-0"
+                    onMeasure={props.onMeasure}
+                    onVideoReady={handleVideoReady}
+                    videoReady={Boolean(videoReadyMap()[item.id])}
+                    style={{ width: `${item.width}px` }}
+                  />
+                )}
+              </For>
             </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-});
+          )}
+        </For>
+      </div>
+    );
+  };
 
-function HomeMediaChannelCard({
-  description,
-  detailPath,
-  id,
-  isFavorite,
-  isNew = false,
-  progress,
-  rawTags,
-  readerTargetId,
-  previewArchiveId,
-  contentMeta,
-  contentWidth,
-  selectionMode,
-  selected,
-  thumbnailAssetId,
-  title,
-  type,
-  onToggleSelected,
-  onRequestEnterSelection,
-}: HomeMediaChannelCardProps) {
+  return (
+    <Show
+      when={!props.placeholderVisible}
+      fallback={<FeedPreviewPlaceholder class="aspect-16/10 w-full rounded-none" />}
+    >
+      <div class="channel-layout-shell feed-media-fade w-full">
+        {renderLayout()}
+      </div>
+    </Show>
+  );
+}
+
+function HomeMediaChannelCard(props: HomeMediaChannelCardProps) {
   const { t } = useLanguage();
-  const [previewLayoutVersion, setPreviewLayoutVersion] = useState(0);
-  const [contentExpanded, setContentExpanded] = useState(false);
-  const [previewGateOpen, setPreviewGateOpen] = useState(false);
-  const layoutFlushFrameRef = useRef<number | null>(null);
+  const [previewLayoutVersion, setPreviewLayoutVersion] = createSignal(0);
+  const [contentExpanded, setContentExpanded] = createSignal(false);
+  const [previewGateOpen, setPreviewGateOpen] = createSignal(false);
+  let layoutFlushFrame: number | null = null;
   const {
     items: previewSources,
     loading: previewLoading,
     ready: previewReady,
     targetRef: previewRef,
   } = useArchivePreviewFeed<ChannelPreviewSource, HTMLButtonElement>({
-    archiveId: previewArchiveId,
+    get archiveId() {
+      return props.previewArchiveId;
+    },
     eager: false,
-    enabled: Boolean(previewArchiveId),
+    get enabled() {
+      return Boolean(props.previewArchiveId);
+    },
     loaderKey: 'channel-preview',
     loadItems: loadChannelPreviewSources,
     rootMargin: CHANNEL_PREVIEW_INTERSECTION_MARGIN,
   });
-  const previewGateSignature = useMemo(() => (
-    previewSources
+  const previewGateSignature = createMemo(() => (
+    previewSources()
       .map((item) => `${item.id}:${item.mediaKind}:${item.src}:${item.posterSrc || ''}`)
       .join('|')
-  ), [previewSources]);
-  const previewWarmupSources = useMemo(() => (
-    previewSources
+  ));
+  const previewWarmupSources = createMemo(() => (
+    previewSources()
       .filter((item) => item.mediaKind !== 'video')
       .map((item) => item.src)
-  ), [previewSources]);
+  ));
 
-  const handleMeasurePreview = useCallback((cacheKey: string, aspectRatio: number) => {
+  const handleMeasurePreview = (cacheKey: string, aspectRatio: number) => {
     const normalized = Number.isFinite(aspectRatio) && aspectRatio > 0
       ? aspectRatio
       : DEFAULT_CHANNEL_ASPECT_RATIO;
@@ -521,31 +517,36 @@ function HomeMediaChannelCard({
     const current = channelPreviewAspectRatioCache.get(cacheKey) ?? DEFAULT_CHANNEL_ASPECT_RATIO;
     if (Math.abs(current - normalized) < 0.01) return;
     channelPreviewAspectRatioCache.set(cacheKey, normalized);
-    if (layoutFlushFrameRef.current != null) return;
-    layoutFlushFrameRef.current = window.requestAnimationFrame(() => {
-      layoutFlushFrameRef.current = null;
+    if (layoutFlushFrame != null) return;
+    layoutFlushFrame = window.requestAnimationFrame(() => {
+      layoutFlushFrame = null;
       setPreviewLayoutVersion((value) => value + 1);
     });
-  }, []);
+  };
 
-  useEffect(() => {
+  onSettled(() => {
     return () => {
-      if (layoutFlushFrameRef.current == null) return;
-      window.cancelAnimationFrame(layoutFlushFrameRef.current);
+      if (layoutFlushFrame == null) return;
+      window.cancelAnimationFrame(layoutFlushFrame);
     };
-  }, []);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    void [props.previewArchiveId, previewGateSignature()];
     setPreviewGateOpen(false);
-  }, [previewArchiveId, previewGateSignature]);
+  });
 
-  useEffect(() => {
+  createTrackedEffect(() => {
     let cancelled = false;
-    if (!previewReady) return () => {
-      cancelled = true;
-    };
+    const ready = previewReady();
+    const warmupSources = previewWarmupSources();
+    if (!ready) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
-    if (previewWarmupSources.length === 0) {
+    if (warmupSources.length === 0) {
       setPreviewGateOpen(true);
       return () => {
         cancelled = true;
@@ -556,13 +557,11 @@ function HomeMediaChannelCard({
     const openGate = () => {
       if (cancelled || gateOpened) return;
       gateOpened = true;
-      startTransition(() => {
-        setPreviewGateOpen(true);
-      });
+      setPreviewGateOpen(true);
     };
 
     const timeoutId = window.setTimeout(openGate, CHANNEL_PREVIEW_INSERT_TIMEOUT_MS);
-    const preloadTasks = previewWarmupSources.map((src) => preloadChannelPreviewImage(src));
+    const preloadTasks = warmupSources.map((src) => preloadChannelPreviewImage(src));
 
     void Promise.all(preloadTasks)
       .then(openGate)
@@ -575,124 +574,115 @@ function HomeMediaChannelCard({
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [previewReady, previewWarmupSources]);
+  });
 
   return (
     <HomeMediaItemMenu
-      id={id}
-      type={type}
-      title={title}
-      description={description}
-      tags={rawTags}
-      thumbnailAssetId={thumbnailAssetId}
-      readerTargetId={readerTargetId}
-      isFavorite={isFavorite}
-      isNew={isNew}
-      progress={progress}
+      id={props.id}
+      type={props.type}
+      title={props.title}
+      description={props.description}
+      tags={props.rawTags}
+      thumbnailAssetId={props.thumbnailAssetId}
+      readerTargetId={props.readerTargetId}
+      isFavorite={props.isFavorite}
+      isNew={props.isNew ?? false}
+      progress={props.progress}
       selectable
-      selectionMode={selectionMode}
-      selected={selected}
-      onToggleSelect={onToggleSelected}
-      onRequestEnterSelection={onRequestEnterSelection}
-    >
-      {({
-        displayDescription,
-        displayTags,
-        displayTitle,
-        favoriteLoading,
-        handleContextMenu,
-        handleContextMenuCapture,
-        isFavorite: nextIsFavorite,
-        navigateToReader,
-        toggleFavorite,
-        toggleSelected,
-      }) => {
-        const author = extractAuthor(displayTags, type === 'archive' ? t('home.unknownArtist') : t('tankoubon.collection'));
-        const tags = buildChannelTags(displayTags);
-        const contentText = [displayTitle.trim(), displayDescription.trim()].filter(Boolean).join('\n\n');
-        const canToggleContent = contentText.length > 180 || contentText.includes('\n');
-        const previewItems: ChannelPreviewItem[] = previewArchiveId
-          ? previewSources.map((item, index) => {
-              const measurementKey = getChannelPreviewAspectRatioCacheKey(previewArchiveId, item.pageKey);
-              return {
-                alt: item.label || `${displayTitle || author} ${index + 1}`,
-                aspectRatio: channelPreviewAspectRatioCache.get(measurementKey) || DEFAULT_CHANNEL_ASPECT_RATIO,
-                id: item.id,
-                mediaKind: item.mediaKind,
-                measurementKey,
-                posterSrc: item.posterSrc,
-                src: item.src,
-              };
-            })
-          : [];
-        const visiblePreviewItems = previewGateOpen ? previewItems : [];
-        const showPreviewPlaceholder = Boolean(previewArchiveId) && (!previewReady || (previewItems.length > 0 && !previewGateOpen));
-
-        void previewLayoutVersion;
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      onToggleSelect={props.onToggleSelected}
+      onRequestEnterSelection={props.onRequestEnterSelection}
+      children={(state) => {
+        const author = () => extractAuthor(state.displayTags, props.type === 'archive' ? t('home.unknownArtist') : t('tankoubon.collection'));
+        const tags = () => buildChannelTags(state.displayTags);
+        const contentText = () => [state.displayTitle.trim(), state.displayDescription.trim()].filter(Boolean).join('\n\n');
+        const canToggleContent = () => {
+          const text = contentText();
+          return text.length > 180 || text.includes('\n');
+        };
+        const previewItems = (): ChannelPreviewItem[] => {
+          previewLayoutVersion();
+          const archiveId = props.previewArchiveId;
+          if (!archiveId) return [];
+          return previewSources().map((item, index) => {
+            const measurementKey = getChannelPreviewAspectRatioCacheKey(archiveId, item.pageKey);
+            return {
+              alt: item.label || `${state.displayTitle || author()} ${index + 1}`,
+              aspectRatio: channelPreviewAspectRatioCache.get(measurementKey) || DEFAULT_CHANNEL_ASPECT_RATIO,
+              id: item.id,
+              mediaKind: item.mediaKind,
+              measurementKey,
+              posterSrc: item.posterSrc,
+              src: item.src,
+            };
+          });
+        };
+        const visiblePreviewItems = () => previewGateOpen() ? previewItems() : [];
+        const showPreviewPlaceholder = () => Boolean(props.previewArchiveId) && (!previewReady() || (previewItems().length > 0 && !previewGateOpen()));
 
         return (
           <article
-            className={cn('feed-card-enter px-1 py-2', selected && 'rounded-3xl bg-primary/6 dark:bg-primary/10')}
-            onContextMenuCapture={handleContextMenuCapture}
-            onContextMenu={handleContextMenu}
+            class={cn('feed-card-enter px-1 py-2', props.selected && 'rounded-3xl bg-primary/6 dark:bg-primary/10')}
+            onContextMenu={state.handleContextMenu}
           >
-            <div className="flex items-end gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                {getAuthorInitial(author)}
+            <div class="flex items-end gap-3">
+              <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-semibold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                {getAuthorInitial(author())}
               </div>
 
-              <div className="min-w-0 flex-1">
+              <div class="min-w-0 flex-1">
                 <div
-                  className={cn(
+                  class={cn(
                     'group relative w-full overflow-hidden rounded-[1.75rem] rounded-bl-md border border-border/70 bg-card/95 text-card-foreground shadow-[0_16px_40px_hsl(var(--foreground)/0.08)] backdrop-blur-sm transition-[background-color,border-color,box-shadow] duration-200 dark:bg-card/88 dark:shadow-[0_20px_48px_hsl(220_40%_2%/0.35)]',
-                    selected && 'ring-2 ring-primary/30'
+                    props.selected && 'ring-2 ring-primary/30'
                   )}
                 >
-                  <div className="pointer-events-none absolute right-3 top-3 z-10 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                    <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-border/60 bg-background/88 px-2 py-1 text-foreground shadow-[0_10px_28px_hsl(var(--foreground)/0.12)] backdrop-blur-md dark:bg-background/78 dark:shadow-[0_14px_30px_hsl(220_40%_2%/0.42)]">
+                  <div class="pointer-events-none absolute right-3 top-3 z-10 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                    <div class="pointer-events-auto flex items-center gap-2 rounded-full border border-border/60 bg-background/88 px-2 py-1 text-foreground shadow-[0_10px_28px_hsl(var(--foreground)/0.12)] backdrop-blur-md dark:bg-background/78 dark:shadow-[0_14px_30px_hsl(220_40%_2%/0.42)]">
                       <Button
                         asChild
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-accent-foreground"
+                        class="h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-accent-foreground"
                         title={t('archive.details')}
                       >
-                        <Link href={detailPath} prefetch={false} onClick={(event) => event.stopPropagation()}>
-                          <Eye className="h-4 w-4" />
-                        </Link>
+                        <a href={props.detailPath} onClick={(event: MouseEvent) => event.stopPropagation()}>
+                          <Eye class="h-4 w-4" />
+                        </a>
                       </Button>
 
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className={cn(
+                        class={cn(
                           'h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-accent-foreground',
-                          nextIsFavorite && 'text-red-500'
+                          state.isFavorite && 'text-red-500'
                         )}
-                        title={nextIsFavorite ? t('common.unfavorite') : t('common.favorite')}
-                        disabled={favoriteLoading}
-                        onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                        title={state.isFavorite ? t('common.unfavorite') : t('common.favorite')}
+                        disabled={state.favoriteLoading}
+                        onClick={(event: MouseEvent) => {
                           event.stopPropagation();
-                          void toggleFavorite();
+                          void state.toggleFavorite();
                         }}
                       >
-                        {favoriteLoading ? <Spinner size="sm" /> : <Heart className={cn('h-4 w-4', nextIsFavorite && 'fill-current')} />}
+                        {state.favoriteLoading ? <Spinner size="sm" /> : <Heart class={cn('h-4 w-4', state.isFavorite && 'fill-current')} />}
                       </Button>
 
                       <Button
                         type="button"
-                        variant={selected ? 'default' : 'ghost'}
+                        variant={props.selected ? 'default' : 'ghost'}
                         size="icon"
-                        className="h-8 w-8 rounded-full"
-                        aria-label={selected ? t('home.unselectItem') : t('home.selectItem')}
-                        title={selected ? t('home.unselectItem') : t('home.selectItem')}
-                        onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                        class="h-8 w-8 rounded-full"
+                        aria-label={props.selected ? t('home.unselectItem') : t('home.selectItem')}
+                        title={props.selected ? t('home.unselectItem') : t('home.selectItem')}
+                        onClick={(event: MouseEvent) => {
                           event.stopPropagation();
-                          toggleSelected(!selected);
+                          state.toggleSelected(!props.selected);
                         }}
                       >
-                        {selected ? <Check className="h-4 w-4" /> : <Square className="h-4 w-4" />}
+                        {props.selected ? <Check class="h-4 w-4" /> : <Square class="h-4 w-4" />}
                       </Button>
                     </div>
                   </div>
@@ -700,72 +690,72 @@ function HomeMediaChannelCard({
                   <button
                     type="button"
                     ref={previewRef}
-                    className="block w-full overflow-hidden text-left transition-[opacity,filter] duration-200 hover:opacity-95"
+                    class="block w-full overflow-hidden text-left transition-[opacity,filter] duration-200 hover:opacity-95"
                     onClick={() => {
-                      if (selectionMode) {
-                        toggleSelected(!selected);
+                      if (props.selectionMode) {
+                        state.toggleSelected(!props.selected);
                         return;
                       }
-                      navigateToReader();
+                      state.navigateToReader();
                     }}
                   >
                     <ChannelPreviewMedia
-                      contentWidth={contentWidth}
-                      items={visiblePreviewItems}
-                      loading={previewLoading}
-                      emptyLabel={displayTitle || author}
+                      contentWidth={props.contentWidth}
+                      items={visiblePreviewItems()}
+                      loading={previewLoading()}
+                      emptyLabel={state.displayTitle || author()}
                       onMeasure={handleMeasurePreview}
-                      placeholderVisible={showPreviewPlaceholder}
+                      placeholderVisible={showPreviewPlaceholder()}
                     />
                   </button>
 
-                  <div className="space-y-3 px-4 py-3 sm:px-5">
-                    {contentText ? (
+                  <div class="space-y-3 px-4 py-3 sm:px-5">
+                    {contentText() ? (
                       <div>
                         <div
-                          className={cn(
+                          class={cn(
                             'whitespace-pre-wrap wrap-break-word text-[15px] leading-6 text-card-foreground',
-                            !contentExpanded && canToggleContent && 'line-clamp-5'
+                            !contentExpanded() && canToggleContent() && 'line-clamp-5'
                           )}
                         >
-                          {contentText}
+                          {contentText()}
                         </div>
-                        {canToggleContent ? (
+                        {canToggleContent() ? (
                           <button
                             type="button"
-                            className="mt-2 text-sm font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+                            class="mt-2 text-sm font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
                             onClick={(event) => {
                               event.stopPropagation();
                               setContentExpanded((current) => !current);
                             }}
                           >
-                            {contentExpanded ? t('common.collapse') : t('common.expand')}
+                            {contentExpanded() ? t('common.collapse') : t('common.expand')}
                           </button>
                         ) : null}
                       </div>
                     ) : null}
 
-                    {tags.length > 0 ? (
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                        {tags.map((tag) => {
-                          const exactQuery = buildExactTagSearchQuery(tag.canonical);
-                          const href = exactQuery ? `/?q=${encodeURIComponent(exactQuery)}` : '/';
-                          return (
-                            <Link
-                              key={`${id}-${tag.canonical}`}
-                              href={href}
-                              prefetch={false}
-                              className="font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
-                            >
-                              {tag.label}
-                            </Link>
-                          );
-                        })}
+                    {tags().length > 0 ? (
+                      <div class="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                        <For each={tags()}>
+                          {(tag) => {
+                            const exactQuery = buildExactTagSearchQuery(tag.canonical);
+                            const href = exactQuery ? `/?q=${encodeURIComponent(exactQuery)}` : '/';
+                            return (
+                              <a
+                                href={href}
+                                class="font-medium text-sky-600 transition-colors hover:text-sky-500 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+                              >
+                                {tag.label}
+                              </a>
+                            );
+                          }}
+                        </For>
                       </div>
                     ) : null}
 
-                    <div className="flex justify-end">
-                      <span className="text-xs text-muted-foreground">{contentMeta}</span>
+                    <div class="flex justify-end">
+                      <span class="text-xs text-muted-foreground">{props.contentMeta}</span>
                     </div>
                   </div>
                 </div>
@@ -774,18 +764,11 @@ function HomeMediaChannelCard({
           </article>
         );
       }}
-    </HomeMediaItemMenu>
+    />
   );
 }
 
-const HomeArchiveChannelRow = memo(function HomeArchiveChannelRow({
-  archive,
-  contentWidth,
-  selectionMode,
-  selected,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-}: {
+function HomeArchiveChannelRow(props: {
   archive: Archive;
   contentWidth: number;
   selectionMode: boolean;
@@ -794,41 +777,34 @@ const HomeArchiveChannelRow = memo(function HomeArchiveChannelRow({
   onToggleArchiveSelect: (id: string, selected: boolean) => void;
 }) {
   const { t } = useLanguage();
-  const contentMeta = `${t('archive.pages').replace('{count}', String(archive.pagecount))}${archive.progress > 0 && archive.pagecount > 0 ? ` · ${Math.round((archive.progress / archive.pagecount) * 100)}% ${t('common.read')}` : ''}`;
-  const coverAssetId = getArchiveAssetId(archive, 'cover');
+  const contentMeta = () => `${t('archive.pages').replace('{count}', String(props.archive.pagecount))}${props.archive.progress > 0 && props.archive.pagecount > 0 ? ` · ${Math.round((props.archive.progress / props.archive.pagecount) * 100)}% ${t('common.read')}` : ''}`;
+  const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
 
   return (
     <HomeMediaChannelCard
-      id={archive.arcid}
+      id={props.archive.arcid}
       type="archive"
-      title={archive.title}
-      description={archive.description}
-      rawTags={archive.tags}
-      detailPath={`/archive?id=${archive.arcid}`}
-      readerTargetId={archive.arcid}
-      previewArchiveId={archive.arcid}
-      contentMeta={contentMeta}
-      contentWidth={contentWidth}
-      selectionMode={selectionMode}
-      selected={selected}
-      isFavorite={Boolean(archive.isfavorite)}
-      isNew={archive.isnew}
-      progress={archive.progress}
-      thumbnailAssetId={coverAssetId}
-      onToggleSelected={(nextSelected) => onToggleArchiveSelect(archive.arcid, nextSelected)}
-      onRequestEnterSelection={onRequestEnterSelection}
+      title={props.archive.title}
+      description={props.archive.description}
+      rawTags={props.archive.tags}
+      detailPath={`/archive?id=${props.archive.arcid}`}
+      readerTargetId={props.archive.arcid}
+      previewArchiveId={props.archive.arcid}
+      contentMeta={contentMeta()}
+      contentWidth={props.contentWidth}
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      isFavorite={Boolean(props.archive.isfavorite)}
+      isNew={props.archive.isnew}
+      progress={props.archive.progress}
+      thumbnailAssetId={coverAssetId()}
+      onToggleSelected={(nextSelected) => props.onToggleArchiveSelect(props.archive.arcid, nextSelected)}
+      onRequestEnterSelection={props.onRequestEnterSelection}
     />
   );
-});
+}
 
-const HomeTankoubonChannelRow = memo(function HomeTankoubonChannelRow({
-  tankoubon,
-  contentWidth,
-  selectionMode,
-  selected,
-  onRequestEnterSelection,
-  onToggleTankoubonSelect,
-}: {
+function HomeTankoubonChannelRow(props: {
   tankoubon: Tankoubon;
   contentWidth: number;
   selectionMode: boolean;
@@ -837,49 +813,42 @@ const HomeTankoubonChannelRow = memo(function HomeTankoubonChannelRow({
   onToggleTankoubonSelect: (id: string, selected: boolean) => void;
 }) {
   const { t } = useLanguage();
-  const firstArchiveId = typeof tankoubon.children?.[0] === 'string' ? tankoubon.children[0] : '';
-  const pageCount = typeof tankoubon.pagecount === 'number' ? tankoubon.pagecount : 0;
-  const archiveCount = typeof tankoubon.archive_count === 'number' ? tankoubon.archive_count : 0;
-  const coverAssetId = getCoverAssetId(tankoubon);
+  const firstArchiveId = () => typeof props.tankoubon.children?.[0] === 'string' ? props.tankoubon.children[0] : '';
+  const pageCount = () => typeof props.tankoubon.pagecount === 'number' ? props.tankoubon.pagecount : 0;
+  const archiveCount = () => typeof props.tankoubon.archive_count === 'number' ? props.tankoubon.archive_count : 0;
+  const coverAssetId = () => getCoverAssetId(props.tankoubon);
+  const contentMeta = () => `${archiveCount()} ${t('tankoubon.archives')} · ${t('tankoubon.totalPages').replace('{count}', String(pageCount()))}`;
 
   return (
     <HomeMediaChannelCard
-      id={tankoubon.tankoubon_id}
+      id={props.tankoubon.tankoubon_id}
       type="tankoubon"
-      title={tankoubon.title}
-      description={tankoubon.description}
-      rawTags={tankoubon.tags}
-      detailPath={`/tankoubon?id=${tankoubon.tankoubon_id}`}
-      readerTargetId={firstArchiveId || undefined}
-      previewArchiveId={firstArchiveId || undefined}
-      contentMeta={`${archiveCount} ${t('tankoubon.archives')} · ${t('tankoubon.totalPages').replace('{count}', String(pageCount))}`}
-      contentWidth={contentWidth}
-      selectionMode={selectionMode}
-      selected={selected}
-      isFavorite={Boolean(tankoubon.isfavorite)}
-      isNew={Boolean(tankoubon.isnew)}
-      thumbnailAssetId={coverAssetId}
-      onToggleSelected={(nextSelected) => onToggleTankoubonSelect(tankoubon.tankoubon_id, nextSelected)}
-      onRequestEnterSelection={onRequestEnterSelection}
+      title={props.tankoubon.title}
+      description={props.tankoubon.description}
+      rawTags={props.tankoubon.tags}
+      detailPath={`/tankoubon?id=${props.tankoubon.tankoubon_id}`}
+      readerTargetId={firstArchiveId() || undefined}
+      previewArchiveId={firstArchiveId() || undefined}
+      contentMeta={contentMeta()}
+      contentWidth={props.contentWidth}
+      selectionMode={props.selectionMode}
+      selected={props.selected}
+      isFavorite={Boolean(props.tankoubon.isfavorite)}
+      isNew={Boolean(props.tankoubon.isnew)}
+      thumbnailAssetId={coverAssetId()}
+      onToggleSelected={(nextSelected) => props.onToggleTankoubonSelect(props.tankoubon.tankoubon_id, nextSelected)}
+      onRequestEnterSelection={props.onRequestEnterSelection}
     />
   );
-});
+}
 
-export const HomeMediaChannel = memo(function HomeMediaChannel({
-  items,
-  selectionMode,
-  selectedArchiveIds,
-  selectedTankoubonIds,
-  onRequestEnterSelection,
-  onToggleArchiveSelect,
-  onToggleTankoubonSelect,
-}: HomeMediaChannelProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [contentWidth, setContentWidth] = useState(0);
-  const resizeFrameRef = useRef<number | null>(null);
+export function HomeMediaChannel(props: HomeMediaChannelProps) {
+  const [containerEl, setContainerEl] = createSignal<HTMLDivElement | null>(null);
+  const [contentWidth, setContentWidth] = createSignal(0);
+  let resizeFrame: number | null = null;
 
-  useEffect(() => {
-    const element = containerRef.current;
+  createTrackedEffect(() => {
+    const element = containerEl();
     if (!element) return;
 
     const updateWidth = () => {
@@ -890,9 +859,9 @@ export const HomeMediaChannel = memo(function HomeMediaChannel({
     updateWidth();
 
     const scheduleWidthUpdate = () => {
-      if (resizeFrameRef.current != null) return;
-      resizeFrameRef.current = window.requestAnimationFrame(() => {
-        resizeFrameRef.current = null;
+      if (resizeFrame != null) return;
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = null;
         updateWidth();
       });
     };
@@ -901,8 +870,8 @@ export const HomeMediaChannel = memo(function HomeMediaChannel({
       window.addEventListener('resize', scheduleWidthUpdate);
       return () => {
         window.removeEventListener('resize', scheduleWidthUpdate);
-        if (resizeFrameRef.current != null) {
-          window.cancelAnimationFrame(resizeFrameRef.current);
+        if (resizeFrame != null) {
+          window.cancelAnimationFrame(resizeFrame);
         }
       };
     }
@@ -911,41 +880,41 @@ export const HomeMediaChannel = memo(function HomeMediaChannel({
     observer.observe(element);
     return () => {
       observer.disconnect();
-      if (resizeFrameRef.current != null) {
-        window.cancelAnimationFrame(resizeFrameRef.current);
+      if (resizeFrame != null) {
+        window.cancelAnimationFrame(resizeFrame);
       }
     };
-  }, []);
+  });
 
   return (
-    <div ref={containerRef} className="space-y-4">
-      {items.map((item) => {
-        if (isTankoubonItem(item)) {
+    <div ref={(node) => setContainerEl(node)} class="space-y-4">
+      <For each={props.items}>
+        {(item) => {
+          if (isTankoubonItem(item)) {
+            return (
+              <HomeTankoubonChannelRow
+                tankoubon={item}
+                contentWidth={contentWidth()}
+                selectionMode={props.selectionMode}
+                selected={props.selectedTankoubonIds.has(item.tankoubon_id)}
+                onRequestEnterSelection={props.onRequestEnterSelection}
+                onToggleTankoubonSelect={props.onToggleTankoubonSelect}
+              />
+            );
+          }
+
           return (
-            <HomeTankoubonChannelRow
-              key={`tankoubon:${item.tankoubon_id}`}
-              tankoubon={item}
-              contentWidth={contentWidth}
-              selectionMode={selectionMode}
-              selected={selectedTankoubonIds.has(item.tankoubon_id)}
-              onRequestEnterSelection={onRequestEnterSelection}
-              onToggleTankoubonSelect={onToggleTankoubonSelect}
+            <HomeArchiveChannelRow
+              archive={item}
+              contentWidth={contentWidth()}
+              selectionMode={props.selectionMode}
+              selected={props.selectedArchiveIds.has(item.arcid)}
+              onRequestEnterSelection={props.onRequestEnterSelection}
+              onToggleArchiveSelect={props.onToggleArchiveSelect}
             />
           );
-        }
-
-        return (
-          <HomeArchiveChannelRow
-            key={`archive:${item.arcid}`}
-            archive={item}
-            contentWidth={contentWidth}
-            selectionMode={selectionMode}
-            selected={selectedArchiveIds.has(item.arcid)}
-            onRequestEnterSelection={onRequestEnterSelection}
-            onToggleArchiveSelect={onToggleArchiveSelect}
-          />
-        );
-      })}
+        }}
+      </For>
     </div>
   );
-});
+}

@@ -1,40 +1,38 @@
-'use client';
-
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { createSignal } from 'solid-js';
 import { StepUpDialog } from '@/components/auth/StepUpDialog';
 
 export function useStepUpDialog() {
-  const [open, setOpen] = useState(false);
-  const [purpose, setPurpose] = useState<string>('');
-  const resolverRef = useRef<((verified: boolean) => void) | null>(null);
+  const [open, setOpen] = createSignal(false);
+  const [purpose, setPurpose] = createSignal<string>('');
+  let resolver: ((verified: boolean) => void) | null = null;
 
-  const closeWithResult = useCallback((verified: boolean) => {
+  const closeWithResult = (verified: boolean) => {
     setOpen(false);
-    const resolver = resolverRef.current;
-    resolverRef.current = null;
-    resolver?.(verified);
-  }, []);
+    const currentResolver = resolver;
+    resolver = null;
+    currentResolver?.(verified);
+  };
 
-  const requestStepUp = useCallback((purposeText?: string) => {
+  const requestStepUp = (purposeText?: string) => {
     // If a pending step-up exists, resolve it as cancelled before starting a new one
-    const staleResolver = resolverRef.current;
+    const staleResolver = resolver;
     if (staleResolver) {
-      resolverRef.current = null;
+      resolver = null;
       staleResolver(false);
     }
     if (purposeText) {
       setPurpose(purposeText);
     }
     return new Promise<boolean>((resolve) => {
-      resolverRef.current = resolve;
+      resolver = resolve;
       setOpen(true);
     });
-  }, []);
+  };
 
-  const dialog = useMemo(() => (
+  const dialog = (
     <StepUpDialog
-      open={open}
-      purpose={purpose}
+      open={open()}
+      purpose={purpose()}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
           closeWithResult(false);
@@ -44,7 +42,7 @@ export function useStepUpDialog() {
       }}
       onVerified={() => closeWithResult(true)}
     />
-  ), [closeWithResult, open, purpose]);
+  );
 
   return {
     requestStepUp,

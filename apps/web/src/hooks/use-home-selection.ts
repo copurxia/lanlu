@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { createMemo, createSignal } from 'solid-js';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useToast } from '@/hooks/use-toast';
 import { useConfirmContext } from '@/contexts/ConfirmProvider';
@@ -40,18 +40,17 @@ export function useHomeSelection(
   const { t } = useLanguage();
   const { success: showSuccess, error: showError, info: showInfo } = useToast();
   const { confirm } = useConfirmContext();
-  const { isAuthenticated, user } = useAuth();
+  const auth = useAuth();
 
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedArchiveIds, setSelectedArchiveIds] = useState<Set<string>>(new Set());
-  const [selectedTankoubonIds, setSelectedTankoubonIds] = useState<Set<string>>(new Set());
-  const [batchEditOpen, setBatchEditOpen] = useState(false);
-  const [batchEditApplying, setBatchEditApplying] = useState(false);
-  const [metadataPlugins, setMetadataPlugins] = useState<Array<{ namespace: string; name: string }>>([]);
-  const [batchActionRunning, setBatchActionRunning] = useState(false);
+  const [selectionMode, setSelectionMode] = createSignal(false);
+  const [selectedArchiveIds, setSelectedArchiveIds] = createSignal<Set<string>>(new Set());
+  const [selectedTankoubonIds, setSelectedTankoubonIds] = createSignal<Set<string>>(new Set());
+  const [batchEditOpen, setBatchEditOpen] = createSignal(false);
+  const [batchEditApplying, setBatchEditApplying] = createSignal(false);
+  const [metadataPlugins, setMetadataPlugins] = createSignal<Array<{ namespace: string; name: string }>>([]);
+  const [batchActionRunning, setBatchActionRunning] = createSignal(false);
 
-  const visibleItemMap = useMemo(() => {
-    const { archives, randomArchives, categoryRows } = visibleItems;
+  const visibleItemMap = createMemo(() => {
     const map = new Map<string, Archive | Tankoubon>();
     const pushItem = (item: Archive | Tankoubon) => {
       if (isTankoubonItem(item)) {
@@ -60,86 +59,93 @@ export function useHomeSelection(
         map.set(`archive:${item.arcid}`, item);
       }
     };
-    archives.forEach((item) => pushItem(item));
-    randomArchives.forEach((item) => pushItem(item));
-    Object.values(categoryRows).forEach((items) => {
+    visibleItems.archives.forEach((item) => pushItem(item));
+    visibleItems.randomArchives.forEach((item) => pushItem(item));
+    Object.values(visibleItems.categoryRows).forEach((items) => {
       items.forEach((item) => pushItem(item));
     });
     return map;
-  }, [visibleItems]);
+  });
 
-  const selectedArchives = useMemo(() => {
-    return Array.from(selectedArchiveIds)
-      .map((id) => visibleItemMap.get(`archive:${id}`))
+  const selectedArchives = createMemo(() => {
+    return Array.from(selectedArchiveIds())
+      .map((id) => visibleItemMap().get(`archive:${id}`))
       .filter((item): item is Archive => Boolean(item && !isTankoubonItem(item)));
-  }, [selectedArchiveIds, visibleItemMap]);
+  });
 
-  const selectedTankoubons = useMemo(() => {
-    return Array.from(selectedTankoubonIds)
-      .map((id) => visibleItemMap.get(`tankoubon:${id}`))
+  const selectedTankoubons = createMemo(() => {
+    return Array.from(selectedTankoubonIds())
+      .map((id) => visibleItemMap().get(`tankoubon:${id}`))
       .filter((item): item is Tankoubon => Boolean(item && isTankoubonItem(item)));
-  }, [selectedTankoubonIds, visibleItemMap]);
+  });
 
-  const selectedArchiveCount = selectedArchiveIds.size;
-  const selectedTankoubonCount = selectedTankoubonIds.size;
-  const selectedTotal = selectedArchiveCount + selectedTankoubonCount;
-  const hasAnySelected = selectedTotal > 0;
-  const canBatchDownload = selectedArchiveCount > 0;
-  const allSelectedArchiveFavorited =
-    selectedArchiveCount > 0 && selectedArchives.every((item) => Boolean(item.isfavorite));
-  const allSelectedTankFavorited =
-    selectedTankoubonCount > 0 && selectedTankoubons.every((item) => Boolean(item.isfavorite));
-  const nextFavoriteState = !(allSelectedArchiveFavorited && allSelectedTankFavorited);
-  const favoriteActionLabel = nextFavoriteState ? t('common.favorite') : t('common.unfavorite');
-  const allSelectedArchiveIsNew =
-    selectedArchiveCount > 0 && selectedArchives.every((item) => Boolean(item.isnew));
-  const isAdmin = user?.isAdmin === true;
-  const canBatchDelete = hasAnySelected && (
-    selectedArchiveCount > 0 ? isAdmin : isAuthenticated
+  const selectedArchiveCount = createMemo(() => selectedArchiveIds().size);
+  const selectedTankoubonCount = createMemo(() => selectedTankoubonIds().size);
+  const selectedTotal = createMemo(() => selectedArchiveCount() + selectedTankoubonCount());
+  const hasAnySelected = createMemo(() => selectedTotal() > 0);
+  const canBatchDownload = createMemo(() => selectedArchiveCount() > 0);
+  const allSelectedArchiveFavorited = createMemo(() =>
+    selectedArchiveCount() > 0 && selectedArchives().every((item) => Boolean(item.isfavorite)),
   );
+  const allSelectedTankFavorited = createMemo(() =>
+    selectedTankoubonCount() > 0 && selectedTankoubons().every((item) => Boolean(item.isfavorite)),
+  );
+  const nextFavoriteState = createMemo(
+    () => !(allSelectedArchiveFavorited() && allSelectedTankFavorited()),
+  );
+  const favoriteActionLabel = createMemo(() =>
+    nextFavoriteState() ? t('common.favorite') : t('common.unfavorite'),
+  );
+  const allSelectedArchiveIsNew = createMemo(
+    () => selectedArchiveCount() > 0 && selectedArchives().every((item) => Boolean(item.isnew)),
+  );
+  const isAdmin = createMemo(() => auth.user?.isAdmin === true);
+  const canBatchDelete = createMemo(() => hasAnySelected() && (
+    selectedArchiveCount() > 0 ? isAdmin() : auth.isAuthenticated
+  ));
 
-  const clearSelection = useCallback(() => {
-    setSelectedArchiveIds(new Set());
-    setSelectedTankoubonIds(new Set());
-  }, []);
+  const clearSelection = () => {
+    setSelectedArchiveIds(new Set<string>());
+    setSelectedTankoubonIds(new Set<string>());
+  };
 
-  const enterSelectionMode = useCallback(() => {
+  const enterSelectionMode = () => {
     setSelectionMode(true);
-  }, []);
+  };
 
-  const exitSelectionMode = useCallback(() => {
+  const exitSelectionMode = () => {
     setSelectionMode(false);
     setBatchEditOpen(false);
     clearSelection();
-  }, [clearSelection]);
+  };
 
-  const toggleArchiveSelect = useCallback((id: string, selected: boolean) => {
+  const toggleArchiveSelect = (id: string, selected: boolean) => {
     setSelectedArchiveIds((prev) => {
       const next = new Set(prev);
       if (selected) next.add(id);
       else next.delete(id);
       return next;
     });
-  }, []);
+  };
 
-  const toggleTankoubonSelect = useCallback((id: string, selected: boolean) => {
+  const toggleTankoubonSelect = (id: string, selected: boolean) => {
     setSelectedTankoubonIds((prev) => {
       const next = new Set(prev);
       if (selected) next.add(id);
       else next.delete(id);
       return next;
     });
-  }, []);
+  };
 
   // Load metadata plugins when batch edit dialog opens
-  const openBatchEdit = useCallback(() => {
+  const openBatchEdit = () => {
     setBatchEditOpen(true);
-  }, []);
+  };
 
   // Watch batchEditOpen to load plugins
-  // This is done via a separate useEffect in the page, or we can do it inline.
-  // We'll keep it as a callback that the page calls in a useEffect.
-  const loadMetadataPlugins = useCallback(async () => {
+  // This is done via a separate effect in the page, or we can do it inline.
+  // We'll keep it as a callback that the page calls in an effect.
+  const loadMetadataPlugins = async () => {
     try {
       const PluginService = await loadPluginService();
       const plugins = await PluginService.getMetadataPlugins();
@@ -151,11 +157,11 @@ export function useHomeSelection(
     } catch {
       setMetadataPlugins([]);
     }
-  }, []);
+  };
 
-  const runBatchAction = useCallback(async (title: string, jobs: Array<() => Promise<void>>) => {
+  const runBatchAction = async (title: string, jobs: Array<() => Promise<void>>) => {
     if (jobs.length === 0) return;
-    if (batchActionRunning) return;
+    if (batchActionRunning()) return;
 
     setBatchActionRunning(true);
     const settled = await Promise.allSettled(jobs.map((job) => job()));
@@ -168,9 +174,9 @@ export function useHomeSelection(
     }
     appEvents.emit(AppEvents.ARCHIVES_REFRESH);
     setBatchActionRunning(false);
-  }, [batchActionRunning, showError, showSuccess, t]);
+  };
 
-  const mergeTags = useCallback((source: string[], add: string[], remove: string[]) => {
+  const mergeTags = (source: string[], add: string[], remove: string[]) => {
     const current = source.map((tag) => String(tag || '').trim()).filter(Boolean);
     const removeSet = new Set(remove.map((tag) => String(tag || '').trim()).filter(Boolean));
     const next = current.filter((tag) => !removeSet.has(tag));
@@ -178,18 +184,20 @@ export function useHomeSelection(
       if (!next.includes(tag)) next.push(tag);
     }
     return next;
-  }, []);
+  };
 
-  const applySummary = useCallback((current: string, mode: BatchEditPayload['summaryMode'], value: string) => {
+  const applySummary = (current: string, mode: BatchEditPayload['summaryMode'], value: string) => {
     const rawCurrent = String(current || '');
     const rawValue = String(value || '');
     if (mode === 'clear') return '';
     if (mode === 'replace') return rawValue.trim();
     return rawCurrent.trim() ? `${rawCurrent}\n${rawValue}`.trim() : rawValue.trim();
-  }, []);
+  };
 
-  const applyBatchEdit = useCallback(async (payload: BatchEditPayload): Promise<boolean> => {
-    if (!hasAnySelected || batchEditApplying) return false;
+  const applyBatchEdit = async (payload: BatchEditPayload): Promise<boolean> => {
+    const archiveIds = new Set(selectedArchiveIds());
+    const tankoubonIds = new Set(selectedTankoubonIds());
+    if (!hasAnySelected() || batchEditApplying()) return false;
     if (payload.runMetadataPlugin && !payload.metadataPluginNamespace.trim()) {
       showError(t('archive.metadataPluginSelectRequired'));
       return false;
@@ -197,8 +205,8 @@ export function useHomeSelection(
 
     const applyToArchives = payload.scope !== 'tankoubon';
     const applyToTankoubons = payload.scope !== 'archive';
-    const pluginArchiveCount = applyToArchives ? selectedArchiveIds.size : 0;
-    const pluginTankCount = applyToTankoubons ? selectedTankoubonIds.size : 0;
+    const pluginArchiveCount = applyToArchives ? archiveIds.size : 0;
+    const pluginTankCount = applyToTankoubons ? tankoubonIds.size : 0;
     const pluginTargetCount = pluginArchiveCount + pluginTankCount;
 
     if (payload.runMetadataPlugin && pluginTargetCount > 0) {
@@ -224,7 +232,7 @@ export function useHomeSelection(
       ]);
 
       const archiveJobs: Array<() => Promise<void>> = applyToArchives
-        ? Array.from(selectedArchiveIds).map((id) => async () => {
+        ? Array.from(archiveIds).map((id) => async () => {
             if (payload.updateTitle || payload.updateSummary || payload.updateTags) {
               const metadata = await ArchiveService.getMetadata(id);
               const baseTitle = String(metadata.title || '');
@@ -235,7 +243,7 @@ export function useHomeSelection(
               const nextSummary = payload.updateSummary
                 ? applySummary(baseSummary, payload.summaryMode, payload.summaryValue)
                 : baseSummary;
-              const baseTags = Array.isArray(metadata.tags) ? metadata.tags : [];
+              const baseTags: string[] = Array.isArray(metadata.tags) ? (metadata.tags as string[]) : [];
               const nextTags = payload.updateTags
                 ? mergeTags(baseTags, payload.tagsAdd, payload.tagsRemove)
                 : baseTags;
@@ -263,7 +271,7 @@ export function useHomeSelection(
         : [];
 
       const tankoubonJobs: Array<() => Promise<void>> = applyToTankoubons
-        ? Array.from(selectedTankoubonIds).map((id) => async () => {
+        ? Array.from(tankoubonIds).map((id) => async () => {
             if (payload.updateTitle || payload.updateSummary || payload.updateTags) {
               const metadata = await TankoubonService.getMetadata(id);
               const baseTitle = String(metadata.title || '');
@@ -274,7 +282,7 @@ export function useHomeSelection(
               const nextSummary = payload.updateSummary
                 ? applySummary(baseSummary, payload.summaryMode, payload.summaryValue)
                 : baseSummary;
-              const baseTags = Array.isArray(metadata.tags) ? metadata.tags : [];
+              const baseTags: string[] = Array.isArray(metadata.tags) ? (metadata.tags as string[]) : [];
               const nextTags = payload.updateTags
                 ? mergeTags(baseTags, payload.tagsAdd, payload.tagsRemove)
                 : baseTags;
@@ -317,33 +325,26 @@ export function useHomeSelection(
     } finally {
       setBatchEditApplying(false);
     }
-  }, [
-    confirm,
-    applySummary,
-    batchEditApplying,
-    clearSelection,
-    hasAnySelected,
-    mergeTags,
-    selectedArchiveIds,
-    selectedTankoubonIds,
-    showError,
-    showSuccess,
-    t,
-  ]);
+  };
 
-  const handleBatchDelete = useCallback(async () => {
-    if (!hasAnySelected || batchActionRunning) return;
-    if (selectedArchiveCount > 0 && !isAdmin) {
+  const handleBatchDelete = async () => {
+    const archiveIds = new Set(selectedArchiveIds());
+    const tankoubonIds = new Set(selectedTankoubonIds());
+    const archiveCount = archiveIds.size;
+    const tankoubonCount = tankoubonIds.size;
+    const selectedTotalCount = archiveCount + tankoubonCount;
+    if (!hasAnySelected() || batchActionRunning()) return;
+    if (archiveCount > 0 && !isAdmin()) {
       showError(t('common.accessDenied'));
       return;
     }
-    if (selectedTankoubonCount > 0 && !isAuthenticated) {
+    if (tankoubonCount > 0 && !auth.isAuthenticated) {
       showError(t('library.loginRequired'));
       return;
     }
     const ok = await confirm({
       title: t('common.delete'),
-      description: t('home.batchDeleteConfirm').replace('{count}', String(selectedTotal)),
+      description: t('home.batchDeleteConfirm').replace('{count}', String(selectedTotalCount)),
       confirmText: t('common.delete'),
       cancelText: t('common.cancel'),
       variant: 'destructive',
@@ -355,102 +356,107 @@ export function useHomeSelection(
       loadTankoubonService(),
     ]);
     const jobs: Array<() => Promise<void>> = [
-      ...Array.from(selectedArchiveIds).map((id) => () => ArchiveService.deleteArchive(id)),
-      ...Array.from(selectedTankoubonIds).map((id) => () => TankoubonService.deleteTankoubon(id)),
+      ...Array.from(archiveIds).map((id) => () => ArchiveService.deleteArchive(id)),
+      ...Array.from(tankoubonIds).map((id) => () => TankoubonService.deleteTankoubon(id)),
     ];
     await runBatchAction(t('common.delete'), jobs);
     clearSelection();
-  }, [
-    batchActionRunning,
-    clearSelection,
-    confirm,
-    hasAnySelected,
-    isAdmin,
-    isAuthenticated,
-    runBatchAction,
-    selectedArchiveCount,
-    selectedArchiveIds,
-    selectedTankoubonCount,
-    selectedTankoubonIds,
-    selectedTotal,
-    showError,
-    t,
-  ]);
+  };
 
-  const handleBatchFavorite = useCallback(async () => {
-    if (!hasAnySelected || batchActionRunning) return;
-    const shouldFavorite = nextFavoriteState;
+  const handleBatchFavorite = async () => {
+    if (!hasAnySelected() || batchActionRunning()) return;
+    const archiveIds = new Set(selectedArchiveIds());
+    const tankoubonIds = new Set(selectedTankoubonIds());
+    const shouldFavorite = nextFavoriteState();
+    const label = favoriteActionLabel();
     const FavoriteService = await loadFavoriteService();
     const jobs: Array<() => Promise<void>> = [
-      ...Array.from(selectedArchiveIds).map((id) => async () => {
+      ...Array.from(archiveIds).map((id) => async () => {
         const ok = await FavoriteService.setFavorite('archive', id, shouldFavorite);
         if (!ok) throw new Error(`favorite archive failed: ${id}`);
       }),
-      ...Array.from(selectedTankoubonIds).map((id) => async () => {
+      ...Array.from(tankoubonIds).map((id) => async () => {
         const ok = await FavoriteService.setFavorite('tankoubon', id, shouldFavorite);
         if (!ok) throw new Error(`favorite tankoubon failed: ${id}`);
       }),
     ];
-    await runBatchAction(favoriteActionLabel, jobs);
-  }, [
-    batchActionRunning,
-    favoriteActionLabel,
-    hasAnySelected,
-    nextFavoriteState,
-    runBatchAction,
-    selectedArchiveIds,
-    selectedTankoubonIds,
-  ]);
+    await runBatchAction(label, jobs);
+  };
 
-  const handleBatchReadStatus = useCallback(async () => {
-    if (!canBatchDownload || batchActionRunning) return;
-    const toRead = allSelectedArchiveIsNew;
+  const handleBatchReadStatus = async () => {
+    if (!canBatchDownload() || batchActionRunning()) return;
+    const archiveIds = new Set(selectedArchiveIds());
+    const toRead = allSelectedArchiveIsNew();
     const title = toRead ? t('archive.markAsRead') : t('archive.markAsNew');
     const ArchiveService = await loadArchiveService();
-    const jobs: Array<() => Promise<void>> = Array.from(selectedArchiveIds).map((id) => {
+    const jobs: Array<() => Promise<void>> = Array.from(archiveIds).map((id) => {
       return () => (toRead ? ArchiveService.clearIsNew(id) : ArchiveService.setIsNew(id));
     });
     await runBatchAction(title, jobs);
-  }, [
-    allSelectedArchiveIsNew,
-    batchActionRunning,
-    canBatchDownload,
-    runBatchAction,
-    selectedArchiveIds,
-    t,
-  ]);
+  };
 
-  const handleBatchDownload = useCallback(async () => {
-    if (!canBatchDownload) {
+  const handleBatchDownload = async () => {
+    if (!canBatchDownload()) {
       showInfo(t('home.batchDownloadOnlyArchive'));
       return;
     }
+    const archiveIds = new Set(selectedArchiveIds());
     const ArchiveService = await loadArchiveService();
-    await Promise.all(Array.from(selectedArchiveIds).map((id) => ArchiveService.downloadArchive(id)));
+    await Promise.all(Array.from(archiveIds).map((id) => ArchiveService.downloadArchive(id)));
     showSuccess(
-      t('home.batchDownloadStarted').replace('{count}', String(selectedArchiveIds.size))
+      t('home.batchDownloadStarted').replace('{count}', String(archiveIds.size))
     );
-  }, [canBatchDownload, selectedArchiveIds, showInfo, showSuccess, t]);
+  };
 
   return {
     // State
-    selectionMode,
-    selectedArchiveIds,
-    selectedTankoubonIds,
-    batchEditOpen,
+    get selectionMode() {
+      return selectionMode();
+    },
+    get selectedArchiveIds() {
+      return selectedArchiveIds();
+    },
+    get selectedTankoubonIds() {
+      return selectedTankoubonIds();
+    },
+    get batchEditOpen() {
+      return batchEditOpen();
+    },
     setBatchEditOpen,
-    batchEditApplying,
-    metadataPlugins,
-    batchActionRunning,
+    get batchEditApplying() {
+      return batchEditApplying();
+    },
+    get metadataPlugins() {
+      return metadataPlugins();
+    },
+    get batchActionRunning() {
+      return batchActionRunning();
+    },
     // Derived
-    selectedArchiveCount,
-    selectedTankoubonCount,
-    selectedTotal,
-    hasAnySelected,
-    canBatchDownload,
-    canBatchDelete,
-    favoriteActionLabel,
-    allSelectedArchiveIsNew,
+    get selectedArchiveCount() {
+      return selectedArchiveCount();
+    },
+    get selectedTankoubonCount() {
+      return selectedTankoubonCount();
+    },
+    get selectedTotal() {
+      return selectedTotal();
+    },
+    get hasAnySelected() {
+      return hasAnySelected();
+    },
+    get canBatchDownload() {
+      return canBatchDownload();
+    },
+    get canBatchDelete() {
+      return canBatchDelete();
+    },
+    get favoriteActionLabel() {
+      return favoriteActionLabel();
+    },
+    get allSelectedArchiveIsNew() {
+      return allSelectedArchiveIsNew();
+    },
     // Actions
     clearSelection,
     enterSelectionMode,

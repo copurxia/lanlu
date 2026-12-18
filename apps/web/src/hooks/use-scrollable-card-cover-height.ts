@@ -1,6 +1,4 @@
-'use client';
-
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createMemo, createSignal, createTrackedEffect, type Accessor } from 'solid-js';
 import { useWindowSize } from '@/hooks/common-hooks';
 
 export const DEFAULT_SCROLLABLE_CARD_COVER_ASPECT_RATIO = 3 / 4;
@@ -13,33 +11,35 @@ export function getScrollableCardWidth(viewportWidth: number): number {
   return 192;
 }
 
-export function useScrollableCardCoverHeight(itemKeys: string[]) {
-  const { width } = useWindowSize();
-  const [aspectRatios, setAspectRatios] = useState<Record<string, number>>({});
+export function useScrollableCardCoverHeight(itemKeys: string[] | Accessor<string[]>) {
+  const windowSize = useWindowSize();
+  const [aspectRatios, setAspectRatios] = createSignal<Record<string, number>>({});
+  const keys = createMemo(() => (typeof itemKeys === 'function' ? itemKeys() : itemKeys));
 
-  useEffect(() => {
+  createTrackedEffect(() => {
+    const currentKeys = keys();
     setAspectRatios((current) => {
       const next: Record<string, number> = {};
-      for (const key of itemKeys) {
+      for (const key of currentKeys) {
         if (current[key] != null) {
           next[key] = current[key];
         }
       }
 
-      const currentKeys = Object.keys(current);
-      if (currentKeys.length !== Object.keys(next).length) {
+      const currentKeysList = Object.keys(current);
+      if (currentKeysList.length !== Object.keys(next).length) {
         return next;
       }
-      for (const key of currentKeys) {
+      for (const key of currentKeysList) {
         if (!(key in next)) {
           return next;
         }
       }
       return current;
     });
-  }, [itemKeys]);
+  });
 
-  const reportAspectRatio = useCallback((key: string, aspectRatio: number) => {
+  const reportAspectRatio = (key: string, aspectRatio: number) => {
     const normalized = Number.isFinite(aspectRatio) && aspectRatio > 0
       ? aspectRatio
       : DEFAULT_SCROLLABLE_CARD_COVER_ASPECT_RATIO;
@@ -53,14 +53,16 @@ export function useScrollableCardCoverHeight(itemKeys: string[]) {
         [key]: normalized,
       };
     });
-  }, []);
+  };
 
-  const sharedCoverHeight = useMemo(() => {
-    if (itemKeys.length === 0) return undefined;
+  const sharedCoverHeight = createMemo<number | undefined>(() => {
+    const currentKeys = keys();
+    if (currentKeys.length === 0) return undefined;
 
-    const itemWidth = getScrollableCardWidth(width);
-    const knownAspectRatios = itemKeys
-      .map((key) => aspectRatios[key])
+    const itemWidth = getScrollableCardWidth(windowSize.width);
+    const ratios = aspectRatios();
+    const knownAspectRatios = currentKeys
+      .map((key) => ratios[key])
       .filter((aspectRatio): aspectRatio is number => Number.isFinite(aspectRatio) && aspectRatio > 0);
 
     if (knownAspectRatios.length === 0) return undefined;
@@ -72,10 +74,12 @@ export function useScrollableCardCoverHeight(itemKeys: string[]) {
     }
 
     return Math.round(maxHeight);
-  }, [aspectRatios, itemKeys, width]);
+  });
 
   return {
     reportAspectRatio,
-    sharedCoverHeight,
+    get sharedCoverHeight() {
+      return sharedCoverHeight();
+    },
   };
 }

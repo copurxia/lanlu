@@ -1,34 +1,100 @@
-"use client"
+import { omit, createContext, createSignal, onSettled, Show, useContext } from 'solid-js';
+import { Portal } from '@solidjs/web';
+import { cn } from '@/lib/utils/utils';
 
-import * as React from "react"
-import * as PopoverPrimitive from "@radix-ui/react-popover"
+type PopoverContextValue = {
+  open: () => boolean;
+  setOpen: (open: boolean) => void;
+  rect: () => DOMRect | undefined;
+  setRect: (rect: DOMRect | undefined) => void;
+};
 
-import { cn } from "@/lib/utils/utils"
+const PopoverContext = createContext<PopoverContextValue | null>(null);
 
-const Popover = PopoverPrimitive.Root
+export function Popover(props: Record<string, any>) {
+  const rest = omit(props, 'open', 'defaultOpen', 'onOpenChange', 'children');
+  const [internal, setInternal] = createSignal(!!props.defaultOpen);
+  const [rect, setRect] = createSignal<DOMRect | undefined>();
+  const open = () => (props.open !== undefined ? !!props.open : internal());
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) setInternal(next);
+    props.onOpenChange?.(next);
+  };
+  return (
+    <PopoverContext value={{ open, setOpen, rect, setRect }}>
+      <div style={{ display: 'contents' }} {...rest}>{props.children}</div>
+    </PopoverContext>
+  );
+}
 
-const PopoverTrigger = PopoverPrimitive.Trigger
+export function PopoverTrigger(props: Record<string, any>) {
+  const ctx = useContext(PopoverContext);
+  const handleClick = (e: any) => {
+    props.onClick?.(e);
+    if (e?.defaultPrevented) return;
+    const target = (e.currentTarget?.getBoundingClientRect?.().width ? e.currentTarget : e.target?.closest?.('button, [role="button"], a')) ?? e.target;
+    ctx?.setRect(target?.getBoundingClientRect?.() ?? e.currentTarget?.getBoundingClientRect?.());
+    ctx?.setOpen(!ctx.open());
+  };
+  if (props.asChild) {
+    return (
+      <span style={{ display: 'contents' }} onClick={handleClick} onMouseDown={(e) => e.stopPropagation()}>
+        {props.children}
+      </span>
+    );
+  }
+  return (
+    <button type="button" class={props.class} onClick={handleClick} onMouseDown={(e) => e.stopPropagation()}>
+      {props.children}
+    </button>
+  );
+}
 
-const PopoverAnchor = PopoverPrimitive.Anchor
+export function PopoverAnchor(props: Record<string, any>) {
+  return <div style={{ display: 'contents' }}>{props.children}</div>;
+}
 
-const PopoverContent = React.forwardRef<
-  React.ElementRef<typeof PopoverPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
->(({ className, align = "center", sideOffset = 4, ...props }, ref) => (
-  <PopoverPrimitive.Portal>
-    <PopoverPrimitive.Content
-      ref={ref}
-      align={align}
-      sideOffset={sideOffset}
-      className={cn(
-        // Use a z-index above our custom dialog overlay/content so Popover menus work inside modals.
-        "z-tooltip w-72 rounded-md border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl p-4 text-popover-foreground shadow-[0_18px_45px_rgba(15,23,42,0.18)] outline-hidden data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-(--radix-popover-content-transform-origin)",
-        className
-      )}
-      {...props}
-    />
-  </PopoverPrimitive.Portal>
-))
-PopoverContent.displayName = PopoverPrimitive.Content.displayName
+export function PopoverContent(props: Record<string, any>) {
+  const ctx = useContext(PopoverContext);
+  const rest = omit(props, 'class', 'children', 'align', 'sideOffset');
+  let contentRef: HTMLDivElement | undefined;
 
-export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent }
+  onSettled(() => {
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (!ctx?.open()) return;
+      if (contentRef && e.target instanceof Node && contentRef.contains(e.target)) return;
+      ctx?.setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && ctx?.open()) ctx.setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  });
+
+  return (
+    <Show when={ctx?.open()}>
+      <Portal>
+        <div
+          ref={contentRef}
+          data-state="open"
+          class={cn(
+            'fixed z-tooltip w-72 rounded-md border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl p-4 text-popover-foreground shadow-[0_18px_45px_rgba(15,23,42,0.18)] outline-hidden',
+            props.class
+          )}
+          style={{
+            top: ((ctx?.rect()?.bottom ?? 0) + (props.sideOffset ?? 4)) + 'px',
+            left: (ctx?.rect()?.left ?? 0) + 'px',
+          }}
+          {...rest}
+        >
+          {props.children}
+        </div>
+      </Portal>
+    </Show>
+  );
+}

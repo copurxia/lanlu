@@ -1,7 +1,5 @@
-'use client';
-
-import { useState, useEffect } from 'react';
-import { CheckCircle, XCircle, ChevronDown } from 'lucide-react';
+import { createSignal, createTrackedEffect, Show, For } from 'solid-js';
+import { CheckCircle, XCircle, ChevronDown } from '@lucide/solid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,28 +38,27 @@ interface ScheduledTaskDialogProps {
   onSaved: () => void;
 }
 
-export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: ScheduledTaskDialogProps) {
+export function ScheduledTaskDialog(props: ScheduledTaskDialogProps) {
   const { t } = useLanguage();
   const { success, error: toastError } = useToast();
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [validating, setValidating] = useState(false);
-  const [validation, setValidation] = useState<CronValidationResult | null>(null);
-  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [loading, setLoading] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
+  const [validating, setValidating] = createSignal(false);
+  const [validation, setValidation] = createSignal<CronValidationResult | null>(null);
+  const [presetsOpen, setPresetsOpen] = createSignal(false);
 
-  // Form state
-  const [name, setName] = useState('');
-  const [cronExpression, setCronExpression] = useState('');
-  const [taskType, setTaskType] = useState('');
-  const [taskTypeSelect, setTaskTypeSelect] = useState('');
-  const [customTaskType, setCustomTaskType] = useState('');
-  const [taskTypes, setTaskTypes] = useState<CronTaskTypeOption[]>(CronService.TASK_TYPES);
-  const [taskParameters, setTaskParameters] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [priority, setPriority] = useState(50);
-  const [timeoutSeconds, setTimeoutSeconds] = useState(3600);
+  const [name, setName] = createSignal('');
+  const [cronExpression, setCronExpression] = createSignal('');
+  const [taskType, setTaskType] = createSignal('');
+  const [taskTypeSelect, setTaskTypeSelect] = createSignal('');
+  const [customTaskType, setCustomTaskType] = createSignal('');
+  const [taskTypes, setTaskTypes] = createSignal<CronTaskTypeOption[]>(CronService.TASK_TYPES);
+  const [taskParameters, setTaskParameters] = createSignal('');
+  const [enabled, setEnabled] = createSignal(true);
+  const [priority, setPriority] = createSignal(50);
+  const [timeoutSeconds, setTimeoutSeconds] = createSignal(3600);
 
-  const isEditing = taskId !== null;
+  const isEditing = () => props.taskId !== null;
 
   const resetForm = () => {
     setName('');
@@ -84,7 +81,6 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
         setName(task.name);
         setCronExpression(task.cronExpression);
         setTaskType(task.taskType);
-        // 确保 taskParameters 是字符串
         const params = task.taskParameters;
         if (typeof params === 'object' && params !== null) {
           setTaskParameters(JSON.stringify(params, null, 2));
@@ -102,45 +98,48 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
     }
   };
 
-  // Load task data when editing
-  useEffect(() => {
-    if (open && taskId !== null) {
-      loadTask(taskId);
-    } else if (open && taskId === null) {
-      // Reset form for new task
+  createTrackedEffect(() => {
+    const open = props.open;
+    const id = props.taskId;
+    if (!open) return;
+    if (id !== null) {
+      void loadTask(id);
+    } else {
       resetForm();
     }
-  }, [open, taskId]);
+  });
 
-  // Load task types (from backend) when dialog opens.
-  useEffect(() => {
-    if (!open) return;
+  createTrackedEffect(() => {
+    if (!props.open) return;
     let cancelled = false;
     (async () => {
       const types = await CronService.getTaskTypes();
       if (!cancelled) setTaskTypes(types);
     })();
-    return () => { cancelled = true; };
-  }, [open]);
+    return () => {
+      cancelled = true;
+    };
+  });
 
-  // Keep select state in sync when editing/when task types arrive.
-  useEffect(() => {
-    if (!open) return;
-    const known = taskTypes.some((t) => t.value === taskType);
-    if (taskType && !known) {
+  createTrackedEffect(() => {
+    if (!props.open) return;
+    const types = taskTypes();
+    const type = taskType();
+    const known = types.some((item) => item.value === type);
+    if (type && !known) {
       setTaskTypeSelect(CronService.CUSTOM_TASK_TYPE_VALUE);
-      setCustomTaskType(taskType);
+      setCustomTaskType(type);
     } else {
-      setTaskTypeSelect(taskType);
+      setTaskTypeSelect(type);
       setCustomTaskType('');
     }
-  }, [open, taskType, taskTypes]);
+  });
 
   const handleValidate = async () => {
-    if (!cronExpression.trim()) return;
+    if (!cronExpression().trim()) return;
     setValidating(true);
     try {
-      const result = await CronService.validateExpression(cronExpression);
+      const result = await CronService.validateExpression(cronExpression());
       setValidation(result);
     } catch (e) {
       console.error('Failed to validate expression:', e);
@@ -156,8 +155,9 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
   };
 
   const handleSave = async () => {
-    const finalTaskType = taskTypeSelect === CronService.CUSTOM_TASK_TYPE_VALUE ? customTaskType.trim() : taskType;
-    if (!name.trim() || !cronExpression.trim() || !finalTaskType) {
+    const finalTaskType =
+      taskTypeSelect() === CronService.CUSTOM_TASK_TYPE_VALUE ? customTaskType().trim() : taskType();
+    if (!name().trim() || !cronExpression().trim() || !finalTaskType) {
       toastError(t('common.required'));
       return;
     }
@@ -165,20 +165,21 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
     setSaving(true);
     try {
       const input: ScheduledTaskInput = {
-        name: name.trim(),
-        cronExpression: cronExpression.trim(),
+        name: name().trim(),
+        cronExpression: cronExpression().trim(),
         taskType: finalTaskType,
-        taskParameters: taskParameters.trim() || undefined,
-        enabled,
-        priority,
-        timeoutSeconds,
+        taskParameters: taskParameters().trim() || undefined,
+        enabled: enabled(),
+        priority: priority(),
+        timeoutSeconds: timeoutSeconds(),
       };
 
-      if (isEditing && taskId !== null) {
-        const result = await CronService.updateTask(taskId, input);
+      const id = props.taskId;
+      if (isEditing() && id !== null) {
+        const result = await CronService.updateTask(id, input);
         if (result.success) {
           success(t('settings.cronManagement.updateSuccess'));
-          onSaved();
+          props.onSaved();
         } else {
           toastError(result.error || t('settings.cronManagement.updateFailed'));
         }
@@ -186,41 +187,45 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
         const result = await CronService.createTask(input);
         if (result.success) {
           success(t('settings.cronManagement.createSuccess'));
-          onSaved();
+          props.onSaved();
         } else {
           toastError(result.error || t('settings.cronManagement.createFailed'));
         }
       }
     } catch (e) {
       console.error('Failed to save task:', e);
-      toastError(isEditing ? t('settings.cronManagement.updateFailed') : t('settings.cronManagement.createFailed'));
+      toastError(
+        isEditing()
+          ? t('settings.cronManagement.updateFailed')
+          : t('settings.cronManagement.createFailed')
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const getTaskTypeLabel = (type: string) => {
-    const key = `settings.cronManagement.taskTypes.${type}`;
+    const key = 'settings.cronManagement.taskTypes.' + type;
     const translated = t(key);
     return translated !== key ? translated : type;
   };
 
   const getTaskTypeDesc = (type: string) => {
-    const key = `settings.cronManagement.taskTypes.${type}Desc`;
+    const key = 'settings.cronManagement.taskTypes.' + type + 'Desc';
     const translated = t(key);
     return translated !== key ? translated : '';
   };
 
-  const selectedTaskTypeLabel = (() => {
-    const type = taskTypeSelect === CronService.CUSTOM_TASK_TYPE_VALUE ? customTaskType.trim() : taskType;
+  const selectedTaskTypeLabel = () => {
+    const type =
+      taskTypeSelect() === CronService.CUSTOM_TASK_TYPE_VALUE ? customTaskType().trim() : taskType();
     return type ? getTaskTypeLabel(type) : '';
-  })();
+  };
 
   const handleTaskTypeSelect = (value: string) => {
     setTaskTypeSelect(value);
     if (value === CronService.CUSTOM_TASK_TYPE_VALUE) {
-      // Preserve current value for editing, or start blank.
-      const initial = customTaskType || taskType;
+      const initial = customTaskType() || taskType();
       setCustomTaskType(initial);
       setTaskType(initial);
     } else {
@@ -230,7 +235,7 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
   };
 
   const handleFormatParams = () => {
-    const raw = taskParameters.trim();
+    const raw = taskParameters().trim();
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw);
@@ -241,11 +246,11 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
   };
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={props.open} onOpenChange={props.onClose}>
       <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>
-            {isEditing ? t('settings.cronManagement.editTask') : t('settings.cronManagement.createTask')}
+            {isEditing() ? t('settings.cronManagement.editTask') : t('settings.cronManagement.createTask')}
           </DialogTitle>
           <DialogDescription>
             {t('settings.cronManagement.description')}
@@ -253,204 +258,206 @@ export function ScheduledTaskDialog({ open, taskId, onClose, onSaved }: Schedule
         </DialogHeader>
 
         <DialogBody>
-          {loading ? (
-            <div className="py-8 text-center text-muted-foreground">
-              {t('common.loading')}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {/* Task Name */}
-              <div className="space-y-2">
-                <Label htmlFor="name">{t('settings.cronManagement.taskName')} *</Label>
+          <Show
+            when={!loading()}
+            fallback={
+              <div class="py-8 text-center text-muted-foreground">
+                {t('common.loading')}
+              </div>
+            }
+          >
+            <div class="space-y-4">
+              <div class="space-y-2">
+                <Label for="name">{t('settings.cronManagement.taskName')} *</Label>
                 <Input
                   id="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  value={name()}
+                  onChange={(e: any) => setName(e.target.value)}
                   placeholder={t('settings.cronManagement.taskNamePlaceholder')}
                 />
               </div>
 
-              {/* Task Type */}
-              <div className="space-y-2">
-                <Label htmlFor="taskType">{t('settings.cronManagement.taskType')} *</Label>
-                <Select value={taskTypeSelect} onValueChange={handleTaskTypeSelect}>
+              <div class="space-y-2">
+                <Label for="taskType">{t('settings.cronManagement.taskType')} *</Label>
+                <Select value={taskTypeSelect()} onValueChange={handleTaskTypeSelect}>
                   <SelectTrigger>
                     <SelectValue placeholder={t('settings.cronManagement.taskTypePlaceholder')}>
-                      {selectedTaskTypeLabel || undefined}
+                      {selectedTaskTypeLabel() || undefined}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {taskTypes.map((type) => (
-                      <SelectItem key={type.value} value={type.value}>
-                        <div>
-                          <div>{getTaskTypeLabel(type.value)}</div>
-                          <div className="text-xs text-muted-foreground">{getTaskTypeDesc(type.value)}</div>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    <For each={taskTypes()}>
+                      {(type) => (
+                        <SelectItem value={type.value}>
+                          <div>
+                            <div>{getTaskTypeLabel(type.value)}</div>
+                            <div class="text-xs text-muted-foreground">{getTaskTypeDesc(type.value)}</div>
+                          </div>
+                        </SelectItem>
+                      )}
+                    </For>
                     <SelectItem value={CronService.CUSTOM_TASK_TYPE_VALUE}>
                       <div>
                         <div>{t('settings.cronManagement.taskTypes.custom')}</div>
-                        <div className="text-xs text-muted-foreground">{t('settings.cronManagement.taskTypes.customDesc')}</div>
+                        <div class="text-xs text-muted-foreground">{t('settings.cronManagement.taskTypes.customDesc')}</div>
                       </div>
                     </SelectItem>
                   </SelectContent>
                 </Select>
-                {taskTypeSelect === CronService.CUSTOM_TASK_TYPE_VALUE && (
+                <Show when={taskTypeSelect() === CronService.CUSTOM_TASK_TYPE_VALUE}>
                   <Input
-                    value={customTaskType}
-                    onChange={(e) => {
+                    value={customTaskType()}
+                    onChange={(e: any) => {
                       setCustomTaskType(e.target.value);
                       setTaskType(e.target.value);
                     }}
                     placeholder={t('settings.cronManagement.taskTypeCustomPlaceholder')}
                   />
-                )}
+                </Show>
               </div>
 
-              {/* Cron Expression */}
-              <div className="space-y-2">
-                <Label htmlFor="cronExpression">{t('settings.cronManagement.cronExpression')} *</Label>
-                <div className="flex flex-col gap-2 sm:flex-row">
+              <div class="space-y-2">
+                <Label for="cronExpression">{t('settings.cronManagement.cronExpression')} *</Label>
+                <div class="flex flex-col gap-2 sm:flex-row">
                   <Input
                     id="cronExpression"
-                    value={cronExpression}
-                    onChange={(e) => {
+                    value={cronExpression()}
+                    onChange={(e: any) => {
                       setCronExpression(e.target.value);
                       setValidation(null);
                     }}
                     placeholder={t('settings.cronManagement.cronExpressionPlaceholder')}
-                    className="flex-1"
+                    class="flex-1"
                   />
                   <Button
                     type="button"
                     variant="outline"
                     onClick={handleValidate}
-                    disabled={validating || !cronExpression.trim()}
-                    className="w-full sm:w-auto"
+                    disabled={validating() || !cronExpression().trim()}
+                    class="w-full sm:w-auto"
                   >
-                    {validating ? '...' : t('settings.cronManagement.validateExpression')}
+                    {validating() ? '...' : t('settings.cronManagement.validateExpression')}
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">{t('settings.cronManagement.cronExpressionHelp')}</p>
+                <p class="text-xs text-muted-foreground">{t('settings.cronManagement.cronExpressionHelp')}</p>
 
-                {/* Validation Result */}
-                {validation && (
-                  <div className={`p-2 rounded text-sm ${validation.valid ? 'bg-green-50 dark:bg-green-950' : 'bg-red-50 dark:bg-red-950'}`}>
-                    <div className="flex items-center gap-2">
-                      {validation.valid ? (
-                        <CheckCircle className="w-4 h-4 text-green-500" />
-                      ) : (
-                        <XCircle className="w-4 h-4 text-red-500" />
-                      )}
-                      <span>
-                        {validation.valid
-                          ? t('settings.cronManagement.expressionValid')
-                          : `${t('settings.cronManagement.expressionInvalid')}: ${validation.error}`}
-                      </span>
-                    </div>
-                    {validation.valid && validation.nextRuns.length > 0 && (
-                      <div className="mt-2">
-                        <p className="text-xs text-muted-foreground mb-1">{t('settings.cronManagement.nextRunTimes')}:</p>
-                        <div className="space-y-0.5">
-                          {validation.nextRuns.slice(0, 3).map((time, i) => (
-                            <div key={i} className="text-xs">{time}</div>
-                          ))}
+                <Show when={validation()}>
+                  {(validationAccessor) => {
+                    const v = () => validationAccessor();
+                    return (
+                      <div class={'p-2 rounded text-sm ' + (v().valid ? 'bg-green-50 dark:bg-green-950' : 'bg-red-50 dark:bg-red-950')}>
+                        <div class="flex items-center gap-2">
+                          {v().valid ? (
+                            <CheckCircle class="w-4 h-4 text-green-500" />
+                          ) : (
+                            <XCircle class="w-4 h-4 text-red-500" />
+                          )}
+                          <span>
+                            {v().valid
+                              ? t('settings.cronManagement.expressionValid')
+                              : t('settings.cronManagement.expressionInvalid') + ': ' + v().error}
+                          </span>
                         </div>
+                        <Show when={v().valid && v().nextRuns.length > 0}>
+                          <div class="mt-2">
+                            <p class="text-xs text-muted-foreground mb-1">{t('settings.cronManagement.nextRunTimes')}:</p>
+                            <div class="space-y-0.5">
+                              <For each={v().nextRuns.slice(0, 3)}>
+                                {(time) => <div class="text-xs">{time}</div>}
+                              </For>
+                            </div>
+                          </div>
+                        </Show>
                       </div>
-                    )}
-                  </div>
-                )}
+                    );
+                  }}
+                </Show>
 
-                {/* Presets */}
-                <Collapsible open={presetsOpen} onOpenChange={setPresetsOpen}>
+                <Collapsible open={presetsOpen()} onOpenChange={setPresetsOpen}>
                   <CollapsibleTrigger asChild>
-                    <Button variant="ghost" size="sm" className="w-full justify-between">
+                    <Button variant="ghost" size="sm" class="w-full justify-between">
                       {t('settings.cronManagement.cronPresets')}
-                      <ChevronDown className={`w-4 h-4 transition-transform ${presetsOpen ? 'rotate-180' : ''}`} />
+                      <ChevronDown class={'w-4 h-4 transition-transform ' + (presetsOpen() ? 'rotate-180' : '')} />
                     </Button>
                   </CollapsibleTrigger>
-                  <CollapsibleContent className="pt-2">
-                    <div className="flex flex-wrap gap-2">
-                      {CronService.CRON_PRESETS.map((preset) => (
-                        <Badge
-                          key={preset.value}
-                          variant="outline"
-                          className="cursor-pointer hover:bg-accent"
-                          onClick={() => handlePresetSelect(preset.value)}
-                        >
-                          {preset.label} ({preset.value})
-                        </Badge>
-                      ))}
+                  <CollapsibleContent class="pt-2">
+                    <div class="flex flex-wrap gap-2">
+                      <For each={CronService.CRON_PRESETS}>
+                        {(preset) => (
+                          <Badge
+                            variant="outline"
+                            class="cursor-pointer hover:bg-accent"
+                            onClick={() => handlePresetSelect(preset.value)}
+                          >
+                            {preset.label} ({preset.value})
+                          </Badge>
+                        )}
+                      </For>
                     </div>
                   </CollapsibleContent>
                 </Collapsible>
               </div>
 
-              {/* Task Parameters */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="taskParameters">{t('settings.cronManagement.taskParameters')}</Label>
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <Label for="taskParameters">{t('settings.cronManagement.taskParameters')}</Label>
                   <Button type="button" variant="ghost" size="sm" onClick={handleFormatParams}>
                     {t('settings.cronManagement.formatJson')}
                   </Button>
                 </div>
                 <Textarea
                   id="taskParameters"
-                  value={taskParameters}
-                  onChange={(e) => setTaskParameters(e.target.value)}
+                  value={taskParameters()}
+                  onChange={(e: any) => setTaskParameters(e.target.value)}
                   placeholder={t('settings.cronManagement.taskParametersPlaceholder')}
                   rows={6}
                 />
               </div>
 
-              {/* Priority */}
-              <div className="space-y-2">
-                <Label htmlFor="priority">{t('settings.cronManagement.priority')}</Label>
+              <div class="space-y-2">
+                <Label for="priority">{t('settings.cronManagement.priority')}</Label>
                 <Input
                   id="priority"
                   type="number"
                   min={1}
                   max={100}
-                  value={priority}
-                  onChange={(e) => setPriority(parseInt(e.target.value) || 50)}
+                  value={priority()}
+                  onChange={(e: any) => setPriority(parseInt(e.target.value) || 50)}
                 />
-                <p className="text-xs text-muted-foreground">{t('settings.cronManagement.priorityHelp')}</p>
+                <p class="text-xs text-muted-foreground">{t('settings.cronManagement.priorityHelp')}</p>
               </div>
 
-              {/* Timeout */}
-              <div className="space-y-2">
-                <Label htmlFor="timeoutSeconds">{t('settings.cronManagement.timeoutSeconds')}</Label>
+              <div class="space-y-2">
+                <Label for="timeoutSeconds">{t('settings.cronManagement.timeoutSeconds')}</Label>
                 <Input
                   id="timeoutSeconds"
                   type="number"
                   min={60}
                   max={86400}
-                  value={timeoutSeconds}
-                  onChange={(e) => setTimeoutSeconds(parseInt(e.target.value) || 3600)}
+                  value={timeoutSeconds()}
+                  onChange={(e: any) => setTimeoutSeconds(parseInt(e.target.value) || 3600)}
                 />
-                <p className="text-xs text-muted-foreground">{t('settings.cronManagement.timeoutSecondsHelp')}</p>
+                <p class="text-xs text-muted-foreground">{t('settings.cronManagement.timeoutSecondsHelp')}</p>
               </div>
 
-              {/* Enabled */}
-              <div className="flex items-center justify-between">
-                <Label htmlFor="enabled">{t('settings.cronManagement.enabled')}</Label>
+              <div class="flex items-center justify-between">
+                <Label for="enabled">{t('settings.cronManagement.enabled')}</Label>
                 <Switch
                   id="enabled"
-                  checked={enabled}
+                  checked={enabled()}
                   onCheckedChange={setEnabled}
                 />
               </div>
             </div>
-          )}
+          </Show>
         </DialogBody>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button variant="outline" onClick={props.onClose} disabled={saving()}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={handleSave} disabled={saving || loading}>
-            {saving ? t('common.saving') : t('common.save')}
+          <Button onClick={handleSave} disabled={saving() || loading()}>
+            {saving() ? t('common.saving') : t('common.save')}
           </Button>
         </DialogFooter>
       </DialogContent>

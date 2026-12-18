@@ -1,12 +1,14 @@
-import type React from 'react';
+import type { ParentComponent } from 'solid-js';
 import { Header } from '@/components/layout/Header';
 import { ServerInfoProvider } from '@/contexts/ServerInfoContext';
 
-export default function HeaderLayout({ children }: { children: React.ReactNode }) {
+const HeaderLayout: ParentComponent = (props) => {
   return (
     <ServerInfoProvider>
       <Header />
-      {children}
+      {props.children}
     </ServerInfoProvider>
   );
-}
+};
+
+export default HeaderLayout;

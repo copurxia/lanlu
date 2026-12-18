@@ -1,5 +1,3 @@
-'use client';
-
 import { apiClient } from '../api';
 import { ChunkedUploadService } from './chunked-upload-service';
 import { extractApiError } from '@/lib/utils/api-utils';

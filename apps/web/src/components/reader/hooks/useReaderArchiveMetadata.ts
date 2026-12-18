@@ -1,25 +1,30 @@
-'use client';
-
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type React from 'react';
+import { createMemo, createSignal, createTrackedEffect } from 'solid-js';
 import type { ArchiveMetadata } from '@/types/archive';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { FavoriteService } from '@/lib/services/favorite-service';
 import { logger } from '@/lib/utils/logger';
 
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
+
 export function useReaderArchiveMetadata({
   id,
   language,
 }: {
-  id: string | null;
-  language: string;
+  id: MaybeAccessor<string | null>;
+  language: MaybeAccessor<string>;
 }) {
-  const [archiveTitle, setArchiveTitle] = useState<string>('');
-  const [archiveMetadata, setArchiveMetadata] = useState<ArchiveMetadata | null>(null);
-  const [isFavorited, setIsFavorited] = useState(false);
+  const [archiveTitle, setArchiveTitle] = createSignal<string>('');
+  const [archiveMetadata, setArchiveMetadata] = createSignal<ArchiveMetadata | null>(null);
+  const [isFavorited, setIsFavorited] = createSignal(false);
 
-  useEffect(() => {
-    if (!id) {
+  createTrackedEffect(() => {
+    const currentId = readValue(id);
+    const currentLanguage = readValue(language);
+    if (!currentId) {
       setArchiveMetadata(null);
       setIsFavorited(false);
       setArchiveTitle('');
@@ -32,7 +37,7 @@ export function useReaderArchiveMetadata({
 
     (async () => {
       try {
-        const metadata = await ArchiveService.getMetadata(id, language);
+        const metadata = await ArchiveService.getMetadata(currentId, currentLanguage);
         if (cancelled) return;
         setArchiveMetadata(metadata);
         setIsFavorited(Boolean(metadata.isfavorite));
@@ -50,37 +55,44 @@ export function useReaderArchiveMetadata({
     return () => {
       cancelled = true;
     };
-  }, [id, language]);
+  });
 
-  const metadataTags = useMemo(() => {
-    return Array.isArray(archiveMetadata?.tags)
-      ? archiveMetadata.tags.map((tag) => String(tag || '').trim()).filter(Boolean)
+  const metadataTags = createMemo(() => {
+    const metadata = archiveMetadata();
+    return Array.isArray(metadata?.tags)
+      ? metadata.tags.map((tag) => String(tag || '').trim()).filter(Boolean)
       : [];
-  }, [archiveMetadata]);
+  });
 
-  const toggleFavorite = useCallback(
-    async (e?: React.MouseEvent) => {
-      if (!id) return;
+  const toggleFavorite = async (e?: MouseEvent) => {
+    const currentId = readValue(id);
+    if (!currentId) return;
 
-      e?.preventDefault();
-      e?.stopPropagation();
+    e?.preventDefault();
+    e?.stopPropagation();
 
-      try {
-        await FavoriteService.setFavorite('archive', id, !isFavorited);
-        setIsFavorited((current) => !current);
-      } catch (err) {
-        logger.operationFailed('toggle favorite', err);
-      }
-    },
-    [id, isFavorited]
-  );
+    try {
+      await FavoriteService.setFavorite('archive', currentId, !isFavorited());
+      setIsFavorited((current) => !current);
+    } catch (err) {
+      logger.operationFailed('toggle favorite', err);
+    }
+  };
 
   return {
-    archiveTitle,
+    get archiveTitle() {
+      return archiveTitle();
+    },
     setArchiveTitle,
-    archiveMetadata,
-    metadataTags,
-    isFavorited,
+    get archiveMetadata() {
+      return archiveMetadata();
+    },
+    get metadataTags() {
+      return metadataTags();
+    },
+    get isFavorited() {
+      return isFavorited();
+    },
     toggleFavorite,
   } as const;
 }

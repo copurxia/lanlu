@@ -1,8 +1,6 @@
-'use client';
-
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, BookOpen, Heart, RefreshCw, Search, History } from 'lucide-react';
+import { createMemo, createSignal, createTrackedEffect, For, Show, untrack } from 'solid-js';
+import { useNavigate, useLocation } from '@solidjs/router';
+import { AlertTriangle, BookOpen, Heart, RefreshCw, Search, History } from '@lucide/solid';
 
 import { LibrarySidebarNav } from '@/components/library/LibrarySidebarNav';
 import { PageSidebarLayout } from '@/components/layout/PageSidebarLayout';
@@ -12,7 +10,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MediaMasonryGrid } from '@/components/media/MediaMasonryGrid';
 
@@ -32,337 +29,346 @@ function getItemTitle(item: FavoriteItem): string {
 }
 
 function LibraryPageContent() {
-  const { t, language } = useLanguage();
-  const { token } = useAuth();
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const langCtx = useLanguage();
+  const t = langCtx.t;
+  const auth = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const searchParams = () => new URLSearchParams(location.search);
 
-  const tabFromUrl = (searchParams?.get('tab') ?? '').toLowerCase();
-  const initialTab: ActiveTab = tabFromUrl === 'history' ? 'history' : 'favorites';
+  const tabFromUrl = () => (searchParams().get('tab') ?? '').toLowerCase();
+  const initialTab: ActiveTab = untrack(() => tabFromUrl()) === 'history' ? 'history' : 'favorites';
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab);
-  const [favoritesLoading, setFavoritesLoading] = useState(true);
-  const [favoriteItems, setFavoriteItems] = useState<FavoriteItem[]>([]);
-  const [favoritesError, setFavoritesError] = useState<string | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyArchives, setHistoryArchives] = useState<Archive[]>([]);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyLoadedLanguage, setHistoryLoadedLanguage] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = createSignal<ActiveTab>(initialTab);
+  const [favoritesLoading, setFavoritesLoading] = createSignal(true);
+  const [favoriteItems, setFavoriteItems] = createSignal<FavoriteItem[]>([]);
+  const [favoritesError, setFavoritesError] = createSignal<string | null>(null);
+  const [historyLoading, setHistoryLoading] = createSignal(false);
+  const [historyArchives, setHistoryArchives] = createSignal<Archive[]>([]);
+  const [historyError, setHistoryError] = createSignal<string | null>(null);
+  const [historyLoadedLanguage, setHistoryLoadedLanguage] = createSignal<string | null>(null);
+  const [query, setQuery] = createSignal('');
+  const [refreshing, setRefreshing] = createSignal(false);
 
-  const loadFavorites = useCallback(
-    async (silent = false) => {
-      if (!token) {
-        setFavoriteItems([]);
-        setFavoritesError(null);
-        setFavoritesLoading(false);
-        return;
-      }
-      try {
-        if (!silent) setFavoritesLoading(true);
-        setFavoritesError(null);
+  let favoritesRequestId = 0;
+  let historyRequestId = 0;
 
-        const response = await ArchiveService.search({
-          favoriteonly: true,
-          groupby_tanks: true,
-          sortby: 'created_at',
-          order: 'desc',
-          page: 1,
-          pageSize: 1000,
-          lang: language,
-        });
-
-        setFavoriteItems((response.data as FavoriteItem[]) ?? []);
-      } catch (err) {
-        logger.apiError('加载收藏列表失败:', err);
-        setFavoritesError(t('favorites.loadError'));
-      } finally {
-        if (!silent) setFavoritesLoading(false);
-      }
-    },
-    [language, t, token]
-  );
-
-  const loadReadingHistory = useCallback(
-    async (silent = false) => {
-      if (!token) {
-        setHistoryArchives([]);
-        setHistoryError(null);
-        setHistoryLoadedLanguage(null);
-        setHistoryLoading(false);
-        return;
-      }
-      try {
-        if (!silent) setHistoryLoading(true);
-        setHistoryError(null);
-
-        const response = await ArchiveService.search({
-          sortby: 'lastread',
-          order: 'desc',
-          page: 1,
-          pageSize: 1000,
-          lang: language,
-        });
-
-        const archiveData = response.data as Archive[];
-        setHistoryArchives(archiveData);
-        setHistoryLoadedLanguage(language);
-      } catch (err) {
-        logger.apiError('readingHistory.loadError', err);
-        setHistoryError(t('readingHistory.loadError'));
-      } finally {
-        if (!silent) setHistoryLoading(false);
-      }
-    },
-    [language, t, token]
-  );
-
-  useEffect(() => {
-    loadFavorites();
-  }, [loadFavorites]);
-
-  useEffect(() => {
-    if (activeTab === 'history' && historyLoadedLanguage !== language && !historyLoading) {
-      loadReadingHistory();
+  const loadFavorites = async (silent = false) => {
+    const token = auth.token;
+    const language = langCtx.language;
+    const requestId = ++favoritesRequestId;
+    if (!token) {
+      setFavoriteItems([]);
+      setFavoritesError(null);
+      setFavoritesLoading(false);
+      return;
     }
-  }, [activeTab, historyLoading, historyLoadedLanguage, language, loadReadingHistory]);
+    try {
+      if (!silent) setFavoritesLoading(true);
+      setFavoritesError(null);
 
-  useEffect(() => {
-    const current = (searchParams?.get('tab') ?? '').toLowerCase();
+      const response = await ArchiveService.search({
+        favoriteonly: true,
+        groupby_tanks: true,
+        sortby: 'created_at',
+        order: 'desc',
+        page: 1,
+        pageSize: 1000,
+        lang: language,
+      });
+
+      if (requestId !== favoritesRequestId) return;
+      setFavoriteItems((response.data as FavoriteItem[]) ?? []);
+    } catch (err) {
+      if (requestId !== favoritesRequestId) return;
+      logger.apiError('加载收藏列表失败:', err);
+      setFavoritesError(t('favorites.loadError'));
+    } finally {
+      if (!silent && requestId === favoritesRequestId) setFavoritesLoading(false);
+    }
+  };
+
+  const loadReadingHistory = async (silent = false) => {
+    const token = auth.token;
+    const language = langCtx.language;
+    const requestId = ++historyRequestId;
+    if (!token) {
+      setHistoryArchives([]);
+      setHistoryError(null);
+      setHistoryLoadedLanguage(null);
+      setHistoryLoading(false);
+      return;
+    }
+    try {
+      if (!silent) setHistoryLoading(true);
+      setHistoryError(null);
+
+      const response = await ArchiveService.search({
+        sortby: 'lastread',
+        order: 'desc',
+        page: 1,
+        pageSize: 1000,
+        lang: language,
+      });
+
+      if (requestId !== historyRequestId) return;
+      const archiveData = response.data as Archive[];
+      setHistoryArchives(archiveData);
+      setHistoryLoadedLanguage(language);
+    } catch (err) {
+      if (requestId !== historyRequestId) return;
+      logger.apiError('readingHistory.loadError', err);
+      setHistoryError(t('readingHistory.loadError'));
+    } finally {
+      if (!silent && requestId === historyRequestId) setHistoryLoading(false);
+    }
+  };
+
+  createTrackedEffect(() => {
+    void loadFavorites();
+  });
+
+  createTrackedEffect(() => {
+    const tab = activeTab();
+    const language = langCtx.language;
+    const loaded = historyLoadedLanguage();
+    const loading = historyLoading();
+    if (tab === 'history' && loaded !== language && !loading) {
+      void loadReadingHistory();
+    }
+  });
+
+  createTrackedEffect(() => {
+    const tab = activeTab();
+    const current = (searchParams().get('tab') ?? '').toLowerCase();
     if (
-      (activeTab === 'favorites' && current !== 'favorites') ||
-      (activeTab === 'history' && current !== 'history')
+      (tab === 'favorites' && current !== 'favorites') ||
+      (tab === 'history' && current !== 'history')
     ) {
-      router.replace(`/library?tab=${activeTab}`);
+      navigate(`/library?tab=${tab}`, { replace: true });
     }
-  }, [activeTab, router, searchParams]);
+  });
 
-  const activeError = activeTab === 'favorites' ? favoritesError : historyError;
-  const normalizedQuery = query.trim().toLowerCase();
+  const activeError = () => (activeTab() === 'favorites' ? favoritesError() : historyError());
+  const normalizedQuery = createMemo(() => query().trim().toLowerCase());
 
-  const filteredFavoriteItems = useMemo(() => {
-    if (!normalizedQuery) return favoriteItems;
-    return favoriteItems.filter((item) => getItemTitle(item).toLowerCase().includes(normalizedQuery));
-  }, [favoriteItems, normalizedQuery]);
+  const filteredFavoriteItems = createMemo(() => {
+    const q = normalizedQuery();
+    if (!q) return favoriteItems();
+    return favoriteItems().filter((item) => getItemTitle(item).toLowerCase().includes(q));
+  });
 
-  const filteredFavoritesGrouped = useMemo(
-    () => groupArchivesByTime(filteredFavoriteItems, 'favoritetime', t),
-    [filteredFavoriteItems, t]
+  const filteredFavoritesGrouped = createMemo(() =>
+    groupArchivesByTime(filteredFavoriteItems(), 'favoritetime', t)
   );
 
-  const filteredHistoryItems = useMemo(() => {
-    if (!normalizedQuery) return historyArchives;
-    return historyArchives.filter((a) => a.title.toLowerCase().includes(normalizedQuery));
-  }, [historyArchives, normalizedQuery]);
+  const filteredHistoryItems = createMemo(() => {
+    const q = normalizedQuery();
+    if (!q) return historyArchives();
+    return historyArchives().filter((a) => a.title.toLowerCase().includes(q));
+  });
 
-  const filteredHistoryGrouped = useMemo(
-    () => groupArchivesByTime(filteredHistoryItems, 'lastreadtime', t),
-    [filteredHistoryItems, t]
+  const filteredHistoryGrouped = createMemo(() =>
+    groupArchivesByTime(filteredHistoryItems(), 'lastreadtime', t)
   );
 
-  const onRefresh = useCallback(async () => {
-    if (!token) return;
-    if (refreshing || favoritesLoading || historyLoading) return;
+  const onRefresh = async () => {
+    if (!auth.token) return;
+    if (refreshing() || favoritesLoading() || historyLoading()) return;
     try {
       setRefreshing(true);
-      if (activeTab === 'favorites') await loadFavorites(true);
+      if (activeTab() === 'favorites') await loadFavorites(true);
       else await loadReadingHistory(true);
     } finally {
       setRefreshing(false);
     }
-  }, [activeTab, favoritesLoading, historyLoading, loadFavorites, loadReadingHistory, refreshing, token]);
+  };
 
-  const historyCountLabel = historyLoadedLanguage === language ? String(historyArchives.length) : '...';
+  const historyCountLabel = () =>
+    historyLoadedLanguage() === langCtx.language ? String(historyArchives().length) : '...';
+
+  const renderSkeletons = () => (
+    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 3xl:grid-cols-8 4xl:grid-cols-10 5xl:grid-cols-11 gap-4">
+      <For each={Array.from({ length: 10 })}>
+        {() => (
+          <div class="space-y-2">
+            <Skeleton class="aspect-3/4 w-full" />
+            <Skeleton class="h-4 w-full" />
+            <Skeleton class="h-4 w-2/3" />
+          </div>
+        )}
+      </For>
+    </div>
+  );
 
   return (
-    <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as ActiveTab)}>
+    <Tabs value={activeTab()} onValueChange={(value: string) => setActiveTab(value as ActiveTab)}>
       <PageSidebarLayout
         sidebar={
           <LibrarySidebarNav
-            favoriteCount={favoriteItems.length}
-            historyCountLabel={historyCountLabel}
+            favoriteCount={favoriteItems().length}
+            historyCountLabel={historyCountLabel()}
           />
         }
         contentClassName="pb-6"
       >
-        {!token ? (
-          <div className="mx-auto max-w-xl pt-6 lg:pt-12">
-            <Card className="overflow-hidden">
-              <CardHeader className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <Heart className="h-5 w-5" />
-                  <CardTitle className="text-xl">{t('library.title')}</CardTitle>
+        <Show
+          when={auth.token}
+          fallback={
+            <div class="mx-auto max-w-xl pt-6 lg:pt-12">
+              <Card class="overflow-hidden">
+                <CardHeader class="space-y-2">
+                  <div class="flex items-center gap-2">
+                    <Heart class="h-5 w-5" />
+                    <CardTitle class="text-xl">{t('library.title')}</CardTitle>
+                  </div>
+                  <p class="text-sm text-muted-foreground">{t('library.loginRequired')}</p>
+                </CardHeader>
+                <CardContent class="flex items-center justify-between gap-4">
+                  <Button onClick={() => navigate('/login')}>{t('auth.login')}</Button>
+                  <div class="text-xs text-muted-foreground">{t('favorites.noFavoritesHint')}</div>
+                </CardContent>
+              </Card>
+            </div>
+          }
+        >
+          <div class="space-y-4">
+            <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div class="flex items-center gap-2">
+                  <Heart class="h-5 w-5 text-primary" />
+                  <h1 class="text-lg font-semibold tracking-tight md:text-xl">{t('library.title')}</h1>
                 </div>
-                <p className="text-sm text-muted-foreground">{t('library.loginRequired')}</p>
-              </CardHeader>
-              <CardContent className="flex items-center justify-between gap-4">
-                <Button onClick={() => router.push('/login')}>{t('auth.login')}</Button>
-                <div className="text-xs text-muted-foreground">{t('favorites.noFavoritesHint')}</div>
-              </CardContent>
-            </Card>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <div className="flex items-center gap-2">
-                  <Heart className="h-5 w-5 text-primary" />
-                  <h1 className="text-lg font-semibold tracking-tight md:text-xl">{t('library.title')}</h1>
-                </div>
-                <div className="text-sm text-muted-foreground">
-                  {activeTab === 'favorites'
-                    ? t('favorites.count').replace('{count}', String(filteredFavoriteItems.length))
-                    : t('readingHistory.count').replace('{count}', String(filteredHistoryItems.length))}
-                  {normalizedQuery && (
-                    <span className="ml-2 text-xs text-muted-foreground">
+                <div class="text-sm text-muted-foreground">
+                  {activeTab() === 'favorites'
+                    ? t('favorites.count').replace('{count}', String(filteredFavoriteItems().length))
+                    : t('readingHistory.count').replace('{count}', String(filteredHistoryItems().length))}
+                  {normalizedQuery() && (
+                    <span class="ml-2 text-xs text-muted-foreground">
                       (
-                      {activeTab === 'favorites'
-                        ? `${filteredFavoriteItems.length}/${favoriteItems.length}`
-                        : `${filteredHistoryItems.length}/${historyArchives.length}`}
-                      )
+                      {activeTab() === 'favorites'
+                        ? `${filteredFavoriteItems().length}/${favoriteItems().length}`
+                        : `${filteredHistoryItems().length}/${historyArchives().length}`}
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="flex w-full items-center gap-2 md:w-auto">
-                <div className="relative w-full md:w-[360px]">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <div class="flex w-full items-center gap-2 md:w-auto">
+                <div class="relative w-full md:w-[360px]">
+                  <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    value={query()}
+                    onChange={(e: any) => setQuery(e.target.value)}
                     placeholder={t('search.placeholder')}
-                    className="h-9 pl-9"
+                    class="h-9 pl-9"
                   />
                 </div>
                 <Button
                   variant="secondary"
                   size="icon"
                   onClick={onRefresh}
-                  disabled={refreshing || favoritesLoading || historyLoading}
-                  className="h-9 w-9 shrink-0"
+                  disabled={refreshing() || favoritesLoading() || historyLoading()}
+                  class="h-9 w-9 shrink-0"
                   aria-label={t('common.refresh')}
                   title={t('common.refresh')}
                 >
-                  <RefreshCw className={refreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+                  <RefreshCw class={refreshing() ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
                 </Button>
               </div>
             </div>
 
-            {activeError && (
+            {activeError() && (
               <Alert variant="destructive">
-                <AlertTriangle className="h-4 w-4" />
+                <AlertTriangle class="h-4 w-4" />
                 <AlertTitle>{t('common.error')}</AlertTitle>
-                <AlertDescription>{activeError}</AlertDescription>
+                <AlertDescription>{activeError()}</AlertDescription>
               </Alert>
             )}
 
-            <div className="lg:hidden">
-              <TabsList className="grid w-full grid-cols-2 mb-4">
-                <TabsTrigger value="favorites" className="gap-2">
-                  <Heart className="h-4 w-4" />
+            <div class="lg:hidden">
+              <TabsList class="grid w-full grid-cols-2 mb-4">
+                <TabsTrigger value="favorites" class="gap-2">
+                  <Heart class="h-4 w-4" />
                   {t('library.tabs.favorites')}
                 </TabsTrigger>
-                <TabsTrigger value="history" className="gap-2">
-                  <History className="h-4 w-4" />
+                <TabsTrigger value="history" class="gap-2">
+                  <History class="h-4 w-4" />
                   {t('library.tabs.history')}
                 </TabsTrigger>
               </TabsList>
             </div>
 
-            <TabsContent value="favorites" className="mt-0">
-              {favoritesLoading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 3xl:grid-cols-8 4xl:grid-cols-10 5xl:grid-cols-11 gap-4">
-                  {Array.from({ length: 10 }).map((_, i) => (
-                    <div key={i} className="space-y-2">
-                      <Skeleton className="aspect-3/4 w-full" />
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-2/3" />
-                    </div>
-                  ))}
-                </div>
-              ) : filteredFavoritesGrouped.length === 0 ? (
-                <Card className="border-dashed">
-                  <CardContent className="text-center py-12">
-                    <Heart className="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
-                    <p className="text-lg text-muted-foreground">
-                      {normalizedQuery ? t('archive.noMatchingArchives') : t('favorites.noFavorites')}
+            <TabsContent value="favorites" class="mt-0">
+              {favoritesLoading() ? (
+                renderSkeletons()
+              ) : filteredFavoritesGrouped().length === 0 ? (
+                <Card class="border-dashed">
+                  <CardContent class="text-center py-12">
+                    <Heart class="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
+                    <p class="text-lg text-muted-foreground">
+                      {normalizedQuery() ? t('archive.noMatchingArchives') : t('favorites.noFavorites')}
                     </p>
-                    {!normalizedQuery && (
-                      <p className="text-sm text-muted-foreground mt-2">{t('favorites.noFavoritesHint')}</p>
+                    {!normalizedQuery() && (
+                      <p class="text-sm text-muted-foreground mt-2">{t('favorites.noFavoritesHint')}</p>
                     )}
                   </CardContent>
                 </Card>
               ) : (
-                <div className="space-y-8">
-                  {filteredFavoritesGrouped.map((group) => (
-                    <div key={group.label} className="space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <h3 className="text-base font-semibold md:text-lg">{group.label}</h3>
-                        <Badge variant="secondary">{group.archives.length}</Badge>
+                <div class="space-y-8">
+                  <For each={filteredFavoritesGrouped()}>
+                    {(group) => (
+                      <div class="space-y-3">
+                        <div class="flex items-center justify-between gap-3">
+                          <h3 class="text-base font-semibold md:text-lg">{group.label}</h3>
+                          <Badge variant="secondary">{group.archives.length}</Badge>
+                        </div>
+                        <MediaMasonryGrid items={group.archives} virtualized={false} />
                       </div>
-                      <MediaMasonryGrid items={group.archives} virtualized={false} />
-                    </div>
-                  ))}
+                    )}
+                  </For>
                 </div>
               )}
             </TabsContent>
 
-            <TabsContent value="history" className="mt-0">
-              {historyLoading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 3xl:grid-cols-8 4xl:grid-cols-10 5xl:grid-cols-11 gap-4">
-                  {Array.from({ length: 10 }).map((_, i) => (
-                    <div key={i} className="space-y-2">
-                      <Skeleton className="aspect-3/4 w-full" />
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-2/3" />
-                    </div>
-                  ))}
-                </div>
-              ) : filteredHistoryGrouped.length === 0 ? (
-                <Card className="border-dashed">
-                  <CardContent className="text-center py-12">
-                    <BookOpen className="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
-                    <p className="text-lg text-muted-foreground">
-                      {normalizedQuery ? t('archive.noMatchingArchives') : t('readingHistory.noHistory')}
+            <TabsContent value="history" class="mt-0">
+              {historyLoading() ? (
+                renderSkeletons()
+              ) : filteredHistoryGrouped().length === 0 ? (
+                <Card class="border-dashed">
+                  <CardContent class="text-center py-12">
+                    <BookOpen class="h-16 w-16 mx-auto mb-4 text-muted-foreground" />
+                    <p class="text-lg text-muted-foreground">
+                      {normalizedQuery() ? t('archive.noMatchingArchives') : t('readingHistory.noHistory')}
                     </p>
-                    {!normalizedQuery && (
-                      <p className="text-sm text-muted-foreground mt-2">{t('readingHistory.noHistoryHint')}</p>
+                    {!normalizedQuery() && (
+                      <p class="text-sm text-muted-foreground mt-2">{t('readingHistory.noHistoryHint')}</p>
                     )}
                   </CardContent>
                 </Card>
               ) : (
-                <div className="space-y-8">
-                  {filteredHistoryGrouped.map((group) => (
-                    <div key={group.label} className="space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <h3 className="text-base font-semibold md:text-lg">{group.label}</h3>
-                        <Badge variant="secondary">{group.archives.length}</Badge>
+                <div class="space-y-8">
+                  <For each={filteredHistoryGrouped()}>
+                    {(group) => (
+                      <div class="space-y-3">
+                        <div class="flex items-center justify-between gap-3">
+                          <h3 class="text-base font-semibold md:text-lg">{group.label}</h3>
+                          <Badge variant="secondary">{group.archives.length}</Badge>
+                        </div>
+                        <MediaMasonryGrid items={group.archives} virtualized={false} />
                       </div>
-                      <MediaMasonryGrid items={group.archives} virtualized={false} />
-                    </div>
-                  ))}
+                    )}
+                  </For>
                 </div>
               )}
             </TabsContent>
           </div>
-        )}
+        </Show>
       </PageSidebarLayout>
     </Tabs>
   );
 }
 
 export default function LibraryPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-background flex items-center justify-center">
-          <Spinner size="lg" />
-        </div>
-      }
-    >
-      <LibraryPageContent />
-    </Suspense>
-  );
+  return <LibraryPageContent />;
 }

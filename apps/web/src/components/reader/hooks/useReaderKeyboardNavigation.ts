@@ -1,56 +1,57 @@
-'use client';
-
-import { useCallback, useEffect } from 'react';
+import { onSettled } from 'solid-js';
 import type { ReadingMode } from '@/hooks/use-reader-settings';
+
+type MaybeAccessor<T> = T | (() => T);
+
+function readValue<T>(value: MaybeAccessor<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
 
 export function useReaderKeyboardNavigation({
   readingMode,
   onPrevPage,
   onNextPage,
 }: {
-  readingMode: ReadingMode;
+  readingMode: MaybeAccessor<ReadingMode>;
   onPrevPage: () => void;
   onNextPage: () => void;
 }) {
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement) return;
 
-      switch (e.key) {
-        case 'ArrowLeft':
-          if (readingMode === 'single-rtl') {
-            onNextPage();
-          } else if (readingMode !== 'webtoon') {
-            onPrevPage();
-          }
-          break;
-        case 'ArrowRight':
-          if (readingMode === 'single-rtl') {
-            onPrevPage();
-          } else if (readingMode !== 'webtoon') {
-            onNextPage();
-          }
-          break;
-        case 'ArrowUp':
-          if (readingMode === 'single-ttb') {
-            onPrevPage();
-          }
-          break;
-        case 'ArrowDown':
-          if (readingMode === 'single-ttb') {
-            onNextPage();
-          }
-          break;
-      }
-    },
-    [onNextPage, onPrevPage, readingMode]
-  );
+    const mode = readValue(readingMode);
+    switch (e.key) {
+      case 'ArrowLeft':
+        if (mode === 'single-rtl') {
+          onNextPage();
+        } else if (mode !== 'webtoon') {
+          onPrevPage();
+        }
+        break;
+      case 'ArrowRight':
+        if (mode === 'single-rtl') {
+          onPrevPage();
+        } else if (mode !== 'webtoon') {
+          onNextPage();
+        }
+        break;
+      case 'ArrowUp':
+        if (mode === 'single-ttb') {
+          onPrevPage();
+        }
+        break;
+      case 'ArrowDown':
+        if (mode === 'single-ttb') {
+          onNextPage();
+        }
+        break;
+    }
+  };
 
-  useEffect(() => {
+  onSettled(() => {
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [handleKeyDown]);
+  });
 }
-
