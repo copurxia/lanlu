@@ -22,6 +22,22 @@ export default defineConfig({
   build: {
     outDir: 'out',
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        // 将 @lucide/solid 图标聚合为单个 chunk，避免路由懒加载后
+        // 每个被多处引用的图标都拆成独立小文件（首页请求数可减少 24 个）。
+        codeSplitting: {
+          groups: [
+            {
+              name: 'icons',
+              test: /node_modules[\\/]@lucide[\\/]solid/,
+              minSize: 0,
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     port: 3000,
