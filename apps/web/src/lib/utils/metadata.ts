@@ -224,6 +224,9 @@ export function normalizeArchiveMetadata(raw: unknown): ArchiveMetadata {
 
   const normalizedAssets = normalizeMetadataAssetMap(metadata.assets ?? row.assets);
   const rawAssets = metadata.assets ?? row.assets;
+  const explicitCoverUrl = readString(row.cover_url ?? row.coverUrl);
+  const legacyCoverValue = readString(row.cover);
+  const coverUrl = explicitCoverUrl || (/^(https?:\/\/|\/)/i.test(legacyCoverValue) ? legacyCoverValue : '');
 
   return {
     ...metadata,
@@ -232,6 +235,7 @@ export function normalizeArchiveMetadata(raw: unknown): ArchiveMetadata {
     tags: metadata.tags || [],
     assets: normalizedAssets,
     cover: readMetadataAssetValue(rawAssets, 'cover') || readString(row.cover) || undefined,
+    cover_url: coverUrl || undefined,
     backdrop: readMetadataAssetValue(rawAssets, 'backdrop') || readString(row.backdrop) || undefined,
     clearlogo: readMetadataAssetValue(rawAssets, 'clearlogo') || readString(row.clearlogo) || undefined,
     filename: readString(row.filename) || undefined,

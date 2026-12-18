@@ -6,6 +6,11 @@ import { TaskPoolService } from './taskpool-service';
 import { buildQueryParams, isSuccessResponse } from '@/lib/utils/api-utils';
 import type { Task } from '@/types/task';
 import { normalizeArchiveMetadata } from '@/lib/utils/metadata';
+import { readClientCache, writeClientCache } from '@/lib/utils/source-client-cache';
+import {
+  mergeMetadataWithSourceSnapshot,
+  saveSourceMetadataSnapshot,
+} from '@/lib/utils/source-snapshot-cache';
 import * as ArchiveUtils from './archive-service-utils';
 import type { PageInfo, PageSourceInfo } from './archive-service-utils';
 export type { PageInfo, PageSourceInfo } from './archive-service-utils';
@@ -81,6 +86,8 @@ export interface MetadataPagePatchInput {
 
 export class ArchiveService {
   private static readonly METADATA_CACHE_TTL_MS = 30_000;
+  private static readonly SOURCE_FILES_CACHE_TTL_MS = 5 * 60_000;
+  private static readonly SOURCE_FILES_CACHE_PREFIX = 'archive-files:v1:';
   private static readonly metadataCache = new Map<string, { expiresAt: number; data: ArchiveMetadata }>();
   private static readonly metadataInflight = new Map<string, Promise<ArchiveMetadata>>();
   private static readonly SERVER_INFO_CACHE_TTL_MS = 5 * 60_000;
@@ -143,7 +150,11 @@ export class ArchiveService {
       }
       const response = await apiClient.get(`/api/archives/${encodeURIComponent(id)}/metadata`, { params });
 
-      const normalized = normalizeArchiveMetadata(response.data);
+      let normalized = normalizeArchiveMetadata(response.data);
+      if (this.isSourceId(id)) {
+        normalized = mergeMetadataWithSourceSnapshot(id, normalized);
+        saveSourceMetadataSnapshot(normalized);
+      }
       this.metadataCache.set(cacheKey, {
         data: normalized,
         expiresAt: Date.now() + this.METADATA_CACHE_TTL_MS,
@@ -171,13 +182,25 @@ export class ArchiveService {
   }
 
   static async getFiles(id: string, params?: ArchiveFilesParams): Promise<{ pages: PageInfo[] }> {
+    const isSource = this.isSourceId(id);
+    const cacheKey = isSource
+      ? `${this.SOURCE_FILES_CACHE_PREFIX}${id}:${JSON.stringify(params ?? {})}`
+      : '';
+    if (isSource) {
+      const cached = readClientCache<{ pages: PageInfo[] }>(cacheKey);
+      if (cached) return cached;
+    }
     const response = await apiClient.get(`/api/archives/${encodeURIComponent(id)}/files`, { params });
     const pages = ArchiveUtils.normalizeArchivePages(response.data.pages, {
       archiveId: id,
       addTokenToUrl: (url) => this.addTokenToUrl(url),
       getPageUrl: (archiveId, path) => this.getPageUrl(archiveId, path),
     });
-    return { pages };
+    const result = { pages };
+    if (isSource) {
+      writeClientCache(cacheKey, result, this.SOURCE_FILES_CACHE_TTL_MS);
+    }
+    return result;
   }
 
   /**

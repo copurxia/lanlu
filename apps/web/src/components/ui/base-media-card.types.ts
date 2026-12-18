@@ -37,6 +37,8 @@ export interface BaseMediaCardProps {
   surfaceClassName?: string
   onDownload?: () => void
   canDownload?: boolean
+  onAddToCategory?: () => void
+  hideDownloadAction?: boolean
   disableFavorite?: boolean
   disableEdit?: boolean
   disableDelete?: boolean

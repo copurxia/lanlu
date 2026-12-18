@@ -25,6 +25,7 @@ public class SourceDetailResult {
     public var tags: Array<String> = Array<String>()
     public var pageCount: Int64 = 0
     public var coverAssetId: Int64 = 0
+    public var coverUrl: String = ""
     public var mediaType: String = "image"
     public var children: Array<SourceChildItem> = Array<SourceChildItem>()
     public var capabilities: Array<String> = Array<String>()
@@ -348,6 +349,11 @@ public class SourceArchiveReadService {
                 result.pageCount = parsePageCountValue(r)
             } else if (name == "cover_asset_id") {
                 result.coverAssetId = readPositiveInt64(r)
+            } else if (name == "cover" || name == "cover_url" || name == "thumbnail" || name == "thumbnail_url") {
+                let coverValue = readOptionalString(r).trimAscii()
+                if (result.coverUrl.size == 0 && coverValue.size > 0) {
+                    result.coverUrl = coverValue
+                }
             } else if (name == "media_type") {
                 result.mediaType = r.readValue<String>()
             } else if (name == "children") {
@@ -463,6 +469,17 @@ public class SourceArchiveReadService {
     }
 
     // ─── 解析辅助方法 ───
+
+    private static func readOptionalString(r: JsonReader): String {
+        try {
+            return r.readValue<String>()
+        } catch (_: Exception) {
+            try {
+                r.skip()
+            } catch (_: Exception) {}
+            return ""
+        }
+    }
 
     private static func parsePageCountValue(r: JsonReader): Int64 {
         try {

@@ -62,6 +62,7 @@ type HomeMediaTweetCardProps = {
   selectionMode: boolean;
   selected: boolean;
   thumbnailAssetId?: number;
+  coverPreviewUrl?: string;
   title: string;
   type: 'archive' | 'tankoubon';
   previewPriority?: boolean;
@@ -248,11 +249,22 @@ function HomeMediaTweetCard(props: HomeMediaTweetCardProps) {
           const text = contentText();
           return text.length > 180 || text.includes('\n');
         };
-        const previewItems = () => previewSources().map((item, index) => ({
-          alt: item.label || `${state.displayTitle || author()} ${index + 1}`,
-          id: item.id,
-          src: item.src,
-        }));
+        const coverPreviewItem = (): TweetPreviewItem | null => {
+          const src = props.coverPreviewUrl?.trim() || '';
+          return src ? { alt: props.title, id: `${props.id}:cover`, src } : null;
+        };
+        const hasCoverPreview = () => Boolean(coverPreviewItem());
+        const previewItems = () => {
+          if (!props.previewArchiveId) {
+            const cover = coverPreviewItem();
+            return cover ? [cover] : [];
+          }
+          return previewSources().map((item, index) => ({
+            alt: item.label || `${state.displayTitle || author()} ${index + 1}`,
+            id: item.id,
+            src: item.src,
+          }));
+        };
 
         return (
           <article
@@ -382,7 +394,7 @@ function HomeMediaTweetCard(props: HomeMediaTweetCardProps) {
                   <TweetPreviewMedia
                     items={previewItems()}
                     loading={previewLoading()}
-                    ready={previewReady()}
+                    ready={previewReady() || hasCoverPreview()}
                     emptyLabel={state.displayTitle || author()}
                   />
                   <div class="flex items-center justify-between gap-3 px-4 py-3">
@@ -415,6 +427,8 @@ function HomeArchiveTweetRow(props: {
   const { t } = useLanguage();
   const contentMeta = () => `${t('archive.pages').replace('{count}', String(props.archive.pagecount))}${props.archive.progress > 0 && props.archive.pagecount > 0 ? ` · ${Math.round((props.archive.progress / props.archive.pagecount) * 100)}% ${t('common.read')}` : ''}`;
   const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
+  const isSourceItem = () => props.archive.arcid.startsWith('source:');
+  const coverPreviewUrl = () => (isSourceItem() ? props.archive.cover_url?.trim() || '' : '');
 
   return (
     <HomeMediaTweetCard
@@ -425,7 +439,8 @@ function HomeArchiveTweetRow(props: {
       rawTags={props.archive.tags}
       detailPath={`/archive?id=${props.archive.arcid}`}
       readerTargetId={props.archive.arcid}
-      previewArchiveId={props.archive.arcid}
+      previewArchiveId={isSourceItem() ? undefined : props.archive.arcid}
+      coverPreviewUrl={coverPreviewUrl() || undefined}
       contentMeta={contentMeta()}
       selectionMode={props.selectionMode}
       selected={props.selected}

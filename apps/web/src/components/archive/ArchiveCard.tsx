@@ -34,6 +34,7 @@ interface ArchiveCardProps {
 
 export function ArchiveCard(props: ArchiveCardProps) {
   const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
+  const coverUrl = () => props.archive.cover_url?.trim() || undefined;
 
   const handleFavoriteToggle = async (id: string, isFavorite: boolean) => {
     const success = await FavoriteService.setFavorite('archive', id, !isFavorite);
@@ -47,6 +48,7 @@ export function ArchiveCard(props: ArchiveCardProps) {
       title={props.archive.title}
       thumbnailId={props.archive.arcid}
       thumbnailAssetId={coverAssetId()}
+      thumbnailUrl={!coverAssetId() ? coverUrl() : undefined}
       tags={props.archive.tags}
       summary={props.archive.description}
       pagecount={props.archive.pagecount}

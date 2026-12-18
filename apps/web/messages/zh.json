@@ -204,6 +204,7 @@
     "backToDetails": "返回详情页",
     "startReading": "开始阅读",
     "download": "下载",
+    "addToCategory": "添加到分类",
     "metadataPluginSelectPlaceholder": "选择Metadata插件",
     "metadataPluginParamPlaceholder": "自定义param（可留空；JSON对象则作为params，否则作为oneshot）",
     "metadataPluginRun": "执行",

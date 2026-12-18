@@ -3,6 +3,7 @@ import { extractApiError } from '@/lib/utils/api-utils';
 import {
   sourceDirectActionLimiter,
 } from '@/lib/utils/concurrency-limiter';
+import { buildStableCacheKey, readClientCache, writeClientCache } from '@/lib/utils/source-client-cache';
 
 export interface SourcePluginSummary {
   namespace: string;
@@ -72,6 +73,11 @@ export interface SourceDownloadResult {
   error?: string;
 }
 
+export interface SourceRequestOptions {
+  bypassCache?: boolean;
+  signal?: AbortSignal;
+}
+
 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -79,14 +85,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export class SourcePluginService {
+  private static readonly CACHE_PREFIX = 'source-plugin:v1:';
+  private static readonly BROWSE_CACHE_TTL_MS = 10 * 60_000;
+  private static readonly FILTERS_CACHE_TTL_MS = 30 * 60_000;
+
   static async listSourcePlugins(): Promise<SourcePluginSummary[]> {
     const response = await apiClient.get('/api/admin/source-plugins');
     return Array.isArray(response.data) ? response.data : [];
   }
 
-  static async home(namespace: string, params?: Record<string, unknown>): Promise<SourceBrowseResult> {
+  static async home(
+    namespace: string,
+    params?: Record<string, unknown>,
+    options?: SourceRequestOptions
+  ): Promise<SourceBrowseResult> {
     try {
-      const parsed = await this.executeAction(namespace, 'source_home', params || {}, 'Failed to browse home');
+      const parsed = await this.executeCachedAction(
+        namespace,
+        'source_home',
+        params || {},
+        'Failed to browse home',
+        this.BROWSE_CACHE_TTL_MS,
+        options
+      );
       return this.parseBrowseResult(parsed, 'Failed to browse home');
     } catch (error) {
       return { success: false, error: extractApiError(error, 'Failed to browse home') };
@@ -97,14 +118,17 @@ export class SourcePluginService {
     namespace: string,
     query: string,
     page?: number,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    options?: SourceRequestOptions
   ): Promise<SourceBrowseResult> {
     try {
-      const parsed = await this.executeAction(
+      const parsed = await this.executeCachedAction(
         namespace,
         'source_search',
         { query, page: page ?? 1, ...params },
-        'Failed to search'
+        'Failed to search',
+        this.BROWSE_CACHE_TTL_MS,
+        options
       );
       return this.parseBrowseResult(parsed, 'Failed to search');
     } catch (error) {
@@ -113,13 +137,18 @@ export class SourcePluginService {
   }
 
 
-  static async getFilters(namespace: string): Promise<SourceFilterResult> {
+  static async getFilters(
+    namespace: string,
+    options?: SourceRequestOptions
+  ): Promise<SourceFilterResult> {
     try {
-      const parsed = await this.executeAction(
+      const parsed = await this.executeCachedAction(
         namespace,
         'source_filters',
         {},
-        'Failed to get source filters'
+        'Failed to get source filters',
+        this.FILTERS_CACHE_TTL_MS,
+        options
       );
       if (!parsed.success) {
         return { success: false, error: (typeof parsed.error === 'string' ? parsed.error : undefined) };
@@ -164,6 +193,30 @@ export class SourcePluginService {
     } catch (error) {
       return { success: false, error: extractApiError(error, 'Failed to create download task') };
     }
+  }
+
+  private static cacheKey(namespace: string, action: string, params: Record<string, unknown>): string {
+    return `${this.CACHE_PREFIX}${namespace}:${action}:${buildStableCacheKey(params)}`;
+  }
+
+  private static async executeCachedAction(
+    namespace: string,
+    action: string,
+    params: Record<string, unknown>,
+    fallbackError: string,
+    ttlMs: number,
+    options?: SourceRequestOptions
+  ): Promise<Record<string, unknown>> {
+    const key = this.cacheKey(namespace, action, params);
+    if (!options?.bypassCache) {
+      const cached = readClientCache<Record<string, unknown>>(key);
+      if (cached) return cached;
+    }
+    const parsed = await this.executeAction(namespace, action, params, fallbackError, options?.signal);
+    if (parsed.success === true) {
+      writeClientCache(key, parsed, ttlMs);
+    }
+    return parsed;
   }
 
   private static async executeAction(

@@ -1,6 +1,6 @@
-import { createMemo, createSignal, For, onSettled } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
-import { Check, Eye, Heart, Square } from '@lucide/solid'
+import { Check, Eye, FolderPlus, Heart, Square } from '@lucide/solid'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -285,6 +285,8 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
           menuPosition={controller.menuPosition}
           onDelete={handleDelete}
           onDownload={props.onDownload || handleDownload}
+          onAddToCategory={props.onAddToCategory}
+          hideDownloadAction={props.hideDownloadAction}
           onOpenChange={handleMenuOpenChange}
           onOpenEdit={handleOpenEdit}
           onToggleFavorite={toggleFavorite}
@@ -341,7 +343,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
                 src={imageSrc()}
                 alt={controller.displayTitle}
                 class="absolute inset-0 h-full w-full object-cover select-none transition-transform duration-300 ease-out group-hover:scale-105"
-                loading={priority() ? 'eager' : undefined}
+                loading={priority() ? 'eager' : 'lazy'}
                 decoding="async"
                 draggable={false}
                 style={{
@@ -452,6 +454,22 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
                   <Heart class={`h-4 w-4 ${controller.isFavorite ? 'fill-current' : ''}`} />
                 </Button>
               )}
+              <Show when={props.onAddToCategory}>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  class="h-8 w-8 bg-white/15 text-white hover:bg-white/25"
+                  aria-label={t('archive.addToCategory')}
+                  title={t('archive.addToCategory')}
+                  onClick={(event: MouseEvent) => {
+                    event.stopPropagation()
+                    props.onAddToCategory?.()
+                  }}
+                >
+                  <FolderPlus class="h-4 w-4" />
+                </Button>
+              </Show>
             </div>
 
             <div

@@ -108,6 +108,7 @@ export interface Archive {
   lastreadtime: number;
   size: number;
   assets?: ArchiveAssets;
+  cover_url?: string;
 }
 
 export interface SearchResponse {
@@ -158,6 +159,7 @@ export interface ArchiveMetadata extends MetadataObject {
   tags: string[];
   assets?: ArchiveAssets;
   cover?: string;
+  cover_url?: string;
   backdrop?: string;
   clearlogo?: string;
   filename?: string;

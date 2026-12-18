@@ -43,4 +43,5 @@ export const AppEvents = {
   FILTER_OPEN: 'filter:open',
   HOME_VIEW_MODE_CHANGE: 'home:view-mode-change',
   CATEGORIES_CHANGED: 'categories:changed',
+  SOURCE_LIBRARY_CHANGED: 'source-library:changed',
 } as const;

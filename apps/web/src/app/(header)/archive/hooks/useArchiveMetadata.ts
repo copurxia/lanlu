@@ -2,6 +2,11 @@ import { createSignal, createTrackedEffect } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
 import { extractApiError } from '@/lib/utils/api-utils';
+import {
+  buildMetadataFromSourceItem,
+  getSourceMetadataSnapshot,
+  getSourceSnapshot,
+} from '@/lib/utils/source-snapshot-cache';
 import type { ArchiveMetadata } from '@/types/archive';
 
 type UseArchiveMetadataParams = {
@@ -16,7 +21,7 @@ export function useArchiveMetadata(params: UseArchiveMetadataParams) {
   const [error, setError] = createSignal<string | null>(null);
   const [isFavorite, setIsFavorite] = createSignal(false);
 
-  const fetchMetadata = async (): Promise<ArchiveMetadata | null> => {
+  const fetchMetadata = async (options?: { keepExistingOnError?: boolean }): Promise<ArchiveMetadata | null> => {
     const id = params.id;
     if (!id) return null;
 
@@ -27,8 +32,10 @@ export function useArchiveMetadata(params: UseArchiveMetadataParams) {
       return data;
     } catch (err) {
       logger.apiError('fetch metadata', err);
-      setError(extractApiError(err, params.t('archive.fetchError')));
-      setMetadata(null);
+      if (!options?.keepExistingOnError) {
+        setError(extractApiError(err, params.t('archive.fetchError')));
+        setMetadata(null);
+      }
       return null;
     }
   };
@@ -46,13 +53,28 @@ export function useArchiveMetadata(params: UseArchiveMetadataParams) {
         return;
       }
 
+      const cachedSourceMetadata = ArchiveService.isSourceId(id)
+        ? (getSourceMetadataSnapshot(id) ?? (() => {
+            const item = getSourceSnapshot(id);
+            return item ? buildMetadataFromSourceItem(item) : null;
+          })())
+        : null;
       setError(null);
-      setLoading(true);
+      if (cachedSourceMetadata) {
+        setMetadata(() => cachedSourceMetadata);
+        setIsFavorite(Boolean(cachedSourceMetadata.isfavorite));
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       try {
-        await fetchMetadata();
+        await fetchMetadata({ keepExistingOnError: Boolean(cachedSourceMetadata) });
       } catch (err) {
         logger.apiError('fetch archive metadata', err);
-        if (!cancelled) setError(t('archive.fetchError'));
+        if (!cancelled && !cachedSourceMetadata) {
+          setError(t('archive.fetchError'));
+          setMetadata(null);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

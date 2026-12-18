@@ -5,11 +5,7 @@ import { Button } from '@/components/ui/button';
 import { AddToTankoubonDialog } from '@/components/tankoubon/AddToTankoubonDialog';
 import type { ArchiveMetadata } from '@/types/archive';
 import { ArchiveService } from '@/lib/services/archive-service';
-import { SourcePluginService } from '@/lib/services/source-plugin-service';
-import { CategoryService } from '@/lib/services/category-service';
 import { buildReaderPath } from '@/lib/utils/reader';
-import { useToast } from '@/hooks/use-toast';
-import { useNavigate } from '@solidjs/router';
 
 type Props = {
   metadata: ArchiveMetadata;
@@ -24,6 +20,7 @@ type Props = {
   isSourceMode?: boolean;
   sourceNamespace?: string | null;
   remoteId?: string | null;
+  onAddToCategory?: () => void;
   onFavoriteClick: () => Promise<void> | void;
   onMarkAsRead: () => Promise<void> | void;
   onMarkAsNew: () => Promise<void> | void;
@@ -32,8 +29,6 @@ type Props = {
 };
 
 export function ArchiveMobileActions(props: Props) {
-  const navigate = useNavigate();
-  const { success, error: showError } = useToast();
   const [open, setOpen] = createSignal(false);
   const [ready, setReady] = createSignal(true);
   const [addDialogOpen, setAddDialogOpen] = createSignal(false);
@@ -112,30 +107,36 @@ export function ArchiveMobileActions(props: Props) {
             </SheetHeader>
 
             <div class="space-y-2">
-              <Button
-                variant="outline"
-                class="w-full justify-start"
-                onClick={async () => {
-                  if (isSourceMode() && props.sourceNamespace && props.remoteId) {
-                    try {
-                      const sourceId = `source:${props.sourceNamespace}:${props.remoteId}`;
-                      await ArchiveService.downloadArchive(sourceId);
-                      success('下载任务已创建');
-                      navigate('/settings/tasks');
-                    } catch {
-                      showError('创建下载任务失败');
-                    }
-                    setOpen(false);
-                    return;
-                  }
-                  void ArchiveService.downloadArchive(props.metadata.arcid);
-                  setOpen(false);
-                }}
-                disabled={!ready()}
+              <Show
+                when={isSourceMode()}
+                fallback={
+                  <Button
+                    variant="outline"
+                    class="w-full justify-start"
+                    onClick={() => {
+                      void ArchiveService.downloadArchive(props.metadata.arcid);
+                      setOpen(false);
+                    }}
+                    disabled={!ready()}
+                  >
+                    <Download class="w-4 h-4 mr-2" />
+                    {props.t('archive.download')}
+                  </Button>
+                }
               >
-                <Download class="w-4 h-4 mr-2" />
-                {props.t('archive.download')}
-              </Button>
+                <Button
+                  variant="outline"
+                  class="w-full justify-start"
+                  onClick={() => {
+                    props.onAddToCategory?.();
+                    setOpen(false);
+                  }}
+                  disabled={!ready() || !props.onAddToCategory}
+                >
+                  <FolderPlus class="w-4 h-4 mr-2" />
+                  {props.t('archive.addToCategory')}
+                </Button>
+              </Show>
 
               <Button
                 variant="outline"

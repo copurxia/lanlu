@@ -84,6 +84,7 @@ type HomeMediaChannelCardProps = {
   selectionMode: boolean;
   selected: boolean;
   thumbnailAssetId?: number;
+  coverPreviewUrl?: string;
   title: string;
   type: 'archive' | 'tankoubon';
   onToggleSelected: (selected: boolean) => void;
@@ -503,6 +504,20 @@ function HomeMediaChannelCard(props: HomeMediaChannelCardProps) {
       .map((item) => `${item.id}:${item.mediaKind}:${item.src}:${item.posterSrc || ''}`)
       .join('|')
   ));
+  const coverPreviewItem = (): ChannelPreviewItem | null => {
+    const src = props.coverPreviewUrl?.trim() || '';
+    if (!src) return null;
+    const measurementKey = getChannelPreviewAspectRatioCacheKey(props.id, 'cover');
+    return {
+      alt: props.title,
+      aspectRatio: channelPreviewAspectRatioCache.get(measurementKey) || DEFAULT_CHANNEL_ASPECT_RATIO,
+      id: `${props.id}:cover`,
+      mediaKind: 'image',
+      measurementKey,
+      src,
+    };
+  };
+  const hasCoverPreview = () => Boolean(coverPreviewItem());
   const previewWarmupSources = createMemo(() => (
     previewSources()
       .filter((item) => item.mediaKind !== 'video')
@@ -604,7 +619,10 @@ function HomeMediaChannelCard(props: HomeMediaChannelCardProps) {
         const previewItems = (): ChannelPreviewItem[] => {
           previewLayoutVersion();
           const archiveId = props.previewArchiveId;
-          if (!archiveId) return [];
+          if (!archiveId) {
+            const cover = coverPreviewItem();
+            return cover ? [cover] : [];
+          }
           return previewSources().map((item, index) => {
             const measurementKey = getChannelPreviewAspectRatioCacheKey(archiveId, item.pageKey);
             return {
@@ -618,8 +636,8 @@ function HomeMediaChannelCard(props: HomeMediaChannelCardProps) {
             };
           });
         };
-        const visiblePreviewItems = () => previewGateOpen() ? previewItems() : [];
-        const showPreviewPlaceholder = () => Boolean(props.previewArchiveId) && (!previewReady() || (previewItems().length > 0 && !previewGateOpen()));
+        const visiblePreviewItems = () => (previewGateOpen() || hasCoverPreview()) ? previewItems() : [];
+        const showPreviewPlaceholder = () => !hasCoverPreview() && Boolean(props.previewArchiveId) && (!previewReady() || (previewItems().length > 0 && !previewGateOpen()));
 
         return (
           <article
@@ -779,6 +797,8 @@ function HomeArchiveChannelRow(props: {
   const { t } = useLanguage();
   const contentMeta = () => `${t('archive.pages').replace('{count}', String(props.archive.pagecount))}${props.archive.progress > 0 && props.archive.pagecount > 0 ? ` · ${Math.round((props.archive.progress / props.archive.pagecount) * 100)}% ${t('common.read')}` : ''}`;
   const coverAssetId = () => getArchiveAssetId(props.archive, 'cover');
+  const isSourceItem = () => props.archive.arcid.startsWith('source:');
+  const coverPreviewUrl = () => (isSourceItem() ? props.archive.cover_url?.trim() || '' : '');
 
   return (
     <HomeMediaChannelCard
@@ -789,7 +809,8 @@ function HomeArchiveChannelRow(props: {
       rawTags={props.archive.tags}
       detailPath={`/archive?id=${props.archive.arcid}`}
       readerTargetId={props.archive.arcid}
-      previewArchiveId={props.archive.arcid}
+      previewArchiveId={isSourceItem() ? undefined : props.archive.arcid}
+      coverPreviewUrl={coverPreviewUrl() || undefined}
       contentMeta={contentMeta()}
       contentWidth={props.contentWidth}
       selectionMode={props.selectionMode}

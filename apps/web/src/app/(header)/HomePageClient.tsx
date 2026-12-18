@@ -4,6 +4,7 @@ import { For, Show, createMemo, createSignal, createTrackedEffect, onSettled, un
 import { Skeleton } from '@/components/ui/skeleton';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { CategoryService, type Category } from '@/lib/services/category-service';
+import { SourceLibraryService, sourceLibraryItemToArchive } from '@/lib/services/source-library-service';
 import { RecommendationService } from '@/lib/services/recommendation-service';
 import { Archive, type SearchParams } from '@/types/archive';
 import { Tankoubon } from '@/types/tankoubon';
@@ -243,7 +244,26 @@ function HomePageContent() {
 
       const result = await ArchiveService.search(params, { signal: controller.signal });
       if (requestId !== archivesRequestId) return;
-      const data: (Archive | Tankoubon)[] = [...result.data];
+      const allowSourceLibraryMerge =
+        input.page === 0 &&
+        !input.searchQuery &&
+        !input.favoriteonly &&
+        !input.newonly &&
+        !input.untaggedonly &&
+        !input.dateFrom &&
+        !input.dateTo &&
+        Boolean(input.categoryId) &&
+        input.categoryId !== 'all';
+      let mergedSourceItems: Archive[] = [];
+      if (allowSourceLibraryMerge) {
+        const libraryItems = await SourceLibraryService.list(input.categoryId, { signal: controller.signal });
+        if (requestId !== archivesRequestId) return;
+        mergedSourceItems = libraryItems
+          .filter((item) => item.kind === 'archive')
+          .map((item) => sourceLibraryItemToArchive(item));
+      }
+      if (requestId !== archivesRequestId) return;
+      const data: (Archive | Tankoubon)[] = [...mergedSourceItems, ...result.data];
       const totalRecordsAdjusted = result.recordsTotal;
 
       if (requestId !== archivesRequestId) return;
@@ -381,6 +401,23 @@ function HomePageContent() {
     };
     appEvents.on(AppEvents.HOME_VIEW_MODE_CHANGE, handleHomeViewModeChange);
     return () => appEvents.off(AppEvents.HOME_VIEW_MODE_CHANGE, handleHomeViewModeChange);
+  });
+
+  // Online source library changes refresh category rows / active category feed.
+  onSettled(() => {
+    const handleSourceLibraryChanged = () => {
+      setCategoryRowsRefreshKey((prev) => prev + 1);
+      if (
+        showArchiveFeed() &&
+        !searchQuery() &&
+        categoryId() !== 'all' &&
+        currentPage() === 0
+      ) {
+        void fetchArchives({ ...fetchInput(), page: 0 }, { append: false });
+      }
+    };
+    appEvents.on(AppEvents.SOURCE_LIBRARY_CHANGED, handleSourceLibraryChanged);
+    return () => appEvents.off(AppEvents.SOURCE_LIBRARY_CHANGED, handleSourceLibraryChanged);
   });
 
   // Sync state to URL
@@ -668,6 +705,30 @@ function HomePageContent() {
           for (const group of result.groups ?? []) {
             if (!group.category_id) continue;
             rowData[group.category_id] = group.data || [];
+          }
+        }
+        const allowSourceMerge =
+          !favoriteonlyValue &&
+          !newonlyValue &&
+          !untaggedonlyValue &&
+          !dateFromValue &&
+          !dateToValue;
+        if (allowSourceMerge && categoryIds.length > 0) {
+          const libraryItems = await SourceLibraryService.list(undefined);
+          if (cancelled || requestId !== categoryRowsRequestId) return;
+          const sourceItemsByCategory = new Map<string, Archive[]>();
+          for (const item of libraryItems) {
+            if (item.kind !== 'archive') continue;
+            const key = String(item.category_id);
+            const list = sourceItemsByCategory.get(key) ?? [];
+            list.push(sourceLibraryItemToArchive(item));
+            sourceItemsByCategory.set(key, list);
+          }
+          for (const cid of categoryIds) {
+            const sourceItems = sourceItemsByCategory.get(cid);
+            if (sourceItems && sourceItems.length > 0) {
+              rowData[cid] = [...sourceItems, ...(rowData[cid] || [])].slice(0, rowSize);
+            }
           }
         }
       } catch (error) {

@@ -6,6 +6,7 @@ import lanlu.contexts.archive.domain.*
 import lanlu.contexts.tankoubon.domain.*
 import lanlu.contexts.plugin.domain.*
 import lanlu.contexts.plugin.application.*
+import lanlu.contexts.plugin.infrastructure.persistence.SourceLibraryDao
 import lanlu.shared.utils.*
 import lanlu.shared.views.*
 import lanlu.contexts.archive.infrastructure.persistence.*
@@ -532,6 +533,11 @@ public class ArchiveController {
                 w.writeName("archivetype").writeValue(detail.mediaType)
                 w.writeName("lastreadtime").writeValue(lastReadTime)
                 w.writeName("size").writeValue(0)
+                var coverUrl = detail.coverUrl
+                if (coverUrl.size == 0) {
+                    coverUrl = SourceLibraryDao.getCoverBySourceId(id)
+                }
+                w.writeName("cover_url").writeValue(coverUrl)
                 // assets
                 if (detail.coverAssetId > 0) {
                     w.writeName("assets")

@@ -204,6 +204,7 @@
     "backToDetails": "Back to Details",
     "startReading": "Start Reading",
     "download": "Download",
+    "addToCategory": "Add to Category",
     "metadataPluginSelectPlaceholder": "Select metadata plugin",
     "metadataPluginParamPlaceholder": "Custom param (optional; JSON object -> params, otherwise oneshot)",
     "metadataPluginRun": "Run",

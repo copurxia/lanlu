@@ -5,7 +5,7 @@
  */
 
 import { createMemo } from 'solid-js'
-import { BookOpen, CheckCircle, Download, Edit, Heart, RotateCcw, Square, Trash2 } from '@lucide/solid'
+import { BookOpen, CheckCircle, Download, Edit, FolderPlus, Heart, RotateCcw, Square, Trash2 } from '@lucide/solid'
 import { UnifiedMenu, type MenuItem } from '@/components/ui/unified-menu'
 import type { BaseMediaCardType } from '@/components/ui/base-media-card.types'
 
@@ -24,6 +24,8 @@ type MediaCardActionsProps = {
   menuPosition: { x: number; y: number }
   onDelete: () => Promise<void>
   onDownload: () => void
+  onAddToCategory?: () => void
+  hideDownloadAction?: boolean
   onOpenChange: (open: boolean) => void
   onOpenEdit: () => void
   onToggleFavorite: () => Promise<void>
@@ -70,8 +72,17 @@ export function MediaCardActions(props: MediaCardActionsProps) {
       // 如果有"使用多选"，则在"开始阅读"前添加分割线
       separator: props.selectable && !props.selectionMode,
     },
+    ...(props.onAddToCategory
+      ? [
+          {
+            id: 'add-to-category',
+            label: props.t('archive.addToCategory'),
+            icon: FolderPlus,
+          },
+        ]
+      : []),
     // Archive类型特有操作
-    ...(props.type === 'archive' || props.canDownload
+    ...((props.type === 'archive' || props.canDownload) && !props.hideDownloadAction
       ? [
           {
             id: 'download',
@@ -155,6 +166,9 @@ export function MediaCardActions(props: MediaCardActionsProps) {
         break
       case 'download':
         props.onDownload()
+        break
+      case 'add-to-category':
+        props.onAddToCategory?.()
         break
       case 'toggle-read-status':
         void props.onToggleReadStatus()

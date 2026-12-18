@@ -29,6 +29,8 @@ import { ArchiveMobileActions } from './components/ArchiveMobileActions';
 import { useArchiveTankoubons } from './hooks/useArchiveTankoubons';
 import { BaseMediaCardEditController } from '@/components/ui/base-media-card-edit-controller';
 import { ArchiveSearchTagBadge } from '@/components/archive/ArchiveSearchTagBadge';
+import { CategoryPickerDialog } from '@/components/source/CategoryPickerDialog';
+import { SourceLibraryService } from '@/lib/services/source-library-service';
 import { RecommendationCardRow } from '@/components/recommendations/RecommendationCardRow';
 import { DetailHeroLayout } from '@/components/detail/DetailHeroLayout';
 import { DetailContentGrid } from '@/components/detail/DetailContentGrid';
@@ -93,7 +95,27 @@ export function ArchiveDetailContent() {
     t,
   });
 
-  const showPreview = true;
+  const [previewVisible, setPreviewVisible] = createSignal(false);
+  const [previewAnchorEl, setPreviewAnchorEl] = createSignal<HTMLDivElement | null>(null);
+  createTrackedEffect(() => {
+    const element = previewAnchorEl();
+    if (!element) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setPreviewVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setPreviewVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '320px 0px' }
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
   const [relatedArchives, setRelatedArchives] = createSignal<Archive[]>([]);
   const [relatedLoading, setRelatedLoading] = createSignal(false);
   const [previewRefreshToken] = createSignal(0);
@@ -101,7 +123,9 @@ export function ArchiveDetailContent() {
     get id() {
       return id();
     },
-    showPreview,
+    get showPreview() {
+      return previewVisible();
+    },
     t,
     get refreshToken() {
       return previewRefreshToken();
@@ -142,7 +166,10 @@ export function ArchiveDetailContent() {
   createTrackedEffect(() => {
     const currentId = id();
     const language = languageCtx.language;
-    if (!currentId) return;
+    if (!currentId || isSourceMode()) {
+      setTagTranslationMap({});
+      return;
+    }
     let cancelled = false;
     void TagService.getTranslations(language, currentId)
       .then((map) => {
@@ -211,7 +238,7 @@ export function ArchiveDetailContent() {
   createTrackedEffect(() => {
     const arcid = metadataArcid();
     const language = languageCtx.language;
-    if (!arcid) {
+    if (!arcid || isSourceMode()) {
       setRelatedArchives([]);
       setRelatedLoading(false);
       return;
@@ -342,6 +369,8 @@ export function ArchiveDetailContent() {
     return Array.isArray(currentTags) ? currentTags.join(', ') : (currentTags || '');
   };
   const coverAssetId = () => getArchiveAssetId(md(), 'cover');
+  const coverUrl = () => md().cover_url?.trim() || '';
+  const coverImageUrl = () => (coverAssetId() ? `/api/assets/${coverAssetId()}` : coverUrl());
   const backdropAssetId = () => getArchiveAssetId(md(), 'backdrop');
   const backdropUrl = () => (backdropAssetId() ? `/api/assets/${backdropAssetId()}` : '');
   const clearlogoAssetId = () => getArchiveAssetId(md(), 'clearlogo');
@@ -352,6 +381,45 @@ export function ArchiveDetailContent() {
     return isSourceMode() && sourceNs && remote
       ? `/reader?id=${encodeURIComponent(`source:${sourceNs}:${remote}`)}`
       : `/reader?id=${encodeURIComponent(id() ?? md().arcid)}`;
+  };
+
+  const [libraryDialogOpen, setLibraryDialogOpen] = createSignal(false);
+  const [libraryInitialCategoryId, setLibraryInitialCategoryId] = createSignal<number | undefined>(undefined);
+  const [librarySaving, setLibrarySaving] = createSignal(false);
+
+  const openSourceLibraryDialog = async () => {
+    const current = archiveMetadata.metadata;
+    if (!current) return;
+    const existing = await SourceLibraryService.getBySourceId(current.arcid);
+    setLibraryInitialCategoryId(existing?.category_id);
+    setLibraryDialogOpen(true);
+  };
+
+  const handleConfirmAddToLibrary = async (categoryId: number) => {
+    const current = archiveMetadata.metadata;
+    const sourceNs = sourceNamespace();
+    const remote = remoteId();
+    if (!current || !sourceNs || !remote) return;
+    setLibrarySaving(true);
+    const cover = current.cover_url || (coverAssetId() ? `/api/assets/${coverAssetId()}` : '');
+    const result = await SourceLibraryService.upsert({
+      source_namespace: sourceNs,
+      remote_id: remote,
+      kind: 'archive',
+      category_id: categoryId,
+      title: current.title || remote,
+      description: current.description || '',
+      tags: Array.isArray(current.tags) ? current.tags : [],
+      cover,
+      page_count: current.pagecount || 0,
+    });
+    setLibrarySaving(false);
+    if (result.success) {
+      success('已添加到分类');
+      setLibraryDialogOpen(false);
+    } else {
+      showError(result.error || '添加到分类失败');
+    }
   };
 
   const badges = () => (
@@ -421,6 +489,17 @@ export function ArchiveDetailContent() {
           ),
         }
       : null,
+    isSourceMode()
+      ? {
+          id: 'add-to-category',
+          icon: <FolderPlus class="w-4 h-4" />,
+          title: t('archive.addToCategory'),
+          onClick: () => {
+            void openSourceLibraryDialog();
+          },
+          disabled: !auth.isAuthenticated,
+        }
+      : null,
     {
       id: 'favorite',
       icon: <Heart class={`w-4 h-4 ${archiveMetadata.isFavorite ? 'fill-current' : ''}`} />,
@@ -429,25 +508,16 @@ export function ArchiveDetailContent() {
       disabled: !auth.isAuthenticated || favoriteLoading() || isSourceMode(),
       class: archiveMetadata.isFavorite ? 'text-red-500 border-red-500' : '',
     },
-    {
-      id: 'download',
-      icon: <Download class="w-4 h-4" />,
-      title: t('archive.download'),
-      onClick: async () => {
-        if (isSourceMode() && sourceNamespace() && remoteId()) {
-          try {
-            const sourceId = `source:${sourceNamespace()}:${remoteId()}`;
-            await ArchiveService.downloadArchive(sourceId);
-            success('下载任务已创建');
-            navigate('/settings/tasks');
-          } catch {
-            showError('创建下载任务失败');
-          }
-          return;
+    !isSourceMode()
+      ? {
+          id: 'download',
+          icon: <Download class="w-4 h-4" />,
+          title: t('archive.download'),
+          onClick: () => {
+            void ArchiveService.downloadArchive(md().arcid);
+          },
         }
-        void ArchiveService.downloadArchive(md().arcid);
-      },
-    },
+      : null,
     !isSourceMode()
       ? {
           id: 'read-status',
@@ -522,10 +592,10 @@ export function ArchiveDetailContent() {
         <div class="relative min-h-dvh bg-background overflow-hidden pb-[calc(env(safe-area-inset-bottom)+4rem)] lg:pb-0">
           {/* Top-only backdrop, fading into the page background (mirrors the prototype).
               Falls back to the cover image when no backdrop is available. */}
-          <Show when={backdropUrl() || coverAssetId()}>
+          <Show when={backdropUrl() || coverImageUrl()}>
             <div class="detail-backdrop" aria-hidden="true">
               <img
-                src={backdropUrl() || `/api/assets/${coverAssetId()}`}
+                src={backdropUrl() || coverImageUrl()}
                 alt=""
                 class="absolute inset-0 h-full w-full object-cover saturate-110"
                 style={{ filter: 'blur(1px)' }}
@@ -538,9 +608,9 @@ export function ArchiveDetailContent() {
             <div class="space-y-8">
               <DetailHeroLayout
                 cover={
-                  coverAssetId() ? (
+                  coverImageUrl() ? (
                     <img
-                      src={`/api/assets/${coverAssetId()}`}
+                      src={coverImageUrl()}
                       alt={md().title || ''}
                       class="absolute inset-0 h-full w-full object-cover"
                     />
@@ -588,13 +658,15 @@ export function ArchiveDetailContent() {
               <DetailContentGrid
                 main={
                   <>
-                    <ArchivePreviewCard
-                      metadata={md()}
-                      t={t}
-                      previewLoading={preview.previewLoading}
-                      previewError={preview.previewError}
-                      pages={pages()}
-                    />
+                    <div ref={(el: HTMLDivElement) => setPreviewAnchorEl(el)}>
+                      <ArchivePreviewCard
+                        metadata={md()}
+                        t={t}
+                        previewLoading={preview.previewLoading}
+                        previewError={preview.previewError}
+                        pages={pages()}
+                      />
+                    </div>
 
                     <Show when={archiveTankoubons.loading || archiveTankoubons.tankoubons.length > 0}>
                       <ArchiveCollectionsCard
@@ -674,11 +746,23 @@ export function ArchiveDetailContent() {
             isSourceMode={isSourceMode()}
             sourceNamespace={sourceNamespace()}
             remoteId={remoteId()}
+            onAddToCategory={isSourceMode() ? () => { void openSourceLibraryDialog(); } : undefined}
             onFavoriteClick={handleFavoriteClick}
             onMarkAsRead={handleMarkAsRead}
             onMarkAsNew={handleMarkAsNew}
             onStartEdit={openEditDialog}
             onDeleteArchive={handleDeleteArchive}
+          />
+
+          <CategoryPickerDialog
+            open={libraryDialogOpen()}
+            onOpenChange={setLibraryDialogOpen}
+            title={t('archive.addToCategory')}
+            description={'将 "' + (md().title || '') + '" 添加到现有分类'}
+            confirmLabel="确认添加"
+            initialCategoryId={libraryInitialCategoryId()}
+            loading={librarySaving()}
+            onConfirm={handleConfirmAddToLibrary}
           />
         </div>
       </Show>

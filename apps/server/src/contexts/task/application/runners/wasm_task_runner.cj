@@ -1505,6 +1505,11 @@ public class WasmTaskRunner {
 
     private static func buildMetadataInputJsonForTarget(targetType: String, targetId: String): (Bool, String, String) {
         let effectiveType = targetType.trimAscii().toAsciiLower()
+        // 在线源没有本地归档/合集元数据，Metadata 插件直接以空对象为输入；
+        // 之前走本地归档查询会返回 Archive not found，导致封面等任务全部失败。
+        if (effectiveType == "source") {
+            return (true, "{}", "")
+        }
         if (effectiveType == "tankoubon" || effectiveType == "tank") {
             return MetadataPatchService.buildTankoubonMetadataObjectJson(targetId, includePages: false)
         }
