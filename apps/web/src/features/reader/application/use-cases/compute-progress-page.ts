@@ -22,11 +22,17 @@ export function computeProgressPage({
 }: ComputeProgressPageInput): number {
   const clampedPage = clampReaderPageIndex(currentPage, pagesLength);
 
-  if (!doublePageMode || !splitCoverMode || !supportsSplitCoverProgressAdjustment(currentItemType)) {
+  if (!doublePageMode || !supportsSplitCoverProgressAdjustment(currentItemType)) {
     return clampedPage;
   }
 
-  if (clampedPage === 0) return 0;
-  if (clampedPage === 1) return 2;
-  return clampedPage + 1;
+  if (splitCoverMode) {
+    if (clampedPage === 0) return 0;
+    if (clampedPage === 1) return 2;
+    return clampedPage + 1;
+  }
+
+  // Double-page spread reports the right-most visible page so progress/resume
+  // lands on the same spread.
+  return Math.min(clampedPage + 1, Math.max(0, pagesLength - 1));
 }

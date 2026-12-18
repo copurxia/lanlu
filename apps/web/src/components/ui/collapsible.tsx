@@ -39,7 +39,7 @@ export function CollapsibleContent(props: Record<string, any>) {
   const rest = omit(props, 'class', 'children');
   return (
     <Show when={ctx?.open()}>
-      <div class={cn(props.class)} {...rest}>{props.children}</div>
+      <div class={cn('motion-safe:animate-content-in motion-reduce:animate-none', props.class)} {...rest}>{props.children}</div>
     </Show>
   );
 }

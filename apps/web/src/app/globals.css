@@ -65,6 +65,30 @@
   --animate-fade-in: fade-in 0.5s ease-out;
   --animate-slide-in-from-bottom: slide-in-from-bottom 0.5s ease-out;
   --animate-shake: shake 0.3s ease-in-out;
+  --animate-overlay-in: overlay-in 180ms ease-out both;
+  --animate-overlay-out: overlay-out 150ms ease-in both;
+  --animate-dialog-in: dialog-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-dialog-out: dialog-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+  --animate-dialog-mobile-in: dialog-mobile-in 280ms cubic-bezier(0.16, 1, 0.3, 1)
+    both;
+  --animate-dialog-mobile-out: dialog-mobile-out 180ms cubic-bezier(0.4, 0, 1, 1)
+    both;
+  --animate-floating-in-bottom: floating-in-bottom 160ms
+    cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-floating-out-bottom: floating-out-bottom 120ms ease-in both;
+  --animate-floating-in-top: floating-in-top 160ms
+    cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-floating-out-top: floating-out-top 120ms ease-in both;
+  --animate-content-in: content-in 200ms ease-out both;
+  --animate-check-in: check-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-reader-page-next: reader-page-next 220ms
+    cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-reader-page-prev: reader-page-prev 220ms
+    cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-reader-page-down: reader-page-down 220ms
+    cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-reader-page-up: reader-page-up 220ms
+    cubic-bezier(0.16, 1, 0.3, 1) both;
   --animate-archive-card-in: archive-card-in 520ms cubic-bezier(0.16, 1, 0.3, 1)
     both;
   --animate-sheet-overlay-in: sheet-overlay-in 220ms ease-out both;
@@ -237,6 +261,162 @@
     100% {
       transform: translate3d(0, 14px, 0) scale(0.99);
       opacity: 0;
+    }
+  }
+  @keyframes overlay-in {
+    0% {
+      opacity: 0;
+    }
+    100% {
+      opacity: 1;
+    }
+  }
+  @keyframes overlay-out {
+    0% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes dialog-in {
+    0% {
+      transform: translate3d(0, 8px, 0) scale(0.96);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes dialog-out {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: translate3d(0, 6px, 0) scale(0.97);
+      opacity: 0;
+    }
+  }
+  @keyframes dialog-mobile-in {
+    0% {
+      transform: translate3d(0, 28px, 0);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes dialog-mobile-out {
+    0% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+    100% {
+      transform: translate3d(0, 24px, 0);
+      opacity: 0;
+    }
+  }
+  @keyframes floating-in-bottom {
+    0% {
+      transform: translate3d(0, -4px, 0) scale(0.97);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes floating-out-bottom {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: translate3d(0, -2px, 0) scale(0.98);
+      opacity: 0;
+    }
+  }
+  @keyframes floating-in-top {
+    0% {
+      transform: translate3d(0, 4px, 0) scale(0.97);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes floating-out-top {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: translate3d(0, 2px, 0) scale(0.98);
+      opacity: 0;
+    }
+  }
+  @keyframes content-in {
+    0% {
+      transform: translate3d(0, 4px, 0);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes check-in {
+    0% {
+      transform: scale(0.6);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes reader-page-next {
+    0% {
+      transform: translate3d(12px, 0, 0);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes reader-page-prev {
+    0% {
+      transform: translate3d(-12px, 0, 0);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes reader-page-down {
+    0% {
+      transform: translate3d(0, 12px, 0);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+  }
+  @keyframes reader-page-up {
+    0% {
+      transform: translate3d(0, -12px, 0);
+      opacity: 0;
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
     }
   }
 }

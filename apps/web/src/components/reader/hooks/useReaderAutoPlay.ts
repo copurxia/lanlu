@@ -33,7 +33,8 @@ export function useReaderAutoPlay({
 }) {
   createTrackedEffect(() => {
     const enabled = readValue(autoPlayMode);
-    const intervalSec = readValue(autoPlayInterval);
+    const rawInterval = Number(readValue(autoPlayInterval));
+    const intervalSec = Number.isFinite(rawInterval) ? Math.max(1, Math.min(60, rawInterval)) : 3;
     const mode = readValue(readingMode);
     const heights = readValue(imageHeights);
     const page = readValue(currentPage);

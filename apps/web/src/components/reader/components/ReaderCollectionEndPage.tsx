@@ -38,7 +38,7 @@ export function ReaderCollectionEndPage(props: {
             : 'w-full flex items-center justify-center bg-background text-foreground'
         }
       >
-        <div class="w-full max-w-2xl px-6 py-8">
+        <div class="w-full max-w-2xl px-6 py-8 motion-safe:animate-content-in">
           <div class="rounded-xl border border-border bg-background/95 shadow-lg overflow-hidden">
             <div class="p-5 sm:p-6">
               <div class="text-base sm:text-lg font-semibold leading-snug line-clamp-2">
@@ -54,9 +54,9 @@ export function ReaderCollectionEndPage(props: {
 
                   <a
                     href={props.finishedId ? `/archive?id=${props.finishedId}` : '#'}
-                    class={props.finishedId ? 'block mt-2' : 'block mt-2 pointer-events-none opacity-60'}
+                    class={`group block mt-2 ${props.finishedId ? '' : 'pointer-events-none opacity-60'}`}
                   >
-                    <div class="relative aspect-3/4 rounded-lg bg-muted overflow-hidden">
+                    <div class="relative aspect-3/4 rounded-lg bg-muted overflow-hidden transition-transform duration-300 ease-out group-hover:scale-[1.02]">
                       {finishedCoverUrl() ? (
                         <Show when={finishedCoverUrl()}>{(url) => (
                           <img
@@ -93,10 +93,10 @@ export function ReaderCollectionEndPage(props: {
 
                   <a
                     href={props.nextId ? `/archive?id=${props.nextId}` : '#'}
-                    class={props.nextId ? 'block mt-2' : 'block mt-2 pointer-events-none opacity-60'}
+                    class={`group block mt-2 ${props.nextId ? '' : 'pointer-events-none opacity-60'}`}
                     onClick={props.nextId ? props.onOpenNextDetails : undefined}
                   >
-                    <div class="relative aspect-3/4 rounded-lg bg-muted overflow-hidden">
+                    <div class="relative aspect-3/4 rounded-lg bg-muted overflow-hidden transition-transform duration-300 ease-out group-hover:scale-[1.02]">
                       {nextCoverUrl() ? (
                         <Show when={nextCoverUrl()}>{(url) => (
                           <img

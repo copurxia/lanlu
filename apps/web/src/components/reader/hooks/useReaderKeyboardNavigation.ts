@@ -7,43 +7,130 @@ function readValue<T>(value: MaybeAccessor<T>): T {
   return typeof value === 'function' ? (value as () => T)() : value;
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) return true;
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLSelectElement) return true;
+  return target.isContentEditable;
+}
+
+function isActivatableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(target.closest('button, a, [role="button"], [role="menuitem"], [role="option"], [role="slider"]'));
+}
+
+const WEBTOON_SCROLL_RATIO = 0.85;
+
 export function useReaderKeyboardNavigation({
   readingMode,
   onPrevPage,
   onNextPage,
+  onToggleFullscreen,
+  webtoonContainerRef,
 }: {
   readingMode: MaybeAccessor<ReadingMode>;
   onPrevPage: () => void;
   onNextPage: () => void;
+  onToggleFullscreen?: () => void;
+  webtoonContainerRef?: { current: HTMLDivElement | null };
 }) {
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.defaultPrevented || e.repeat) return;
+    if (isEditableTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
     const mode = readValue(readingMode);
-    switch (e.key) {
+    const key = e.key;
+
+    if (key === 'f' || key === 'F') {
+      if (!onToggleFullscreen || e.shiftKey) return;
+      e.preventDefault();
+      onToggleFullscreen();
+      return;
+    }
+
+    const isSpace = key === ' ' || key === 'Spacebar';
+    if (isSpace && isActivatableTarget(e.target)) return;
+
+    if (mode === 'webtoon') {
+      const container = webtoonContainerRef?.current;
+      if (!container) return;
+      const step = Math.max(120, container.clientHeight * WEBTOON_SCROLL_RATIO);
+      let handled = true;
+      if (isSpace && !e.shiftKey) {
+        container.scrollBy({ top: step, behavior: 'smooth' });
+      } else if (isSpace && e.shiftKey) {
+        container.scrollBy({ top: -step, behavior: 'smooth' });
+      } else if (key === 'PageDown') {
+        container.scrollBy({ top: step, behavior: 'smooth' });
+      } else if (key === 'PageUp') {
+        container.scrollBy({ top: -step, behavior: 'smooth' });
+      } else if (key === 'Home') {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (key === 'End') {
+        container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      } else {
+        handled = false;
+      }
+      if (handled) e.preventDefault();
+      return;
+    }
+
+    const goPrev = () => {
+      e.preventDefault();
+      onPrevPage();
+    };
+    const goNext = () => {
+      e.preventDefault();
+      onNextPage();
+    };
+
+    switch (key) {
       case 'ArrowLeft':
         if (mode === 'single-rtl') {
-          onNextPage();
-        } else if (mode !== 'webtoon') {
-          onPrevPage();
+          goNext();
+        } else {
+          goPrev();
         }
         break;
       case 'ArrowRight':
         if (mode === 'single-rtl') {
-          onPrevPage();
-        } else if (mode !== 'webtoon') {
-          onNextPage();
+          goPrev();
+        } else {
+          goNext();
         }
         break;
       case 'ArrowUp':
         if (mode === 'single-ttb') {
-          onPrevPage();
+          goPrev();
         }
         break;
       case 'ArrowDown':
         if (mode === 'single-ttb') {
-          onNextPage();
+          goNext();
         }
+        break;
+      case ' ':
+      case 'Spacebar':
+        if (e.shiftKey) {
+          if (!isActivatableTarget(e.target)) goPrev();
+        } else if (!isActivatableTarget(e.target)) {
+          goNext();
+        }
+        break;
+      case 'PageUp':
+        goPrev();
+        break;
+      case 'PageDown':
+        goNext();
+        break;
+      case 'Home':
+        goPrev();
+        break;
+      case 'End':
+        goNext();
         break;
     }
   };

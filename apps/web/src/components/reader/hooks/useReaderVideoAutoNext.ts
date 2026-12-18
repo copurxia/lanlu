@@ -1,7 +1,5 @@
-import { createSignal, createTrackedEffect, onSettled } from 'solid-js';
-import { toast } from '@/lib/ui/feedback';
-
-const COUNTDOWN_DURATION = 3;
+import { createTrackedEffect } from 'solid-js';
+import { useJumpCountdown, type ReaderTranslate } from '@/components/reader/hooks/useJumpCountdown';
 
 type MaybeAccessor<T> = T | (() => T);
 
@@ -15,42 +13,21 @@ export function useReaderVideoAutoNext({
   doublePageMode,
   splitCoverMode,
   onNextPage,
+  t,
 }: {
   currentPage: MaybeAccessor<number>;
   pagesLength: MaybeAccessor<number>;
   doublePageMode: MaybeAccessor<boolean>;
   splitCoverMode: MaybeAccessor<boolean>;
   onNextPage: () => void;
+  t: ReaderTranslate;
 }) {
-  const [showAutoNextCountdown, setShowAutoNextCountdown] = createSignal(false);
-  const countdownSecondsRef = { current: COUNTDOWN_DURATION };
-  const countdownTimeoutRef: { current: ReturnType<typeof setInterval> | null } = { current: null };
-  const countdownToastId: { current: string | number | null } = { current: null };
-
-  const clearCountdown = () => {
-    if (countdownTimeoutRef.current) {
-      clearInterval(countdownTimeoutRef.current);
-      countdownTimeoutRef.current = null;
-    }
-    if (countdownToastId.current !== null) {
-      toast.dismiss(countdownToastId.current);
-      countdownToastId.current = null;
-    }
-    setShowAutoNextCountdown(false);
-    countdownSecondsRef.current = COUNTDOWN_DURATION;
-  };
-
-  // Cleanup on unmount
-  onSettled(() => {
-    return () => {
-      clearCountdown();
-    };
-  });
+  const countdown = useJumpCountdown(t);
 
   // Clear countdown when page changes
   createTrackedEffect(() => {
     readValue(currentPage);
-    clearCountdown();
+    countdown.cancel();
   });
 
   const handleVideoEnded = (pageIndex: number) => {
@@ -58,7 +35,7 @@ export function useReaderVideoAutoNext({
     const length = readValue(pagesLength);
     const doublePage = readValue(doublePageMode);
     const splitCover = readValue(splitCoverMode);
-    const isCountingDown = showAutoNextCountdown();
+    const isCountingDown = countdown.active;
 
     // Only handle video ended for the current page (or current + 1 in double page mode)
     const isCurrentPage = pageIndex === page;
@@ -88,37 +65,14 @@ export function useReaderVideoAutoNext({
       return;
     }
 
-    setShowAutoNextCountdown(true);
-    countdownSecondsRef.current = COUNTDOWN_DURATION;
-
-    countdownToastId.current = toast.loading(`即将跳转到下一页（${COUNTDOWN_DURATION}秒后）`, {
-      duration: COUNTDOWN_DURATION * 1000,
-      action: { label: '取消', onClick: () => clearCountdown() },
-    });
-
-    countdownTimeoutRef.current = setInterval(() => {
-      countdownSecondsRef.current -= 1;
-      if (countdownSecondsRef.current <= 0) {
-        clearCountdown();
-        onNextPage();
-        return;
-      }
-
-      if (countdownToastId.current !== null) {
-        toast.loading(`即将跳转到下一页（${countdownSecondsRef.current}秒后）`, {
-          id: countdownToastId.current,
-          duration: countdownSecondsRef.current * 1000,
-          action: { label: '取消', onClick: () => clearCountdown() },
-        });
-      }
-    }, 1000);
+    countdown.start('nextPage', onNextPage);
   };
 
   return {
     handleVideoEnded,
     get showAutoNextCountdown() {
-      return showAutoNextCountdown();
+      return countdown.active;
     },
-    clearVideoAutoNextCountdown: clearCountdown,
+    clearVideoAutoNextCountdown: countdown.cancel,
   };
 }

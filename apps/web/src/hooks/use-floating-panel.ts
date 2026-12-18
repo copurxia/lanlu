@@ -7,6 +7,7 @@ import {
   type FloatingSide,
 } from '@/lib/utils/floating-position';
 import { useFloatingPosition } from '@/hooks/use-floating-position';
+import { usePresence } from '@/hooks/use-presence';
 
 export type FloatingTriggerState = {
   open: () => boolean;
@@ -84,11 +85,13 @@ export type UseFloatingPanelOptions = {
   sideOffset?: () => number;
   margin?: () => number;
   ref?: () => any;
+  exitDuration?: number;
 };
 
 export function useFloatingPanel(options: UseFloatingPanelOptions) {
+  const presence = usePresence(() => !!options.state?.open(), options.exitDuration ?? 140);
   const floating = useFloatingPosition({
-    open: () => !!options.state?.open(),
+    open: () => !!options.state?.open() || presence.visible(),
     anchor: () => resolveFloatingAnchor(options.state?.triggerEl(), options.state?.rect(), options.anchorPoint?.()),
     align: options.align,
     side: options.side,
@@ -109,6 +112,8 @@ export function useFloatingPanel(options: UseFloatingPanelOptions) {
 
   return {
     setContentRef,
+    visible: presence.visible,
+    exiting: presence.exiting,
     get contentEl() {
       return floating.contentEl;
     },

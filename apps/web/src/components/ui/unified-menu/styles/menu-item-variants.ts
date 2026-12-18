@@ -9,7 +9,7 @@ import { cva, type VariantProps } from "class-variance-authority"
  * 桌面端菜单项样式变体
  */
 export const menuItemVariants = cva(
-  "relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden transition-colors",
+  "relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden transition-colors duration-150 ease-out",
   {
     variants: {
       variant: {
@@ -32,7 +32,7 @@ export const menuItemVariants = cva(
  * 移动端菜单项样式变体
  */
 export const mobileMenuItemVariants = cva(
-  "w-full justify-start h-auto py-3 px-4 rounded-md text-sm font-medium transition-colors",
+  "w-full justify-start h-auto py-3 px-4 rounded-md text-sm font-medium transition-colors duration-150 ease-out",
   {
     variants: {
       variant: {

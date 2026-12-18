@@ -26,13 +26,18 @@ function adjustRestoredPageForSplitCover(
   splitCoverMode: boolean,
   pageType?: ReaderItemType | null
 ) {
-  if (!doublePageMode || !splitCoverMode || !supportsSplitCoverProgressAdjustment(pageType)) {
+  if (!doublePageMode || !supportsSplitCoverProgressAdjustment(pageType)) {
     return page;
   }
 
-  if (page <= 1) return page;
-  if (page === 2) return 1;
-  return Math.max(0, page - 2);
+  if (splitCoverMode) {
+    if (page <= 1) return page;
+    return page % 2 === 1 ? page : Math.max(0, page - 1);
+  }
+
+  // Double-page spread starts on even indexes; snap odd progress indexes back
+  // to the spread's left page.
+  return page % 2 === 0 ? page : Math.max(0, page - 1);
 }
 
 export function resolveReaderInitialPage({

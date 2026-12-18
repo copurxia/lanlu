@@ -30,6 +30,8 @@ import { useReaderSidebar } from '@/components/reader/hooks/useReaderSidebar';
 import { useReaderToolbarAutoHide } from '@/components/reader/hooks/useReaderToolbarAutoHide';
 import { useReaderWebtoonVirtualization } from '@/components/reader/hooks/useReaderWebtoonVirtualization';
 import { useReaderWheelNavigation } from '@/components/reader/hooks/useReaderWheelNavigation';
+import { useJumpCountdown } from '@/components/reader/hooks/useJumpCountdown';
+import { useReaderFullscreen } from '@/components/reader/hooks/useReaderFullscreen';
 import { stepHtmlSpread } from '@/components/reader/utils/html-spread';
 import {
   useReadingMode,
@@ -37,7 +39,6 @@ import {
   useAutoPlayMode,
   useAutoPlayInterval,
   useSplitCoverMode,
-  useFullscreenMode,
   useDoubleTapZoom,
   useAutoHideEnabled,
   useTapTurnPageEnabled,
@@ -78,179 +79,18 @@ import { buildReaderProgressLaneSpecs } from '@/features/reader/application/use-
 import { mapPageDtosToReaderPageItems } from '@/features/reader/domain/mappers/page-dto-mapper';
 import { computeCollectionEndNextAction, computeCollectionEndReturnRealPage, computePrevBoundaryAction } from '@/features/reader/application/use-cases/compute-reader-boundary-navigation';
 import { useReaderSourceSession } from '@/features/reader/presentation/hooks/useReaderSourceSession';
-import type { MetadataPageAttachment } from '@/types/archive';
+import {
+  buildLyricsOptionLabel,
+  buildSourceOptionLabels,
+  buildSubtitleOptionLabel,
+  buildSubtitleSourceKey,
+  formatVideoClock,
+  measureElementContentWidth,
+  resolvePageWithSource,
+} from '@/components/reader/utils/reader-page-utils';
 
 const loadReaderSidebar = () => import('@/components/reader/components/ReaderSidebar');
 const loadReaderPageEditDialog = () => import('@/components/reader/components/ReaderPageEditDialog');
-
-function formatVideoClock(seconds: number): string {
-  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = safe % 60;
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function getPagePathFileName(path?: string | null): string {
-  const normalized = String(path || '').trim().replace(/\\/g, '/');
-  if (!normalized) return '';
-  const segments = normalized.split('/');
-  return segments[segments.length - 1] || normalized;
-}
-
-function computeCommonPrefixLength(values: string[]): number {
-  if (values.length <= 1) return 0;
-  const first = values[0] || '';
-  let index = 0;
-  while (index < first.length) {
-    const ch = first[index];
-    if (values.some((value) => index >= value.length || value[index] !== ch)) break;
-    index += 1;
-  }
-  return index;
-}
-
-function computeCommonSuffixLength(values: string[], prefixLength: number): number {
-  if (values.length <= 1) return 0;
-  const first = values[0] || '';
-  let offset = 0;
-  while (offset < first.length - prefixLength) {
-    const firstIndex = first.length - 1 - offset;
-    const ch = first[firstIndex];
-    if (
-      values.some((value) => {
-        const valueIndex = value.length - 1 - offset;
-        return valueIndex < prefixLength || valueIndex < 0 || value[valueIndex] !== ch;
-      })
-    ) {
-      break;
-    }
-    offset += 1;
-  }
-  return offset;
-}
-
-function buildSourceOptionLabels(
-  page: {
-    sources?: Array<{ title?: string; path: string }>;
-  }
-): string[] {
-  const fileNames = (page.sources || []).map((source, sourceIndex) => {
-    return getPagePathFileName(source.path) || String(source.title || '').trim() || `Source ${sourceIndex + 1}`;
-  });
-  if (fileNames.length <= 1) return fileNames;
-
-  const prefixLength = computeCommonPrefixLength(fileNames);
-  const suffixLength = computeCommonSuffixLength(fileNames, prefixLength);
-  const candidateLabels = fileNames.map((fileName, sourceIndex) => {
-    const endIndex = Math.max(prefixLength, fileName.length - suffixLength);
-    const diff = fileName.slice(prefixLength, endIndex).trim().replace(/^[\s._-]+|[\s._-]+$/g, '');
-    return diff || fileName || `Source ${sourceIndex + 1}`;
-  });
-
-  const uniqueCount = new Set(candidateLabels).size;
-  const tooShort = candidateLabels.some((label) => label.length < 2);
-  if (uniqueCount !== candidateLabels.length || tooShort) {
-    return fileNames;
-  }
-  return candidateLabels;
-}
-
-function buildSubtitleOptionLabel(attachment: MetadataPageAttachment, subtitleIndex: number): string {
-  const language = String(attachment.language || '').trim();
-  const kind = String(attachment.kind || '').trim().toLowerCase();
-  const name = String(attachment.name || '').trim();
-  if (language && kind) return `${language} · ${kind}`;
-  if (language) return language;
-  if (name && kind && !name.toLowerCase().endsWith(`.${kind}`)) return `${name} · ${kind}`;
-  if (name) return name;
-  if (kind) return kind;
-  return `Subtitle ${subtitleIndex + 1}`;
-}
-
-function buildLyricsOptionLabel(attachment: MetadataPageAttachment, lyricsIndex: number): string {
-  const name = String(attachment.name || '').trim();
-  if (name) return name;
-  const language = String(attachment.language || '').trim();
-  if (language) return language;
-  return `Lyrics ${lyricsIndex + 1}`;
-}
-
-function buildSubtitleSourceKey(pageIndex: number, sourceIndex: number): string {
-  return `${pageIndex}:${sourceIndex}`;
-}
-
-function resolvePageWithSource<
-  T extends {
-    type: 'image' | 'video' | 'audio' | 'html';
-    title?: string;
-    metadata?: {
-      title?: string;
-      description?: string;
-      thumb_asset_id?: number;
-      thumb?: string;
-      attachments?: MetadataPageAttachment[];
-      release_at?: string;
-    };
-    defaultSource?: {
-      id: string;
-      path: string;
-      url: string;
-      type: 'image' | 'video' | 'audio' | 'html';
-      title?: string;
-      metadata?: {
-        title?: string;
-        description?: string;
-        thumb_asset_id?: number;
-        thumb?: string;
-        attachments?: MetadataPageAttachment[];
-        release_at?: string;
-      };
-    };
-    sources?: Array<{
-      id: string;
-      path: string;
-      url: string;
-      type: 'image' | 'video' | 'audio' | 'html';
-      title?: string;
-      metadata?: {
-        title?: string;
-        description?: string;
-        thumb_asset_id?: number;
-        thumb?: string;
-        attachments?: MetadataPageAttachment[];
-        release_at?: string;
-      };
-    }>;
-  }
->(page: T, sourceIndex?: number): T & {
-  path: string;
-  url: string;
-  effectiveType: 'image' | 'video' | 'audio' | 'html';
-  effectiveTitle?: string;
-  effectiveMetadata?: T['metadata'];
-} {
-  const source = ArchiveService.getPageSource(page as any, sourceIndex);
-  return {
-    ...page,
-    path: source?.path || '',
-    url: source?.url || '',
-    effectiveType: source?.type || page.type,
-    effectiveTitle: source?.title || page.title,
-    effectiveMetadata: source?.metadata || page.metadata,
-  };
-}
-
-function measureElementContentWidth(el: HTMLElement | null): number {
-  if (!el) return 0;
-  const styles = window.getComputedStyle(el);
-  const paddingLeft = Number.parseFloat(styles.paddingLeft || '0');
-  const paddingRight = Number.parseFloat(styles.paddingRight || '0');
-  return Math.max(0, Math.round(el.clientWidth - paddingLeft - paddingRight));
-}
 
 type WebtoonZoomState = {
   pageIndex: number;
@@ -297,6 +137,8 @@ function ReaderContent() {
   const queryIdSuppressTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
   const pendingWebtoonScrollToIndexRef: { current: number | null } = { current: null };
   const pendingWebtoonScrollToEdgeRef: { current: 'top' | 'bottom' | null } = { current: null };
+  const pendingWebtoonScrollDeadlineRef: { current: number } = { current: 0 };
+  const webtoonProgrammaticScrollTopRef: { current: number | null } = { current: null };
   const suppressNextQueryIdSyncRef: { current: string | null } = { current: null };
   const pagesLengthRef = { current: 0 };
   const seamlessAppendInFlightRef = { current: false };
@@ -330,13 +172,7 @@ function ReaderContent() {
   const [editingPageIndex, setEditingPageIndex] = createSignal<number | null>(null);
   const [isPageEditSaving, setIsPageEditSaving] = createSignal(false);
   const archiveNavLockRef = { current: 0 };
-  const chapterJumpCountdownRef: {
-    current: {
-      seconds: number;
-      timerId: ReturnType<typeof setInterval> | null;
-      toastId: string | number | null;
-    };
-  } = { current: { seconds: 0, timerId: null, toastId: null } };
+  // Chapter jump countdown is created lazily below once the translator is available.
 
   const getImageHeight = (naturalWidth: number, naturalHeight: number) => {
     const fallbackWidth = window.innerWidth >= 1024
@@ -417,57 +253,16 @@ function ReaderContent() {
     navigate(`/reader?id=${targetId}&page=${page}`);
   };
 
-  const clearChapterJumpCountdown = () => {
-    const state = chapterJumpCountdownRef.current;
-    if (state.timerId) {
-      clearInterval(state.timerId);
-      state.timerId = null;
-    }
-    if (state.toastId != null) {
-      toast.dismiss(state.toastId);
-      state.toastId = null;
-    }
-    state.seconds = 0;
-  };
-
   onSettled(() => {
     return () => {
-      clearChapterJumpCountdown();
       if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
       if (queryIdSuppressTimerRef.current) clearTimeout(queryIdSuppressTimerRef.current);
     };
   });
 
+  const chapterJumpCountdown = useJumpCountdown(t);
   const requestChapterJump = (direction: 'prev' | 'next', jump: () => void) => {
-    const state = chapterJumpCountdownRef.current;
-    if (state.timerId) return; // already counting down
-
-    const COUNTDOWN_SECONDS = 3;
-    state.seconds = COUNTDOWN_SECONDS;
-
-    const label = direction === 'next' ? '下一话' : '上一话';
-    const renderText = (s: number) => `即将跳转到${label}（${s}秒后）`;
-
-    state.toastId = toast.loading(renderText(COUNTDOWN_SECONDS), {
-      duration: COUNTDOWN_SECONDS * 1000,
-      action: { label: '取消', onClick: () => clearChapterJumpCountdown() },
-    });
-
-    state.timerId = setInterval(() => {
-      state.seconds -= 1;
-      if (state.seconds <= 0) {
-        clearChapterJumpCountdown();
-        jump();
-        return;
-      }
-      if (state.toastId != null) {
-        toast.loading(renderText(state.seconds), {
-          id: state.toastId,
-          duration: state.seconds * 1000,
-          action: { label: '取消', onClick: () => clearChapterJumpCountdown() },
-        });
-      }
-    }, 1000);
+    chapterJumpCountdown.start(direction === 'prev' ? 'prevChapter' : 'nextChapter', jump);
   };
 
   const navigateToNextArchiveStart = () => {
@@ -491,7 +286,6 @@ function ReaderContent() {
   const [autoPlayMode, setAutoPlayMode] = useAutoPlayMode();
   const [autoPlayInterval, setAutoPlayInterval] = useAutoPlayInterval();
   const [splitCoverMode, setSplitCoverMode] = useSplitCoverMode();
-  const [isFullscreen, setIsFullscreen] = useFullscreenMode();
   const [doubleTapZoom, setDoubleTapZoom] = useDoubleTapZoom();
   const [autoHideEnabled, setAutoHideEnabled] = useAutoHideEnabled();
   const [tapTurnPageEnabled, setTapTurnPageEnabled] = useTapTurnPageEnabled();
@@ -763,7 +557,9 @@ function ReaderContent() {
       return queryId && ArchiveService.isSourceId(queryId) ? null : sourceArchiveId();
     },
     pages: effectivePages,
-    onError: setError,
+    onError: () => {
+      toast.error(t('reader.htmlLoadFailed'));
+    },
   });
 
   // 用于跟踪拆分封面模式的变化，避免无限循环
@@ -1219,6 +1015,15 @@ function ReaderContent() {
   };
 
   const handleWebtoonScroll = (e: Event & { currentTarget: HTMLDivElement }) => {
+    const expected = webtoonProgrammaticScrollTopRef.current;
+    if (expected != null && Math.abs(e.currentTarget.scrollTop - expected) > 4) {
+      // A scroll that diverges from our own positioning comes from the user:
+      // stop re-anchoring so we never fight manual scrolling.
+      webtoonProgrammaticScrollTopRef.current = null;
+      pendingWebtoonScrollToIndexRef.current = null;
+      pendingWebtoonScrollToEdgeRef.current = null;
+      pendingWebtoonScrollDeadlineRef.current = 0;
+    }
     webtoonVirtualization.handleWebtoonScroll(e);
     if (!seamlessWebtoonEnabled() || virtualPageIndex() < 0) return;
     const container = e.currentTarget;
@@ -1268,77 +1073,7 @@ function ReaderContent() {
     }
   });
 
-  // 切换全屏模式
-  const toggleFullscreen = async () => {
-    if (!document.fullscreenElement) {
-      try {
-        // On some mobile browsers, entering fullscreen may auto-rotate to landscape.
-        // If supported, lock the orientation to whatever the user currently has.
-        const currentOrientation =
-          typeof window !== 'undefined' ? window.screen?.orientation?.type : undefined;
-
-        await document.documentElement.requestFullscreen();
-        setIsFullscreen(true);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('reader-fullscreen-mode', 'true');
-        }
-
-        if (typeof window !== 'undefined') {
-          // TS/lib.dom types vary; treat Screen Orientation API as optional/best-effort.
-          const orientation: any = (window.screen as any)?.orientation;
-          const canLock = typeof orientation?.lock === 'function';
-          // Only try on touch/coarse-pointer devices to avoid noisy errors on desktop.
-          const isCoarsePointer =
-            typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-          if (canLock && isCoarsePointer) {
-            const lockTarget =
-              currentOrientation?.startsWith('landscape') ? 'landscape' : 'portrait';
-            try {
-              await orientation.lock(lockTarget);
-            } catch {
-              // Ignore: orientation lock is best-effort and may be blocked by the browser/OS.
-            }
-          }
-        }
-      } catch (err) {
-        logger.operationFailed('enter fullscreen', err);
-      }
-    } else {
-      try {
-        await document.exitFullscreen();
-        setIsFullscreen(false);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('reader-fullscreen-mode', 'false');
-        }
-
-        if (typeof window !== 'undefined') {
-          try {
-            const orientation: any = (window.screen as any)?.orientation;
-            orientation?.unlock?.();
-          } catch {
-            // Ignore: unlock may be unsupported.
-          }
-        }
-      } catch (err) {
-        logger.operationFailed('exit fullscreen', err);
-      }
-    }
-  };
-
-  // 监听全屏状态变化
-  onSettled(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('reader-fullscreen-mode', document.fullscreenElement ? 'true' : 'false');
-      }
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  });
+  const { isFullscreen, toggleFullscreen } = useReaderFullscreen();
 
   const settingButtons = createMemo(() => [
     {
@@ -1511,6 +1246,8 @@ function ReaderContent() {
       pendingWebtoonScrollToIndexRef.current = desiredIndex;
       pendingWebtoonScrollToEdgeRef.current =
         desiredIndex <= 0 ? 'top' : desiredIndex >= total - 1 ? 'bottom' : null;
+      pendingWebtoonScrollDeadlineRef.current = Date.now() + 1500;
+      webtoonProgrammaticScrollTopRef.current = null;
     }
   });
 
@@ -1593,30 +1330,65 @@ function ReaderContent() {
   createTrackedEffect(() => {
     const mode = readingMode();
     const prefix = webtoonVirtualization.prefixHeights;
+    const range = webtoonVirtualization.visibleRange;
+    const mountedContainer = webtoonContentElement();
     if (mode !== 'webtoon') return;
-    const container = webtoonContainerRef.current;
-    if (!container) return;
+    // Prefer the live scroll container; during initial mount the outer ref may not
+    // be assigned yet, so fall back to the content element's parent (the scroller).
+    const refContainer = webtoonContainerRef.current;
+    const parentContainer =
+      mountedContainer?.parentElement instanceof HTMLDivElement ? mountedContainer.parentElement : null;
+    const container = refContainer && refContainer.isConnected ? refContainer : parentContainer;
+    if (!container || !container.isConnected) return;
 
     const edge = pendingWebtoonScrollToEdgeRef.current;
     const index = pendingWebtoonScrollToIndexRef.current;
     if (!edge && index == null) return;
 
-    pendingWebtoonScrollToEdgeRef.current = null;
-    pendingWebtoonScrollToIndexRef.current = null;
+    if (pendingWebtoonScrollDeadlineRef.current > 0 && Date.now() > pendingWebtoonScrollDeadlineRef.current) {
+      pendingWebtoonScrollToEdgeRef.current = null;
+      pendingWebtoonScrollToIndexRef.current = null;
+      pendingWebtoonScrollDeadlineRef.current = 0;
+      webtoonProgrammaticScrollTopRef.current = null;
+      return;
+    }
 
-    requestAnimationFrame(() => {
-      if (edge === 'top') {
-        container.scrollTop = 0;
-        return;
-      }
+    const resolveTargetOffset = (): number | null => {
+      if (edge === 'top') return 0;
       if (edge === 'bottom') {
-        container.scrollTop = container.scrollHeight;
-        return;
+        const maxScroll = container.scrollHeight - container.clientHeight;
+        if (maxScroll <= 0) return null;
+        return maxScroll;
       }
-      if (index != null) {
-        const offset = prefix[index] || 0;
-        container.scrollTop = offset;
+      if (index == null) return null;
+      if (index <= 0) return 0;
+
+      const pageEl = webtoonPageElementRefs.current[index];
+      if (pageEl && pageEl.isConnected) {
+        const containerRect = container.getBoundingClientRect();
+        const pageRect = pageEl.getBoundingClientRect();
+        const offset = pageRect.top - containerRect.top + container.scrollTop;
+        if (offset > 0) return offset;
       }
+
+      const pref = prefix[index] || 0;
+      if (pref > 0) return pref;
+      // Heights are not measured yet; keep the pending target so a later
+      // prefix/range update can retry once layout is ready.
+      return null;
+    };
+
+    // Reading range keeps retries reactive when page heights/range change.
+    void range;
+    const targetOffset = resolveTargetOffset();
+    if (targetOffset == null) return;
+
+    // Keep the target alive while image heights settle so layout shifts do not
+    // move the current page away; user scrolling or the deadline clears it.
+    requestAnimationFrame(() => {
+      if (!container.isConnected) return;
+      webtoonProgrammaticScrollTopRef.current = targetOffset;
+      container.scrollTop = targetOffset;
     });
   });
 
@@ -1680,6 +1452,27 @@ function ReaderContent() {
     }
 
     setCurrentSourceIndexByPageIndex((prev) => ({ ...prev, [pageIndex]: clampedIndex }));
+
+    // The cached URL for this page belongs to the previous source; drop it and
+    // mark the page as loading so the view resolves the newly selected source.
+    imageLoading.setCachedPages((prev) => {
+      if (!prev[pageIndex]) return prev;
+      const next = [...prev];
+      next[pageIndex] = '';
+      return next;
+    });
+    imageLoading.setLoadedImages((prev) => {
+      if (!prev.has(pageIndex)) return prev;
+      const next = new Set(prev);
+      next.delete(pageIndex);
+      return next;
+    });
+    imageLoading.setImagesLoading((prev) => {
+      if (prev.has(pageIndex)) return prev;
+      const next = new Set(prev);
+      next.add(pageIndex);
+      return next;
+    });
   };
 
   const handleChangePageSubtitle = (pageIndex: number, subtitleIndex: number) => {
@@ -2234,6 +2027,26 @@ function ReaderContent() {
     return stepHtmlSpread(container, direction);
   };
 
+  const handleToggleReadingMode = () => {
+    const previous = readingMode();
+    const modes = ['single-ltr', 'single-rtl', 'single-ttb', 'webtoon'] as const;
+    const nextMode = modes[(modes.indexOf(previous) + 1) % modes.length];
+    if (nextMode === 'webtoon') {
+      const targetRealPage = currentRealPage();
+      // Set the pending target before toggling so the effect sees it on its first run.
+      pendingWebtoonScrollToIndexRef.current = targetRealPage;
+      pendingWebtoonScrollToEdgeRef.current = targetRealPage <= 0 ? 'top' : null;
+      pendingWebtoonScrollDeadlineRef.current = Date.now() + 2500;
+      webtoonProgrammaticScrollTopRef.current = null;
+    } else {
+      pendingWebtoonScrollToIndexRef.current = null;
+      pendingWebtoonScrollToEdgeRef.current = null;
+      pendingWebtoonScrollDeadlineRef.current = 0;
+      webtoonProgrammaticScrollTopRef.current = null;
+    }
+    toggleReadingMode();
+  };
+
   const handlePrevPage = () => {
     if (isCollectionEndPage()) {
       const tailRealPage = activeSegmentLastRealPage();
@@ -2362,6 +2175,7 @@ function ReaderContent() {
     hideToolbar: toolbar.hideToolbar,
     onPrevPage: handlePrevPage,
     onNextPage: handleNextPage,
+    t,
     webtoonContainerRef,
     isCollectionEndPage: isTailCollectionEndPage,
     get onWebtoonStartPrev() {
@@ -2400,12 +2214,15 @@ function ReaderContent() {
     doublePageMode,
     splitCoverMode,
     onNextPage: handleNextPage,
+    t,
   });
 
   useReaderKeyboardNavigation({
     readingMode,
     onPrevPage: handlePrevPage,
     onNextPage: handleNextPage,
+    onToggleFullscreen: toggleFullscreen,
+    webtoonContainerRef,
   });
 
   // wheel 翻页/HTML 边界倒计时逻辑已抽到 useReaderWheelNavigation
@@ -2551,6 +2368,20 @@ function ReaderContent() {
       await ArchiveService.updateMetadata(archiveId, {
         pages: [patch] as any,
       });
+      setPages((prev) =>
+        prev.map((item, idx) => {
+          if (idx !== pageIndex) return item;
+          const metadata = { ...(item.metadata ?? {}) } as Record<string, unknown>;
+          if (data.title) metadata.title = data.title;
+          if (data.description) metadata.description = data.description;
+          if (data.thumb !== undefined) metadata.thumb = data.thumb;
+          if (data.release_at) metadata.release_at = data.release_at;
+          if (data.order_index > 0) metadata.order_index = data.order_index;
+          metadata.hidden_in_files = data.hidden_in_files;
+          if (data.attachments) metadata.attachments = data.attachments;
+          return { ...item, metadata: metadata as PageInfo['metadata'] };
+        })
+      );
       toast.success(t('reader.pageEditSuccess'));
       setEditingPageIndex(null);
     } catch {
@@ -2596,7 +2427,7 @@ function ReaderContent() {
             archiveTitle={displayArchiveTitle()}
             onBack={handleBack}
             onToggleSidebar={() => sidebar.setSidebarOpen((prev) => !prev)}
-            onToggleReadingMode={toggleReadingMode}
+            onToggleReadingMode={handleToggleReadingMode}
             readingModeIcon={getReadingModeIcon()}
             readingModeText={getReadingModeText()}
             t={t}
@@ -2662,6 +2493,7 @@ function ReaderContent() {
             {/* 单页模式 */}
             <ReaderSingleModeView
               enabled={readingMode() !== 'webtoon' && !isCollectionEndPage()}
+              readingMode={readingMode()}
               sidebarOpen={sidebar.sidebarOpen}
               readerAreaRef={readerAreaRef}
               tapTurnPageEnabled={tapTurnPageEnabled()}

@@ -53,6 +53,7 @@ export function useReaderImageLoading({
   const retryStateRef = { current: new Map<number, { attempts: number; nextRetryAt: number }>() };
   const retryTimersRef = { current: new Map<number, ReturnType<typeof setTimeout>>() };
   const mountedRef = { current: true };
+  const preloadTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
   const currentPageRef = { current: untrack(() => readValue(currentPage)) };
   const visibleRangeRef: { current: VisibleRange } = { current: untrack(() => readValue(visibleRange)) };
   const readingModeRef: { current: ReadingMode } = { current: untrack(() => readValue(readingMode)) };
@@ -75,6 +76,10 @@ export function useReaderImageLoading({
     const retryTimers = retryTimersRef.current;
     return () => {
       mountedRef.current = false;
+      if (preloadTimerRef.current) {
+        clearTimeout(preloadTimerRef.current);
+        preloadTimerRef.current = null;
+      }
       retryTimers.forEach((timerId) => clearTimeout(timerId));
       retryTimers.clear();
     };
@@ -86,6 +91,10 @@ export function useReaderImageLoading({
     setImagesLoading(() => new Set<number>());
     setLoadedImages(() => new Set<number>());
     retryStateRef.current.clear();
+    if (preloadTimerRef.current) {
+      clearTimeout(preloadTimerRef.current);
+      preloadTimerRef.current = null;
+    }
     retryTimersRef.current.forEach((timerId) => clearTimeout(timerId));
     retryTimersRef.current.clear();
   });
@@ -244,7 +253,11 @@ export function useReaderImageLoading({
         });
       };
 
-      setTimeout(() => preloadAdjacent(pageIndex), 100);
+      if (preloadTimerRef.current) clearTimeout(preloadTimerRef.current);
+      preloadTimerRef.current = setTimeout(() => {
+        preloadTimerRef.current = null;
+        preloadAdjacent(pageIndex);
+      }, 100);
     }
   };
 

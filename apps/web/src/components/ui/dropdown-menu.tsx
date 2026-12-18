@@ -71,15 +71,26 @@ export function DropdownMenuContent(props: Record<string, any>) {
     ...panel.style,
   });
 
+  const placement = () => panel.position?.placement ?? 'bottom';
+  const animationClass = () => {
+    const top = placement() === 'top';
+    if (panel.exiting()) return top ? 'animate-floating-out-top' : 'animate-floating-out-bottom';
+    return top ? 'animate-floating-in-top' : 'animate-floating-in-bottom';
+  };
+
   return (
-    <Show when={ctx?.open()}>
+    <Show when={panel.visible()}>
       <Portal>
         <div
           ref={(el) => panel.setContentRef(el)}
           role="menu"
-          data-state="open"
+          data-state={panel.exiting() ? 'closed' : 'open'}
+          data-placement={placement()}
           class={cn(
-            'fixed z-50 min-w-32 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
+            'fixed z-50 min-w-32 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md motion-reduce:animate-none',
+            placement() === 'top' ? 'origin-bottom' : 'origin-top',
+            panel.exiting() ? 'pointer-events-none' : '',
+            animationClass(),
             props.class
           )}
           style={contentStyle()}
@@ -100,7 +111,7 @@ function menuItem(props: Record<string, any>, opts?: { closeOnSelect?: boolean; 
       role={(opts?.role ?? 'menuitem') as any}
       data-disabled={props.disabled ? '' : undefined}
       class={cn(
-        'relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50',
+        'relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden transition-colors duration-150 ease-out hover:bg-accent hover:text-accent-foreground active:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50',
         props.inset && 'pl-8',
         props.class
       )}

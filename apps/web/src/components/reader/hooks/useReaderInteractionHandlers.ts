@@ -28,7 +28,12 @@ function isHtmlContentTarget(target: EventTarget | null) {
   return Boolean(target.closest('.html-content-container'));
 }
 
-export function getTapTurnAction(readerAreaEl: HTMLDivElement | null, clientX: number, clientY: number) {
+export function getTapTurnAction(
+  readerAreaEl: HTMLDivElement | null,
+  clientX: number,
+  clientY: number,
+  readingMode: 'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon' = 'single-ltr'
+) {
   if (!readerAreaEl) return 'none' as const;
   const rect = readerAreaEl.getBoundingClientRect();
   const x = clientX - rect.left;
@@ -52,8 +57,9 @@ export function getTapTurnAction(readerAreaEl: HTMLDivElement | null, clientX: n
   const bottomDist = rect.height - y;
   const minDist = Math.min(leftDist, rightDist, topDist, bottomDist);
 
-  if (minDist === rightDist || minDist === bottomDist) return 'next' as const;
-  return 'prev' as const;
+  const spatial = minDist === rightDist || minDist === bottomDist ? 'next' : 'prev';
+  if (readingMode === 'single-rtl') return spatial === 'next' ? 'prev' as const : 'next' as const;
+  return spatial === 'next' ? 'next' as const : 'prev' as const;
 }
 
 export function useReaderInteractionHandlers(input: {
@@ -234,7 +240,7 @@ export function useReaderInteractionHandlers(input: {
       }
 
       if (readValue(tapTurnPageEnabled) && endTouch) {
-        const action = getTapTurnAction(readerAreaRef.current, endTouch.clientX, endTouch.clientY);
+        const action = getTapTurnAction(readerAreaRef.current, endTouch.clientX, endTouch.clientY, mode);
         if (action === 'prev' || action === 'next') {
           runTapTurnAction(action);
           tapStartRef.current = null;
@@ -317,7 +323,7 @@ export function useReaderInteractionHandlers(input: {
     if (Date.now() - lastTouchAtRef.current < IGNORE_CLICK_AFTER_TOUCH_MS) return;
 
     if (readValue(tapTurnPageEnabled)) {
-      const action = getTapTurnAction(readerAreaRef.current, e.clientX, e.clientY);
+      const action = getTapTurnAction(readerAreaRef.current, e.clientX, e.clientY, readValue(readingMode));
       if (action === 'prev' || action === 'next') {
         runTapTurnAction(action);
         return;

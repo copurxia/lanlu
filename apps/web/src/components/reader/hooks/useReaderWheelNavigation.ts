@@ -1,12 +1,13 @@
-import { createSignal, createTrackedEffect, onSettled } from 'solid-js';
-import { toast } from '@/lib/ui/feedback';
+import { createTrackedEffect, onSettled } from 'solid-js';
 import type { PageInfo } from '@/lib/services/archive-service';
 import { getHtmlSpreadMetrics, getHtmlSpreadSlotOffset, stepHtmlSpread } from '@/components/reader/utils/html-spread';
+import { useJumpCountdown, type ReaderJumpTarget, type ReaderTranslate } from '@/components/reader/hooks/useJumpCountdown';
 
-const COUNTDOWN_DURATION = 3;
 const EDGE_THRESHOLD_PX = 8;
 const SPREAD_WHEEL_TRIGGER = 36;
 const SPREAD_WHEEL_LOCK_MS = 380;
+const PAGE_WHEEL_TRIGGER = 28;
+const PAGE_WHEEL_LOCK_MS = 280;
 
 type MaybeAccessor<T> = T | (() => T);
 
@@ -29,6 +30,14 @@ function resolveActiveHtmlContainer(targetEl: HTMLElement | null): HTMLElement |
   return inner || outer;
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) return true;
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLSelectElement) return true;
+  return target.isContentEditable;
+}
+
 export function useReaderWheelNavigation(input: {
   pages: MaybeAccessor<PageInfo[]>;
   currentPage: MaybeAccessor<number>;
@@ -38,6 +47,7 @@ export function useReaderWheelNavigation(input: {
   hideToolbar: () => void;
   onPrevPage: () => void;
   onNextPage: () => void;
+  t: ReaderTranslate;
   webtoonContainerRef?: { current: HTMLDivElement | null };
   isCollectionEndPage?: MaybeAccessor<boolean>;
   onWebtoonStartPrev?: () => void;
@@ -52,15 +62,15 @@ export function useReaderWheelNavigation(input: {
     hideToolbar,
     onPrevPage,
     onNextPage,
+    t,
     webtoonContainerRef,
   } = input;
 
-  const [showAutoNextCountdown, setShowAutoNextCountdown] = createSignal(false);
-  const countdownSecondsRef = { current: COUNTDOWN_DURATION };
-  const countdownTimeoutRef: { current: ReturnType<typeof setInterval> | null } = { current: null };
-  const countdownToastId: { current: string | number | null } = { current: null };
+  const countdown = useJumpCountdown(t);
   const spreadWheelAccumRef = { current: 0 };
   const spreadWheelLockUntilRef = { current: 0 };
+  const pageWheelAccumRef = { current: 0 };
+  const pageWheelLockUntilRef = { current: 0 };
 
   const scrollLongPageContainer = (target: 'top' | 'bottom') => {
     const startedAt = performance.now();
@@ -93,47 +103,42 @@ export function useReaderWheelNavigation(input: {
     requestAnimationFrame(tick);
   };
 
-  const clearCountdown = () => {
-    if (countdownTimeoutRef.current) {
-      clearInterval(countdownTimeoutRef.current);
-      countdownTimeoutRef.current = null;
-    }
-    if (countdownToastId.current !== null) {
-      toast.dismiss(countdownToastId.current);
-      countdownToastId.current = null;
-    }
+  const startCountdown = (target: ReaderJumpTarget, onDone: () => void) => {
     spreadWheelAccumRef.current = 0;
-    setShowAutoNextCountdown(false);
-    countdownSecondsRef.current = COUNTDOWN_DURATION;
+    pageWheelAccumRef.current = 0;
+    countdown.start(target, onDone);
   };
 
   createTrackedEffect(() => {
-    if (readValue(readingMode) === 'webtoon' && showAutoNextCountdown()) {
-      clearCountdown();
+    if (readValue(readingMode) === 'webtoon' && countdown.active) {
+      countdown.cancel();
     }
   });
 
   onSettled(() => {
     return () => {
-      clearCountdown();
+      spreadWheelAccumRef.current = 0;
+      pageWheelAccumRef.current = 0;
     };
   });
 
   const handleWheel = (e: WheelEvent) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.ctrlKey || e.metaKey) return; // allow pinch/wheel browser zoom
+    if (isEditableTarget(e.target)) return;
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
     const targetEl = e.target as HTMLElement | null;
     if (targetEl?.closest?.('[data-reader-overlay="true"]')) return;
 
     const mode = readValue(readingMode);
-    const countingDown = showAutoNextCountdown();
+    const countingDown = countdown.active;
 
     if (readValue(autoHideEnabled) && readValue(showToolbar)) {
       hideToolbar();
     }
 
     if (mode === 'webtoon') {
-      if (countingDown) clearCountdown();
+      if (countingDown) countdown.cancel();
 
       const container = webtoonContainerRef?.current;
       if (!container) return;
@@ -161,8 +166,6 @@ export function useReaderWheelNavigation(input: {
       const scrollHeight = longPageContainer.scrollHeight;
       const clientHeight = longPageContainer.clientHeight;
       const isAtTop = scrollTop <= 5;
-      const isNearTop = scrollTop <= 150;
-      const isNearBottom = scrollTop >= scrollHeight - clientHeight - 150;
       const isAtBottom = scrollTop >= scrollHeight - clientHeight - 5;
 
       const deltaY = e.deltaY;
@@ -170,68 +173,26 @@ export function useReaderWheelNavigation(input: {
       if (countingDown) {
         e.preventDefault();
         if (!((isAtTop && deltaY < 0) || (isAtBottom && deltaY > 0))) {
-          clearCountdown();
+          countdown.cancel();
         }
         return;
       }
 
-      if (isNearTop && deltaY < 0) {
+      if (isAtTop && deltaY < 0) {
         e.preventDefault();
-        setShowAutoNextCountdown(true);
-        countdownSecondsRef.current = COUNTDOWN_DURATION;
-
-        countdownToastId.current = toast.loading(`即将跳转到上一页（${COUNTDOWN_DURATION}秒后）`, {
-          duration: COUNTDOWN_DURATION * 1000,
-          action: { label: '取消', onClick: () => clearCountdown() },
+        startCountdown('prevPage', () => {
+          onPrevPage();
+          scrollLongPageContainer('bottom');
         });
-
-        countdownTimeoutRef.current = setInterval(() => {
-          countdownSecondsRef.current -= 1;
-          if (countdownSecondsRef.current <= 0) {
-            clearCountdown();
-            onPrevPage();
-            scrollLongPageContainer('bottom');
-            return;
-          }
-
-          if (countdownToastId.current !== null) {
-            toast.loading(`即将跳转到上一页（${countdownSecondsRef.current}秒后）`, {
-              id: countdownToastId.current,
-              duration: countdownSecondsRef.current * 1000,
-              action: { label: '取消', onClick: () => clearCountdown() },
-            });
-          }
-        }, 1000);
         return;
       }
 
-      if (isNearBottom && deltaY > 0) {
+      if (isAtBottom && deltaY > 0) {
         e.preventDefault();
-        setShowAutoNextCountdown(true);
-        countdownSecondsRef.current = COUNTDOWN_DURATION;
-
-        countdownToastId.current = toast.loading(`即将跳转到下一页（${COUNTDOWN_DURATION}秒后）`, {
-          duration: COUNTDOWN_DURATION * 1000,
-          action: { label: '取消', onClick: () => clearCountdown() },
+        startCountdown('nextPage', () => {
+          onNextPage();
+          scrollLongPageContainer('top');
         });
-
-        countdownTimeoutRef.current = setInterval(() => {
-          countdownSecondsRef.current -= 1;
-          if (countdownSecondsRef.current <= 0) {
-            clearCountdown();
-            onNextPage();
-            scrollLongPageContainer('top');
-            return;
-          }
-
-          if (countdownToastId.current !== null) {
-            toast.loading(`即将跳转到下一页（${countdownSecondsRef.current}秒后）`, {
-              id: countdownToastId.current,
-              duration: countdownSecondsRef.current * 1000,
-              action: { label: '取消', onClick: () => clearCountdown() },
-            });
-          }
-        }, 1000);
       }
 
       return;
@@ -245,35 +206,6 @@ export function useReaderWheelNavigation(input: {
       const htmlContainer = resolveActiveHtmlContainer(targetEl);
 
       if (htmlContainer) {
-        const startCountdown = (direction: 'prev' | 'next', onDone: () => void) => {
-          setShowAutoNextCountdown(true);
-          countdownSecondsRef.current = COUNTDOWN_DURATION;
-          spreadWheelAccumRef.current = 0;
-
-          const label = direction === 'next' ? '下一页' : '上一页';
-          countdownToastId.current = toast.loading(`即将跳转到${label}（${COUNTDOWN_DURATION}秒后）`, {
-            duration: COUNTDOWN_DURATION * 1000,
-            action: { label: '取消', onClick: () => clearCountdown() },
-          });
-
-          countdownTimeoutRef.current = setInterval(() => {
-            countdownSecondsRef.current -= 1;
-            if (countdownSecondsRef.current <= 0) {
-              clearCountdown();
-              onDone();
-              return;
-            }
-
-            if (countdownToastId.current !== null) {
-              toast.loading(`即将跳转到${label}（${countdownSecondsRef.current}秒后）`, {
-                id: countdownToastId.current,
-                duration: countdownSecondsRef.current * 1000,
-                action: { label: '取消', onClick: () => clearCountdown() },
-              });
-            }
-          }, 1000);
-        };
-
         const isHorizontalSpread = htmlContainer.classList.contains('reader-html-spread-container');
         const primaryDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
 
@@ -287,7 +219,7 @@ export function useReaderWheelNavigation(input: {
           if (countingDown) {
             e.preventDefault();
             if (!((isAtStart && primaryDelta < 0) || (isAtEnd && primaryDelta > 0))) {
-              clearCountdown();
+              countdown.cancel();
             }
             return;
           }
@@ -312,7 +244,7 @@ export function useReaderWheelNavigation(input: {
           spreadWheelAccumRef.current = 0;
 
           if ((direction === 'prev' && isAtStart) || (direction === 'next' && isAtEnd)) {
-            startCountdown(direction, () => {
+            startCountdown(direction === 'prev' ? 'prevPage' : 'nextPage', () => {
               if (direction === 'prev') {
                 onPrevPage();
                 setTimeout(() => {
@@ -353,14 +285,14 @@ export function useReaderWheelNavigation(input: {
         if (countingDown) {
           e.preventDefault();
           if (!((isAtTop && deltaY < 0) || (isAtBottom && deltaY > 0))) {
-            clearCountdown();
+            countdown.cancel();
           }
           return;
         }
 
         if (isAtTop && deltaY < 0) {
           e.preventDefault();
-          startCountdown('prev', () => {
+          startCountdown('prevPage', () => {
             onPrevPage();
             setTimeout(() => {
               const el = document.querySelector('.reader-html-page-container, .html-content-container') as HTMLElement | null;
@@ -369,7 +301,7 @@ export function useReaderWheelNavigation(input: {
           });
         } else if (isAtBottom && deltaY > 0) {
           e.preventDefault();
-          startCountdown('next', () => {
+          startCountdown('nextPage', () => {
             onNextPage();
             setTimeout(() => {
               const el = document.querySelector('.reader-html-page-container, .html-content-container') as HTMLElement | null;
@@ -384,25 +316,40 @@ export function useReaderWheelNavigation(input: {
 
     const deltaX = e.deltaX;
     const deltaY = e.deltaY;
+    const primaryDelta = Math.abs(deltaX) > Math.abs(deltaY) ? deltaX : deltaY;
+    if (primaryDelta === 0) return;
+
+    // Accumulate small wheel/trackpad deltas and lock briefly so one gesture
+    // turns a single page instead of racing through several.
+    const now = performance.now();
+    if (now < pageWheelLockUntilRef.current) return;
+
+    const prevAccum = pageWheelAccumRef.current;
+    pageWheelAccumRef.current = prevAccum !== 0 && Math.sign(prevAccum) !== Math.sign(primaryDelta)
+      ? primaryDelta
+      : prevAccum + primaryDelta;
+
+    if (Math.abs(pageWheelAccumRef.current) < PAGE_WHEEL_TRIGGER) return;
+    const delta = pageWheelAccumRef.current;
+    pageWheelAccumRef.current = 0;
+    pageWheelLockUntilRef.current = now + PAGE_WHEEL_LOCK_MS;
 
     if (mode === 'single-rtl') {
-      if (deltaX > 0 || deltaY > 0) {
+      if (delta > 0) {
         onPrevPage();
-      } else if (deltaX < 0 || deltaY < 0) {
+      } else {
         onNextPage();
       }
     } else if (mode === 'single-ttb') {
-      if (deltaY > 0) {
+      if (delta > 0) {
         onNextPage();
-      } else if (deltaY < 0) {
+      } else {
         onPrevPage();
       }
+    } else if (delta > 0) {
+      onNextPage();
     } else {
-      if (deltaX > 0 || deltaY > 0) {
-        onNextPage();
-      } else if (deltaX < 0 || deltaY < 0) {
-        onPrevPage();
-      }
+      onPrevPage();
     }
   };
 

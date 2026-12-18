@@ -67,7 +67,7 @@ export function MobileBottomNav() {
         <a
           href="/"
           class={cn(
-            'flex flex-col items-center justify-center gap-0.5 text-xs transition-colors',
+            'flex flex-col items-center justify-center gap-0.5 text-xs transition-[color,transform] duration-200 ease-out active:scale-95',
             isActiveHome() ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
           )}
           aria-current={isActiveHome() ? 'page' : undefined}
@@ -79,7 +79,7 @@ export function MobileBottomNav() {
         <a
           href="/library?tab=favorites"
           class={cn(
-            'flex flex-col items-center justify-center gap-0.5 text-xs transition-colors',
+            'flex flex-col items-center justify-center gap-0.5 text-xs transition-[color,transform] duration-200 ease-out active:scale-95',
             isActiveLibrary() ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
           )}
           aria-current={isActiveLibrary() ? 'page' : undefined}
@@ -93,7 +93,7 @@ export function MobileBottomNav() {
           onClick={() => { void handleRandomRead(); }}
           disabled={randomLoading()}
           class={cn(
-            'flex flex-col items-center justify-center gap-0.5 text-xs transition-colors',
+            'flex flex-col items-center justify-center gap-0.5 text-xs transition-[color,transform] duration-200 ease-out active:scale-95',
             randomLoading() ? 'text-muted-foreground' : 'text-muted-foreground hover:text-foreground'
           )}
           aria-label={t('navigation.random')}
@@ -105,7 +105,7 @@ export function MobileBottomNav() {
         <a
           href="/settings"
           class={cn(
-            'flex flex-col items-center justify-center gap-0.5 text-xs transition-colors',
+            'flex flex-col items-center justify-center gap-0.5 text-xs transition-[color,transform] duration-200 ease-out active:scale-95',
             isActiveSettings() ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
           )}
           aria-current={isActiveSettings() ? 'page' : undefined}

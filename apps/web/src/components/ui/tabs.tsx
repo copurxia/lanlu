@@ -43,7 +43,7 @@ export function TabsTrigger(props: Record<string, any>) {
       aria-selected={active() ? 'true' : 'false'}
       data-state={active() ? 'active' : 'inactive'}
       class={cn(
-        'inline-flex items-center justify-center whitespace-nowrap rounded-sm px-3 py-1.5 text-sm font-medium ring-offset-background transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs',
+        'inline-flex items-center justify-center whitespace-nowrap rounded-sm px-3 py-1.5 text-sm font-medium ring-offset-background transition-[color,background-color,box-shadow,transform] duration-200 ease-out active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs',
         props.class
       )}
       onClick={() => ctx?.setValue(props.value)}
@@ -62,7 +62,7 @@ export function TabsContent(props: Record<string, any>) {
       <div
         role="tabpanel"
         data-state="active"
-        class={cn('mt-2 ring-offset-background focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2', props.class)}
+        class={cn('mt-2 ring-offset-background motion-safe:animate-content-in motion-reduce:animate-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2', props.class)}
         {...rest}
       />
     </Show>

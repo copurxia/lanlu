@@ -95,7 +95,7 @@ export function ReaderWebtoonModeView(props: {
           ref={(el) => {
             props.contentContainerRef?.(el);
           }}
-          class="flex flex-col items-center mx-auto relative"
+          class="flex flex-col items-center mx-auto relative motion-safe:animate-content-in"
           style={{
             height: `${estimatedTotalHeight()}px`,
             'max-width': window.innerWidth >= 1024 ? '800px' : '1200px',
@@ -254,10 +254,10 @@ export function ReaderWebtoonModeView(props: {
                               alt={props.t('reader.pageAlt').replace('{page}', String(actualIndex + 1))}
                               decoding="async"
                               loading="lazy"
-                              class="absolute inset-0 object-contain select-none w-full h-full"
+                              class="absolute inset-0 object-contain select-none w-full h-full transition-opacity duration-300 ease-out"
                               data-reader-page-index={actualIndex}
                               style={{
-                                opacity: 1,
+                                opacity: props.loadedImages.has(actualIndex) ? 1 : 0,
                                 transform: isZoomedImage()
                                   ? `scale(${props.webtoonZoom!.scale})`
                                   : undefined,

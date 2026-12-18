@@ -6,6 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { MemoizedImage } from '@/components/reader/components/MemoizedMedia';
 import { ReaderSidebarThumb } from '@/components/reader/components/ReaderSidebarThumb';
 import { useLocalStorage } from '@/hooks/common-hooks';
+import { usePresence } from '@/hooks/use-presence';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 import { getPageReleaseAt } from '@/lib/utils/tv-media';
 import { formatDate } from '@/lib/utils/utils';
@@ -108,6 +109,7 @@ export function ReaderSidebar(props: {
   const [sidebarContentWidth, setSidebarContentWidth] = createSignal(0);
   const [isMobileViewport, setIsMobileViewport] = createSignal(false);
   const [storedActiveTab, setStoredActiveTab] = useLocalStorage<SidebarTab>('reader-sidebar-tab', 'thumbnails');
+  const presence = usePresence(() => props.open, 200);
   const [expandedFolderIds, setExpandedFolderIds] = createSignal<Set<string>>(new Set());
   const [thumbAspectRatios, setThumbAspectRatios] = createSignal<Record<string, number>>({});
   const fileTreeScrollRef: { current: HTMLDivElement | null } = { current: null };
@@ -934,9 +936,12 @@ export function ReaderSidebar(props: {
     </Sheet>
   );
 
-  const desktopSidebar = () => (
+  const desktopSidebar = (exiting: boolean) => (
     <div
-      class="absolute left-0 top-0 bottom-0 hidden md:flex w-[280px] lg:w-[320px] bg-background/95 backdrop-blur-xs border-r border-border z-40 flex-col"
+      data-state={exiting ? 'closed' : 'open'}
+      class={`absolute left-0 top-0 bottom-0 hidden md:flex w-[280px] lg:w-[320px] bg-background/95 backdrop-blur-xs border-r border-border z-40 flex-col motion-reduce:animate-none ${
+        exiting ? 'motion-safe:animate-sheet-left-out pointer-events-none' : 'motion-safe:animate-sheet-left-in'
+      }`}
       onWheel={(e) => e.stopPropagation()}
     >
       {renderSidebarHeader()}
@@ -945,10 +950,9 @@ export function ReaderSidebar(props: {
   );
 
   return (
-    <Show when={props.open}>
-      <Show when={isMobileViewport()} fallback={desktopSidebar()}>
-        {mobileSidebar()}
-      </Show>
-    </Show>
+    <>
+      <Show when={isMobileViewport()}>{mobileSidebar()}</Show>
+      <Show when={!isMobileViewport() && presence.visible()}>{desktopSidebar(presence.exiting())}</Show>
+    </>
   );
 }

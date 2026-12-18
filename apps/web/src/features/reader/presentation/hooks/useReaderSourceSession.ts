@@ -80,6 +80,10 @@ export function useReaderSourceSession({
 
     if (!queryId) {
       setSourceArchiveId(null);
+      setPages(() => []);
+      setSegments(() => []);
+      setError(null);
+      setLoading(false);
       return;
     }
 
@@ -134,19 +138,23 @@ export function useReaderSourceSession({
         ]);
 
         const doublePageModeFromStorage = typeof window !== 'undefined'
-          ? localStorage.getItem('doublePageMode') === 'true'
+          ? localStorage.getItem('reader-double-page-mode') === 'true'
           : false;
         const splitCoverModeFromStorage = typeof window !== 'undefined'
-          ? localStorage.getItem('splitCoverMode') === 'true'
+          ? localStorage.getItem('reader-split-cover-mode') === 'true'
           : false;
 
         const initialPageParam = latestPageParamRef.current;
+        const parsedRequestedPage = initialPageParam ? Number.parseInt(initialPageParam, 10) : Number.NaN;
+        const requestedPageIndex = Number.isFinite(parsedRequestedPage) && parsedRequestedPage > 0
+          ? Math.max(0, Math.min(initialPages.length - 1, parsedRequestedPage - 1))
+          : 0;
         const initialPageResolution = resolveReaderInitialPage({
           pageParam: initialPageParam,
           pagesLength: initialPages.length,
           doublePageMode: doublePageModeFromStorage,
           splitCoverMode: splitCoverModeFromStorage,
-          initialPageType: initialPages[Math.max(0, Math.min(initialPages.length - 1, 0))]?.type,
+          initialPageType: initialPages[requestedPageIndex]?.type,
         });
 
         const initialPage = initialPageResolution.initialPage;
@@ -170,7 +178,7 @@ export function useReaderSourceSession({
         }
       } catch (err) {
         logger.apiError('fetch reader pages', err);
-        setError('Failed to fetch reader pages');
+        setError('Failed to fetch archive pages');
       } finally {
         setLoading(false);
       }

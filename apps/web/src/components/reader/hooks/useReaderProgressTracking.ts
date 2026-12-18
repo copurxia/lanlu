@@ -1,4 +1,4 @@
-import { createTrackedEffect } from 'solid-js';
+import { createTrackedEffect, onSettled } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
 import type { ReaderItemType } from '@/features/reader/domain/models/reader-item';
@@ -69,6 +69,26 @@ export function useReaderProgressTracking({
         }
       };
     }
+  });
+
+  // Flush immediately when the tab is hidden or closed so progress is not lost
+  // between the debounce window and unmount.
+  onSettled(() => {
+    const flush = () => {
+      const length = readValue(pagesLength);
+      if (length > 0 && currentPageRef.current >= 0) {
+        void updateReadingProgress(currentPageRef.current);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   });
 
   createTrackedEffect(() => {

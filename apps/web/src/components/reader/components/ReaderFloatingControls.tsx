@@ -65,6 +65,7 @@ function MobileBookControls(props: {
   currentPage: number;
   totalPages: number;
   onChangePage: (page: number) => void;
+  t: (key: string) => string;
 }) {
   return (
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
@@ -74,7 +75,7 @@ function MobileBookControls(props: {
         onClick={() => props.onChangePage(props.currentPage - 1)}
         disabled={props.currentPage <= 0}
         class={mobileMediaButtonClass}
-        title="Previous page"
+        title={props.t('reader.prevPage')}
       >
         <ChevronLeft class="h-4 w-4" />
       </Button>
@@ -95,7 +96,7 @@ function MobileBookControls(props: {
         onClick={() => props.onChangePage(props.currentPage + 1)}
         disabled={props.currentPage + 1 >= props.totalPages}
         class={mobileMediaButtonClass}
-        title="Next page"
+        title={props.t('reader.nextPage')}
       >
         <ChevronRight class="h-4 w-4" />
       </Button>
@@ -106,6 +107,7 @@ function MobileBookControls(props: {
 function MobileMediaControls(props: {
   lane: ReaderProgressLane & { kind: 'audio' | 'video' };
   onOpenDetails: () => void;
+  t: (key: string) => string;
 }) {
   return (
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
@@ -114,7 +116,7 @@ function MobileMediaControls(props: {
         size="sm"
         onClick={() => props.lane.onTogglePlay?.()}
         class={mobileMediaButtonClass}
-        title={props.lane.isPlaying ? 'Pause' : 'Play'}
+        title={props.lane.isPlaying ? props.t('reader.pause') : props.t('reader.play')}
       >
         {props.lane.isPlaying ? <Pause class="h-4 w-4" /> : <Play class="h-4 w-4" />}
       </Button>
@@ -139,7 +141,7 @@ function MobileMediaControls(props: {
         size="sm"
         onClick={() => props.lane.onToggleMute?.()}
         class={mobileMediaButtonClass}
-        title={props.lane.isMuted ? 'Unmute' : 'Mute'}
+        title={props.lane.isMuted ? props.t('reader.unmute') : props.t('reader.mute')}
       >
         {props.lane.isMuted ? <VolumeX class="h-4 w-4" /> : <Volume2 class="h-4 w-4" />}
       </Button>
@@ -149,7 +151,7 @@ function MobileMediaControls(props: {
         size="sm"
         onClick={props.onOpenDetails}
         class={mobileMediaButtonClass}
-        title="More controls"
+        title={props.t('reader.moreControls')}
       >
         <SlidersHorizontal class="h-4 w-4" />
       </Button>
@@ -317,12 +319,13 @@ export function ReaderFloatingControls(props: {
                           >
                             {isExpanded() &&
                               (isMediaLane(lane) ? (
-                                <MobileMediaControls lane={lane} onOpenDetails={() => setMediaSheetOpen(true)} />
+                                <MobileMediaControls lane={lane} onOpenDetails={() => setMediaSheetOpen(true)} t={t} />
                               ) : (
                                 <MobileBookControls
                                   currentPage={props.currentPage}
                                   totalPages={props.totalPages}
                                   onChangePage={props.onChangePage}
+                                  t={t}
                                 />
                               ))}
                           </div>
@@ -345,7 +348,7 @@ export function ReaderFloatingControls(props: {
         >
           <div class="mx-auto mb-1 h-1.5 w-12 rounded-full bg-muted" />
           <SheetHeader class="space-y-1 text-left">
-            <SheetTitle class="text-base">{resolvedActiveLane()?.label ?? 'Media controls'}</SheetTitle>
+            <SheetTitle class="text-base">{resolvedActiveLane()?.label ?? t('reader.mediaControls')}</SheetTitle>
           </SheetHeader>
 
           {isMediaLane(resolvedActiveLane()) ? (
@@ -358,7 +361,7 @@ export function ReaderFloatingControls(props: {
                   class="h-10 rounded-full px-4"
                 >
                   {resolvedActiveLane()!.isPlaying ? <Pause class="h-4 w-4" /> : <Play class="h-4 w-4" />}
-                  <span>{resolvedActiveLane()!.isPlaying ? 'Pause' : 'Play'}</span>
+                  <span>{resolvedActiveLane()!.isPlaying ? t('reader.pause') : t('reader.play')}</span>
                 </Button>
                 <Button
                   variant="outline"
@@ -382,7 +385,7 @@ export function ReaderFloatingControls(props: {
 
               <div class="space-y-2">
                 <div class="flex items-center justify-between gap-3 text-sm font-medium">
-                  <span class="text-muted-foreground">Timeline</span>
+                  <span class="text-muted-foreground">{t('reader.timeline')}</span>
                   <span class="tabular-nums text-foreground/90">{resolvedActiveLane()!.valueText}</span>
                 </div>
                 <Slider
@@ -398,7 +401,7 @@ export function ReaderFloatingControls(props: {
 
               <div class="space-y-2">
                 <div class="flex items-center justify-between gap-3 text-sm font-medium">
-                  <span class="text-muted-foreground">Volume</span>
+                  <span class="text-muted-foreground">{t('reader.volume')}</span>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -421,11 +424,11 @@ export function ReaderFloatingControls(props: {
               {resolvedActiveLane()!.subtitleOptions && resolvedActiveLane()!.subtitleOptions!.length > 0 ? (
                 <div class="space-y-2">
                   <div class="flex items-center justify-between gap-3 text-sm font-medium">
-                    <span class="text-muted-foreground">Subtitle</span>
+                    <span class="text-muted-foreground">{t('reader.subtitle')}</span>
                     <span class="text-xs text-muted-foreground">
                       {(resolvedActiveLane()!.activeSubtitleIndexes?.length ?? 0) > 0
                         ? `${resolvedActiveLane()!.activeSubtitleIndexes?.length || 0}/${resolvedActiveLane()!.subtitleOptions!.length}`
-                        : 'Off'}
+                        : t('reader.off')}
                     </span>
                   </div>
                   <div class="flex flex-wrap gap-2">
@@ -453,11 +456,11 @@ export function ReaderFloatingControls(props: {
               {resolvedActiveLane()!.lyricsOptions && resolvedActiveLane()!.lyricsOptions!.length > 0 ? (
                 <div class="space-y-2">
                   <div class="flex items-center justify-between gap-3 text-sm font-medium">
-                    <span class="text-muted-foreground">Lyrics</span>
+                    <span class="text-muted-foreground">{t('reader.lyrics')}</span>
                     <span class="text-xs text-muted-foreground">
                       {(resolvedActiveLane()!.activeLyricsIndexes?.length ?? 0) > 0
                         ? `${resolvedActiveLane()!.activeLyricsIndexes?.length || 0}/${resolvedActiveLane()!.lyricsOptions!.length}`
-                        : 'Off'}
+                        : t('reader.off')}
                     </span>
                   </div>
                   <div class="flex flex-wrap gap-2">
@@ -535,7 +538,7 @@ export function ReaderFloatingControls(props: {
                             size="sm"
                             onClick={() => lane.onTogglePlay?.()}
                             class="rounded-full h-8 w-8 p-0 text-foreground transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none"
-                            title={lane.isPlaying ? 'Pause' : 'Play'}
+                            title={lane.isPlaying ? t('reader.pause') : t('reader.play')}
                           >
                             {lane.isPlaying ? <Pause class="w-4 h-4" /> : <Play class="w-4 h-4" />}
                           </Button>
@@ -544,7 +547,7 @@ export function ReaderFloatingControls(props: {
                             size="sm"
                             onClick={() => lane.onSeekRelative?.(-5)}
                             class="rounded-full h-8 w-8 p-0 text-foreground/80 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground"
-                            title="Back 5s"
+                            title={t('reader.back5s')}
                           >
                             <Rewind class="w-4 h-4" />
                           </Button>
@@ -553,7 +556,7 @@ export function ReaderFloatingControls(props: {
                             size="sm"
                             onClick={() => lane.onSeekRelative?.(5)}
                             class="rounded-full h-8 w-8 p-0 text-foreground/80 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground"
-                            title="Forward 5s"
+                            title={t('reader.forward5s')}
                           >
                             <FastForward class="w-4 h-4" />
                           </Button>
@@ -566,7 +569,7 @@ export function ReaderFloatingControls(props: {
                             onClick={() => props.onChangePage(props.currentPage - 1)}
                             disabled={props.currentPage <= 0}
                             class="rounded-full h-8 w-8 p-0 text-foreground/80 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground"
-                            title="Previous page"
+                            title={t('reader.prevPage')}
                           >
                             <ChevronLeft class="w-4 h-4" />
                           </Button>
@@ -576,7 +579,7 @@ export function ReaderFloatingControls(props: {
                             onClick={() => props.onChangePage(props.currentPage + 1)}
                             disabled={props.currentPage + 1 >= props.totalPages}
                             class="rounded-full h-8 w-8 p-0 text-foreground/80 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground"
-                            title="Next page"
+                            title={t('reader.nextPage')}
                           >
                             <ChevronRight class="w-4 h-4" />
                           </Button>
@@ -608,7 +611,7 @@ export function ReaderFloatingControls(props: {
                             size="sm"
                             onClick={() => lane.onToggleMute?.()}
                             class="rounded-full h-8 w-8 p-0 text-foreground/80 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground"
-                            title={lane.isMuted ? 'Unmute' : 'Mute'}
+                            title={lane.isMuted ? t('reader.unmute') : t('reader.mute')}
                           >
                             {lane.isMuted ? <VolumeX class="w-4 h-4" /> : <Volume2 class="w-4 h-4" />}
                           </Button>
@@ -627,7 +630,7 @@ export function ReaderFloatingControls(props: {
                                   variant="ghost"
                                   size="sm"
                                   class="rounded-full h-8 w-8 p-0 text-foreground/80 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground"
-                                  title="Switch source"
+                                  title={t('reader.switchSource')}
                                 >
                                   <ListVideo class="w-4 h-4" />
                                 </Button>
@@ -661,7 +664,7 @@ export function ReaderFloatingControls(props: {
                                     "rounded-full h-8 w-8 p-0 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground",
                                     (lane.activeSubtitleIndexes?.length ?? 0) > 0 ? "text-foreground" : "text-foreground/80"
                                   )}
-                                  title="Switch subtitle"
+                                  title={t('reader.switchSubtitle')}
                                 >
                                   <Captions class="w-4 h-4" />
                                 </Button>
@@ -699,7 +702,7 @@ export function ReaderFloatingControls(props: {
                                     "rounded-full h-8 w-8 p-0 transition-all duration-150 ease-out hover:bg-transparent hover:border-transparent hover:shadow-none hover:text-foreground",
                                     (lane.activeLyricsIndexes?.length ?? 0) > 0 ? "text-foreground" : "text-foreground/80"
                                   )}
-                                  title="Switch lyrics"
+                                  title={t('reader.switchLyrics')}
                                 >
                                   <Music2 class="w-4 h-4" />
                                 </Button>

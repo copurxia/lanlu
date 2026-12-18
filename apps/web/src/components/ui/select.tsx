@@ -148,12 +148,21 @@ export function SelectContent(props: Record<string, any>) {
     ref: () => props.ref,
   });
 
+  const placement = () => panel.position?.placement ?? 'bottom';
+  const animationClass = () => {
+    if (!panel.visible()) return '';
+    const top = placement() === 'top';
+    if (panel.exiting()) return top ? 'animate-floating-out-top' : 'animate-floating-out-bottom';
+    return top ? 'animate-floating-in-top' : 'animate-floating-in-bottom';
+  };
+
   const contentStyle = () => {
     const anchorValue = panel.anchor;
     const width = anchorValue && !isFloatingPoint(anchorValue) ? anchorValue.width : undefined;
     return {
       ...(props.style ?? {}),
-      display: ctx?.open() ? undefined : 'none',
+      display: panel.visible() ? undefined : 'none',
+      ...(ctx?.open() ? {} : { 'pointer-events': 'none' }),
       ...(width && width > 0 ? { width: `${width}px` } : {}),
       ...panel.style,
     };
@@ -164,9 +173,13 @@ export function SelectContent(props: Record<string, any>) {
       <div
         ref={(el) => panel.setContentRef(el)}
         role="listbox"
+        data-state={panel.exiting() ? 'closed' : 'open'}
+        data-placement={placement()}
         aria-hidden={ctx?.open() ? undefined : 'true'}
         class={cn(
-          'fixed z-tooltip max-h-96 min-w-32 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
+          'fixed z-tooltip max-h-96 min-w-32 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md motion-reduce:animate-none',
+          placement() === 'top' ? 'origin-bottom' : 'origin-top',
+          animationClass(),
           props.class
         )}
         style={contentStyle()}
@@ -224,7 +237,7 @@ export function SelectItem(props: Record<string, any>) {
       aria-selected={selected() ? 'true' : 'false'}
       data-disabled={props.disabled ? '' : undefined}
       class={cn(
-        'relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-hidden hover:bg-accent hover:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50',
+        'relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-hidden transition-colors duration-150 ease-out hover:bg-accent hover:text-accent-foreground active:bg-accent data-disabled:pointer-events-none data-disabled:opacity-50',
         props.class
       )}
       onClick={(e) => {
@@ -236,7 +249,7 @@ export function SelectItem(props: Record<string, any>) {
       {...rest}
     >
       <span class="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
-        {selected() && <Check class="h-4 w-4" />}
+        {selected() && <Check class="h-4 w-4 motion-safe:animate-check-in motion-reduce:animate-none" />}
       </span>
       {props.children}
     </div>

@@ -98,14 +98,25 @@ export function PopoverContent(props: Record<string, any>) {
     };
   };
 
+  const placement = () => panel.position?.placement ?? 'bottom';
+  const animationClass = () => {
+    const top = placement() === 'top';
+    if (panel.exiting()) return top ? 'animate-floating-out-top' : 'animate-floating-out-bottom';
+    return top ? 'animate-floating-in-top' : 'animate-floating-in-bottom';
+  };
+
   return (
-    <Show when={ctx?.open()}>
+    <Show when={panel.visible()}>
       <Portal>
         <div
           ref={(el) => panel.setContentRef(el)}
-          data-state="open"
+          data-state={panel.exiting() ? 'closed' : 'open'}
+          data-placement={placement()}
           class={cn(
-            'fixed z-tooltip w-72 rounded-md border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl p-4 text-popover-foreground shadow-[0_18px_45px_rgba(15,23,42,0.18)] outline-hidden',
+            'fixed z-tooltip w-72 rounded-md border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl p-4 text-popover-foreground shadow-[0_18px_45px_rgba(15,23,42,0.18)] outline-hidden motion-reduce:animate-none',
+            placement() === 'top' ? 'origin-bottom' : 'origin-top',
+            panel.exiting() ? 'pointer-events-none' : '',
+            animationClass(),
             props.class
           )}
           style={contentStyle()}

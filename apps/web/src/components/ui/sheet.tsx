@@ -3,6 +3,7 @@ import { Portal } from '@solidjs/web';
 import { X } from '@lucide/solid';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils/utils';
+import { usePresence } from '@/hooks/use-presence';
 
 const SheetContext = createContext<{ open: () => boolean; setOpen: (open: boolean) => void } | null>(null);
 
@@ -56,7 +57,7 @@ export function SheetOverlay(props: Record<string, any>) {
     <Show when={ctx?.open()}>
       <div
         class={cn(
-          'fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm motion-reduce:animate-none',
+          'fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm motion-reduce:animate-none motion-safe:animate-overlay-in',
           props.class
         )}
         onClick={() => ctx?.setOpen(false)}
@@ -83,7 +84,18 @@ const sheetVariants = cva(
 
 export function SheetContent(props: Record<string, any> & VariantProps<typeof sheetVariants> & { showCloseButton?: boolean }) {
   const ctx = useContext(SheetContext);
+  const presence = usePresence(() => !!ctx?.open(), 240);
   const rest = omit(props, 'side', 'class', 'children', 'showCloseButton');
+  const side = () => props.side ?? 'right';
+  const animationClass = () => {
+    const classes = {
+      left: presence.exiting() ? 'animate-sheet-left-out' : 'animate-sheet-left-in',
+      right: presence.exiting() ? 'animate-sheet-right-out' : 'animate-sheet-right-in',
+      top: presence.exiting() ? 'animate-sheet-top-out' : 'animate-sheet-top-in',
+      bottom: presence.exiting() ? 'animate-sheet-bottom-out' : 'animate-sheet-bottom-in',
+    } as const;
+    return classes[side() as keyof typeof classes] ?? classes.right;
+  };
 
   onSettled(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -94,18 +106,28 @@ export function SheetContent(props: Record<string, any> & VariantProps<typeof sh
   });
 
   return (
-    <Show when={ctx?.open()}>
+    <Show when={presence.visible()}>
       <Portal>
         <div
-          class="fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm"
+          class={cn(
+            'fixed inset-0 z-50 bg-white/55 dark:bg-black/55 backdrop-blur-sm motion-reduce:animate-none',
+            presence.exiting() ? 'animate-sheet-overlay-out' : 'animate-sheet-overlay-in',
+            presence.exiting() ? 'pointer-events-none' : ''
+          )}
           onClick={() => ctx?.setOpen(false)}
         />
         <div
           role="dialog"
           aria-modal="true"
           data-reader-overlay="true"
-          data-state="open"
-          class={cn(sheetVariants({ side: props.side ?? 'right' }), props.class)}
+          data-state={presence.exiting() ? 'closed' : 'open'}
+          class={cn(
+            sheetVariants({ side: side() }),
+            'motion-reduce:animate-none',
+            presence.exiting() ? 'pointer-events-none' : '',
+            animationClass(),
+            props.class
+          )}
           {...rest}
         >
           {props.children}

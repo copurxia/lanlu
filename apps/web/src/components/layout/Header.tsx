@@ -296,7 +296,7 @@ export function Header() {
                     <a
                       href={item.href}
                       class={
-                        'flex items-center space-x-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ' +
+                        'flex items-center space-x-2 px-3 py-2 rounded-md text-sm font-medium transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.97] ' +
                         (location.pathname === item.href
                           ? 'bg-primary text-primary-foreground'
                           : 'text-muted-foreground hover:text-foreground hover:bg-muted')

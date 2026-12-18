@@ -43,6 +43,7 @@ export function ReaderTopBar(props: {
               variant="outline"
               size="sm"
               class="border-border bg-background hover:bg-accent hover:text-accent-foreground pointer-events-auto relative z-50"
+              tabIndex={props.showToolbar ? 0 : -1}
               onClick={props.onBack}
             >
               <ArrowLeft class="w-4 h-4 mr-2" />
@@ -55,6 +56,7 @@ export function ReaderTopBar(props: {
             <Button
               variant="ghost"
               size="icon"
+              tabIndex={props.showToolbar ? 0 : -1}
               onClick={props.onToggleSidebar}
               class={`
                 transition-all duration-250 ease-out delay-50
@@ -84,6 +86,9 @@ export function ReaderTopBar(props: {
           <Button
             variant="outline"
             size="sm"
+            tabIndex={props.showToolbar ? 0 : -1}
+            aria-label={props.readingModeText}
+            title={props.readingModeText}
             onClick={props.onToggleReadingMode}
             class={`border-border bg-background hover:bg-accent hover:text-accent-foreground transition-all duration-250 ease-out delay-50 ${
               props.showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4'

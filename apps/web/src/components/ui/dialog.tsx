@@ -1,6 +1,7 @@
 import { createContext, createSignal, createUniqueId, onSettled, Show, useContext } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { cn } from '@/lib/utils/utils';
+import { usePresence } from '@/hooks/use-presence';
 
 interface DialogProps {
   open?: boolean;
@@ -78,6 +79,7 @@ export function DialogContent(props: {
   style?: any;
 }) {
   const ctx = useDialogContext();
+  const presence = usePresence(() => ctx.open(), 160);
   const [isMobile, setIsMobile] = createSignal(false);
 
   onSettled(() => {
@@ -105,11 +107,12 @@ export function DialogContent(props: {
   const size = () => props.size ?? 'md';
 
   return (
-    <Show when={ctx.open()}>
+    <Show when={presence.visible()}>
       <Portal>
         <div
           class={cn(
-            'fixed inset-0 z-modal-overlay flex motion-reduce:transition-none',
+            'fixed inset-0 z-modal-overlay flex',
+            presence.exiting() ? 'pointer-events-none' : '',
             isMobile() ? 'items-end justify-center' : 'items-center justify-center p-4'
           )}
           onWheel={(e) => e.stopPropagation()}
@@ -117,7 +120,8 @@ export function DialogContent(props: {
           {props.showOverlay !== false ? (
             <div
               class={cn(
-                'fixed inset-0 bg-white/55 dark:bg-black/55 backdrop-blur-sm transition-opacity duration-200 ease-out motion-reduce:transition-none opacity-100',
+                'fixed inset-0 bg-white/55 dark:bg-black/55 backdrop-blur-sm motion-reduce:animate-none',
+                presence.exiting() ? 'animate-overlay-out' : 'animate-overlay-in',
                 props.overlayClassName
               )}
               onClick={() => ctx.onOpenChange?.(false)}
@@ -129,13 +133,20 @@ export function DialogContent(props: {
             aria-modal="true"
             aria-labelledby={ctx.titleId}
             aria-describedby={ctx.descriptionId}
+            data-state={presence.exiting() ? 'closed' : 'open'}
             style={props.style}
             class={cn(
-              'relative z-modal-content w-full border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl shadow-[0_18px_45px_rgba(15,23,42,0.18)] overflow-hidden flex flex-col',
-              'transition-[transform,opacity] duration-200 ease-out will-change-transform motion-reduce:transition-none',
+              'relative z-modal-content w-full border border-white/22 dark:border-white/12 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl shadow-[0_18px_45px_rgba(15,23,42,0.18)] overflow-hidden flex flex-col will-change-transform motion-reduce:animate-none',
               isMobile()
-                ? 'max-h-[85vh] rounded-t-xl rounded-b-none border-x-0 translate-y-0 opacity-100'
-                : cn('max-h-[90vh] rounded-lg scale-100 opacity-100', sizeClasses[size()]),
+                ? cn(
+                    'max-h-[85vh] rounded-t-xl rounded-b-none border-x-0',
+                    presence.exiting() ? 'animate-dialog-mobile-out' : 'animate-dialog-mobile-in'
+                  )
+                : cn(
+                    'max-h-[90vh] rounded-lg',
+                    sizeClasses[size()],
+                    presence.exiting() ? 'animate-dialog-out' : 'animate-dialog-in'
+                  ),
               props.class
             )}
             onClick={(e) => e.stopPropagation()}

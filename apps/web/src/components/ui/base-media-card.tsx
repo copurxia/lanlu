@@ -331,7 +331,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
         onTouchEnd={touchInputEnabled() ? handleTouchEnd : undefined}
         onTouchMove={touchInputEnabled() ? handleTouchMove : undefined}
       >
-        <Card class={cn('overflow-hidden bg-transparent transition-shadow hover:shadow-lg dark:bg-transparent', props.surfaceClassName)}>
+        <Card class={cn('overflow-hidden bg-transparent transition-[box-shadow,border-color,transform] duration-300 ease-out group-hover:-translate-y-0.5 group-hover:shadow-lg dark:bg-transparent', props.surfaceClassName)}>
           <div
             class="bg-muted relative group"
             style={props.coverHeight != null ? { height: `${props.coverHeight}px` } : { 'aspect-ratio': String(controller.coverNaturalAspectRatio) }}
@@ -361,13 +361,13 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
             )}
 
             {selectionMode() && !selected() && (
-              <div class="absolute inset-0 z-1 bg-black/45 pointer-events-none" />
+              <div class="absolute inset-0 z-1 bg-black/45 pointer-events-none motion-safe:animate-fade-in" />
             )}
 
             {props.badge && (
               <div
                 class={[
-                  'absolute top-2 z-30 transition-[left]',
+                  'absolute top-2 z-30 transition-[left] duration-200 ease-out',
                   selectable() ? (selectionMode() || selected() ? 'left-11' : 'left-2 md:group-hover:left-11') : 'left-2',
                 ].join(' ')}
               >
@@ -378,7 +378,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
             {selectable() && (
               <div
                 class={[
-                  'absolute top-2 left-2 z-40 transition-all',
+                  'absolute top-2 left-2 z-40 transition-all duration-200 ease-out',
                   selectionMode() || selected()
                     ? 'opacity-100 translate-y-0 pointer-events-auto'
                     : 'opacity-0 -translate-y-1 pointer-events-none md:group-hover:opacity-100 md:group-hover:translate-y-0 md:group-hover:pointer-events-auto',
@@ -387,7 +387,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
                 <button
                   type="button"
                   class={[
-                    'inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors',
+                    'inline-flex h-7 w-7 items-center justify-center rounded-full border transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-90',
                     selected()
                       ? 'bg-primary text-primary-foreground border-primary/60 shadow-xs'
                       : 'bg-black/50 text-white border-white/40 hover:bg-black/65',
@@ -416,7 +416,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
               class={[
                 'absolute bottom-3 left-3 z-20 items-center gap-2',
                 'flex',
-                'opacity-0 translate-y-1 transition-all',
+                'opacity-0 translate-y-1 transition-all duration-200 ease-out',
                 'group-hover:opacity-100 group-hover:translate-y-0',
                 controller.previewOpen ? 'opacity-100 translate-y-0' : '',
               ].join(' ')}
@@ -456,7 +456,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
 
             <div
               class={[
-                'pointer-events-none absolute inset-0 z-10 flex items-end bg-linear-to-t from-black/70 via-black/30 to-transparent transition-opacity',
+                'pointer-events-none absolute inset-0 z-10 flex items-end bg-linear-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-200 ease-out',
                 'opacity-0 group-hover:opacity-100',
                 controller.previewOpen ? 'opacity-100' : '',
               ].join(' ')}
@@ -497,7 +497,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
           <div class="h-5 mb-2">
             <button
               type="button"
-              class="block w-full truncate text-left font-semibold text-sm transition-colors hover:underline hover:decoration-current hover:underline-offset-4"
+              class="block w-full truncate text-left font-semibold text-sm transition-colors duration-150 hover:underline hover:decoration-current hover:underline-offset-4"
               title={controller.displayTitle}
               aria-label={controller.displayTitle}
               onClick={(event) => {

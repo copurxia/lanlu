@@ -7,6 +7,7 @@ import { ReaderVideoStage } from '@/components/reader/components/ReaderVideoStag
 import { getTapTurnAction } from '@/components/reader/hooks/useReaderInteractionHandlers';
 import { getHtmlSpreadMetrics, getHtmlSpreadSlotOffset } from '@/components/reader/utils/html-spread';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
+import type { ReadingMode } from '@/hooks/use-reader-settings';
 
 const LONG_PAGE_ASPECT_RATIO = 2.2;
 const DRAG_SCROLL_THRESHOLD_PX = 6;
@@ -20,6 +21,7 @@ type SpreadLayout = {
 
 export function ReaderSingleModeView(props: {
   enabled: boolean;
+  readingMode: ReadingMode;
   sidebarOpen: boolean;
   readerAreaRef: { current: HTMLDivElement | null };
   tapTurnPageEnabled: boolean;
@@ -52,6 +54,22 @@ export function ReaderSingleModeView(props: {
   t: (key: string) => string;
 }) {
   const [imageMeta, setImageMeta] = createSignal<Record<number, { w: number; h: number; isLong: boolean }>>({});
+  const lastRenderedPageRef: { current: number | null } = { current: null };
+  const consumePageAnimationClass = () => {
+    const previous = lastRenderedPageRef.current;
+    const current = props.currentPage;
+    if (previous === null || previous === current) {
+      lastRenderedPageRef.current = current;
+      return '';
+    }
+    lastRenderedPageRef.current = current;
+    const forward = current > previous;
+    if (props.readingMode === 'single-ttb') {
+      return forward ? 'motion-safe:animate-reader-page-down' : 'motion-safe:animate-reader-page-up';
+    }
+    const effectiveForward = props.readingMode === 'single-rtl' ? !forward : forward;
+    return effectiveForward ? 'motion-safe:animate-reader-page-next' : 'motion-safe:animate-reader-page-prev';
+  };
   const spreadViewportRef: { current: HTMLDivElement | null } = { current: null };
   const [spreadViewportSize, setSpreadViewportSize] = createSignal({ w: 0, h: 0 });
   const htmlSpreadSnapTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
@@ -252,7 +270,7 @@ export function ReaderSingleModeView(props: {
     if (e.button !== 0) return;
 
     if (props.tapTurnPageEnabled) {
-      const action = getTapTurnAction(props.readerAreaRef.current, e.clientX, e.clientY);
+      const action = getTapTurnAction(props.readerAreaRef.current, e.clientX, e.clientY, props.readingMode);
       if (action === 'prev' || action === 'next') return; // edges are reserved for page turning
     }
 
@@ -406,8 +424,14 @@ export function ReaderSingleModeView(props: {
     </Switch>
   );
 
-  const renderSingleLayout = (page: number) => (
-    <div class="relative w-full h-full flex">
+  const renderSingleLayout = (page: number) => {
+    const pageAnimationClass = consumePageAnimationClass();
+    return (
+    <div
+      class={`relative w-full h-full flex ${pageAnimationClass} ${
+        props.doublePageMode && props.readingMode === 'single-rtl' ? 'flex-row-reverse' : ''
+      }`}
+    >
       <div
         class={`relative ${
           props.doublePageMode && !isHtmlSpreadView() && !(props.splitCoverMode && page === 0) ? 'flex-1' : 'w-full'
@@ -448,7 +472,7 @@ export function ReaderSingleModeView(props: {
                     transition-opacity duration-300 ease-in-out
                   `}
                   style={{
-                    opacity: 1,
+                    opacity: props.loadedImages.has(page) ? 1 : 0,
                     transform: shouldTransform() ? `scale(${props.scale})` : undefined,
                     'transform-origin': 'top center',
                     cursor: props.doublePageMode ? 'pointer' : props.scale > 1 ? 'grab' : 'default',
@@ -494,7 +518,7 @@ export function ReaderSingleModeView(props: {
                     style={{
                       'max-height': '100%',
                       height: '100%',
-                      opacity: 1,
+                      opacity: props.loadedImages.has(page) ? 1 : 0,
                       transform:
                         !props.doublePageMode && shouldTransform()
                           ? `scale(${props.scale}) translate(${props.translateX}px, ${props.translateY}px)`
@@ -547,7 +571,7 @@ export function ReaderSingleModeView(props: {
               style={{
                 'max-height': '100%',
                 height: '100%',
-                opacity: 1,
+                opacity: props.loadedImages.has(page + 1) ? 1 : 0,
               }}
               onLoadedData={() => props.onImageLoaded(page + 1)}
               onError={() => props.onImageError(page + 1)}
@@ -598,7 +622,7 @@ export function ReaderSingleModeView(props: {
               style={{
                 'max-height': '100%',
                 height: '100%',
-                opacity: 1,
+                opacity: props.loadedImages.has(page + 1) ? 1 : 0,
                 cursor: 'pointer',
               }}
               onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
@@ -620,10 +644,18 @@ export function ReaderSingleModeView(props: {
         </div>
       )}
     </div>
-  );
+    );
+  };
 
-  const renderSpreadLayout = (layout: () => SpreadLayout, page: number) => (
-    <div class="flex items-center justify-center h-full w-full" style={{ 'max-height': '100%' }}>
+  const renderSpreadLayout = (layout: () => SpreadLayout, page: number) => {
+    const pageAnimationClass = consumePageAnimationClass();
+    return (
+    <div
+      class={`flex items-center justify-center h-full w-full ${pageAnimationClass} ${
+        props.readingMode === 'single-rtl' ? 'flex-row-reverse' : ''
+      }`}
+      style={{ 'max-height': '100%' }}
+    >
       <div
         class="flex items-stretch justify-center"
         style={{ width: layout().groupW + 'px', height: layout().groupH + 'px' }}
@@ -640,7 +672,7 @@ export function ReaderSingleModeView(props: {
             fetchPriority="high"
             class="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
             style={{
-              opacity: 1,
+              opacity: props.loadedImages.has(page) ? 1 : 0,
               cursor: 'pointer',
               'max-height': '100%',
               height: '100%',
@@ -674,7 +706,7 @@ export function ReaderSingleModeView(props: {
             fetchPriority="high"
             class="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
             style={{
-              opacity: 1,
+              opacity: props.loadedImages.has(page + 1) ? 1 : 0,
               cursor: 'pointer',
               'max-height': '100%',
               height: '100%',
@@ -697,7 +729,8 @@ export function ReaderSingleModeView(props: {
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <Show when={props.enabled}>

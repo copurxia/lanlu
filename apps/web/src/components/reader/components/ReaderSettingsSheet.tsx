@@ -232,6 +232,7 @@ export function ReaderSettingsSheet(props: {
                     onClick={setting.onClick}
                     disabled={setting.disabled}
                     title={setting.tooltip}
+                    aria-pressed={setting.active ? 'true' : 'false'}
                     class={`
                       flex items-center w-full gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-medium
                       transition-colors duration-150 hover:shadow-xs
@@ -269,7 +270,9 @@ export function ReaderSettingsSheet(props: {
             <div class="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
               <div class="flex items-center justify-between">
                 <span class="text-sm font-medium">{t('reader.pageInterval')}</span>
-                <span class="text-sm text-muted-foreground">{props.autoPlayInterval}秒</span>
+                <span class="text-sm text-muted-foreground">
+                  {t('reader.secondsValue').replace('{seconds}', String(props.autoPlayInterval))}
+                </span>
               </div>
               <Slider
                 value={[props.autoPlayInterval]}
@@ -285,7 +288,7 @@ export function ReaderSettingsSheet(props: {
           {isNarrowScreen() && props.mediaSourceOptions && props.mediaSourceOptions.length > 1 ? (
             <div class="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-sm font-medium">Source</span>
+                <span class="text-sm font-medium">{t('reader.source')}</span>
                 <span class="text-xs text-muted-foreground">
                   {(props.activeMediaSourceIndex ?? 0) + 1}/{props.mediaSourceOptions.length}
                 </span>
@@ -311,9 +314,9 @@ export function ReaderSettingsSheet(props: {
           {isNarrowScreen() && props.subtitleOptions && props.subtitleOptions.length > 0 ? (
             <div class="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-sm font-medium">Subtitle</span>
+                <span class="text-sm font-medium">{t('reader.subtitle')}</span>
                 <span class="text-xs text-muted-foreground">
-                  {(props.activeSubtitleIndexes?.length ?? 0) > 0 ? `${props.activeSubtitleIndexes?.length || 0}/${props.subtitleOptions.length}` : 'Off'}
+                  {(props.activeSubtitleIndexes?.length ?? 0) > 0 ? `${props.activeSubtitleIndexes?.length || 0}/${props.subtitleOptions.length}` : t('reader.off')}
                 </span>
               </div>
               <div class="flex flex-wrap gap-2">
