@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onSettled } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
 import { Check, Eye, Heart, Square } from '@lucide/solid'
 import { Badge } from '@/components/ui/badge'
@@ -141,6 +141,7 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
   const allTags = createMemo(() => parseTags(controller.displayTags))
   const displayAllTags = createMemo(() => allTags().map(stripNamespace))
   const maxHoverTags = createMemo(() => (controller.displaySummary ? 5 : 8))
+  const footerTags = createMemo(() => displayAllTags().slice(0, 3))
   const hoverTags = createMemo(() => {
     return allTags()
       .filter((tag) => {
@@ -512,6 +513,22 @@ export function BaseMediaCard(props: BaseMediaCardProps) {
             {props.pagesLabel || t('archive.pages').replace('{count}', String(props.pagecount))}
             {progress() > 0 && props.pagecount > 0 && ` • ${progressPercent()}% ${t('common.read')}`}
           </div>
+          <Show when={footerTags().length > 0}>
+            <div class="mt-2 flex flex-wrap gap-1 overflow-hidden">
+              <For each={footerTags()}>
+                {(tag) => (
+                  <span class="max-w-full truncate rounded bg-muted px-1.5 py-0.5 text-[10px] leading-4 text-muted-foreground">
+                    {tag}
+                  </span>
+                )}
+              </For>
+              <Show when={displayAllTags().length > footerTags().length}>
+                <span class="rounded bg-muted px-1.5 py-0.5 text-[10px] leading-4 text-muted-foreground">
+                  +{displayAllTags().length - footerTags().length}
+                </span>
+              </Show>
+            </div>
+          </Show>
         </div>
       </div>
 

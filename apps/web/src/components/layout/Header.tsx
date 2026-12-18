@@ -48,6 +48,7 @@ export function Header() {
 
   const [sourcePlugins, setSourcePlugins] = createSignal<SourcePluginSummary[]>([]);
   const [sourcePluginsLoading, setSourcePluginsLoading] = createSignal(true);
+  const [scrolled, setScrolled] = createSignal(false);
 
   onSettled(() => {
     let cancelled = false;
@@ -68,6 +69,17 @@ export function Header() {
   });
 
   const enabledSourcePlugins = () => sourcePlugins().filter((p) => p.enabled);
+
+  onSettled(() => {
+    if (typeof window === 'undefined') return;
+    const updateScrolled = () => {
+      const mainScrollTop = document.querySelector('main')?.scrollTop ?? 0;
+      setScrolled(window.scrollY > 4 || mainScrollTop > 4);
+    };
+    updateScrolled();
+    window.addEventListener('scroll', updateScrolled, { passive: true, capture: true });
+    return () => window.removeEventListener('scroll', updateScrolled, true);
+  });
 
   onSettled(() => {
     if (typeof window === 'undefined') return;
@@ -146,7 +158,12 @@ export function Header() {
   return (
     <header
       ref={(el) => { headerRef = el; }}
-      class="sticky top-0 z-50 border-b border-border/70 bg-background/70 backdrop-blur-md dark:bg-background/70"
+      class={
+        'sticky top-0 z-50 border-b border-border/70 transition-colors ' +
+        (scrolled()
+          ? 'bg-background/70 backdrop-blur-md dark:bg-background/70'
+          : 'bg-background')
+      }
     >
       <div class="mx-auto px-4 py-2 sm:py-3">
         <div class="relative flex items-center justify-between">
@@ -198,7 +215,7 @@ export function Header() {
 
           <div
             class={
-              'md:hidden absolute inset-0 flex items-center gap-2 min-w-0 bg-background/70 backdrop-blur-md dark:bg-background/70 transition-all duration-200 ease-out ' +
+              'md:hidden absolute inset-0 flex items-center gap-2 min-w-0 bg-background transition-all duration-200 ease-out ' +
               (mobileSearchOpen()
                 ? 'opacity-100 translate-y-0 pointer-events-auto'
                 : 'opacity-0 -translate-y-2 pointer-events-none')
