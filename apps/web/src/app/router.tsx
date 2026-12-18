@@ -1,29 +1,34 @@
-import { lazy } from 'solid-js';
+import { lazy, type Component } from 'solid-js';
 import { createRouter } from '@solidjs/router';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import HeaderLayout from '@/app/(header)/layout';
 import SettingsLayout from '@/app/(header)/settings/layout';
 import SettingsStatsLayout from '@/app/(header)/settings/stats/layout';
 import LoginLayout from '@/app/login/layout';
 
-const HomePage = lazy(() => import('@/app/(header)/page'));
-const ArchivePage = lazy(() => import('@/app/(header)/archive/page'));
-const LibraryPage = lazy(() => import('@/app/(header)/library/page'));
-const TankoubonPage = lazy(() => import('@/app/(header)/tankoubon/page'));
-const SourcePage = lazy(() => import('@/app/(header)/source/page'));
-const SettingsPage = lazy(() => import('@/app/(header)/settings/page'));
-const AuthSettingsPage = lazy(() => import('@/app/(header)/settings/auth/page'));
-const CategoriesSettingsPage = lazy(() => import('@/app/(header)/settings/categories/page'));
-const SettingsCronPage = lazy(() => import('@/app/(header)/settings/cron/page'));
-const SettingsPluginsPage = lazy(() => import('@/app/(header)/settings/plugins/page'));
-const ServerInfoRedirectPage = lazy(() => import('@/app/(header)/settings/server-info/page'));
-const SmartFiltersPage = lazy(() => import('@/app/(header)/settings/smart-filters/page'));
-const ServerInfoSettingsPage = lazy(() => import('@/app/(header)/settings/stats/page'));
-const SystemSettingsPage = lazy(() => import('@/app/(header)/settings/system/page'));
-const TagsSettingsPage = lazy(() => import('@/app/(header)/settings/tags/page'));
-const SettingsTasksPage = lazy(() => import('@/app/(header)/settings/tasks/page'));
-const UsersSettingsPage = lazy(() => import('@/app/(header)/settings/users/page'));
-const LoginPage = lazy(() => import('@/app/login/page'));
-const ReaderPage = lazy(() => import('@/app/reader/page'));
+function lazyPage<T extends Component<any>>(loader: () => Promise<{ default: T }>) {
+  return lazy(() => loadChunkWithRecovery(loader));
+}
+
+const HomePage = lazyPage(() => import('@/app/(header)/page'));
+const ArchivePage = lazyPage(() => import('@/app/(header)/archive/page'));
+const LibraryPage = lazyPage(() => import('@/app/(header)/library/page'));
+const TankoubonPage = lazyPage(() => import('@/app/(header)/tankoubon/page'));
+const SourcePage = lazyPage(() => import('@/app/(header)/source/page'));
+const SettingsPage = lazyPage(() => import('@/app/(header)/settings/page'));
+const AuthSettingsPage = lazyPage(() => import('@/app/(header)/settings/auth/page'));
+const CategoriesSettingsPage = lazyPage(() => import('@/app/(header)/settings/categories/page'));
+const SettingsCronPage = lazyPage(() => import('@/app/(header)/settings/cron/page'));
+const SettingsPluginsPage = lazyPage(() => import('@/app/(header)/settings/plugins/page'));
+const ServerInfoRedirectPage = lazyPage(() => import('@/app/(header)/settings/server-info/page'));
+const SmartFiltersPage = lazyPage(() => import('@/app/(header)/settings/smart-filters/page'));
+const ServerInfoSettingsPage = lazyPage(() => import('@/app/(header)/settings/stats/page'));
+const SystemSettingsPage = lazyPage(() => import('@/app/(header)/settings/system/page'));
+const TagsSettingsPage = lazyPage(() => import('@/app/(header)/settings/tags/page'));
+const SettingsTasksPage = lazyPage(() => import('@/app/(header)/settings/tasks/page'));
+const UsersSettingsPage = lazyPage(() => import('@/app/(header)/settings/users/page'));
+const LoginPage = lazyPage(() => import('@/app/login/page'));
+const ReaderPage = lazyPage(() => import('@/app/reader/page'));
 
 function NotFoundPage() {
   return (

@@ -4,6 +4,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useConfirmContext } from '@/contexts/ConfirmProvider';
 import { useAuth } from '@/contexts/AuthContext';
 import { appEvents, AppEvents } from '@/lib/utils/events';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import type { BatchEditPayload } from '@/components/archive/BatchEditDialog';
 import { Archive } from '@/types/archive';
 import { Tankoubon } from '@/types/tankoubon';
@@ -19,19 +20,19 @@ export interface UseHomeSelectionVisibleItems {
 }
 
 async function loadArchiveService() {
-  return (await import('@/lib/services/archive-service')).ArchiveService;
+  return (await loadChunkWithRecovery(() => import('@/lib/services/archive-service'))).ArchiveService;
 }
 
 async function loadTankoubonService() {
-  return (await import('@/lib/services/tankoubon-service')).TankoubonService;
+  return (await loadChunkWithRecovery(() => import('@/lib/services/tankoubon-service'))).TankoubonService;
 }
 
 async function loadFavoriteService() {
-  return (await import('@/lib/services/favorite-service')).FavoriteService;
+  return (await loadChunkWithRecovery(() => import('@/lib/services/favorite-service'))).FavoriteService;
 }
 
 async function loadPluginService() {
-  return (await import('@/lib/services/plugin-service')).PluginService;
+  return (await loadChunkWithRecovery(() => import('@/lib/services/plugin-service'))).PluginService;
 }
 
 export type HomeSelection = ReturnType<typeof useHomeSelection>;

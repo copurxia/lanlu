@@ -1,5 +1,6 @@
 import { createMemo, createSignal, createTrackedEffect, For, onSettled } from 'solid-js';
 import { cn } from '@/lib/utils/utils';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 
 export type WordCloudItem = {
   id: string;
@@ -149,7 +150,7 @@ export function WordCloud(props: Props) {
     let layout: { start: () => void; stop: () => void } | null = null;
 
     (async () => {
-      const mod = await import('d3-cloud');
+      const mod = await loadChunkWithRecovery(() => import('d3-cloud'));
       if (cancelled) return;
 
       const scale = createFontScale(preparedItems.map((w) => w.weight), preparedItems.length, currentWidth, currentHeight);

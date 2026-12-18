@@ -1,6 +1,7 @@
 import { createSignal, createTrackedEffect, untrack } from 'solid-js';
 import { ArchiveService } from '@/lib/services/archive-service';
 import { logger } from '@/lib/utils/logger';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import type { ReaderPageItem, ReaderSegment } from '@/features/reader/domain/models/reader-item';
 import { resolveReaderInitialPage } from '@/features/reader/application/use-cases/resolve-reader-initial-page';
 
@@ -177,7 +178,9 @@ export function useReaderSourceSession({
       try {
         // Unified path: ArchiveService.getFiles handles both Source and local formats
         const data = await ArchiveService.getFiles(effectiveArchiveId);
-        const { mapPageDtosToReaderPageItems } = await import('@/features/reader/domain/mappers/page-dto-mapper');
+        const { mapPageDtosToReaderPageItems } = await loadChunkWithRecovery(() =>
+          import('@/features/reader/domain/mappers/page-dto-mapper')
+        );
         const initialPages = mapPageDtosToReaderPageItems(data.pages, effectiveArchiveId);
 
         appendedArchiveIdsRef.current = new Set([effectiveArchiveId]);

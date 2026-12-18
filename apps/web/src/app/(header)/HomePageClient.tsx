@@ -1,4 +1,5 @@
 import { clientOnly } from '@solidjs/web';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import { For, Show, createMemo, createSignal, createTrackedEffect, onSettled, untrack } from 'solid-js';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ArchiveService } from '@/lib/services/archive-service';
@@ -56,20 +57,29 @@ function HomeSidebarNavFallback() {
   );
 }
 
-const AppSidebarNav = clientOnly(() => import('@/components/layout/AppSidebarNav'), {
-  export: 'AppSidebarNav',
-  lazy: true,
-});
+const AppSidebarNav = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/layout/AppSidebarNav')),
+  {
+    export: 'AppSidebarNav',
+    lazy: true,
+  }
+);
 
-const HomeBatchActionBar = clientOnly(() => import('@/components/home/HomeBatchActionBar'), {
-  export: 'HomeBatchActionBar',
-  lazy: true,
-});
+const HomeBatchActionBar = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/home/HomeBatchActionBar')),
+  {
+    export: 'HomeBatchActionBar',
+    lazy: true,
+  }
+);
 
-const MobileBottomNav = clientOnly(() => import('@/components/layout/MobileBottomNav'), {
-  export: 'MobileBottomNav',
-  lazy: true,
-});
+const MobileBottomNav = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/layout/MobileBottomNav')),
+  {
+    export: 'MobileBottomNav',
+    lazy: true,
+  }
+);
 
 type HomeFetchInput = {
   page: number;

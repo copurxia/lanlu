@@ -13,13 +13,17 @@ import { TagService } from '@/lib/services/tag-service';
 import { logger } from '@/lib/utils/logger';
 import { buildExactTagSearchQuery } from '@/lib/utils/tag-utils';
 import { SettingsPageWrapper } from '@/components/settings/SettingsPageWrapper';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 
 type CloudItem = { tag: string; display: string; count: number };
 
-const WordCloud = clientOnly(() => import('@/components/charts/WordCloud'), {
-  export: 'WordCloud',
-  lazy: true,
-});
+const WordCloud = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/charts/WordCloud')),
+  {
+    export: 'WordCloud',
+    lazy: true,
+  }
+);
 
 export default function ServerInfoSettingsPage() {
   const langCtx = useLanguage();

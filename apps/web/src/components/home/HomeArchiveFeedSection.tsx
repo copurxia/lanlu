@@ -1,4 +1,5 @@
 import { clientOnly } from '@solidjs/web';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import { For } from 'solid-js';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
@@ -11,25 +12,37 @@ import type { Archive } from '@/types/archive';
 import type { Tankoubon } from '@/types/tankoubon';
 import type { HomeSelection } from '@/hooks/use-home-selection';
 
-const HomeMediaList = clientOnly(() => import('@/components/home/HomeMediaList'), {
-  export: 'HomeMediaList',
-  lazy: true,
-});
+const HomeMediaList = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/home/HomeMediaList')),
+  {
+    export: 'HomeMediaList',
+    lazy: true,
+  }
+);
 
-const HomeMediaMasonry = clientOnly(() => import('@/components/home/HomeMediaMasonry'), {
-  export: 'HomeMediaMasonry',
-  lazy: true,
-});
+const HomeMediaMasonry = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/home/HomeMediaMasonry')),
+  {
+    export: 'HomeMediaMasonry',
+    lazy: true,
+  }
+);
 
-const HomeMediaChannel = clientOnly(() => import('@/components/home/HomeMediaChannel'), {
-  export: 'HomeMediaChannel',
-  lazy: true,
-});
+const HomeMediaChannel = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/home/HomeMediaChannel')),
+  {
+    export: 'HomeMediaChannel',
+    lazy: true,
+  }
+);
 
-const HomeMediaTweet = clientOnly(() => import('@/components/home/HomeMediaTweet'), {
-  export: 'HomeMediaTweet',
-  lazy: true,
-});
+const HomeMediaTweet = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/home/HomeMediaTweet')),
+  {
+    export: 'HomeMediaTweet',
+    lazy: true,
+  }
+);
 
 export function HomeArchiveFeedSection(props: {
   archives: Array<Archive | Tankoubon>;

@@ -33,6 +33,7 @@ import { useReaderWheelNavigation } from '@/components/reader/hooks/useReaderWhe
 import { useJumpCountdown } from '@/components/reader/hooks/useJumpCountdown';
 import { useReaderFullscreen } from '@/components/reader/hooks/useReaderFullscreen';
 import { stepHtmlSpread } from '@/components/reader/utils/html-spread';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import {
   useReadingMode,
   useDoublePageMode,
@@ -89,8 +90,10 @@ import {
   resolvePageWithSource,
 } from '@/components/reader/utils/reader-page-utils';
 
-const loadReaderSidebar = () => import('@/components/reader/components/ReaderSidebar');
-const loadReaderPageEditDialog = () => import('@/components/reader/components/ReaderPageEditDialog');
+const loadReaderSidebar = () =>
+  loadChunkWithRecovery(() => import('@/components/reader/components/ReaderSidebar'));
+const loadReaderPageEditDialog = () =>
+  loadChunkWithRecovery(() => import('@/components/reader/components/ReaderPageEditDialog'));
 
 type WebtoonZoomState = {
   pageIndex: number;

@@ -1,4 +1,5 @@
 import { clientOnly } from '@solidjs/web';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -37,10 +38,13 @@ function SearchSidebarFallback() {
   );
 }
 
-const SearchSidebar = clientOnly(() => import('@/components/layout/SearchSidebar'), {
-  export: 'SearchSidebar',
-  lazy: true,
-});
+const SearchSidebar = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/layout/SearchSidebar')),
+  {
+    export: 'SearchSidebar',
+    lazy: true,
+  }
+);
 
 export function HomeFilterDialog(props: {
   open: boolean;

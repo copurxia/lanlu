@@ -19,6 +19,7 @@ import { useMounted } from '@/hooks/common-hooks';
 import { getArchiveAssetId } from '@/lib/utils/archive-assets';
 import { extractApiError } from '@/lib/utils/api-utils';
 import { formatDate } from '@/lib/utils/utils';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 
 import { getTvMetaSummary, isTvArchiveMetadata } from '@/lib/utils/tv-media';
 import { useArchiveMetadata } from './hooks/useArchiveMetadata';
@@ -50,15 +51,15 @@ import {
 } from '@lucide/solid';
 
 const AddToTankoubonDialog = clientOnly(
-  () => import('@/components/tankoubon/AddToTankoubonDialog'),
+  () => loadChunkWithRecovery(() => import('@/components/tankoubon/AddToTankoubonDialog')),
   { export: 'AddToTankoubonDialog', lazy: true }
 );
 const ArchivePreviewCard = clientOnly(
-  () => import('./components/ArchivePreviewCard'),
+  () => loadChunkWithRecovery(() => import('./components/ArchivePreviewCard')),
   { export: 'ArchivePreviewCard', lazy: true }
 );
 const ArchiveCollectionsCard = clientOnly(
-  () => import('./components/ArchiveCollectionsCard'),
+  () => loadChunkWithRecovery(() => import('./components/ArchiveCollectionsCard')),
   { export: 'ArchiveCollectionsCard', lazy: true }
 );
 

@@ -11,11 +11,15 @@ import { StatsCard } from '@/components/dashboard/StatsCard';
 import { RecentActivity } from '@/components/dashboard/RecentActivity';
 import { SettingsPageWrapper } from '@/components/settings/SettingsPageWrapper';
 import { Archive } from '@/types/archive';
+import { loadChunkWithRecovery } from '@/lib/utils/chunk-load-recovery';
 
-const ReadingTrendChart = clientOnly(() => import('@/components/dashboard/ReadingTrendChart'), {
-  export: 'ReadingTrendChart',
-  lazy: true,
-});
+const ReadingTrendChart = clientOnly(
+  () => loadChunkWithRecovery(() => import('@/components/dashboard/ReadingTrendChart')),
+  {
+    export: 'ReadingTrendChart',
+    lazy: true,
+  }
+);
 
 export default function SettingsPage() {
   const { t } = useLanguage();
