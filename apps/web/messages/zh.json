@@ -67,6 +67,12 @@
     "settings": "设置",
     "source": "在线源",
     "themeToggle": "主题切换",
+    "themeSystem": "跟随系统",
+    "themeLight": "浅色",
+    "themeDark": "深色",
+    "themeUseSystem": "切换到跟随系统",
+    "themeUseLight": "切换到浅色主题",
+    "themeUseDark": "切换到深色主题",
     "language": "语言"
   },
   "source": {

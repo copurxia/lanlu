@@ -67,6 +67,12 @@
     "settings": "Settings",
     "source": "Online Source",
     "themeToggle": "Theme Toggle",
+    "themeSystem": "System",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeUseSystem": "Switch to system theme",
+    "themeUseLight": "Switch to light theme",
+    "themeUseDark": "Switch to dark theme",
     "language": "Language"
   },
   "source": {

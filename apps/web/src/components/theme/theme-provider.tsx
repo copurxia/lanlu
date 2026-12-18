@@ -1,6 +1,19 @@
-import { createContext, createSignal, createTrackedEffect, useContext, type ParentComponent } from 'solid-js';
-
-type Theme = 'dark' | 'light' | 'system';
+import {
+  createContext,
+  createMemo,
+  createSignal,
+  createTrackedEffect,
+  onSettled,
+  useContext,
+  type ParentComponent,
+} from 'solid-js';
+import {
+  normalizeStoredTheme,
+  resolveTheme,
+  THEME_STORAGE_KEY,
+  type ResolvedTheme,
+  type Theme,
+} from './theme-utils';
 
 type ThemeProviderProps = {
   children?: any;
@@ -10,52 +23,97 @@ type ThemeProviderProps = {
 
 type ThemeProviderState = {
   theme: Theme;
+  resolvedTheme: ResolvedTheme;
+  systemTheme: ResolvedTheme;
   setTheme: (theme: Theme) => void;
 };
 
+function getSystemTheme(): ResolvedTheme {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return 'light';
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(theme: Theme, resolved: ResolvedTheme) {
+  if (typeof window === 'undefined') return;
+  const root = window.document.documentElement;
+  root.classList.remove('light', 'dark');
+  root.classList.add(resolved);
+  root.style.colorScheme = theme === 'system' ? 'light dark' : resolved;
+}
+
 const initialState: ThemeProviderState = {
   theme: 'system',
+  resolvedTheme: 'light',
+  systemTheme: 'light',
   setTheme: () => null,
 };
 
 const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
 
-function applyTheme(theme: Theme) {
-  if (typeof window === 'undefined') return;
-  const root = window.document.documentElement;
-  root.classList.remove('light', 'dark');
-  root.style.colorScheme = 'light dark';
-  if (theme === 'system') {
-    const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    root.classList.add(systemTheme);
-    return;
-  }
-  root.classList.add(theme);
-}
-
 export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   const defaultTheme = () => props.defaultTheme ?? 'system';
-  const storageKey = () => props.storageKey ?? 'lanlu-ui-theme';
+  const storageKey = () => props.storageKey ?? THEME_STORAGE_KEY;
   const initialTheme = (): Theme => {
-    const savedTheme = typeof window !== 'undefined' ? (localStorage.getItem(storageKey()) as Theme | null) : null;
-    if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
-      return savedTheme;
+    if (typeof window === 'undefined') return defaultTheme();
+    let savedTheme: string | null = null;
+    try {
+      savedTheme = localStorage.getItem(storageKey());
+    } catch {
+      savedTheme = null;
     }
-    return defaultTheme();
+    return normalizeStoredTheme(savedTheme) ?? defaultTheme();
   };
   const [theme, setThemeState] = createSignal<Theme>(() => initialTheme());
+  const [systemTheme, setSystemTheme] = createSignal<ResolvedTheme>(() => getSystemTheme());
+  const resolvedTheme = createMemo<ResolvedTheme>(() => resolveTheme(theme(), systemTheme()));
 
   createTrackedEffect(() => {
-    applyTheme(theme());
+    applyTheme(theme(), resolvedTheme());
+  });
+
+  onSettled(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const updateSystemTheme = (matches: boolean) => {
+      setSystemTheme(matches ? 'dark' : 'light');
+    };
+    updateSystemTheme(media.matches);
+    const handleChange = (event: MediaQueryListEvent) => {
+      updateSystemTheme(event.matches);
+    };
+    media.addEventListener('change', handleChange);
+    return () => media.removeEventListener('change', handleChange);
+  });
+
+  onSettled(() => {
+    if (typeof window === 'undefined') return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== storageKey()) return;
+      setThemeState(normalizeStoredTheme(event.newValue) ?? defaultTheme());
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
   });
 
   const value: ThemeProviderState = {
     get theme() {
       return theme();
     },
+    get resolvedTheme() {
+      return resolvedTheme();
+    },
+    get systemTheme() {
+      return systemTheme();
+    },
     setTheme: (next: Theme) => {
       if (typeof window !== 'undefined') {
-        localStorage.setItem(storageKey(), next);
+        try {
+          localStorage.setItem(storageKey(), next);
+        } catch {
+          // Ignore storage failures (for example private browsing quota).
+        }
       }
       setThemeState(next);
     },
