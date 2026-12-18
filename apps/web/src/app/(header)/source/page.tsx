@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createTrackedEffect, For, onSettled, Show } from 'solid-js';
-import { useNavigate } from '@solidjs/router';
+import { useLocation, useNavigate } from '@solidjs/router';
 import {
   Search,
   Globe,
@@ -270,17 +270,14 @@ function SourceHomeGrid(props: {
   );
 }
 
-function readInitialSourceUrlState(): {
+function readInitialSourceUrlState(search: string): {
   plugin: string;
   query: string;
   page: number;
   sort: string;
   filters: Record<string, unknown>;
 } {
-  if (typeof window === 'undefined') {
-    return { plugin: '', query: '', page: 1, sort: 'date', filters: {} };
-  }
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(search);
   const page = Number.parseInt(params.get('page') || '1', 10);
   const filters: Record<string, unknown> = {};
   params.forEach((value, key) => {
@@ -300,8 +297,11 @@ function readInitialSourceUrlState(): {
 export default function SourcePage() {
   const { success: toastSuccess, error: toastError } = useToast();
   const navigate = useNavigate();
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-  const initialUrlState = readInitialSourceUrlState();
+  const location = useLocation();
+  // Keep the route path canonical: window.location may still hold the previous
+  // route while the router mounts this lazily loaded page.
+  const pathname = '/source';
+  const initialUrlState = readInitialSourceUrlState(location.search || '');
 
   const [plugins, setPlugins] = createSignal<SourcePluginSummary[]>([]);
   const [selectedPlugin, setSelectedPlugin] = createSignal<string>(initialUrlState.plugin);
@@ -502,6 +502,7 @@ export default function SourcePage() {
   };
 
   let prevPlugin = '';
+  let initialPluginApplied = false;
 
   createEffect(
     () => selectedPlugin(),
@@ -509,23 +510,39 @@ export default function SourcePage() {
       if (!plugin) return;
       if (prevPlugin !== plugin) {
         prevPlugin = plugin;
-        setCurrentPage(1);
-        setHasNextPage(false);
-        setItems([]);
-        setSearchQuery('');
-        setSortValue('date');
-        setFilterValues({});
+        const isInitialSelection = !initialPluginApplied;
+        initialPluginApplied = true;
+        if (!isInitialSelection) {
+          setCurrentPage(1);
+          setHasNextPage(false);
+          setItems([]);
+          setSearchQuery('');
+          setSortValue('date');
+          setFilterValues({});
+          setSelectionMode(false);
+          setSelectedIds(new Set<string>());
+          syncUrlParams(plugin, '', 1, 'date', {});
+        } else {
+          syncUrlParams(
+            plugin,
+            initialUrlState.query,
+            initialUrlState.page,
+            initialUrlState.sort,
+            initialUrlState.filters
+          );
+        }
         setFilterSchema(null);
-        setSelectionMode(false);
-        setSelectedIds(new Set<string>());
-        syncUrlParams(plugin, '', 1, 'date', {});
         // Load filter schema for this plugin
         SourcePluginService.getFilters(plugin).then((res) => {
           if (res.success && res.filters && res.filters.length > 0) {
             setFilterSchema(res.filters);
           }
         }).catch(() => {});
-        void loadHome(1);
+        if (isInitialSelection && initialUrlState.query.trim()) {
+          void handleSearch(initialUrlState.page);
+        } else {
+          void loadHome(isInitialSelection ? initialUrlState.page : 1);
+        }
       }
     }
   );
