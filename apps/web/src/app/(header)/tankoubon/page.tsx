@@ -499,7 +499,11 @@ function TankoubonDetailContent() {
   // Fetch tankoubon details
   const fetchTankoubon = async () => {
     const id = tankoubonId();
-    if (!id) return;
+    if (!id) {
+      setTankoubon(null);
+      setLoading(false);
+      return;
+    }
     const language = langCtx.language;
 
     try {

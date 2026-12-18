@@ -79,7 +79,7 @@ export function ArchiveMobileActions(props: Props) {
           <div class="flex items-center gap-2.5">
             <a
               href={isSourceMode() && props.sourceNamespace && props.remoteId
-                ? `/reader?source=${encodeURIComponent(props.sourceNamespace)}&remote_id=${encodeURIComponent(props.remoteId)}`
+                ? `/reader?id=${encodeURIComponent(`source:${props.sourceNamespace}:${props.remoteId}`)}`
                 : buildReaderPath(props.metadata.arcid, props.metadata.progress)
               }
               class="flex-1"

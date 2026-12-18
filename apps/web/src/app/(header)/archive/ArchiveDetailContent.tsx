@@ -349,7 +349,7 @@ export function ArchiveDetailContent() {
     const sourceNs = sourceNamespace();
     const remote = remoteId();
     return isSourceMode() && sourceNs && remote
-      ? `/reader?source=${encodeURIComponent(sourceNs)}&remote_id=${encodeURIComponent(remote)}`
+      ? `/reader?id=${encodeURIComponent(`source:${sourceNs}:${remote}`)}`
       : `/reader?id=${encodeURIComponent(id() ?? md().arcid)}`;
   };
 

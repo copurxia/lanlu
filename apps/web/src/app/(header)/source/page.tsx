@@ -72,9 +72,15 @@ function SourceMediaCard(props: {
 	  const [coverAssetId, setCoverAssetId] = createSignal<number | null>(null);
 	  const [coverReady, setCoverReady] = createSignal(false);
 
+	  // Covers that already point at a local asset (or inline data URL) need no placeholder resolution.
+	  const coverIsLocalAsset = () => {
+	    const cover = props.item.cover ?? '';
+	    return cover.startsWith('/api/assets/') || cover.startsWith('data:');
+	  };
+
 	  // Lazy cover: fetch /cover to get asset ID, switch from raw URL to local asset
 	  createTrackedEffect(() => {
-	    if (!coverVisible() || !props.item.cover) return;
+	    if (!coverVisible() || !props.item.cover || coverIsLocalAsset()) return;
 	    if (fetchRef) return; // guard against repeated fetches
 	    fetchRef = true;
 	    const sourceId = archiveId();
