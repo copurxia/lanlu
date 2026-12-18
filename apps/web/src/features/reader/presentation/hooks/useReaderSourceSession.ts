@@ -30,7 +30,6 @@ export type ReaderSourceSessionRefs = {
   pendingWebtoonScrollToIndexRef: MutableRef<number | null>;
   pendingWebtoonScrollToEdgeRef: MutableRef<'top' | 'bottom' | null>;
   pendingWebtoonScrollDeadlineRef: MutableRef<number>;
-  webtoonProgrammaticScrollTopRef: MutableRef<number | null>;
   suppressNextQueryIdSyncRef: MutableRef<string | null>;
   pagesLengthRef: MutableRef<number>;
   seamlessAppendInFlightRef: MutableRef<boolean>;
@@ -59,7 +58,6 @@ export function createReaderSourceSessionRefs(
     pendingWebtoonScrollToIndexRef: { current: null },
     pendingWebtoonScrollToEdgeRef: { current: null },
     pendingWebtoonScrollDeadlineRef: { current: 0 },
-    webtoonProgrammaticScrollTopRef: { current: null },
     suppressNextQueryIdSyncRef: { current: null },
     pagesLengthRef: { current: 0 },
     seamlessAppendInFlightRef: { current: false },

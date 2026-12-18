@@ -27,6 +27,7 @@ export function useReaderWebtoonVirtualization({
   webtoonPageElementRefs,
   imageRefs,
   htmlContents,
+  isProgrammaticScrollPending,
 }: {
   readingMode: MaybeAccessor<ReadingMode>;
   pages: MaybeAccessor<ReaderWebtoonPage[]>;
@@ -38,6 +39,7 @@ export function useReaderWebtoonVirtualization({
   webtoonPageElementRefs: { current: (HTMLDivElement | null)[] };
   imageRefs: { current: (HTMLImageElement | null)[] };
   htmlContents: MaybeAccessor<Record<number, string>>;
+  isProgrammaticScrollPending?: () => boolean;
 }) {
   const [visibleRange, setVisibleRange] = createSignal<VisibleRange>({ start: 0, end: 2 });
   const [imageHeights, setImageHeights] = createSignal<number[]>([]);
@@ -89,6 +91,7 @@ export function useReaderWebtoonVirtualization({
     if (n <= 0) return 0;
     if (offset <= 0) return 0;
     const total = totalHeight();
+    if (total <= 0) return 0;
     if (offset >= total) return n - 1;
 
     const prefix = prefixHeights();
@@ -133,10 +136,24 @@ export function useReaderWebtoonVirtualization({
       const scrollTop = container.scrollTop;
       const clientHeight = container.clientHeight;
       const threshold = scrollTop + clientHeight * 0.3;
-      const newPageIndex = findIndexAtOffset(threshold);
       const length = effectiveLength();
+      // While page heights are not initialized the offset->page mapping cannot
+      // be trusted; do not let a transient scroll event overwrite the target
+      // page (e.g. an initial deep link into a later chapter).
+      const heightsReady = imageHeights().length > 0 && totalHeight() > 0;
+      const preserveTargetPage = isProgrammaticScrollPending?.() ?? false;
+      const newPageIndex =
+        heightsReady && !preserveTargetPage
+          ? findIndexAtOffset(threshold)
+          : currentPageRef.current;
 
-      if (newPageIndex !== currentPageRef.current && newPageIndex >= 0 && newPageIndex < length) {
+      if (
+        heightsReady &&
+        !preserveTargetPage &&
+        newPageIndex !== currentPageRef.current &&
+        newPageIndex >= 0 &&
+        newPageIndex < length
+      ) {
         setCurrentPage(newPageIndex);
       }
 
@@ -158,33 +175,62 @@ export function useReaderWebtoonVirtualization({
     };
   });
 
+  const measurePageHeight = (index: number, measured: number) => {
+    if (!Number.isFinite(measured) || measured <= 0) return;
+    setImageHeights((prev) => {
+      const current = prev[index];
+      if (current && Math.abs(current - measured) <= 2) return prev;
+      const next = [...prev];
+      next[index] = measured;
+      return next;
+    });
+  };
+
   createTrackedEffect(() => {
     const mode = readValue(readingMode);
     if (mode !== 'webtoon') return;
     const range = visibleRange();
     const pageList = readValue(pages);
-    readValue(htmlContents);
+    const loadedHtmlContents = readValue(htmlContents);
 
-    const rafId = requestAnimationFrame(() => {
+    const observedElements = new Map<Element, number>();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const index = observedElements.get(entry.target);
+          if (index === undefined) continue;
+          measurePageHeight(index, Math.ceil(entry.target.getBoundingClientRect().height));
+        }
+      });
+    }
+
+    const measureMountedHtmlPages = () => {
       for (let i = range.start; i <= range.end; i += 1) {
+        const page = pageList[i];
+        // Only HTML pages have content-driven height. Image/video/audio and the
+        // synthetic end page already use a height derived from imageHeights.
+        if (!page || page.type !== 'html') continue;
+        // Keep the estimated height while the HTML is still loading so the
+        // placeholder spinner never collapses the virtualized layout.
+        if (!loadedHtmlContents[i]) continue;
         const el = webtoonPageElementRefs.current[i];
         if (!el) continue;
-        const measured = Math.ceil(el.getBoundingClientRect().height);
-        if (!measured || measured <= 0) continue;
 
-        const pageType = pageList[i]?.type;
-        if (pageType === 'image' || pageType === 'video') continue;
-
-        setImageHeights((prev) => {
-          const current = prev[i];
-          if (current && Math.abs(current - measured) <= 2) return prev;
-          const next = [...prev];
-          next[i] = measured;
-          return next;
-        });
+        measurePageHeight(i, Math.ceil(el.getBoundingClientRect().height));
+        if (observer && !observedElements.has(el)) {
+          observer.observe(el);
+          observedElements.set(el, i);
+        }
       }
-    });
-    return () => cancelAnimationFrame(rafId);
+    };
+
+    const rafId = requestAnimationFrame(measureMountedHtmlPages);
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      observedElements.clear();
+    };
   });
 
   createTrackedEffect(() => {

@@ -131,6 +131,11 @@ function ReaderContent() {
   const webtoonPageElementRefs: { current: (HTMLDivElement | null)[] } = { current: [] };
   const imageRefs: { current: (HTMLImageElement | null)[] } = { current: [] };
   const session = createReaderSourceSessionRefs({ initialArchiveId: untrack(queryArchiveId) });
+  const clearPendingWebtoonScroll = () => {
+    session.pendingWebtoonScrollToIndexRef.current = null;
+    session.pendingWebtoonScrollToEdgeRef.current = null;
+    session.pendingWebtoonScrollDeadlineRef.current = 0;
+  };
 
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [expandedProgressLaneId, setExpandedProgressLaneId] = createSignal<string | null>(null);
@@ -596,6 +601,9 @@ function ReaderContent() {
     webtoonPageElementRefs,
     imageRefs,
     htmlContents,
+    isProgrammaticScrollPending: () =>
+      session.pendingWebtoonScrollToIndexRef.current != null ||
+      session.pendingWebtoonScrollToEdgeRef.current != null,
   });
 
   const handleMeasureWebtoonImageHeight = (
@@ -994,14 +1002,11 @@ function ReaderContent() {
   };
 
   const handleWebtoonScroll = (e: Event & { currentTarget: HTMLDivElement }) => {
-    const expected = session.webtoonProgrammaticScrollTopRef.current;
-    if (expected != null && Math.abs(e.currentTarget.scrollTop - expected) > 4) {
-      // A scroll that diverges from our own positioning comes from the user:
-      // stop re-anchoring so we never fight manual scrolling.
-      session.webtoonProgrammaticScrollTopRef.current = null;
-      session.pendingWebtoonScrollToIndexRef.current = null;
-      session.pendingWebtoonScrollToEdgeRef.current = null;
-      session.pendingWebtoonScrollDeadlineRef.current = 0;
+    if (
+      session.pendingWebtoonScrollDeadlineRef.current > 0 &&
+      Date.now() > session.pendingWebtoonScrollDeadlineRef.current
+    ) {
+      clearPendingWebtoonScroll();
     }
     webtoonVirtualization.handleWebtoonScroll(e);
     if (!seamlessWebtoonEnabled() || virtualPageIndex() < 0) return;
@@ -1178,7 +1183,10 @@ function ReaderContent() {
     const pagesLen = pages().length;
     if (!sourceId) return;
     if (!pageParamValue) return;
-    if (total <= 0 && effSegs.length <= 0) return;
+    // Wait for the page list before applying the URL page; otherwise a large
+    // page (including the synthetic tail page) is clamped against total 0 and
+    // consumed as handled before the real stream exists.
+    if (total <= 0) return;
     const urlPage = parseInt(pageParamValue, 10);
     if (isNaN(urlPage) || urlPage <= 0) return;
     const urlArchiveId = queryId || sourceId;
@@ -1225,8 +1233,7 @@ function ReaderContent() {
       session.pendingWebtoonScrollToIndexRef.current = desiredIndex;
       session.pendingWebtoonScrollToEdgeRef.current =
         desiredIndex <= 0 ? 'top' : desiredIndex >= total - 1 ? 'bottom' : null;
-      session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 1500;
-      session.webtoonProgrammaticScrollTopRef.current = null;
+      session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 3000;
     }
   });
 
@@ -1325,10 +1332,7 @@ function ReaderContent() {
     if (!edge && index == null) return;
 
     if (session.pendingWebtoonScrollDeadlineRef.current > 0 && Date.now() > session.pendingWebtoonScrollDeadlineRef.current) {
-      session.pendingWebtoonScrollToEdgeRef.current = null;
-      session.pendingWebtoonScrollToIndexRef.current = null;
-      session.pendingWebtoonScrollDeadlineRef.current = 0;
-      session.webtoonProgrammaticScrollTopRef.current = null;
+      clearPendingWebtoonScroll();
       return;
     }
 
@@ -1342,18 +1346,13 @@ function ReaderContent() {
       if (index == null) return null;
       if (index <= 0) return 0;
 
-      const pageEl = webtoonPageElementRefs.current[index];
-      if (pageEl && pageEl.isConnected) {
-        const containerRect = container.getBoundingClientRect();
-        const pageRect = pageEl.getBoundingClientRect();
-        const offset = pageRect.top - containerRect.top + container.scrollTop;
-        if (offset > 0) return offset;
-      }
-
+      // The virtual layout prefix is the canonical coordinate system for the
+      // spacers and estimated page heights. Do not fall back to the page
+      // element offset here: unloaded HTML pages render a tiny placeholder, so
+      // its DOM offset would aim the initial deep link at the wrong page. Wait
+      // for the prefix instead; a later prefix/range update retries.
       const pref = prefix[index] || 0;
       if (pref > 0) return pref;
-      // Heights are not measured yet; keep the pending target so a later
-      // prefix/range update can retry once layout is ready.
       return null;
     };
 
@@ -1362,13 +1361,48 @@ function ReaderContent() {
     const targetOffset = resolveTargetOffset();
     if (targetOffset == null) return;
 
-    // Keep the target alive while image heights settle so layout shifts do not
-    // move the current page away; user scrolling or the deadline clears it.
+    // Keep the target alive while image/HTML heights settle so layout shifts do
+    // not move the current page away. Only an explicit user scroll interaction
+    // (or the deadline) clears it; layout-induced scroll clamping must not.
+    session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 3000;
     requestAnimationFrame(() => {
       if (!container.isConnected) return;
-      session.webtoonProgrammaticScrollTopRef.current = targetOffset;
+      if (
+        session.pendingWebtoonScrollToEdgeRef.current !== edge ||
+        session.pendingWebtoonScrollToIndexRef.current !== index
+      ) {
+        return;
+      }
+      if (
+        session.pendingWebtoonScrollDeadlineRef.current > 0 &&
+        Date.now() > session.pendingWebtoonScrollDeadlineRef.current
+      ) {
+        clearPendingWebtoonScroll();
+        return;
+      }
       container.scrollTop = targetOffset;
     });
+  });
+
+  // Explicit user scroll intent stops programmatic re-anchoring. Layout changes
+  // (clamped scrollTop, scroll anchoring) are not user intent and must keep the
+  // pending target alive so HTML/image heights can settle and re-anchor.
+  createTrackedEffect(() => {
+    if (typeof window === 'undefined') return;
+    const clear = () => clearPendingWebtoonScroll();
+    const clearOnScrollerPointerDown = (e: Event) => {
+      if (e.target === webtoonContainerRef.current) clear();
+    };
+    window.addEventListener('wheel', clear, { passive: true });
+    window.addEventListener('touchstart', clear, { passive: true });
+    window.addEventListener('keydown', clear);
+    window.addEventListener('pointerdown', clearOnScrollerPointerDown, true);
+    return () => {
+      window.removeEventListener('wheel', clear);
+      window.removeEventListener('touchstart', clear);
+      window.removeEventListener('keydown', clear);
+      window.removeEventListener('pointerdown', clearOnScrollerPointerDown, true);
+    };
   });
 
   // 加载HTML页面内容（单页模式：当前页；条漫模式：可见范围内）
@@ -1649,6 +1683,7 @@ function ReaderContent() {
         ? (streamIndexByRealPage().get(targetRealPage) ?? targetRealPage)
         : targetRealPage;
 
+    clearPendingWebtoonScroll();
     setCurrentPage(targetPage);
     resetTransform();
 
@@ -2030,18 +2065,15 @@ function ReaderContent() {
       // Set the pending target before toggling so the effect sees it on its first run.
       session.pendingWebtoonScrollToIndexRef.current = targetRealPage;
       session.pendingWebtoonScrollToEdgeRef.current = targetRealPage <= 0 ? 'top' : null;
-      session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 2500;
-      session.webtoonProgrammaticScrollTopRef.current = null;
+      session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 3000;
     } else {
-      session.pendingWebtoonScrollToIndexRef.current = null;
-      session.pendingWebtoonScrollToEdgeRef.current = null;
-      session.pendingWebtoonScrollDeadlineRef.current = 0;
-      session.webtoonProgrammaticScrollTopRef.current = null;
+      clearPendingWebtoonScroll();
     }
     toggleReadingMode();
   };
 
   const handlePrevPage = () => {
+    clearPendingWebtoonScroll();
     if (isCollectionEndPage()) {
       const tailRealPage = activeSegmentLastRealPage();
       const targetReal = computeCollectionEndReturnRealPage({
@@ -2087,6 +2119,7 @@ function ReaderContent() {
   };
 
   const handleNextPage = () => {
+    clearPendingWebtoonScroll();
     if (isCollectionEndPage()) {
       const collectionEndAction = computeCollectionEndNextAction({
         seamlessEnabled: seamlessEnabled(),
