@@ -100,6 +100,7 @@ export interface Archive {
   updated_at?: string;
   pagecount: number;
   progress: number;
+  completed?: boolean;
   isnew: boolean;
   isfavorite?: boolean;
   favoritetime?: string;
@@ -164,6 +165,7 @@ export interface ArchiveMetadata extends MetadataObject {
   isfavorite?: boolean;
   pagecount?: number;
   progress?: number;
+  completed?: boolean;
   lastreadtime?: number;
   file_size?: number;
   size?: number;

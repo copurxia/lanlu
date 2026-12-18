@@ -214,6 +214,7 @@ export function normalizeArchiveMetadata(raw: unknown): ArchiveMetadata {
   const description = readString(metadata.description || row.description);
   const pagecount = readNumber(row.pagecount);
   const progress = readNumber(row.progress);
+  const completed = typeof row.completed === 'boolean' ? row.completed : undefined;
   const fileSize = readNumber(row.file_size ?? row.size);
   const lastReadTime = readNumber(row.lastreadtime);
   const arcid = readString(row.arcid || metadata.entity_id);
@@ -237,6 +238,7 @@ export function normalizeArchiveMetadata(raw: unknown): ArchiveMetadata {
     relative_path: readString(row.relative_path) || undefined,
     pagecount: typeof pagecount === 'number' && Number.isFinite(pagecount) ? Math.trunc(pagecount) : metadata.pages?.length || 0,
     progress: typeof progress === 'number' && Number.isFinite(progress) ? Math.trunc(progress) : 0,
+    completed,
     isnew: row.isnew === true,
     isfavorite: row.isfavorite === true,
     lastreadtime: typeof lastReadTime === 'number' && Number.isFinite(lastReadTime) ? Math.trunc(lastReadTime) : undefined,

@@ -24,6 +24,7 @@ import {
   normalizeSearchResponsePayload,
   parseCallbackTaskId,
   parseDownloadTaskOutput,
+  parseProgressUpdateResponse,
 } from './archive-service-utils';
 import type { MetadataPageAttachment } from '@/types/archive';
 
@@ -319,6 +320,20 @@ describe('task output parsing', () => {
     expect(parseCallbackTaskId('{"callbackTaskId":"7"}')).toBe(7);
     expect(parseCallbackTaskId('{"callbackTaskId":"x"}')).toBeUndefined();
     expect(parseCallbackTaskId('{"callback_task_id":true}')).toBeUndefined();
+  });
+
+  it('parses progress update responses', () => {
+    expect(parseProgressUpdateResponse({ operation: 'update_progress', progress: 5, completed: false, success: 1 })).toEqual({
+      progress: 5,
+      completed: false,
+    });
+    expect(parseProgressUpdateResponse({ progress: 10, completed: true, success: 1 })).toEqual({
+      progress: 10,
+      completed: true,
+    });
+    expect(parseProgressUpdateResponse({ progress: '7.9', completed: 1 })).toEqual({ progress: 7, completed: false });
+    expect(parseProgressUpdateResponse({ progress: -3, completed: true })).toEqual({ progress: 0, completed: true });
+    expect(parseProgressUpdateResponse(null)).toEqual({ progress: 0, completed: false });
   });
 
   it('computes overall download progress and cache helpers', () => {

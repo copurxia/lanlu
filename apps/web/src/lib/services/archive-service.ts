@@ -199,9 +199,13 @@ export class ArchiveService {
   /**
    * 更新阅读进度并自动标记为已读（PUT /api/archives/:id/progress/:page）
    */
-  static async updateProgress(id: string, page: number): Promise<void> {
-    await apiClient.put(`/api/archives/${id}/progress/${page}`);
+  static async updateProgress(
+    id: string,
+    page: number
+  ): Promise<ArchiveUtils.ParsedProgressUpdateResponse> {
+    const response = await apiClient.put(`/api/archives/${id}/progress/${page}`);
     this.invalidateMetadataCache(id);
+    return ArchiveUtils.parseProgressUpdateResponse(response.data);
   }
 
   /**

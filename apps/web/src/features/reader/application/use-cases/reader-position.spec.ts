@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeProgressPage } from './compute-progress-page';
 import { resolveReaderInitialPage } from './resolve-reader-initial-page';
+import { buildReaderPath } from '@/lib/utils/reader';
 
 function resolve(progressIndex: number, doublePageMode: boolean, splitCoverMode: boolean) {
   return resolveReaderInitialPage({
@@ -117,5 +118,90 @@ describe('resolveReaderInitialPage', () => {
       });
       expect(resolve(progress, true, false)).toBe(displayPage);
     }
+  });
+
+  it('ignores invalid, zero and negative page params', () => {
+    for (const pageParam of [null, undefined, '', 'abc', '0', '-3']) {
+      expect(
+        resolveReaderInitialPage({
+          pageParam,
+          pagesLength: 10,
+          doublePageMode: false,
+          splitCoverMode: false,
+          initialPageType: 'image',
+        })
+      ).toEqual({
+        initialPage: 0,
+        pendingUrlPageRaw: null,
+        pendingUrlPageIndex: null,
+        pendingWebtoonScrollEdge: null,
+      });
+    }
+  });
+
+  it('uses the leading integer of a decimal page param', () => {
+    expect(
+      resolveReaderInitialPage({
+        pageParam: '3.9',
+        pagesLength: 10,
+        doublePageMode: false,
+        splitCoverMode: false,
+        initialPageType: 'image',
+      })
+    ).toEqual({
+      initialPage: 2,
+      pendingUrlPageRaw: 3,
+      pendingUrlPageIndex: 2,
+      pendingWebtoonScrollEdge: null,
+    });
+  });
+
+  it('clamps out-of-range pages to the last page and requests bottom scroll', () => {
+    expect(
+      resolveReaderInitialPage({
+        pageParam: '25',
+        pagesLength: 10,
+        doublePageMode: false,
+        splitCoverMode: false,
+        initialPageType: 'image',
+      })
+    ).toEqual({
+      initialPage: 9,
+      pendingUrlPageRaw: 25,
+      pendingUrlPageIndex: 24,
+      pendingWebtoonScrollEdge: 'bottom',
+    });
+    expect(
+      resolveReaderInitialPage({
+        pageParam: '1',
+        pagesLength: 0,
+        doublePageMode: false,
+        splitCoverMode: false,
+        initialPageType: 'image',
+      })
+    ).toEqual({
+      initialPage: 0,
+      pendingUrlPageRaw: 1,
+      pendingUrlPageIndex: 0,
+      pendingWebtoonScrollEdge: 'bottom',
+    });
+  });
+});
+
+describe('buildReaderPath', () => {
+  it('omits non-positive or invalid pages and truncates fractions', () => {
+    expect(buildReaderPath('')).toBe('/reader');
+    expect(buildReaderPath('a1')).toBe('/reader?id=a1');
+    expect(buildReaderPath('a1', 0)).toBe('/reader?id=a1');
+    expect(buildReaderPath('a1', -4)).toBe('/reader?id=a1');
+    expect(buildReaderPath('a1', Number.NaN)).toBe('/reader?id=a1');
+    expect(buildReaderPath('a1', Number.POSITIVE_INFINITY)).toBe('/reader?id=a1');
+    expect(buildReaderPath('a1', 3.9)).toBe('/reader?id=a1&page=3');
+  });
+
+  it('encodes the tankoubon parameter', () => {
+    expect(buildReaderPath(' source:abc ', 2, 'tank/1 & two')).toBe(
+      '/reader?id=source:abc&page=2&tankoubon=tank%2F1%20%26%20two'
+    );
   });
 });

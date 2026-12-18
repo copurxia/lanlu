@@ -475,6 +475,25 @@ export function computeOverallDownloadProgress(
   return Math.round((index * 100 + progress) / total);
 }
 
+export type ParsedProgressUpdateResponse = {
+  progress: number;
+  completed: boolean;
+};
+
+/**
+ * Normalizes the PUT /api/archives/:id/progress/:page response.
+ * The server reports both the persisted 1-based page and the derived finished state.
+ */
+export function parseProgressUpdateResponse(payload: any): ParsedProgressUpdateResponse {
+  const rawProgress = Number(payload?.progress ?? 0);
+  const progress =
+    Number.isFinite(rawProgress) && rawProgress > 0 ? Math.trunc(rawProgress) : 0;
+  return {
+    progress,
+    completed: payload?.completed === true,
+  };
+}
+
 export function buildMetadataCacheKey(
   id: string,
   lang?: string,
