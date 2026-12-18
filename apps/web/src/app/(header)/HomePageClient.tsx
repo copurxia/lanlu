@@ -469,17 +469,31 @@ function HomePageContent() {
     const categoryIdValue = categoryId();
     const pageValue = currentPage();
     const continuous = isContinuousFeed();
-    const urlQueryValue = urlQuery();
-    const urlSortByValue = urlSortBy();
-    const urlSortOrderValue = urlSortOrder();
-    const urlNewonlyValue = urlNewonly();
-    const urlUntaggedonlyValue = urlUntaggedonly();
-    const urlFavoriteonlyValue = urlFavoriteonly();
-    const urlDateFromValue = urlDateFrom();
-    const urlDateToValue = urlDateTo();
-    const urlGroupByTanksValue = urlGroupByTanks();
-    const urlCategoryIdValue = urlCategoryId();
-    const urlPageValue = urlPage();
+    const {
+      query: urlQueryValue,
+      sortBy: urlSortByValue,
+      sortOrder: urlSortOrderValue,
+      newonly: urlNewonlyValue,
+      untaggedonly: urlUntaggedonlyValue,
+      favoriteonly: urlFavoriteonlyValue,
+      dateFrom: urlDateFromValue,
+      dateTo: urlDateToValue,
+      groupByTanks: urlGroupByTanksValue,
+      categoryId: urlCategoryIdValue,
+      page: urlPageValue,
+    } = untrack(() => ({
+      query: urlQuery(),
+      sortBy: urlSortBy(),
+      sortOrder: urlSortOrder(),
+      newonly: urlNewonly(),
+      untaggedonly: urlUntaggedonly(),
+      favoriteonly: urlFavoriteonly(),
+      dateFrom: urlDateFrom(),
+      dateTo: urlDateTo(),
+      groupByTanks: urlGroupByTanks(),
+      categoryId: urlCategoryId(),
+      page: urlPage(),
+    }));
 
     const urlStateSynced =
       query === urlQueryValue &&
