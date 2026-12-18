@@ -78,7 +78,7 @@ import { deriveReaderPosition } from '@/features/reader/application/use-cases/de
 import { buildReaderProgressLaneSpecs } from '@/features/reader/application/use-cases/build-reader-progress-lane-specs';
 import { mapPageDtosToReaderPageItems } from '@/features/reader/domain/mappers/page-dto-mapper';
 import { computeCollectionEndNextAction, computeCollectionEndReturnRealPage, computePrevBoundaryAction } from '@/features/reader/application/use-cases/compute-reader-boundary-navigation';
-import { useReaderSourceSession } from '@/features/reader/presentation/hooks/useReaderSourceSession';
+import { createReaderSourceSessionRefs, useReaderSourceSession, type ReaderNextArchiveCandidate } from '@/features/reader/presentation/hooks/useReaderSourceSession';
 import {
   buildLyricsOptionLabel,
   buildSourceOptionLabels,
@@ -110,12 +110,7 @@ function clampReaderScale(value: number) {
 }
 
 function ReaderContent() {
-  type EndPageNextArchive = {
-    id: string;
-    title: string;
-    coverAssetId?: number;
-    source: 'tankoubon' | 'archive_related';
-  };
+  type EndPageNextArchive = ReaderNextArchiveCandidate;
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -135,29 +130,7 @@ function ReaderContent() {
   const webtoonContainerRef: { current: HTMLDivElement | null } = { current: null };
   const webtoonPageElementRefs: { current: (HTMLDivElement | null)[] } = { current: [] };
   const imageRefs: { current: (HTMLImageElement | null)[] } = { current: [] };
-  const currentPageRef = { current: 0 };
-  const pendingUrlPageIndexRef: { current: number | null } = { current: null };
-  const pendingUrlPageRawRef: { current: number | null } = { current: null };
-  const pendingUrlStateApplyRef: { current: { archiveId: string; pageIndex: number } | null } = { current: null };
-  const appliedVirtualFromUrlForIdRef: { current: string | null } = { current: null };
-  const handledUrlPositionRef: { current: string | null } = { current: null };
-  const urlSyncTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
-  const queryIdSuppressTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
-  const pendingWebtoonScrollToIndexRef: { current: number | null } = { current: null };
-  const pendingWebtoonScrollToEdgeRef: { current: 'top' | 'bottom' | null } = { current: null };
-  const pendingWebtoonScrollDeadlineRef: { current: number } = { current: 0 };
-  const webtoonProgrammaticScrollTopRef: { current: number | null } = { current: null };
-  const suppressNextQueryIdSyncRef: { current: string | null } = { current: null };
-  const pagesLengthRef = { current: 0 };
-  const seamlessAppendInFlightRef = { current: false };
-  const seamlessAppendTriggeredRef = { current: false };
-  const virtualEndEnteredAtRef = { current: 0 };
-  const wasCollectionEndPageRef = { current: false };
-  const webtoonVirtualPageSeenRef = { current: false };
-  const appendedArchiveIdsRef: { current: Set<string> } = { current: new Set() };
-  const currentArchiveIdRef: { current: string | null } = { current: untrack(queryArchiveId) };
-  const nextArchiveCandidateCacheRef = { current: new Map<string, EndPageNextArchive>() };
-  const nextArchiveCandidateRequestRef = { current: new Map<string, Promise<EndPageNextArchive | null>>() };
+  const session = createReaderSourceSessionRefs({ initialArchiveId: untrack(queryArchiveId) });
 
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [expandedProgressLaneId, setExpandedProgressLaneId] = createSignal<string | null>(null);
@@ -237,7 +210,7 @@ function ReaderContent() {
       return;
     }
 
-    const targetArchiveId = currentArchiveIdRef.current || queryArchiveId();
+    const targetArchiveId = session.currentArchiveIdRef.current || queryArchiveId();
     if (targetArchiveId) {
       navigate(`/archive?id=${targetArchiveId}`);
       return;
@@ -247,7 +220,7 @@ function ReaderContent() {
   };
 
   const handleNavigateToArchiveFromSettings = () => {
-    const targetArchiveId = currentArchiveIdRef.current || queryArchiveId();
+    const targetArchiveId = session.currentArchiveIdRef.current || queryArchiveId();
     if (!targetArchiveId) return;
     setSettingsOpen(false);
     navigate(`/archive?id=${targetArchiveId}`);
@@ -263,8 +236,8 @@ function ReaderContent() {
 
   onSettled(() => {
     return () => {
-      if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
-      if (queryIdSuppressTimerRef.current) clearTimeout(queryIdSuppressTimerRef.current);
+      if (session.urlSyncTimerRef.current) clearTimeout(session.urlSyncTimerRef.current);
+      if (session.queryIdSuppressTimerRef.current) clearTimeout(session.queryIdSuppressTimerRef.current);
     };
   });
 
@@ -274,7 +247,7 @@ function ReaderContent() {
   };
 
   const navigateToNextArchiveStart = () => {
-    const activeId = currentArchiveIdRef.current;
+    const activeId = session.currentArchiveIdRef.current;
     if (!activeId) return;
     const target = nextArchiveByArchiveId()[activeId];
     if (!target?.id) return;
@@ -325,19 +298,7 @@ function ReaderContent() {
     readingMode,
     pageParam,
     tankoubonParam: sourceParentRemoteId,
-    suppressNextQueryIdSyncRef,
-    appliedVirtualFromUrlForIdRef,
-    handledUrlPositionRef,
-    seamlessAppendTriggeredRef,
-    seamlessAppendInFlightRef,
-    virtualEndEnteredAtRef,
-    wasCollectionEndPageRef,
-    webtoonVirtualPageSeenRef,
-    pendingUrlPageRawRef,
-    pendingUrlPageIndexRef,
-    pendingWebtoonScrollToIndexRef,
-    pendingWebtoonScrollToEdgeRef,
-    appendedArchiveIdsRef,
+    session,
   });
 
   createTrackedEffect(() => {
@@ -488,8 +449,8 @@ function ReaderContent() {
   createTrackedEffect(() => {
     language();
     sourceArchiveId();
-    nextArchiveCandidateCacheRef.current.clear();
-    nextArchiveCandidateRequestRef.current.clear();
+    session.nextArchiveCandidateCacheRef.current.clear();
+    session.nextArchiveCandidateRequestRef.current.clear();
     setNextArchiveByArchiveId({});
   });
 
@@ -537,7 +498,7 @@ function ReaderContent() {
   const isTailCollectionEndPage = () => isCollectionEndPage() && currentPage() === virtualPageIndex();
 
   createTrackedEffect(() => {
-    currentArchiveIdRef.current = activeArchiveId() ?? sourceArchiveId();
+    session.currentArchiveIdRef.current = activeArchiveId() ?? sourceArchiveId();
   });
 
   const setResolvedNextArchive = (archiveId: string, next: EndPageNextArchive | null) => {
@@ -618,10 +579,10 @@ function ReaderContent() {
 
   createTrackedEffect(() => {
     const collectionEnd = isCollectionEndPage();
-    if (collectionEnd && !wasCollectionEndPageRef.current) {
-      virtualEndEnteredAtRef.current = Date.now();
+    if (collectionEnd && !session.wasCollectionEndPageRef.current) {
+      session.virtualEndEnteredAtRef.current = Date.now();
     }
-    wasCollectionEndPageRef.current = collectionEnd;
+    session.wasCollectionEndPageRef.current = collectionEnd;
   });
 
   const webtoonVirtualization = useReaderWebtoonVirtualization({
@@ -723,15 +684,15 @@ function ReaderContent() {
   });
 
   createTrackedEffect(() => {
-    currentPageRef.current = currentPage();
+    session.currentPageRef.current = currentPage();
   });
 
   createTrackedEffect(() => {
-    pagesLengthRef.current = effectivePages().length;
+    session.pagesLengthRef.current = effectivePages().length;
   });
 
   createTrackedEffect(() => {
-    appendedArchiveIdsRef.current = new Set(segments().map((segment) => segment.archiveId));
+    session.appendedArchiveIdsRef.current = new Set(segments().map((segment) => segment.archiveId));
   });
 
   const resolveNextArchiveCandidate = async (
@@ -815,12 +776,12 @@ function ReaderContent() {
       candidate.id === archiveId ||
       Boolean(excludedIds?.has(candidate.id));
 
-    const cached = nextArchiveCandidateCacheRef.current.get(archiveId);
+    const cached = session.nextArchiveCandidateCacheRef.current.get(archiveId);
     if (cached && !isCandidateExcluded(cached)) {
       return cached;
     }
 
-    const pending = nextArchiveCandidateRequestRef.current.get(archiveId);
+    const pending = session.nextArchiveCandidateRequestRef.current.get(archiveId);
     if (pending) {
       const pendingResult = await pending;
       if (pendingResult && !isCandidateExcluded(pendingResult)) {
@@ -831,15 +792,15 @@ function ReaderContent() {
     const request = resolveNextArchiveCandidate(archiveId, excludedIds)
       .then((result) => {
         if (result?.id && result.id !== archiveId) {
-          nextArchiveCandidateCacheRef.current.set(archiveId, result);
+          session.nextArchiveCandidateCacheRef.current.set(archiveId, result);
         }
         return result;
       })
       .finally(() => {
-        nextArchiveCandidateRequestRef.current.delete(archiveId);
+        session.nextArchiveCandidateRequestRef.current.delete(archiveId);
       });
 
-    nextArchiveCandidateRequestRef.current.set(archiveId, request);
+    session.nextArchiveCandidateRequestRef.current.set(archiveId, request);
 
     const resolved = await request;
     if (isCandidateExcluded(resolved)) return null;
@@ -964,7 +925,7 @@ function ReaderContent() {
     if (nextMap[tailSegment.archiveId] !== undefined) return;
 
     let cancelled = false;
-    const excluded = new Set(appendedArchiveIdsRef.current);
+    const excluded = new Set(session.appendedArchiveIdsRef.current);
     excluded.add(tailSegment.archiveId);
 
     void resolveNextArchiveCandidateCached(tailSegment.archiveId, excluded).then((candidate) => {
@@ -983,24 +944,24 @@ function ReaderContent() {
     if (!sessionId) return false;
     const segs = segments();
     if (segs.length === 0) return false;
-    if (seamlessAppendInFlightRef.current) return false;
+    if (session.seamlessAppendInFlightRef.current) return false;
 
     const tailSegment = segs[segs.length - 1];
     if (!tailSegment) return false;
 
-    const excluded = new Set(appendedArchiveIdsRef.current);
+    const excluded = new Set(session.appendedArchiveIdsRef.current);
     excluded.add(tailSegment.archiveId);
     // 会话变化（切换档案/关闭无缝）后，异步返回的旧追加结果必须丢弃，
     // 否则会把上一个会话的页面和段落拼进当前阅读流。
     const isSessionCurrent = () => seamlessEnabled() && sourceArchiveId() === sessionId;
 
-    seamlessAppendInFlightRef.current = true;
+    session.seamlessAppendInFlightRef.current = true;
     try {
       const target = await resolveNextArchiveCandidateCached(tailSegment.archiveId, excluded);
       if (!isSessionCurrent()) return false;
       setResolvedNextArchive(tailSegment.archiveId, target);
       if (!target?.id) return false;
-      if (appendedArchiveIdsRef.current.has(target.id)) return false;
+      if (session.appendedArchiveIdsRef.current.has(target.id)) return false;
 
       const data = await ArchiveService.getFiles(target.id);
       if (!isSessionCurrent()) return false;
@@ -1010,7 +971,7 @@ function ReaderContent() {
       const basePages = pages();
       const start = basePages.length;
       const nextPages = [...basePages, ...appendedPages];
-      pagesLengthRef.current = nextPages.length;
+      session.pagesLengthRef.current = nextPages.length;
       setPages(() => nextPages);
       setSegments((prev) => [
         ...prev,
@@ -1022,25 +983,25 @@ function ReaderContent() {
           coverAssetId: target.coverAssetId,
         },
       ]);
-      appendedArchiveIdsRef.current.add(target.id);
+      session.appendedArchiveIdsRef.current.add(target.id);
       return true;
     } catch (err) {
       logger.apiError('append seamless archive pages', err);
       return false;
     } finally {
-      seamlessAppendInFlightRef.current = false;
+      session.seamlessAppendInFlightRef.current = false;
     }
   };
 
   const handleWebtoonScroll = (e: Event & { currentTarget: HTMLDivElement }) => {
-    const expected = webtoonProgrammaticScrollTopRef.current;
+    const expected = session.webtoonProgrammaticScrollTopRef.current;
     if (expected != null && Math.abs(e.currentTarget.scrollTop - expected) > 4) {
       // A scroll that diverges from our own positioning comes from the user:
       // stop re-anchoring so we never fight manual scrolling.
-      webtoonProgrammaticScrollTopRef.current = null;
-      pendingWebtoonScrollToIndexRef.current = null;
-      pendingWebtoonScrollToEdgeRef.current = null;
-      pendingWebtoonScrollDeadlineRef.current = 0;
+      session.webtoonProgrammaticScrollTopRef.current = null;
+      session.pendingWebtoonScrollToIndexRef.current = null;
+      session.pendingWebtoonScrollToEdgeRef.current = null;
+      session.pendingWebtoonScrollDeadlineRef.current = 0;
     }
     webtoonVirtualization.handleWebtoonScroll(e);
     if (!seamlessWebtoonEnabled() || virtualPageIndex() < 0) return;
@@ -1050,33 +1011,33 @@ function ReaderContent() {
     const onVirtualPage = scrollDrivenPageIndex >= virtualPageIndex();
 
     if (!onVirtualPage) {
-      webtoonVirtualPageSeenRef.current = false;
-      seamlessAppendTriggeredRef.current = false;
+      session.webtoonVirtualPageSeenRef.current = false;
+      session.seamlessAppendTriggeredRef.current = false;
       return;
     }
 
-    if (!webtoonVirtualPageSeenRef.current) {
-      webtoonVirtualPageSeenRef.current = true;
-      virtualEndEnteredAtRef.current = Date.now();
+    if (!session.webtoonVirtualPageSeenRef.current) {
+      session.webtoonVirtualPageSeenRef.current = true;
+      session.virtualEndEnteredAtRef.current = Date.now();
     }
 
     const distanceToBottom = container.scrollHeight - (container.scrollTop + container.clientHeight);
     const atBottom = distanceToBottom <= 24;
 
     if (!atBottom) {
-      seamlessAppendTriggeredRef.current = false;
+      session.seamlessAppendTriggeredRef.current = false;
       return;
     }
 
-    if (virtualEndEnteredAtRef.current > 0 && Date.now() - virtualEndEnteredAtRef.current < 280) {
+    if (session.virtualEndEnteredAtRef.current > 0 && Date.now() - session.virtualEndEnteredAtRef.current < 280) {
       return;
     }
 
-    if (seamlessAppendTriggeredRef.current || seamlessAppendInFlightRef.current) return;
-    seamlessAppendTriggeredRef.current = true;
+    if (session.seamlessAppendTriggeredRef.current || session.seamlessAppendInFlightRef.current) return;
+    session.seamlessAppendTriggeredRef.current = true;
     void appendNextArchiveToStream().then((ok) => {
       if (!ok) {
-        seamlessAppendTriggeredRef.current = false;
+        session.seamlessAppendTriggeredRef.current = false;
       }
     });
   };
@@ -1222,7 +1183,7 @@ function ReaderContent() {
     if (isNaN(urlPage) || urlPage <= 0) return;
     const urlArchiveId = queryId || sourceId;
     const urlPositionKey = `${urlArchiveId}:${urlPage}`;
-    if (handledUrlPositionRef.current === urlPositionKey) return;
+    if (session.handledUrlPositionRef.current === urlPositionKey) return;
 
     let desiredIndex = Math.max(0, Math.min(urlPage - 1, total - 1));
     if (seamless && effSegs.length > 0) {
@@ -1245,12 +1206,12 @@ function ReaderContent() {
       }
     }
 
-    if (desiredIndex === currentPageRef.current) {
-      handledUrlPositionRef.current = urlPositionKey;
+    if (desiredIndex === session.currentPageRef.current) {
+      session.handledUrlPositionRef.current = urlPositionKey;
       return;
     }
 
-    pendingUrlStateApplyRef.current = {
+    session.pendingUrlStateApplyRef.current = {
       archiveId: urlArchiveId,
       pageIndex: desiredIndex,
     };
@@ -1258,19 +1219,19 @@ function ReaderContent() {
     setScale(1);
     setTranslateX(0);
     setTranslateY(0);
-    handledUrlPositionRef.current = urlPositionKey;
+    session.handledUrlPositionRef.current = urlPositionKey;
 
     if (mode === 'webtoon') {
-      pendingWebtoonScrollToIndexRef.current = desiredIndex;
-      pendingWebtoonScrollToEdgeRef.current =
+      session.pendingWebtoonScrollToIndexRef.current = desiredIndex;
+      session.pendingWebtoonScrollToEdgeRef.current =
         desiredIndex <= 0 ? 'top' : desiredIndex >= total - 1 ? 'bottom' : null;
-      pendingWebtoonScrollDeadlineRef.current = Date.now() + 1500;
-      webtoonProgrammaticScrollTopRef.current = null;
+      session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 1500;
+      session.webtoonProgrammaticScrollTopRef.current = null;
     }
   });
 
   createTrackedEffect(() => {
-    const pending = pendingUrlStateApplyRef.current;
+    const pending = session.pendingUrlStateApplyRef.current;
     const activeId = activeArchiveId();
     const page = currentPage();
     const seamless = seamlessEnabled();
@@ -1281,7 +1242,7 @@ function ReaderContent() {
     if (currentArchiveId != pending.archiveId) return;
     if (page !== pending.pageIndex) return;
 
-    pendingUrlStateApplyRef.current = null;
+    session.pendingUrlStateApplyRef.current = null;
   });
 
   // Sync state -> URL `page` for all modes (including virtual page). Debounced to avoid rapid-flip flicker.
@@ -1297,7 +1258,7 @@ function ReaderContent() {
     if (!sourceId) return;
     if (total <= 0) return;
     if (page < 0 || page >= total) return;
-    if (pendingUrlStateApplyRef.current) return;
+    if (session.pendingUrlStateApplyRef.current) return;
 
     const targetArchiveId = seamless ? activeId : sourceId;
     if (!targetArchiveId) return;
@@ -1305,8 +1266,8 @@ function ReaderContent() {
       ? (collectionEnd && seg ? seg.count + 1 : localPage + 1)
       : page + 1;
 
-    if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
-    urlSyncTimerRef.current = setTimeout(() => {
+    if (session.urlSyncTimerRef.current) clearTimeout(session.urlSyncTimerRef.current);
+    session.urlSyncTimerRef.current = setTimeout(() => {
       const desiredPage = String(targetPage);
       if (seamless && typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search || '');
@@ -1316,13 +1277,13 @@ function ReaderContent() {
 
         params.set('id', targetArchiveId);
         params.set('page', desiredPage);
-        suppressNextQueryIdSyncRef.current = targetArchiveId;
-        if (queryIdSuppressTimerRef.current) clearTimeout(queryIdSuppressTimerRef.current);
-        queryIdSuppressTimerRef.current = setTimeout(() => {
-          if (suppressNextQueryIdSyncRef.current === targetArchiveId) {
-            suppressNextQueryIdSyncRef.current = null;
+        session.suppressNextQueryIdSyncRef.current = targetArchiveId;
+        if (session.queryIdSuppressTimerRef.current) clearTimeout(session.queryIdSuppressTimerRef.current);
+        session.queryIdSuppressTimerRef.current = setTimeout(() => {
+          if (session.suppressNextQueryIdSyncRef.current === targetArchiveId) {
+            session.suppressNextQueryIdSyncRef.current = null;
           }
-          queryIdSuppressTimerRef.current = null;
+          session.queryIdSuppressTimerRef.current = null;
         }, 200);
         window.history.replaceState(window.history.state, '', `/reader?${params.toString()}`);
         return;
@@ -1339,7 +1300,7 @@ function ReaderContent() {
     }, 120);
 
     return () => {
-      if (urlSyncTimerRef.current) clearTimeout(urlSyncTimerRef.current);
+      if (session.urlSyncTimerRef.current) clearTimeout(session.urlSyncTimerRef.current);
     };
   });
 
@@ -1359,15 +1320,15 @@ function ReaderContent() {
     const container = refContainer && refContainer.isConnected ? refContainer : parentContainer;
     if (!container || !container.isConnected) return;
 
-    const edge = pendingWebtoonScrollToEdgeRef.current;
-    const index = pendingWebtoonScrollToIndexRef.current;
+    const edge = session.pendingWebtoonScrollToEdgeRef.current;
+    const index = session.pendingWebtoonScrollToIndexRef.current;
     if (!edge && index == null) return;
 
-    if (pendingWebtoonScrollDeadlineRef.current > 0 && Date.now() > pendingWebtoonScrollDeadlineRef.current) {
-      pendingWebtoonScrollToEdgeRef.current = null;
-      pendingWebtoonScrollToIndexRef.current = null;
-      pendingWebtoonScrollDeadlineRef.current = 0;
-      webtoonProgrammaticScrollTopRef.current = null;
+    if (session.pendingWebtoonScrollDeadlineRef.current > 0 && Date.now() > session.pendingWebtoonScrollDeadlineRef.current) {
+      session.pendingWebtoonScrollToEdgeRef.current = null;
+      session.pendingWebtoonScrollToIndexRef.current = null;
+      session.pendingWebtoonScrollDeadlineRef.current = 0;
+      session.webtoonProgrammaticScrollTopRef.current = null;
       return;
     }
 
@@ -1405,7 +1366,7 @@ function ReaderContent() {
     // move the current page away; user scrolling or the deadline clears it.
     requestAnimationFrame(() => {
       if (!container.isConnected) return;
-      webtoonProgrammaticScrollTopRef.current = targetOffset;
+      session.webtoonProgrammaticScrollTopRef.current = targetOffset;
       container.scrollTop = targetOffset;
     });
   });
@@ -2067,15 +2028,15 @@ function ReaderContent() {
     if (nextMode === 'webtoon') {
       const targetRealPage = currentRealPage();
       // Set the pending target before toggling so the effect sees it on its first run.
-      pendingWebtoonScrollToIndexRef.current = targetRealPage;
-      pendingWebtoonScrollToEdgeRef.current = targetRealPage <= 0 ? 'top' : null;
-      pendingWebtoonScrollDeadlineRef.current = Date.now() + 2500;
-      webtoonProgrammaticScrollTopRef.current = null;
+      session.pendingWebtoonScrollToIndexRef.current = targetRealPage;
+      session.pendingWebtoonScrollToEdgeRef.current = targetRealPage <= 0 ? 'top' : null;
+      session.pendingWebtoonScrollDeadlineRef.current = Date.now() + 2500;
+      session.webtoonProgrammaticScrollTopRef.current = null;
     } else {
-      pendingWebtoonScrollToIndexRef.current = null;
-      pendingWebtoonScrollToEdgeRef.current = null;
-      pendingWebtoonScrollDeadlineRef.current = 0;
-      webtoonProgrammaticScrollTopRef.current = null;
+      session.pendingWebtoonScrollToIndexRef.current = null;
+      session.pendingWebtoonScrollToEdgeRef.current = null;
+      session.pendingWebtoonScrollDeadlineRef.current = 0;
+      session.webtoonProgrammaticScrollTopRef.current = null;
     }
     toggleReadingMode();
   };

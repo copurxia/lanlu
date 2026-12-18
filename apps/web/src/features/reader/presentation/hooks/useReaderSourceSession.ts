@@ -11,45 +11,100 @@ function readValue<T>(value: MaybeAccessor<T>): T {
   return typeof value === 'function' ? (value as () => T)() : value;
 }
 
+export type ReaderNextArchiveCandidate = {
+  id: string;
+  title: string;
+  coverAssetId?: number;
+  source: 'tankoubon' | 'archive_related';
+};
+
+export type ReaderSourceSessionRefs = {
+  currentPageRef: MutableRef<number>;
+  pendingUrlPageIndexRef: MutableRef<number | null>;
+  pendingUrlPageRawRef: MutableRef<number | null>;
+  pendingUrlStateApplyRef: MutableRef<{ archiveId: string; pageIndex: number } | null>;
+  appliedVirtualFromUrlForIdRef: MutableRef<string | null>;
+  handledUrlPositionRef: MutableRef<string | null>;
+  urlSyncTimerRef: MutableRef<ReturnType<typeof setTimeout> | null>;
+  queryIdSuppressTimerRef: MutableRef<ReturnType<typeof setTimeout> | null>;
+  pendingWebtoonScrollToIndexRef: MutableRef<number | null>;
+  pendingWebtoonScrollToEdgeRef: MutableRef<'top' | 'bottom' | null>;
+  pendingWebtoonScrollDeadlineRef: MutableRef<number>;
+  webtoonProgrammaticScrollTopRef: MutableRef<number | null>;
+  suppressNextQueryIdSyncRef: MutableRef<string | null>;
+  pagesLengthRef: MutableRef<number>;
+  seamlessAppendInFlightRef: MutableRef<boolean>;
+  seamlessAppendTriggeredRef: MutableRef<boolean>;
+  virtualEndEnteredAtRef: MutableRef<number>;
+  wasCollectionEndPageRef: MutableRef<boolean>;
+  webtoonVirtualPageSeenRef: MutableRef<boolean>;
+  appendedArchiveIdsRef: MutableRef<Set<string>>;
+  currentArchiveIdRef: MutableRef<string | null>;
+  nextArchiveCandidateCacheRef: MutableRef<Map<string, ReaderNextArchiveCandidate>>;
+  nextArchiveCandidateRequestRef: MutableRef<Map<string, Promise<ReaderNextArchiveCandidate | null>>>;
+};
+
+export function createReaderSourceSessionRefs(
+  options: { initialArchiveId?: string | null } = {}
+): ReaderSourceSessionRefs {
+  return {
+    currentPageRef: { current: 0 },
+    pendingUrlPageIndexRef: { current: null },
+    pendingUrlPageRawRef: { current: null },
+    pendingUrlStateApplyRef: { current: null },
+    appliedVirtualFromUrlForIdRef: { current: null },
+    handledUrlPositionRef: { current: null },
+    urlSyncTimerRef: { current: null },
+    queryIdSuppressTimerRef: { current: null },
+    pendingWebtoonScrollToIndexRef: { current: null },
+    pendingWebtoonScrollToEdgeRef: { current: null },
+    pendingWebtoonScrollDeadlineRef: { current: 0 },
+    webtoonProgrammaticScrollTopRef: { current: null },
+    suppressNextQueryIdSyncRef: { current: null },
+    pagesLengthRef: { current: 0 },
+    seamlessAppendInFlightRef: { current: false },
+    seamlessAppendTriggeredRef: { current: false },
+    virtualEndEnteredAtRef: { current: 0 },
+    wasCollectionEndPageRef: { current: false },
+    webtoonVirtualPageSeenRef: { current: false },
+    appendedArchiveIdsRef: { current: new Set<string>() },
+    currentArchiveIdRef: { current: options.initialArchiveId ?? null },
+    nextArchiveCandidateCacheRef: { current: new Map<string, ReaderNextArchiveCandidate>() },
+    nextArchiveCandidateRequestRef: { current: new Map<string, Promise<ReaderNextArchiveCandidate | null>>() },
+  };
+}
+
 export function useReaderSourceSession({
   queryArchiveId,
   seamlessEnabled,
   readingMode,
   pageParam,
   tankoubonParam: _tankoubonParam,
-  suppressNextQueryIdSyncRef,
-  appliedVirtualFromUrlForIdRef,
-  handledUrlPositionRef,
-  seamlessAppendTriggeredRef,
-  seamlessAppendInFlightRef,
-  virtualEndEnteredAtRef,
-  wasCollectionEndPageRef,
-  webtoonVirtualPageSeenRef,
-  pendingUrlPageRawRef,
-  pendingUrlPageIndexRef,
-  pendingWebtoonScrollToIndexRef,
-  pendingWebtoonScrollToEdgeRef,
-  appendedArchiveIdsRef,
+  session,
 }: {
   queryArchiveId: MaybeAccessor<string | null>;
   seamlessEnabled: MaybeAccessor<boolean>;
   readingMode: MaybeAccessor<'single-ltr' | 'single-rtl' | 'single-ttb' | 'webtoon'>;
   pageParam: MaybeAccessor<string | null>;
   tankoubonParam: MaybeAccessor<string | null>;
-  suppressNextQueryIdSyncRef: MutableRef<string | null>;
-  appliedVirtualFromUrlForIdRef: MutableRef<string | null>;
-  handledUrlPositionRef: MutableRef<string | null>;
-  seamlessAppendTriggeredRef: MutableRef<boolean>;
-  seamlessAppendInFlightRef: MutableRef<boolean>;
-  virtualEndEnteredAtRef: MutableRef<number>;
-  wasCollectionEndPageRef: MutableRef<boolean>;
-  webtoonVirtualPageSeenRef: MutableRef<boolean>;
-  pendingUrlPageRawRef: MutableRef<number | null>;
-  pendingUrlPageIndexRef: MutableRef<number | null>;
-  pendingWebtoonScrollToIndexRef: MutableRef<number | null>;
-  pendingWebtoonScrollToEdgeRef: MutableRef<'top' | 'bottom' | null>;
-  appendedArchiveIdsRef: MutableRef<Set<string>>;
+  session: ReaderSourceSessionRefs;
 }) {
+  const {
+    suppressNextQueryIdSyncRef,
+    appliedVirtualFromUrlForIdRef,
+    handledUrlPositionRef,
+    seamlessAppendTriggeredRef,
+    seamlessAppendInFlightRef,
+    virtualEndEnteredAtRef,
+    wasCollectionEndPageRef,
+    webtoonVirtualPageSeenRef,
+    pendingUrlPageRawRef,
+    pendingUrlPageIndexRef,
+    pendingWebtoonScrollToIndexRef,
+    pendingWebtoonScrollToEdgeRef,
+    appendedArchiveIdsRef,
+  } = session;
+
   const [sourceArchiveId, setSourceArchiveId] = createSignal<string | null>(() => readValue(queryArchiveId));
   const [pages, setPages] = createSignal<ReaderPageItem[]>([]);
   const [segments, setSegments] = createSignal<ReaderSegment[]>([]);
