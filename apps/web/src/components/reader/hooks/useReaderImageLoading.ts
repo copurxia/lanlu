@@ -320,6 +320,11 @@ export function useReaderImageLoading({
         const preloadBefore = 1;
         const preloadAfter = 5;
         const priorityReady = isPriorityReady();
+        const priorityMax = prioritySet.size > 0 ? Math.max(...prioritySet) : current;
+        // 当前页还在加载时也先允许下一张开始预取，避免快速翻页时下一张毫无准备。
+        const eagerNext = Math.min(pageList.length - 1, priorityMax + 1);
+        const canAdd = (index: number) =>
+          priorityReady || prioritySet.has(index) || index === eagerNext;
 
         for (
           let i = Math.max(0, current - preloadBefore);
@@ -328,7 +333,7 @@ export function useReaderImageLoading({
         ) {
           if (!loaded.has(i)) {
             if (!shouldLoadIndexNow(i)) continue;
-            if (pageList[i]?.type !== 'html' && (priorityReady || prioritySet.has(i))) updated.add(i);
+            if (pageList[i]?.type !== 'html' && canAdd(i)) updated.add(i);
           }
         }
 
@@ -338,7 +343,7 @@ export function useReaderImageLoading({
 
         if (!priorityReady) {
           for (const idx of Array.from(updated)) {
-            if (!prioritySet.has(idx)) updated.delete(idx);
+            if (!prioritySet.has(idx) && idx !== eagerNext) updated.delete(idx);
           }
         }
 

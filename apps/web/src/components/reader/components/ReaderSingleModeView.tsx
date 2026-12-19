@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createTrackedEffect, Match, Show, Switch } from 'solid-js';
+import { createMemo, createSignal, createTrackedEffect, For, Match, Show, Switch, untrack } from 'solid-js';
 import { HtmlRenderer } from '@/components/ui/html-renderer';
 import { Spinner } from '@/components/ui/spinner';
 import { MemoizedImage } from '@/components/reader/components/MemoizedMedia';
@@ -99,6 +99,61 @@ export function ReaderSingleModeView(props: {
     !isHtmlSpreadView() &&
     !(props.splitCoverMode && props.currentPage === 0) &&
     props.currentPage + 1 < props.pages.length;
+
+  // 翻页时旧 DOM 会立即卸载。若新图尚未解码，背景会闪出一帧空白；
+  // 这里把上一页画面作为底层缓冲保留到新页图片 onLoad，实现无白屏切换。
+  const [fallbackSnapshot, setFallbackSnapshot] = createSignal<{ pages: number[]; rtl: boolean } | null>(null);
+  const collectRenderedImagePages = (page: number): number[] => {
+    const list = props.pages;
+    if (!list[page] || list[page].type !== 'image') return [];
+    const imagePages = [page];
+    if (
+      props.doublePageMode &&
+      !(props.splitCoverMode && page === 0) &&
+      page + 1 < list.length &&
+      list[page + 1]?.type === 'image'
+    ) {
+      imagePages.push(page + 1);
+    }
+    return imagePages;
+  };
+  let lastTrackedPage = untrack(() => props.currentPage);
+  let pendingSnapshotPages = new Set<number>();
+  let snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearFallbackSnapshot = () => {
+    if (snapshotTimer) {
+      clearTimeout(snapshotTimer);
+      snapshotTimer = null;
+    }
+    setFallbackSnapshot(null);
+  };
+  createTrackedEffect(() => {
+    const current = props.currentPage;
+    if (current === lastTrackedPage) return;
+    const previous = lastTrackedPage;
+    lastTrackedPage = current;
+    const previousImagePages = collectRenderedImagePages(previous);
+    const currentImagePages = collectRenderedImagePages(current);
+    pendingSnapshotPages = new Set(currentImagePages);
+    if (previousImagePages.length > 0 && currentImagePages.length > 0) {
+      if (snapshotTimer) clearTimeout(snapshotTimer);
+      setFallbackSnapshot({ pages: previousImagePages, rtl: props.readingMode === 'single-rtl' });
+      snapshotTimer = setTimeout(() => {
+        snapshotTimer = null;
+        setFallbackSnapshot(null);
+      }, 6000);
+    } else {
+      clearFallbackSnapshot();
+    }
+  });
+  const markRenderedPageReady = (pageIndex: number) => {
+    if (!pendingSnapshotPages.has(pageIndex)) return;
+    pendingSnapshotPages.delete(pageIndex);
+    if (pendingSnapshotPages.size === 0) clearFallbackSnapshot();
+  };
+  const markRenderedPageFailed = (pageIndex: number) => {
+    markRenderedPageReady(pageIndex);
+  };
 
   const getSubtitleAttachments = (pageIndex: number) => {
     const metadata = ArchiveService.getPageDisplayMetadata(props.pages[pageIndex]);
@@ -352,7 +407,7 @@ export function ReaderSingleModeView(props: {
                 : 'object-contain'
             } select-none touch-none
             w-full h-full
-            transition-opacity duration-300 ease-in-out
+
             ${props.doublePageMode && !isHtmlSpreadView() ? 'max-h-full' : ''}
           `}
           style={{
@@ -363,7 +418,10 @@ export function ReaderSingleModeView(props: {
             transition: !props.doublePageMode && shouldTransform() ? 'transform 0.1s ease-out' : undefined,
           }}
           onLoadedData={() => props.onImageLoaded(page)}
-          onError={() => props.onImageError(page)}
+          onError={() => {
+            props.onImageError(page);
+            markRenderedPageFailed(page);
+          }}
           onVideoClick={props.onVideoClick}
           onEnded={() => props.onVideoEnded?.(page)}
         />
@@ -381,7 +439,10 @@ export function ReaderSingleModeView(props: {
             props.videoRefs.current[page] = el;
           }}
           onLoadedData={() => props.onImageLoaded(page)}
-          onError={() => props.onImageError(page)}
+          onError={() => {
+            props.onImageError(page);
+            markRenderedPageFailed(page);
+          }}
           t={props.t}
         />
       </Match>
@@ -469,10 +530,10 @@ export function ReaderSingleModeView(props: {
                   class={`
                     w-full h-auto
                     select-none touch-pan-y
-                    transition-opacity duration-300 ease-in-out
+
                   `}
                   style={{
-                    opacity: props.loadedImages.has(page) ? 1 : 0,
+                    opacity: 1,
                     transform: shouldTransform() ? `scale(${props.scale})` : undefined,
                     'transform-origin': 'top center',
                     cursor: props.doublePageMode ? 'pointer' : props.scale > 1 ? 'grab' : 'default',
@@ -482,12 +543,16 @@ export function ReaderSingleModeView(props: {
                     props.imageRequestUrls.current[page] = img.currentSrc || img.src;
                     registerImageMeta(page, img);
                     props.onImageLoaded(page);
+                    markRenderedPageReady(page);
                     const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page]);
                     if (!props.cachedPages[page] && pageUrl) {
                       props.onCacheImage(pageUrl, page);
                     }
                   }}
-                  onError={() => props.onImageError(page)}
+                  onError={() => {
+            props.onImageError(page);
+            markRenderedPageFailed(page);
+          }}
                   onDoubleClick={props.onDoubleClick}
                   onDragStart={props.onImageDragStart}
                   draggable={false}
@@ -511,14 +576,14 @@ export function ReaderSingleModeView(props: {
                           : 'object-contain'
                       }
                       select-none touch-none
-                      transition-opacity duration-300 ease-in-out
+
                       w-full h-full
                       ${props.doublePageMode && !isHtmlSpreadView() ? 'max-h-full' : ''}
                     `}
                     style={{
                       'max-height': '100%',
                       height: '100%',
-                      opacity: props.loadedImages.has(page) ? 1 : 0,
+                      opacity: 1,
                       transform:
                         !props.doublePageMode && shouldTransform()
                           ? `scale(${props.scale}) translate(${props.translateX}px, ${props.translateY}px)`
@@ -531,12 +596,16 @@ export function ReaderSingleModeView(props: {
                       props.imageRequestUrls.current[page] = img.currentSrc || img.src;
                       registerImageMeta(page, img);
                       props.onImageLoaded(page);
+                      markRenderedPageReady(page);
                       const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page]);
                       if (!props.cachedPages[page] && pageUrl) {
                         props.onCacheImage(pageUrl, page);
                       }
                     }}
-                    onError={() => props.onImageError(page)}
+                    onError={() => {
+            props.onImageError(page);
+            markRenderedPageFailed(page);
+          }}
                     onDoubleClick={props.onDoubleClick}
                     onDragStart={props.onImageDragStart}
                     draggable={false}
@@ -565,16 +634,19 @@ export function ReaderSingleModeView(props: {
               class={`
                 object-cover select-none touch-none
                 w-full h-full
-                transition-opacity duration-300 ease-in-out
+
                 max-h-full
               `}
               style={{
                 'max-height': '100%',
                 height: '100%',
-                opacity: props.loadedImages.has(page + 1) ? 1 : 0,
+                opacity: 1,
               }}
               onLoadedData={() => props.onImageLoaded(page + 1)}
-              onError={() => props.onImageError(page + 1)}
+              onError={() => {
+                props.onImageError(page + 1);
+                markRenderedPageFailed(page + 1);
+              }}
               onVideoClick={props.onVideoClick}
               onEnded={() => props.onVideoEnded?.(page + 1)}
             />
@@ -590,7 +662,10 @@ export function ReaderSingleModeView(props: {
                 props.videoRefs.current[page + 1] = el;
               }}
               onLoadedData={() => props.onImageLoaded(page + 1)}
-              onError={() => props.onImageError(page + 1)}
+              onError={() => {
+                props.onImageError(page + 1);
+                markRenderedPageFailed(page + 1);
+              }}
               t={props.t}
             />
           ) : props.pages[page + 1]?.type === 'html' ? (
@@ -616,13 +691,13 @@ export function ReaderSingleModeView(props: {
                 absolute inset-0
                 object-cover select-none touch-none
                 w-full h-full
-                transition-opacity duration-300 ease-in-out
+
                 max-h-full
               `}
               style={{
                 'max-height': '100%',
                 height: '100%',
-                opacity: props.loadedImages.has(page + 1) ? 1 : 0,
+                opacity: 1,
                 cursor: 'pointer',
               }}
               onLoad={(e: Event & { currentTarget: HTMLImageElement }) => {
@@ -630,12 +705,16 @@ export function ReaderSingleModeView(props: {
                 props.imageRequestUrls.current[page + 1] = img.currentSrc || img.src;
                 registerImageMeta(page + 1, img);
                 props.onImageLoaded(page + 1);
+                markRenderedPageReady(page + 1);
                 const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page + 1]);
                 if (!props.cachedPages[page + 1] && pageUrl) {
                   props.onCacheImage(pageUrl, page + 1);
                 }
               }}
-              onError={() => props.onImageError(page + 1)}
+              onError={() => {
+                props.onImageError(page + 1);
+                markRenderedPageFailed(page + 1);
+              }}
               onDoubleClick={props.onDoubleClick}
               onDragStart={props.onImageDragStart}
               draggable={false}
@@ -670,9 +749,9 @@ export function ReaderSingleModeView(props: {
             decoding="async"
             loading="eager"
             fetchPriority="high"
-            class="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
+            class="absolute inset-0 object-contain select-none touch-none w-full h-full "
             style={{
-              opacity: props.loadedImages.has(page) ? 1 : 0,
+              opacity: 1,
               cursor: 'pointer',
               'max-height': '100%',
               height: '100%',
@@ -682,12 +761,16 @@ export function ReaderSingleModeView(props: {
               props.imageRequestUrls.current[page] = img.currentSrc || img.src;
               registerImageMeta(page, img);
               props.onImageLoaded(page);
+              markRenderedPageReady(page);
               const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page]);
               if (!props.cachedPages[page] && pageUrl) {
                 props.onCacheImage(pageUrl, page);
               }
             }}
-            onError={() => props.onImageError(page)}
+            onError={() => {
+            props.onImageError(page);
+            markRenderedPageFailed(page);
+          }}
             onDoubleClick={props.onDoubleClick}
             onDragStart={props.onImageDragStart}
             draggable={false}
@@ -704,9 +787,9 @@ export function ReaderSingleModeView(props: {
             decoding="async"
             loading="eager"
             fetchPriority="high"
-            class="absolute inset-0 object-contain select-none touch-none w-full h-full transition-opacity duration-300 ease-in-out"
+            class="absolute inset-0 object-contain select-none touch-none w-full h-full "
             style={{
-              opacity: props.loadedImages.has(page + 1) ? 1 : 0,
+              opacity: 1,
               cursor: 'pointer',
               'max-height': '100%',
               height: '100%',
@@ -716,12 +799,16 @@ export function ReaderSingleModeView(props: {
               props.imageRequestUrls.current[page + 1] = img.currentSrc || img.src;
               registerImageMeta(page + 1, img);
               props.onImageLoaded(page + 1);
+              markRenderedPageReady(page + 1);
               const pageUrl = ArchiveService.getResolvedPageUrl(props.pages[page + 1]);
               if (!props.cachedPages[page + 1] && pageUrl) {
                 props.onCacheImage(pageUrl, page + 1);
               }
             }}
-            onError={() => props.onImageError(page + 1)}
+            onError={() => {
+                props.onImageError(page + 1);
+                markRenderedPageFailed(page + 1);
+              }}
             onDoubleClick={props.onDoubleClick}
             onDragStart={props.onImageDragStart}
             draggable={false}
@@ -745,6 +832,35 @@ export function ReaderSingleModeView(props: {
           }}
           class="flex items-center justify-center w-full h-full relative"
         >
+          <Show when={fallbackSnapshot()}>
+            {(snapshot) => (
+              <div
+                class={`absolute inset-0 z-0 flex items-center justify-center pointer-events-none ${
+                  snapshot().rtl ? 'flex-row-reverse' : ''
+                }`}
+                aria-hidden="true"
+              >
+                <For each={snapshot().pages}>
+                  {(pageIndex) => {
+                    const src = () =>
+                      props.cachedPages[pageIndex] ||
+                      ArchiveService.getResolvedPageUrl(props.pages[pageIndex]);
+                    return (
+                      <div class="relative flex-1 min-w-0 h-full flex items-center justify-center">
+                        <img
+                          src={src()}
+                          alt=""
+                          class="absolute inset-0 w-full h-full object-contain select-none"
+                          draggable={false}
+                        />
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            )}
+          </Show>
+
           {props.doublePageMode &&
             !isHtmlSpreadView() &&
             ((props.imagesLoading.has(props.currentPage) && !props.loadedImages.has(props.currentPage)) ||
@@ -759,7 +875,7 @@ export function ReaderSingleModeView(props: {
 
           <div
             data-reader-zoom-surface="true"
-            class="relative flex items-center justify-center w-full h-full"
+            class="relative z-10 flex items-center justify-center w-full h-full"
             style={{
               'max-height': '100%',
               height: '100%',

@@ -379,44 +379,37 @@
       opacity: 1;
     }
   }
+  /* 翻页只做轻微位移，不能把透明度从 0 开始：旧页卸载后透明层会露出白底造成闪烁。 */
   @keyframes reader-page-next {
     0% {
       transform: translate3d(12px, 0, 0);
-      opacity: 0;
     }
     100% {
       transform: translate3d(0, 0, 0);
-      opacity: 1;
     }
   }
   @keyframes reader-page-prev {
     0% {
       transform: translate3d(-12px, 0, 0);
-      opacity: 0;
     }
     100% {
       transform: translate3d(0, 0, 0);
-      opacity: 1;
     }
   }
   @keyframes reader-page-down {
     0% {
       transform: translate3d(0, 12px, 0);
-      opacity: 0;
     }
     100% {
       transform: translate3d(0, 0, 0);
-      opacity: 1;
     }
   }
   @keyframes reader-page-up {
     0% {
       transform: translate3d(0, -12px, 0);
-      opacity: 0;
     }
     100% {
       transform: translate3d(0, 0, 0);
-      opacity: 1;
     }
   }
 }

@@ -1,4 +1,4 @@
-import { createTrackedEffect, For, Show } from 'solid-js';
+import { createMemo, createTrackedEffect, For, Show } from 'solid-js';
 import { ArchiveService, type PageInfo } from '@/lib/services/archive-service';
 
 /**
@@ -79,11 +79,16 @@ export function ReaderPreloadArea(props: {
       <div class="hidden">
         <For each={Array.from(props.imagesLoading)}>
           {(pageIndex) => {
-            const page = () => props.pages[pageIndex];
-            const pageUrl = () => {
+            const page = createMemo(() => props.pages[pageIndex]);
+            // 源页面可能不直接带 url，由 useReaderImageLoading 通过 path 解析后写入 cachedPages。
+            // 必须用 memo 做值比较：cachedPages 每次更新都会换新数组引用，若直接读取
+            // 会让其余页面的预加载 effect 重跑，中断并重发所有在途请求。
+            const pageUrl = createMemo(() => {
+              const cached = props.cachedPages[pageIndex];
+              if (cached) return cached;
               const p = page();
               return p ? ArchiveService.getResolvedPageUrl(p) : '';
-            };
+            });
             const visible = () => {
               if (pageIndex === props.currentPage) return false;
               if (props.doublePageMode && pageIndex === props.currentPage + 1) return false;
