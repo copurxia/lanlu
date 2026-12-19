@@ -495,6 +495,9 @@ function ReaderContent() {
   const currentRealPage = () => readerPosition().currentRealPage;
   const nextArchiveLookupId = () => readerPosition().nextArchiveLookupId;
   const currentPageType = () => readerPosition().currentPageType;
+  const sidebarCurrentPage = createMemo(() =>
+    readingMode() === 'webtoon' ? currentRealPage() : currentPage()
+  );
   const isCurrentHtmlPage = () => readerPosition().isCurrentHtmlPage;
   const isCollectionEndPage = () => readerPosition().isCollectionEndPage;
   const activeSegmentLastRealPage = () => readerPosition().activeSegmentLastRealPage;
@@ -2539,7 +2542,7 @@ function ReaderContent() {
               sidebarLoading={sidebar.sidebarLoading}
               isEpub={sidebar.isEpub}
               sidebarDisplayPages={sidebar.sidebarDisplayPages}
-              currentPage={readingMode() === 'webtoon' ? currentRealPage() : currentPage()}
+              currentPage={sidebarCurrentPage()}
               pagesLength={effectivePages().length}
               canLoadMore={sidebar.sidebarLoadedCount < effectivePages().length}
               onSelectPage={sidebar.handleSidebarPageSelect}
