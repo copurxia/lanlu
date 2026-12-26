@@ -550,7 +550,8 @@ private func metadataPlugin(model: AppModel): Unit {
         }
     }
     let selected = rememberState<Int64>("metadata.plugin.index", {=> 0})
-    if (selected.value >= labels.size) {
+    // 无插件或选中项越界时只归零一次，避免每帧重复写入同值导致无法收敛。
+    if (selected.value != 0 && selected.value >= labels.size) {
         selected.value = 0
     }
     let param = rememberState<String>("metadata.plugin.param", {=> ""})

@@ -10,10 +10,16 @@ import std.sync.Mutex
 private class UiFake {
     // success | invalid | totp
     var loginMode: String = "success"
+    var totpMode: String = "success"
     private let lock = Mutex()
     private var favoriteCallsValue: Int64 = 0
     private var favoriteMethodValue: String = ""
     private var metadataCallsValue: Int64 = 0
+    private var isNewValue: Bool = false
+    private var isNewCallsValue: Int64 = 0
+    private var deleteCallsValue: Int64 = 0
+    private var tankAddCallsValue: Int64 = 0
+    private var lastTotpBodyValue: String = ""
 
     private func loginBody(token: String): String {
         "{\"code\":0,\"message\":\"\",\"data\":{\"token\":{\"token\":\"${token}\"}," +
@@ -38,6 +44,30 @@ private class UiFake {
         }
     }
 
+    func isNewCalls(): Int64 {
+        synchronized(lock) {
+            isNewCallsValue
+        }
+    }
+
+    func deleteCalls(): Int64 {
+        synchronized(lock) {
+            deleteCallsValue
+        }
+    }
+
+    func tankAddCalls(): Int64 {
+        synchronized(lock) {
+            tankAddCallsValue
+        }
+    }
+
+    func lastTotpBody(): String {
+        synchronized(lock) {
+            lastTotpBodyValue
+        }
+    }
+
     func handle(req: FakeRequest): FakeResponse {
         let path = req.path
         if (path == "/api/info") {
@@ -53,6 +83,12 @@ private class UiFake {
             }
         }
         if (req.method == "POST" && path == "/api/auth/login/totp/verify") {
+            synchronized(lock) {
+                lastTotpBodyValue = req.body
+            }
+            if (totpMode == "invalid") {
+                return FakeResponse(401, body: "{\"code\":401,\"message\":\"invalid totp\"}")
+            }
             return FakeResponse(200, body: loginBody("tok-totp"))
         }
         if (req.method == "GET" && path == "/api/auth/me") {
@@ -73,8 +109,40 @@ private class UiFake {
             synchronized(lock) {
                 metadataCallsValue += 1
             }
+            let isNewText = synchronized(lock) {
+                if (isNewValue) {
+                    "true"
+                } else {
+                    "false"
+                }
+            }
             return FakeResponse(200,
-                body: "{\"arcid\":\"ARC_D1\",\"title\":\"detail\",\"pagecount\":24,\"isfavorite\":false}")
+                body: "{\"arcid\":\"ARC_D1\",\"title\":\"detail\",\"pagecount\":24,\"isfavorite\":false," +
+                    "\"isnew\":${isNewText}}")
+        }
+        if ((req.method == "PUT" || req.method == "DELETE") && path == "/api/archives/ARC_D1/isnew") {
+            synchronized(lock) {
+                isNewValue = (req.method == "PUT")
+                isNewCallsValue += 1
+            }
+            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":null}")
+        }
+        if (req.method == "DELETE" && path == "/api/archives/ARC_D1") {
+            synchronized(lock) {
+                deleteCallsValue += 1
+            }
+            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":null}")
+        }
+        if (req.method == "GET" && path.startsWith("/api/tankoubons")) {
+            return FakeResponse(200,
+                body: "{\"filtered\":1,\"result\":[{\"tankoubon_id\":\"TANK_1\",\"title\":\"测试合集\"," +
+                    "\"children\":[\"ARC_D1\"],\"archive_count\":1,\"pagecount\":24,\"progress\":0}],\"total\":1}")
+        }
+        if (req.method == "PUT" && path == "/api/tankoubons/TANK_1/ARC_D1") {
+            synchronized(lock) {
+                tankAddCallsValue += 1
+            }
+            return FakeResponse(200, body: "{\"success\":true}")
         }
         if (path == "/api/archives/ARC_D1/favorite" && (req.method == "PUT" || req.method == "DELETE")) {
             synchronized(lock) {
@@ -783,6 +851,534 @@ func readerSidebarTabsAndPageNavigation(): Unit {
         app.settle()
         @Expect(app.model.reader.displayPage, 1)
         @Expect(app.model.readerSidebarOpen.value, false)
+    } finally {
+        app.close()
+    }
+}
+
+// ---- 扩展用户路径覆盖：书架/登录/详情/合集/书库/设置/阅读器/标题栏/上传 ----
+
+@Test
+func shelfTabsQuickFiltersAndSearch(): Unit {
+    let app = AppHarness.offline(fixture: "shelf")
+    try {
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Shelf), true)
+        @Expect(app.harness.queryByTestId("library.card.ARC700").isSome(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.collectionsOnly")).click()
+        app.settle()
+        @Expect(app.model.shelfFilter.value, 2)
+        @Expect(app.harness.queryByTestId("library.tank.TANK_S3").isSome(), true)
+        @Expect(app.harness.queryByTestId("library.card.ARC700").isNone(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.collectionsOnly")).click()
+        app.settle()
+        @Expect(app.model.shelfFilter.value, 0)
+        @Expect(app.harness.queryByTestId("library.card.ARC700").isSome(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.unfinished")).click()
+        app.settle()
+        @Expect(app.model.shelfFilter.value, 1)
+        @Expect(app.harness.queryByTestId("library.card.ARC704").isSome(), true)
+        @Expect(app.harness.queryByTestId("library.card.ARC702").isNone(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.unfinished")).click()
+        app.settle()
+        let search = app.harness.getByTestId("library.search")
+        search.click()
+        app.harness.run()
+        app.harness.typeText("700")
+        app.harness.run()
+        app.settle()
+        @Expect(app.model.shelfSearchText.value, "700")
+        @Expect(app.harness.queryByTestId("library.card.ARC700").isSome(), true)
+        @Expect(app.harness.queryByTestId("library.card.ARC701").isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func shelfHistoryResumeAndBackNavigation(): Unit {
+    let app = AppHarness.offline(fixture: "shelf")
+    try {
+        app.settle()
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.history")).click()
+        app.settle()
+        @Expect(app.model.shelfTab.value, 1)
+        @Expect(app.harness.queryByTestId("library.card.ARC800").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.continue")).isSome(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.continue")).click()
+        app.settle()
+        let arcid = match (app.model.page.value) {
+            case Page.Reader(id, _) => id
+            case _ => ""
+        }
+        @Expect(arcid, "ARC800")
+        app.harness.getByTestId("reader.back").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC800")), true)
+        app.harness.getByTestId("titlebar.back").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Shelf), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func loginTotpFailureBackAndRecoverySubmission(): Unit {
+    let fake = UiFake()
+    fake.loginMode = "totp"
+    fake.totpMode = "invalid"
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "login", serverUsername: "")
+    try {
+        app.settle()
+        fillLogin(app, "alice", "secret")
+        app.harness.getByTestId("login.submit").click()
+        let challenged = app.pumpUntil({=> app.model.totpChallengeId.value == "ch-1"})
+        @Expect(challenged, true)
+        enterText(app, "login.totp", "000000")
+        app.harness.getByTestId("login.verify").click()
+        let failed = app.pumpUntil({=> !app.model.loading.value && app.model.loginError.value.size > 0})
+        @Expect(failed, true)
+        @Expect(pageEquals(app.model.page.value, Page.Login), true)
+        @Expect(app.model.api.isNone(), true)
+        app.harness.getByTestId("login.backPassword").click()
+        app.settle()
+        @Expect(app.model.totpChallengeId.value, "")
+        @Expect(app.harness.queryByTestId("login.username").isSome(), true)
+        app.harness.getByTestId("login.submit").click()
+        let again = app.pumpUntil({=> app.model.totpChallengeId.value == "ch-1"})
+        @Expect(again, true)
+        enterText(app, "login.recovery", "REC-777")
+        fake.totpMode = "success"
+        app.harness.getByTestId("login.verify").click()
+        let ok = app.pumpUntil({=> pageEquals(app.model.page.value, Page.Library)})
+        @Expect(ok, true)
+        @Expect(fake.lastTotpBody().contains("REC-777"), true)
+        @Expect(selectedToken(app.model), "tok-totp")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func loginServerEditCancelAndDeleteConfirmation(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "login", serverUsername: "")
+    try {
+        app.settle()
+        let pid = app.model.selectedServerId.value
+        @Expect(pid.size > 0, true)
+        app.harness.getByTestId("login.server.edit.${pid}").click()
+        app.settle()
+        @Expect(app.model.serverModalOpen.value, true)
+        @Expect(app.harness.getByTestId("server.name").value, "Fake Server")
+        app.harness.getByTestId("server.cancel").click()
+        app.settle()
+        @Expect(app.model.serverModalOpen.value, false)
+        app.harness.getByTestId("login.server.delete.${pid}").click()
+        app.settle()
+        @Expect(app.model.deleteConfirmId.value, pid)
+        @Expect(app.harness.queryByTestId("login.server.confirmDelete.${pid}").isSome(), true)
+        app.harness.getByTestId("login.server.confirmDelete.${pid}").click()
+        app.settle()
+        @Expect(app.model.settings.servers.size, 0)
+        @Expect(app.harness.queryByTestId("login.addServer.empty").isSome(), true)
+        @Expect(app.harness.queryByTestId("login.username").isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func detailReadStatusEditDeleteAndAddToTank(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1", width: 1600)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        app.harness.getByTestId("detail.readStatus").click()
+        let marked = app.pumpUntil({
+            => fake.isNewCalls() > 0 && match (app.model.meta.value) {
+                case Some(m) => m.isnew
+                case None => false
+            }
+        })
+        @Expect(marked, true)
+        @Expect(app.harness.getByTestId("detail.readStatus").label, "标为已读")
+        app.harness.getByTestId("detail.edit").click()
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, false)
+        app.harness.getByTestId("detail.addtank").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        let listed = app.pumpUntil({=> app.harness.queryByLabel("测试合集").isSome()})
+        @Expect(listed, true)
+        let row = app.harness.getByLabel("测试合集")
+        let rb = row.bounds
+        app.harness.clickAt(rb.x + rb.w / 2.0, rb.y + rb.h / 2.0)
+        let added = app.pumpUntil({=> fake.tankAddCalls() > 0})
+        @Expect(added, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        app.harness.getByTestId("detail.delete").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "取消").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC_D1")), true)
+        app.harness.getByTestId("detail.delete").click()
+        app.settle()
+        var confirmed = false
+        for (b in app.harness.getAllByRoleAndLabel(SemanticsRole.Button, app.model.t("detail.delete"))) {
+            if (b.isInModal) {
+                b.click()
+                confirmed = true
+            }
+        }
+        @Expect(confirmed, true)
+        let deleted = app.pumpUntil({
+            => fake.deleteCalls() > 0 && pageEquals(app.model.page.value, Page.Library)
+        })
+        @Expect(deleted, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func detailParentCollectionAndRelatedCardsNavigate(): Unit {
+    let app = AppHarness.offline(fixture: "detail")
+    try {
+        app.settle()
+        // 所属合集卡片位于详情主列下方，先滚动进视口再点击。
+        app.harness.scrollBy(0.0, -480.0, x: 420.0, y: 500.0)
+        app.settle()
+        app.harness.getByTestId("library.tank.TANK_P1").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Tank("TANK_P1")), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func tankDetailFavoriteEditDeleteFilterAndMemberOpen(): Unit {
+    let opts = FixtureOptions()
+    opts.tankMemberViewIndex = 1
+    let app = AppHarness.offline(fixture: "tank", fixtureOptions: opts)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Tank("TANK_1")), true)
+        @Expect(app.harness.queryByTestId("tank.fav").isSome(), true)
+        @Expect(app.harness.queryByTestId("tank.edit").isSome(), true)
+        @Expect(app.harness.queryByTestId("tank.delete").isSome(), true)
+        app.harness.getByTestId("tank.fav").click()
+        app.settle()
+        match (app.model.tank.value) {
+            case Some(t) => @Expect(t.isfavorite, true)
+            case None => @Expect(false, true)
+        }
+        @Expect(app.harness.getByTestId("tank.fav").label, app.model.t("detail.unfavorite"))
+        app.harness.getByTestId("tank.edit").click()
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, false)
+        app.harness.getByTestId("tank.delete").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "取消").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(pageEquals(app.model.page.value, Page.Tank("TANK_1")), true)
+        enterText(app, "tank.filter", "第3话")
+        app.settle()
+        @Expect(app.model.tankFilter.value, "第3话")
+        @Expect(app.harness.queryByTestId("member.row.ARC_M2").isSome(), true)
+        @Expect(app.harness.queryByTestId("member.row.ARC_M0").isNone(), true)
+        app.harness.getByTestId("member.row.ARC_M2").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC_M2")), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func tankBatchSelectionToolbarAndDialogs(): Unit {
+    let opts = FixtureOptions()
+    opts.tankMemberViewIndex = 1
+    let app = AppHarness.offline(fixture: "tank", fixtureOptions: opts)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        // 真实入口：列表行首勾选圆圈（左内边距 8 + 圈半径 9）。
+        let row0 = app.harness.getByTestId("member.row.ARC_M0")
+        let b0 = row0.bounds
+        app.harness.clickAt(b0.x + 17.0, b0.y + b0.h / 2.0)
+        app.settle()
+        @Expect(app.model.selectionMode.value, true)
+        @Expect(app.model.selectedCount(), 1)
+        app.harness.getByTestId("member.row.ARC_M1").click()
+        app.settle()
+        @Expect(app.model.selectedCount(), 2)
+        // 批量操作栏位于成员列表下方，先滚动进视口再操作。
+        app.harness.scrollBy(0.0, -700.0, x: 420.0, y: 500.0)
+        app.settle()
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "批量编辑").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("detail.removeFromCollection")).click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "取消").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("detail.exit")).click()
+        app.settle()
+        @Expect(app.model.selectionMode.value, false)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func librarySidebarCategoryOrderAndGroupDropdowns(): Unit {
+    let app = AppHarness.offline(fixture: "library")
+    try {
+        app.settle()
+        app.harness.getByTestId("library.nav.untagged").click()
+        app.settle()
+        @Expect(app.model.untaggedOnly.value, true)
+        app.harness.getByTestId("library.nav.category.0").click()
+        app.settle()
+        @Expect(app.model.categoryIndex.value, 1)
+        app.harness.getByTestId("library.nav.all").click()
+        app.settle()
+        @Expect(app.model.untaggedOnly.value, false)
+        @Expect(app.model.categoryIndex.value, 0)
+        app.harness.getByTestId("library.order").click()
+        app.settle()
+        @Expect(app.harness.getByTestId("library.order").isExpanded, true)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, app.model.t("library.order.asc")).click()
+        app.settle()
+        @Expect(app.model.orderIndex.value, 0)
+        @Expect(app.harness.getByTestId("library.order").isExpanded, false)
+        app.harness.getByTestId("library.tankGroup").click()
+        app.settle()
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, app.model.t("library.group.off")).click()
+        app.settle()
+        @Expect(app.model.tankGroupIndex.value, 1)
+        @Expect(pageEquals(app.model.page.value, Page.Library), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsAdminSectionsNavigateAndAboutActions(): Unit {
+    let app = AppHarness.offline(fixture: "settings")
+    try {
+        app.settle()
+        let sections = [
+            ("settings.nav.security", "账户安全"),
+            ("settings.nav.diagnostics", app.model.t("settings.diagnostics") + "设置暂未实现"),
+            ("settings.nav.categories", "分类管理"),
+            ("settings.nav.tags", "标签管理"),
+            ("settings.nav.smartFilters", "智能分类"),
+            ("settings.nav.users", "用户管理"),
+            ("settings.nav.system", "系统设置"),
+            ("settings.nav.tasks", "任务记录"),
+            ("settings.nav.cron", "定时任务管理"),
+            ("settings.nav.plugins", "插件管理"),
+            ("settings.nav.stats", "统计信息")
+        ]
+        for ((nav, header) in sections) {
+            app.harness.getByTestId(nav).click()
+            app.settle()
+            @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, header).isSome(), true)
+        }
+        app.harness.getByTestId("settings.nav.about").click()
+        app.settle()
+        let aboutHeader = app.model.t("settings.about")
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, aboutHeader).isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.about.project").isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.about.licenses").isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.about.checkUpdates").isSome(), true)
+        app.harness.getByTestId("settings.about.project").click()
+        let toasted = app.pumpUntil({=> app.model.toaster.count() > 0})
+        @Expect(toasted, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsNonAdminHidesServerSectionsAndSwitchServerNavigates(): Unit {
+    let app = AppHarness.offline(fixture: "settings")
+    try {
+        app.model.isAdmin.value = false
+        app.settle()
+        @Expect(app.harness.queryByTestId("settings.nav.categories").isNone(), true)
+        @Expect(app.harness.queryByTestId("settings.nav.users").isNone(), true)
+        @Expect(app.harness.queryByTestId("settings.nav.about").isSome(), true)
+        @Expect(app.harness.queryByTestId("overview.switchServer").isSome(), true)
+        app.harness.getByTestId("overview.switchServer").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Login), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerSettingsAllOptionsAndSidebarTabsBack(): Unit {
+    let app = AppHarness.offline(fixture: "reader")
+    try {
+        app.settle()
+        app.harness.getByTestId("reader.settings").click()
+        app.settle()
+        let ids = [
+            "reader.splitCover",
+            "reader.longPage",
+            "reader.doubleTapZoom",
+            "reader.autoPlay",
+            "reader.seamlessNext",
+            "reader.showInfo"
+        ]
+        for (id in ids) {
+            app.harness.getByTestId(id).click()
+            app.settle()
+        }
+        @Expect(app.model.reader.splitCover, true)
+        // longPage 默认开启，单次点击后应为关闭态。
+        @Expect(app.model.reader.longPage, false)
+        @Expect(app.harness.getByTestId("reader.longPage").isChecked, false)
+        @Expect(app.model.reader.doubleTapZoom, true)
+        @Expect(app.model.reader.autoPlay, true)
+        @Expect(app.model.reader.seamlessNext, true)
+        @Expect(app.model.readerShowInfo.value, true)
+        @Expect(app.harness.getByTestId("reader.autoPlay").isChecked, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.readerSettingsOpen.value, false)
+        app.harness.getByTestId("reader.pageNav").click()
+        app.settle()
+        @Expect(app.harness.queryByTestId("reader.page.0").isSome(), true)
+        app.harness.getByTestId("reader.page.1").click()
+        app.settle()
+        @Expect(app.model.reader.displayPage, 2)
+        @Expect(app.model.readerSidebarOpen.value, false)
+        app.harness.getByTestId("reader.pageNav").click()
+        app.settle()
+        app.harness.getByTestId("reader.sidebar.tab.2").click()
+        app.settle()
+        @Expect(app.harness.queryByTestId("reader.page.4").isSome(), true)
+        app.harness.getByTestId("reader.page.4").click()
+        app.settle()
+        @Expect(app.model.reader.displayPage, 5)
+        app.harness.getByTestId("reader.back").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC_R1")), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func titlebarNavBackAndUserMenuLogout(): Unit {
+    let app = AppHarness.offline(fixture: "library")
+    try {
+        app.settle()
+        app.harness.getByTestId("nav.shelf").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Shelf), true)
+        app.harness.getByTestId("nav.home").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Library), true)
+        app.harness.getByTestId("library.card.ARC402").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC402")), true)
+        app.harness.getByTestId("titlebar.back").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Library), true)
+        app.open(Page.Settings)
+        app.settle()
+        @Expect(app.harness.queryByTestId("titlebar.back").isSome(), true)
+        app.harness.getByTestId("titlebar.back").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Library), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func titlebarUserMenuSettingsCancelAndConfirmLogout(): Unit {
+    let app = AppHarness.offline(fixture: "settings")
+    try {
+        app.settle()
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.settings").isSome(), true)
+        app.harness.getByTestId("titlebar.userMenu.settings").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Settings), true)
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        app.harness.getByTestId("titlebar.userMenu.logout").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        app.harness.getByTestId("titlebar.logout.cancel").click()
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(pageEquals(app.model.page.value, Page.Settings), true)
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        app.harness.getByTestId("titlebar.userMenu.logout").click()
+        app.settle()
+        app.harness.getByTestId("titlebar.logout.confirm").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Login), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func uploadDrawerTabsToggleAndCloseButton(): Unit {
+    let app = AppHarness.offline(fixture: "library")
+    try {
+        app.model.settings.username = "demo_user"
+        app.settle()
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        app.harness.getByTestId("titlebar.userMenu.upload").click()
+        app.settle()
+        let tabs = app.harness.getByTestId("upload.tabs")
+        let b = tabs.bounds
+        app.harness.clickAt(b.x + b.w * 0.75, b.y + b.h / 2.0)
+        app.settle()
+        @Expect(app.model.uploadTabIndex.value, 1)
+        let tabs2 = app.harness.getByTestId("upload.tabs")
+        let b2 = tabs2.bounds
+        app.harness.clickAt(b2.x + b2.w * 0.25, b2.y + b2.h / 2.0)
+        app.settle()
+        @Expect(app.model.uploadTabIndex.value, 0)
+        @Expect(app.harness.queryByTestId("upload.dropZone").isSome(), true)
+        app.harness.getByTestId("upload.close").click()
+        app.settle()
+        @Expect(app.model.uploadDrawerOpen.value, false)
+        @Expect(app.harness.queryByTestId("upload.tabs").isNone(), true)
     } finally {
         app.close()
     }

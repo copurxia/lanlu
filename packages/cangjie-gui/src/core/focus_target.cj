@@ -74,6 +74,11 @@ public class FocusTarget <: Widget {
 
     public func handle(ctx: UiContext, event: UiEvent): Bool {
         claimHoverIfInside(ctx, event, frame, id, CursorShape.Interactive)
+        // 子树中的交互控件（嵌套 ClickArea、内部按钮等）优先消费指针与按键事件，
+        // 只有子树无人处理时才由本节点按框内命中的整块区域触发。
+        if (child.handle(ctx, event)) {
+            return true
+        }
         match (event) {
             case UiEvent.MouseDown(MouseButton.Left, x, y) =>
                 if (frame.contains(x, y)) {
@@ -92,7 +97,7 @@ public class FocusTarget <: Widget {
             case UiEvent.KeyDown(Key.Space, _) => return activateIfFocused(ctx)
             case _ => ()
         }
-        child.handle(ctx, event)
+        false
     }
 
     private func activateIfFocused(ctx: UiContext): Bool {
