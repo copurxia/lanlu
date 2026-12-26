@@ -68,7 +68,7 @@ private func metadataHeader(model: AppModel): Unit {
         })
         IconButton(IconName.Close, style: Some(ghostStyleOf(model)), onClick: {
             => model.closeMetadataEditor()
-        }).key("metadata:close")
+        }).key("metadata:close").testId("metadata.close")
     }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(18.vp, 12.vp)
 }
 
@@ -101,6 +101,7 @@ private func metadataForm(model: AppModel): Unit {
                 TextArea(dirtyText(model, model.metadataDescription), key: "metadata.description")
                     .height(86.vp)
                     .fillWidth()
+                    .testId("metadata.description")
             }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
             HStack {
                 Flexible {dateField(model)}
@@ -124,7 +125,7 @@ private func metadataForm(model: AppModel): Unit {
                                 v
                         }
                     )
-                ).key("metadata.hidden")
+                ).key("metadata.hidden").testId("metadata.hidden")
                 pageAttachments(model)
             } else {
                 metadataTags(model)
@@ -150,7 +151,7 @@ private func dateField(model: AppModel): Unit {
             Label("YYYY-MM-DD").fontSize(10.fp).muted()
         }.spacing(7.vp).hug()
         TextField(dirtyText(model, model.metadataReleaseAt), trailingIcon: Some(IconName.Calendar),
-            key: "metadata.release").fillWidth()
+            key: "metadata.release").fillWidth().testId("metadata.release")
     }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
 }
 
@@ -483,7 +484,7 @@ private func editField(label: String, hint: String, value: State<String>, model:
                 Label(hint).fontSize(10.fp).muted()
             }
         }.spacing(7.vp).hug()
-        TextField(dirtyText(model, value), key: key).fillWidth()
+        TextField(dirtyText(model, value), key: key).fillWidth().testId(key)
     }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
 }
 
@@ -516,7 +517,7 @@ private func metadataTags(model: AppModel): Unit {
                 }
             }.spacing(6.vp)
         }
-        TextField(dirtyText(model, model.metadataTags), key: "metadata.tags").fillWidth()
+        TextField(dirtyText(model, model.metadataTags), key: "metadata.tags").fillWidth().testId("metadata.tags")
     }.spacing(7.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
 }
 
@@ -565,13 +566,16 @@ private func metadataPlugin(model: AppModel): Unit {
                 labels.toArray()
             } else {
                 ["暂无可用插件"]
-            }, selected, key: "metadata.plugin").width(180.vp)
-            TextField(param, key: "metadata.plugin.param").flex()
+            }, selected, key: "metadata.plugin").width(180.vp).testId("metadata.plugin")
+            TextField(param, key: "metadata.plugin.param").flex().testId("metadata.plugin.param")
             IconButton(IconName.Play, role: ButtonRole.Primary, onClick: {
                 => if (selected.value >= 0 && selected.value < namespaces.size) {
                     model.runMetadataEditorPlugin(namespaces[selected.value], param.value)
                 }
-            }).key("metadata:plugin-run").enabled(namespaces.size > 0 && !model.metadataPluginRunning.value)
+            })
+                .key("metadata:plugin-run")
+                .enabled(namespaces.size > 0 && !model.metadataPluginRunning.value)
+                .testId("metadata.plugin.run")
         }.spacing(8.vp).hug().fillWidth()
         if (model.metadataPluginRunning.value) {
             HStack {
@@ -672,7 +676,7 @@ private func metadataSide(model: AppModel): Unit {
 }
 
 private func tankMemberRow(model: AppModel, item: SearchItem, index: Int64): Unit {
-    ClickArea(onClick: {=> model.editTankMember(item, index + 1)}) {
+    ClickArea(onClick: {=> model.editTankMember(item, index + 1)}, testId: "metadata.tank.${index}") {
         HStack {
             if (item.coverAssetId > 0) {
                 remoteImage(model, "asset:${item.coverAssetId}", "/api/assets/${item.coverAssetId}", 34.vp, 48.vp,
@@ -695,7 +699,7 @@ private func tankMemberRow(model: AppModel, item: SearchItem, index: Int64): Uni
 }
 
 private func metadataPageRow(model: AppModel, page: PageInfo, index: Int64): Unit {
-    ClickArea(onClick: {=> model.editMetadataPage(index)}) {
+    ClickArea(onClick: {=> model.editMetadataPage(index)}, testId: "metadata.page.${index}") {
         HStack {
             remoteImage(model, pageThumbnailKey(model, page), pageThumbnailUrl(model, page), 52.vp, 34.vp, radius: 6.0)
             VStack {
@@ -781,13 +785,13 @@ private func metadataFooter(model: AppModel): Unit {
             "来源：统一元数据"
         }).fontSize(10.fp).muted()
         Spacer()
-        Button("取 消", {=> model.closeMetadataEditor()}).style(ghostStyleOf(model))
+        Button("取 消", {=> model.closeMetadataEditor()}).style(ghostStyleOf(model)).testId("metadata.cancel")
         Button(if (model.metadataEditorSaving.value) {
             "保存中…"
         } else {
             "保存更改"
         }, {
             => model.saveMetadataEditor()
-        }).role(ButtonRole.Primary).enabled(!model.metadataEditorSaving.value)
+        }).role(ButtonRole.Primary).enabled(!model.metadataEditorSaving.value).testId("metadata.save")
     }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(18.vp, 12.vp)
 }

@@ -248,7 +248,9 @@ private func autoPlayIntervalRow(model: AppModel): Unit {
         model.setReaderAutoPlayInterval(dragged)
     }
     HStack {
-        Slider(model.autoPlayIntervalSlider, key: "reader:autoPlayInterval", lower: 1.0, upper: 10.0, step: 1.0).flex()
+        Slider(model.autoPlayIntervalSlider, key: "reader:autoPlayInterval", lower: 1.0, upper: 10.0, step: 1.0)
+            .flex()
+            .testId("reader.autoPlayInterval")
         Label(model.t("reader.seconds", params: [("count", "${model.reader.autoPlayIntervalSec}")]))
             .fontSize(12.fp)
             .muted()
