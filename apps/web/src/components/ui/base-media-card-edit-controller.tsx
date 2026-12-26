@@ -628,6 +628,9 @@ export function BaseMediaCardEditController(props: BaseMediaCardEditControllerPr
         onTagsChange={(next) => setEditTags(next)}
         isSaving={editSaving()}
         saveDisabled={props.type === 'tankoubon' ? !editTitle().trim() : false}
+        saveDisabledReason={
+          props.type === 'tankoubon' && !editTitle().trim() ? t('tankoubon.nameRequired') : undefined
+        }
         onSave={handleSaveEdit}
         showMetadataPlugin
         metadataPlugins={metadataPlugins()}

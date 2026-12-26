@@ -1,5 +1,5 @@
 import type { JSX } from '@solidjs/web';
-import { For, createMemo } from 'solid-js';
+import { For, Show, createMemo } from 'solid-js';
 import { Button } from '@/components/ui/button';
 import { Check, Download, Heart, Pencil, RotateCcw, Trash2, X } from '@lucide/solid';
 import { BatchEditDialog } from '@/components/archive/BatchEditDialog';
@@ -13,6 +13,7 @@ export interface BatchActionBarItem {
   icon: JSX.Element;
   disabled?: boolean;
   destructive?: boolean;
+  dividerBefore?: boolean;
   onClick: () => void | Promise<void>;
 }
 
@@ -119,20 +120,26 @@ export function HomeBatchActionBar(props: HomeBatchActionBarProps) {
         <div class="bg-background/95 backdrop-blur-xs border border-border rounded-full p-1 shadow-lg flex items-center gap-1">
           <For each={resolvedActions()}>
             {(action) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                class={[
-                  'h-9 rounded-full px-3',
-                  action.destructive ? 'text-destructive hover:text-destructive' : '',
-                ].join(' ').trim()}
-                disabled={action.disabled}
-                onClick={() => void action.onClick()}
-                title={action.title || action.label}
-              >
-                {action.icon}
-                <span class="hidden sm:inline">{action.label}</span>
-              </Button>
+              <>
+                <Show when={action.dividerBefore}>
+                  <span class="mx-0.5 h-6 w-px bg-border" aria-hidden="true" />
+                </Show>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class={[
+                    'h-9 rounded-full px-3',
+                    action.destructive ? 'text-destructive hover:text-destructive' : '',
+                  ].join(' ').trim()}
+                  disabled={action.disabled}
+                  onClick={() => void action.onClick()}
+                  title={action.title || action.label}
+                  aria-label={action.label}
+                >
+                  {action.icon}
+                  <span class="hidden sm:inline">{action.label}</span>
+                </Button>
+              </>
             )}
           </For>
         </div>
@@ -144,6 +151,7 @@ export function HomeBatchActionBar(props: HomeBatchActionBarProps) {
             class="h-9 w-9 rounded-full p-0"
             onClick={props.onExit}
             title={props.t('home.exitMultiSelect')}
+            aria-label={props.t('home.exitMultiSelect')}
           >
             <X class="h-4 w-4" />
           </Button>

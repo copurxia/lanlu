@@ -85,12 +85,10 @@ export function ReaderSettingsSheet(props: {
   });
 
   createTrackedEffect(() => {
+    const open = props.open;
     const id = props.id;
     const currentLanguage = language();
-    if (!id) {
-      setTagTranslationMap({});
-      return;
-    }
+    if (!open || !id) return;
     let cancelled = false;
     void TagService.getTranslations(currentLanguage, id)
       .then((map) => {
@@ -158,6 +156,7 @@ export function ReaderSettingsSheet(props: {
             will-change-transform
           `}
           title={t('reader.settings')}
+          aria-label={t('reader.settings')}
         >
           <Settings class="h-4 w-4" />
         </Button>

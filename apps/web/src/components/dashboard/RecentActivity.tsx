@@ -83,8 +83,8 @@ function RecentActivitySection(props: RecentActivitySectionProps) {
                       <div class="flex-1 min-w-0">
                         <p class="text-sm font-medium leading-tight wrap-break-word">{archive.title}</p>
                         <p class="text-xs text-muted-foreground">
-                          {archive.pagecount} 页
-                          {archive.progress > 0 && ' · 已读 ' + archive.progress + ' 页'}
+                          {t('dashboard.pagesCount', { count: archive.pagecount })}
+                          {archive.progress > 0 && ' · ' + t('dashboard.readPages', { progress: archive.progress })}
                         </p>
                       </div>
                     </a>

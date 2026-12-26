@@ -88,10 +88,9 @@ export function TankoubonMetadataEditPanel(props: TankoubonMetadataEditPanelProp
     setEditAssetCoverId(form.assetCoverId);
     setEditAssetBackdropId(form.assetBackdropId);
     setEditAssetClearlogoId(form.assetClearlogoId);
-    const memberMetadata = Array.isArray(data.children) ? data.children : [];
-    setMetadataArchivePatches(
-      memberMetadata.map((item) => normalizeTankoubonMemberMetadataPatch(item))
-    );
+    // 合集元数据接口只返回成员结构（entity_id/序号），不含成员元数据；
+    // 不能把这些结构回填成成员补丁，否则保存合集时会用空字段覆盖成员元数据。
+    setMetadataArchivePatches([]);
   });
 
   createTrackedEffect(() => {
@@ -172,7 +171,7 @@ export function TankoubonMetadataEditPanel(props: TankoubonMetadataEditPanelProp
           assetIds
         ),
         metadata_namespace: selectedMetadataPlugin() || undefined,
-        children: childrenPayload,
+        ...(childrenPayload.length > 0 ? { children: childrenPayload } : {}),
       });
       props.onOpenChange(false);
       setMetadataArchivePatches([]);
@@ -446,6 +445,7 @@ export function TankoubonMetadataEditPanel(props: TankoubonMetadataEditPanelProp
       onTagsChange={setEditTags}
       isSaving={saving()}
       saveDisabled={!editName().trim()}
+      saveDisabledReason={!editName().trim() ? t('tankoubon.nameRequired') : undefined}
       onSave={handleSave}
       showMetadataPlugin
       metadataPlugins={metadataPlugins()}

@@ -200,11 +200,14 @@ export function Header() {
             </Show>
 
             <button
+              type="button"
               onClick={() => {
                 appEvents.emit(AppEvents.SEARCH_RESET);
                 navigate('/');
               }}
               class="flex items-center gap-2 hover:opacity-80 transition-opacity"
+              aria-label={t('navigation.home')}
+              title={t('navigation.home')}
             >
               <Logo width={32} height={32} />
               <span class="font-semibold text-lg hidden sm:inline-block">

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js';
 import { Play } from '@lucide/solid';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -61,6 +61,7 @@ type Props = {
   onTagsChange: (next: string[]) => void;
   isSaving: boolean;
   saveDisabled?: boolean;
+  saveDisabledReason?: string;
   onSave: () => void | Promise<void>;
   showMetadataPlugin?: boolean;
   metadataPlugins?: Plugin[];
@@ -87,6 +88,7 @@ type Props = {
 const MOBILE_BREAKPOINT = '(max-width: 767px)';
 
 export function ArchiveMetadataEditDialog(props: Props) {
+  const fieldId = createUniqueId();
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT);
   const [mobileView, setMobileView] = createSignal<'list' | 'form'>('form');
   const assetCoverId = () => props.assetCoverId ?? '';
@@ -269,12 +271,16 @@ export function ArchiveMetadataEditDialog(props: Props) {
         />
       </Show>
       <div>
-        <label class="text-sm font-medium">{props.titleLabel || props.t('archive.titleField')}</label>
-        <Input value={props.title} onChange={(e: any) => props.onTitleChange(e.target.value)} disabled={props.isSaving} />
+        <label for={`${fieldId}-title`} class="text-sm font-medium">{props.titleLabel || props.t('archive.titleField')}</label>
+        <Input id={`${fieldId}-title`} value={props.title} onChange={(e: any) => props.onTitleChange(e.target.value)} disabled={props.isSaving} />
+        <Show when={saveDisabled() && props.saveDisabledReason}>
+          <p class="mt-1.5 text-xs text-destructive" role="alert">{props.saveDisabledReason}</p>
+        </Show>
       </div>
       <div>
-        <label class="text-sm font-medium">{props.summaryLabel || props.t('archive.summary')}</label>
+        <label for={`${fieldId}-summary`} class="text-sm font-medium">{props.summaryLabel || props.t('archive.summary')}</label>
         <Textarea
+          id={`${fieldId}-summary`}
           value={props.summary}
           onChange={(e: any) => props.onSummaryChange(e.target.value)}
           placeholder={props.summaryPlaceholder || props.t('archive.summaryPlaceholder')}
@@ -284,12 +290,15 @@ export function ArchiveMetadataEditDialog(props: Props) {
       </div>
       <Show when={showMetadataPlugin()}>
         <div>
-          <label class="text-sm font-medium">{props.t('tankoubon.metadataPluginLabel')}</label>
+          <label for={`${fieldId}-plugin-param`} class="text-sm font-medium">{props.t('tankoubon.metadataPluginLabel')}</label>
           <div class="mt-2 flex flex-col gap-2">
             <div class="flex flex-col sm:flex-row gap-2">
               <div class="sm:w-[220px]">
                 <Select value={selectedMetadataPlugin()} onValueChange={(next: any) => props.onSelectedMetadataPluginChange?.(next)}>
-                  <SelectTrigger disabled={props.isSaving || isMetadataPluginRunning() || metadataPlugins().length === 0}>
+                  <SelectTrigger
+                    aria-label={props.t('archive.metadataPluginSelectPlaceholder')}
+                    disabled={props.isSaving || isMetadataPluginRunning() || metadataPlugins().length === 0}
+                  >
                     <SelectValue placeholder={props.t('archive.metadataPluginSelectPlaceholder')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -304,6 +313,7 @@ export function ArchiveMetadataEditDialog(props: Props) {
                 </Select>
               </div>
               <Input
+                id={`${fieldId}-plugin-param`}
                 value={metadataPluginParam()}
                 onChange={(e: any) => props.onMetadataPluginParamChange?.(e.target.value)}
                 disabled={props.isSaving || isMetadataPluginRunning()}
@@ -339,8 +349,8 @@ export function ArchiveMetadataEditDialog(props: Props) {
         </div>
       </Show>
       <div>
-        <label class="text-sm font-medium">{props.tagsLabel || props.t('archive.tags')}</label>
-        <TagInput value={props.tags} onChange={props.onTagsChange} placeholder={props.tagsPlaceholder || props.t('archive.tagsPlaceholder')} disabled={props.isSaving} />
+        <label for={`${fieldId}-tags`} class="text-sm font-medium">{props.tagsLabel || props.t('archive.tags')}</label>
+        <TagInput id={`${fieldId}-tags`} value={props.tags} onChange={props.onTagsChange} placeholder={props.tagsPlaceholder || props.t('archive.tagsPlaceholder')} disabled={props.isSaving} />
       </div>
     </div>
   );

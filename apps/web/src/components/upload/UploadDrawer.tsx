@@ -191,7 +191,7 @@ export function UploadDrawer(props: UploadDrawerProps) {
             return { ...f, progress: 100, status: "success" }
           } else if (result.fileExists) {
             // 文件已存在，显示强制上传按钮
-            return { ...f, status: "fileExists", error: result.error || "文件已存在" }
+            return { ...f, status: "fileExists", error: result.error || t("upload.fileExists", { name: uploadFile.file.name }) }
           } else {
             return { ...f, status: "error", error: result.error || t("upload.uploadFailed") }
           }
@@ -213,11 +213,11 @@ export function UploadDrawer(props: UploadDrawerProps) {
 
     // 检查是否已选择分类
     if (!selectedCategoryId()) {
-      showError("请先选择要上传到的分类")
+      showError(t("upload.categoryRequired"))
       return
     }
     if (!selectedCategoryInternalId()) {
-      showError("分类信息无效，请刷新后重试")
+      showError(t("upload.invalidCategory"))
       return
     }
 
@@ -240,6 +240,8 @@ export function UploadDrawer(props: UploadDrawerProps) {
         setUploadFiles(prev => [...prev, uploadFile])
         // 立即开始上传
         void startUpload(uploadFile)
+      } else {
+        showError(t("upload.unsupportedFormat", { format: lastExt ? "." + lastExt : file.name }))
       }
     })
   }
@@ -293,12 +295,12 @@ export function UploadDrawer(props: UploadDrawerProps) {
   const startDownload = async (url: string) => {
     // 检查是否已选择分类
     if (!selectedCategoryId()) {
-      showError("请先选择要下载到的分类")
+      showError(t("upload.categoryRequired"))
       return
     }
     const categoryId = selectedCategoryInternalId()
     if (!categoryId) {
-      showError("分类信息无效，请刷新后重试")
+      showError(t("upload.invalidCategory"))
       return
     }
 
@@ -417,16 +419,16 @@ export function UploadDrawer(props: UploadDrawerProps) {
             <TabsContent value="upload" class="flex-1 overflow-y-auto mt-6 space-y-6">
               {/* 分类选择 */}
               <div class="space-y-2">
-                <Label for="category-select">选择分类 *</Label>
+                <Label for="category-select">{t("upload.categoryLabel")}</Label>
                 <Select value={selectedCategoryId()} onValueChange={setSelectedCategoryId}>
                   <SelectTrigger id="category-select">
-                    <SelectValue placeholder="请选择要上传到的分类" />
+                    <SelectValue placeholder={t("upload.categorySelectPlaceholder")} />
                   </SelectTrigger>
                   <SelectContent>
                     {loadingCategories() ? (
-                      <SelectItem value="loading" disabled>加载中...</SelectItem>
+                      <SelectItem value="loading" disabled>{t("common.loading")}</SelectItem>
                     ) : categories().length === 0 ? (
-                      <SelectItem value="no-categories" disabled>暂无可用分类</SelectItem>
+                      <SelectItem value="no-categories" disabled>{t("upload.noCategories")}</SelectItem>
                     ) : (
                       <For each={categories()}>
                         {(category) => (
@@ -473,6 +475,7 @@ export function UploadDrawer(props: UploadDrawerProps) {
                   ref={(el) => { fileInputRef = el }}
                   type="file"
                   class="hidden"
+                  accept={supportedFormats.join(',')}
                   onChange={handleFileInputChange}
                   multiple
                 />
@@ -529,7 +532,10 @@ export function UploadDrawer(props: UploadDrawerProps) {
                             </div>
                             <div class="flex items-center space-x-2">
                               {uploadFile.status === "success" && (
-                                <CheckCircle class="h-5 w-5 text-green-600" />
+                                <span class="inline-flex items-center gap-1 text-xs font-medium text-green-600">
+                                  <CheckCircle class="h-5 w-5 text-green-600" />
+                                  <span class="hidden sm:inline">{t("upload.success")}</span>
+                                </span>
                               )}
                               {uploadFile.status === "error" && (
                                 <AlertCircle class="h-5 w-5 text-red-600" />
@@ -553,7 +559,7 @@ export function UploadDrawer(props: UploadDrawerProps) {
                           {(uploadFile.status === "uploading" || uploadFile.status === "queued") && (
                             <div class="space-y-2">
                               <div class="flex justify-between text-sm">
-                                <span>{uploadFile.status === "queued" ? "排队中" : t("upload.uploading")}</span>
+                                <span>{uploadFile.status === "queued" ? t("upload.pending") : t("upload.uploading")}</span>
                                 <span>{uploadFile.progress}%</span>
                               </div>
                               <Progress value={uploadFile.progress} class="w-full" />
@@ -576,7 +582,7 @@ export function UploadDrawer(props: UploadDrawerProps) {
                                 class="ml-2"
                               >
                                 <RefreshCw class="mr-1 h-3 w-3" />
-                                强制覆盖
+                                {t("upload.forceOverwrite")}
                               </Button>
                             </div>
                           )}
@@ -592,16 +598,16 @@ export function UploadDrawer(props: UploadDrawerProps) {
             <TabsContent value="download" class="flex-1 overflow-y-auto mt-6 space-y-6">
               {/* 分类选择 */}
               <div class="space-y-2">
-                <Label for="download-category-select">选择分类 *</Label>
+                <Label for="download-category-select">{t("upload.categoryLabel")}</Label>
                 <Select value={selectedCategoryId()} onValueChange={setSelectedCategoryId}>
                   <SelectTrigger id="download-category-select">
-                    <SelectValue placeholder="请选择要下载到的分类" />
+                    <SelectValue placeholder={t("upload.categorySelectPlaceholder")} />
                   </SelectTrigger>
                   <SelectContent>
                     {loadingCategories() ? (
-                      <SelectItem value="loading" disabled>加载中...</SelectItem>
+                      <SelectItem value="loading" disabled>{t("common.loading")}</SelectItem>
                     ) : categories().length === 0 ? (
-                      <SelectItem value="no-categories" disabled>暂无可用分类</SelectItem>
+                      <SelectItem value="no-categories" disabled>{t("upload.noCategories")}</SelectItem>
                     ) : (
                       <For each={categories()}>
                         {(category) => (

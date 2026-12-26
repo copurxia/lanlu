@@ -134,10 +134,11 @@ export function useReaderSourceSession({
     const currentSegments = segments();
 
     if (!queryId) {
-      setSourceArchiveId(null);
-      setPages(() => []);
-      setSegments(() => []);
-      setError(null);
+      // Guard writes to avoid re-triggering this tracked effect in a loop
+      // (always assigning fresh [] arrays would spin forever on /reader).
+      if (currentSourceId !== null) setSourceArchiveId(null);
+      if (currentSegments.length > 0) setSegments(() => []);
+      setPages((prev) => (prev.length === 0 ? prev : []));
       setLoading(false);
       return;
     }
@@ -158,6 +159,7 @@ export function useReaderSourceSession({
 
   createTrackedEffect(() => {
     const effectiveArchiveId = sourceArchiveId();
+    let cancelled = false;
 
     async function fetchPages() {
       if (!effectiveArchiveId) {
@@ -168,6 +170,13 @@ export function useReaderSourceSession({
 
       setLoading(true);
       setError(null);
+      // Drop the previous archive's pages immediately so the reader never
+      // renders/records progress against stale page indices while the new
+      // archive is loading.
+      setPages(() => []);
+      setSegments(() => []);
+      setCurrentPage(0);
+      setInitialPreloadPage(null);
       appliedVirtualFromUrlForIdRef.current = null;
       handledUrlPositionRef.current = null;
       seamlessAppendTriggeredRef.current = false;
@@ -179,9 +188,11 @@ export function useReaderSourceSession({
       try {
         // Unified path: ArchiveService.getFiles handles both Source and local formats
         const data = await ArchiveService.getFiles(effectiveArchiveId);
+        if (cancelled) return;
         const { mapPageDtosToReaderPageItems } = await loadChunkWithRecovery(() =>
           import('@/features/reader/domain/mappers/page-dto-mapper')
         );
+        if (cancelled) return;
         const initialPages = mapPageDtosToReaderPageItems(data.pages, effectiveArchiveId);
 
         appendedArchiveIdsRef.current = new Set([effectiveArchiveId]);
@@ -234,14 +245,18 @@ export function useReaderSourceSession({
           setInitialPreloadPage(null);
         }
       } catch (err) {
+        if (cancelled) return;
         logger.apiError('fetch reader pages', err);
         setError('Failed to fetch archive pages');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     void fetchPages();
+    return () => {
+      cancelled = true;
+    };
     // pageParam intentionally excluded from deps - it should only affect initial page selection,
     // not trigger re-fetching on every page turn (which causes full page refresh)
     // readingMode 也排除在依赖外：页面列表与阅读方向无关，切模式重拉会导致

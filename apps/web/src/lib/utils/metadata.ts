@@ -263,7 +263,7 @@ export function normalizeTankoubonMemberMetadataPatch(raw: unknown): TankoubonMe
   const updatedAt = readString(row.updated_at ?? row.updatedAt ?? metadata.updated_at);
   const createdAt = readString(row.created_at ?? row.createdAt);
 
-  return {
+  const patch: TankoubonMemberMetadataPatch = {
     ...metadata,
     release_at: releaseAt || undefined,
     updated_at: updatedAt || undefined,
@@ -273,6 +273,17 @@ export function normalizeTankoubonMemberMetadataPatch(raw: unknown): TankoubonMe
     clearlogo: readMetadataAssetValue(row.assets, 'clearlogo') || readString(row.clearlogo) || undefined,
     pages: normalizeMetadataPages(row.pages),
   };
+  // 缺省字段保持“未提供”语义，避免回写时把成员标题/简介/标签覆盖为空值。
+  if (!Object.prototype.hasOwnProperty.call(row, 'title')) {
+    delete patch.title;
+  }
+  if (!Object.prototype.hasOwnProperty.call(row, 'description')) {
+    delete patch.description;
+  }
+  if (!Object.prototype.hasOwnProperty.call(row, 'tags')) {
+    delete patch.tags;
+  }
+  return patch;
 }
 
 export function normalizeTankoubonMetadata(raw: unknown): TankoubonMetadata {

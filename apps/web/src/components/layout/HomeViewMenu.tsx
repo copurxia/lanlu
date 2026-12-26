@@ -1,7 +1,15 @@
-import { createMemo, createSignal, onSettled, Show } from 'solid-js';
+import { createMemo, createSignal, For, onSettled } from 'solid-js';
 import { Dynamic } from '@solidjs/web';
-import { LayoutGrid, List, MessageCircle, MessageSquareText, Rows3 } from '@lucide/solid';
+import { Check, ChevronDown, LayoutGrid, List, MessageCircle, MessageSquareText, Rows3 } from '@lucide/solid';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { appEvents, AppEvents } from '@/lib/utils/events';
 import {
@@ -61,27 +69,49 @@ export function HomeViewMenu() {
   });
 
   const currentLabel = createMemo(() => t(VIEW_OPTIONS[currentIndex()].labelKey));
-  const nextMode = createMemo<HomeViewMode>(() => {
-    return VIEW_OPTIONS[(currentIndex() + 1) % VIEW_OPTIONS.length].value;
-  });
-  const nextLabel = createMemo(() => {
-    const nextIndex = (currentIndex() + 1) % VIEW_OPTIONS.length;
-    return t(VIEW_OPTIONS[nextIndex].labelKey);
-  });
-
   const currentIcon = () => VIEW_OPTIONS[currentIndex()].icon;
+  const triggerLabel = () => `${t('home.switchView')} · ${currentLabel()}`;
 
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      class="h-9 w-9 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-      title={t('home.switchView') + ' · ' + currentLabel() + ' -> ' + nextLabel()}
-      aria-label={t('home.switchView') + ' · ' + currentLabel() + ' -> ' + nextLabel()}
-      onClick={() => applyModeChange(nextMode())}
-    >
-      <Dynamic component={currentIcon()} class="h-4 w-4" />
-      <span class="sr-only">{t('home.switchView') + ' · ' + currentLabel() + ' -> ' + nextLabel()}</span>
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-9 gap-1.5 rounded-md px-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+          title={triggerLabel()}
+          aria-label={triggerLabel()}
+          aria-haspopup="menu"
+        >
+          <Dynamic component={currentIcon()} class="h-4 w-4" />
+          <span class="hidden md:inline text-xs font-medium text-foreground">{currentLabel()}</span>
+          <ChevronDown class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" class="w-44">
+        <DropdownMenuLabel>{t('home.viewMode')}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <For each={VIEW_OPTIONS}>
+          {(option) => (
+            <DropdownMenuItem
+              role="menuitemradio"
+              tabIndex={0}
+              aria-checked={viewMode() === option.value ? 'true' : 'false'}
+              class="gap-2"
+              onClick={() => applyModeChange(option.value)}
+              onKeyDown={(event: KeyboardEvent) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                (event.currentTarget as HTMLElement).click();
+              }}
+            >
+              <Dynamic component={option.icon} class="h-4 w-4 shrink-0" />
+              <span class="flex-1">{t(option.labelKey)}</span>
+              {viewMode() === option.value ? <Check class="h-4 w-4 shrink-0" /> : null}
+            </DropdownMenuItem>
+          )}
+        </For>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

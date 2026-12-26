@@ -26,6 +26,8 @@ export function useReaderKeyboardNavigation({
   readingMode,
   onPrevPage,
   onNextPage,
+  onGoFirstPage,
+  onGoLastPage,
   onToggleFullscreen,
   onZoomIn,
   onZoomOut,
@@ -35,6 +37,8 @@ export function useReaderKeyboardNavigation({
   readingMode: MaybeAccessor<ReadingMode>;
   onPrevPage: () => void;
   onNextPage: () => void;
+  onGoFirstPage?: () => void;
+  onGoLastPage?: () => void;
   onToggleFullscreen?: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
@@ -149,10 +153,16 @@ export function useReaderKeyboardNavigation({
         goNext();
         break;
       case 'Home':
-        goPrev();
+        if (onGoFirstPage) {
+          e.preventDefault();
+          onGoFirstPage();
+        }
         break;
       case 'End':
-        goNext();
+        if (onGoLastPage) {
+          e.preventDefault();
+          onGoLastPage();
+        }
         break;
     }
   };

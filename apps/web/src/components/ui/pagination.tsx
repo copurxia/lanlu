@@ -66,6 +66,8 @@ export function Pagination(props: PaginationProps) {
         size="sm"
         onClick={() => props.onPageChange(props.currentPage - 1)}
         disabled={props.currentPage === 0}
+        aria-label={t('common.previous')}
+        title={t('common.previous')}
       >
         <ChevronLeft class="w-4 h-4" />
       </Button>
@@ -114,6 +116,8 @@ export function Pagination(props: PaginationProps) {
         size="sm"
         onClick={() => props.onPageChange(props.currentPage + 1)}
         disabled={props.currentPage === props.totalPages - 1}
+        aria-label={t('common.next')}
+        title={t('common.next')}
       >
         <ChevronRight class="w-4 h-4" />
       </Button>

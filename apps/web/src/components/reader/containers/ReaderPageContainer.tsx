@@ -712,13 +712,14 @@ function ReaderContent() {
 
   const resolveNextArchiveCandidate = async (
     archiveId: string,
-    excludedIds?: Set<string>
+    excludedIds?: Set<string>,
+    options?: { skipTankoubonLookup?: boolean }
   ): Promise<EndPageNextArchive | null> => {
     const currentLanguage = language();
     const isExcluded = (candidateId: string) =>
       candidateId === archiveId || Boolean(excludedIds?.has(candidateId));
 
-    try {
+    if (!options?.skipTankoubonLookup) try {
       const tanks = await TankoubonService.getTankoubonsForArchive(archiveId);
       if (tanks && tanks.length > 0) {
         const chosen = [...tanks].sort((a, b) => {
@@ -787,7 +788,8 @@ function ReaderContent() {
 
   const resolveNextArchiveCandidateCached = async (
     archiveId: string,
-    excludedIds?: Set<string>
+    excludedIds?: Set<string>,
+    options?: { skipTankoubonLookup?: boolean }
   ): Promise<EndPageNextArchive | null> => {
     const isCandidateExcluded = (candidate: EndPageNextArchive | null) =>
       !candidate?.id ||
@@ -807,7 +809,7 @@ function ReaderContent() {
       }
     }
 
-    const request = resolveNextArchiveCandidate(archiveId, excludedIds)
+    const request = resolveNextArchiveCandidate(archiveId, excludedIds, options)
       .then((result) => {
         if (result?.id && result.id !== archiveId) {
           session.nextArchiveCandidateCacheRef.current.set(archiveId, result);
@@ -850,7 +852,8 @@ function ReaderContent() {
 
           const relatedNext = await resolveNextArchiveCandidateCached(
             sourceId,
-            new Set([sourceId])
+            new Set([sourceId]),
+            { skipTankoubonLookup: true }
           );
           if (cancelled) return;
           setResolvedNextArchive(
@@ -2171,6 +2174,24 @@ function ReaderContent() {
     }
   };
 
+  const handleGoFirstPage = () => {
+    clearPendingWebtoonScroll();
+    setCurrentPage(0);
+    resetTransform();
+  };
+
+  const handleGoLastPage = () => {
+    clearPendingWebtoonScroll();
+    const stream = streamPages();
+    let lastPageIndex = stream.length - 1;
+    while (lastPageIndex > 0 && stream[lastPageIndex]?.type === 'virtual-end') {
+      lastPageIndex -= 1;
+    }
+    if (lastPageIndex < 0) return;
+    setCurrentPage(lastPageIndex);
+    resetTransform();
+  };
+
   const interactionHandlers = useReaderInteractionHandlers({
     readerAreaRef,
     readingMode,
@@ -2259,6 +2280,8 @@ function ReaderContent() {
     readingMode,
     onPrevPage: handlePrevPage,
     onNextPage: handleNextPage,
+    onGoFirstPage: handleGoFirstPage,
+    onGoLastPage: handleGoLastPage,
     onToggleFullscreen: toggleFullscreen,
     onZoomIn: handleZoomIn,
     onZoomOut: handleZoomOut,

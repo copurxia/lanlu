@@ -26,6 +26,8 @@ export class TagService {
    * @param arcid 可选：档案ID，只返回该档案相关的翻译
    * @param tankoubon_id 可选：合集ID，只返回该合集相关的翻译（合集自身标签 + 所有归档标签）
    */
+  private static readonly translationsInFlight = new Map<string, Promise<Record<string, string>>>();
+
   static async getTranslations(lang: string, arcid?: string, tankoubon_id?: string): Promise<Record<string, string>> {
     const params: { lang: string; arcid?: string; tankoubon_id?: string } = { lang };
     if (arcid) {
@@ -34,9 +36,23 @@ export class TagService {
     if (tankoubon_id) {
       params.tankoubon_id = tankoubon_id;
     }
-    const resp = await apiClient.get('/api/tags/translations', { params });
-    const data = resp.data?.data;
-    return (data?.map ?? {}) as Record<string, string>;
+    const key = JSON.stringify(params);
+    const pending = TagService.translationsInFlight.get(key);
+    if (pending) return pending;
+
+    const request = apiClient
+      .get('/api/tags/translations', { params })
+      .then((resp) => {
+        const data = resp.data?.data;
+        return (data?.map ?? {}) as Record<string, string>;
+      })
+      .finally(() => {
+        if (TagService.translationsInFlight.get(key) === request) {
+          TagService.translationsInFlight.delete(key);
+        }
+      });
+    TagService.translationsInFlight.set(key, request);
+    return request;
   }
 
   /**

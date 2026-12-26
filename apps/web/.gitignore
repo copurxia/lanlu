@@ -8,6 +8,8 @@
 # testing
 /coverage
 /test-results
+/playwright-report
+/e2e/.runtime
 
 # build output
 /out/

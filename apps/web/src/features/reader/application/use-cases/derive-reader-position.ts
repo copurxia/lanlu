@@ -89,9 +89,17 @@ export function deriveReaderPosition({
     isCurrentHtmlPage ||
     (isCollectionEndPage && activeSegmentLastRealPage >= 0 && pages[activeSegmentLastRealPage]?.type === 'html');
   const isHtmlSpreadView = readingMode !== 'webtoon' && doublePageMode && isCurrentHtmlPage;
-  const totalPages = streamPages.length;
-  const sliderCurrentPage = seamlessEnabled ? activeLocalPage : currentPage;
-  const sliderTotalPages = seamlessEnabled && activeSegment ? activeSegment.count : totalPages;
+  // The stream includes synthetic "virtual-end" pages (collection end screen).
+  // They are navigable targets but should not be counted as reader pages in the
+  // page indicator/slider.
+  const realPageCount = streamPages.reduce(
+    (count, item) => count + (isVirtualEndReaderItem(item) ? 0 : 1),
+    0
+  );
+  const sliderTotalPages = seamlessEnabled && activeSegment ? activeSegment.count : realPageCount;
+  const sliderCurrentPage = seamlessEnabled
+    ? activeLocalPage
+    : Math.min(currentPage, Math.max(0, sliderTotalPages - 1));
 
   return {
     currentStreamItem,

@@ -89,9 +89,35 @@ export class SourcePluginService {
   private static readonly BROWSE_CACHE_TTL_MS = 10 * 60_000;
   private static readonly FILTERS_CACHE_TTL_MS = 30 * 60_000;
 
+  private static readonly SOURCE_PLUGINS_CACHE_TTL_MS = 2_000;
+  private static listSourcePluginsInFlight: Promise<SourcePluginSummary[]> | null = null;
+  private static listSourcePluginsCache: { data: SourcePluginSummary[]; expiresAt: number } | null = null;
+
   static async listSourcePlugins(): Promise<SourcePluginSummary[]> {
-    const response = await apiClient.get('/api/admin/source-plugins');
-    return Array.isArray(response.data) ? response.data : [];
+    if (this.listSourcePluginsInFlight) return this.listSourcePluginsInFlight;
+
+    const now = Date.now();
+    if (this.listSourcePluginsCache && this.listSourcePluginsCache.expiresAt > now) {
+      return this.listSourcePluginsCache.data;
+    }
+
+    const request = apiClient
+      .get('/api/admin/source-plugins')
+      .then((response) => {
+        const data = Array.isArray(response.data) ? response.data : [];
+        this.listSourcePluginsCache = {
+          data,
+          expiresAt: Date.now() + this.SOURCE_PLUGINS_CACHE_TTL_MS,
+        };
+        return data;
+      })
+      .finally(() => {
+        if (this.listSourcePluginsInFlight === request) {
+          this.listSourcePluginsInFlight = null;
+        }
+      });
+    this.listSourcePluginsInFlight = request;
+    return request;
   }
 
   static async home(

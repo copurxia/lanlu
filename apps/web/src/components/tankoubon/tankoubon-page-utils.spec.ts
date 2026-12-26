@@ -207,4 +207,23 @@ describe('member payload helpers', () => {
     expect(payload.children).toEqual([]);
     expect(payload.assets).toBeDefined();
   });
+
+  it('keeps omitted member fields absent instead of sending empty overrides', () => {
+    const payload = buildTankoubonMemberPayload({
+      entity_id: 'arc1',
+      entity_type: 'archive',
+      volume_no: 1,
+      order_index: 1,
+    });
+    expect('title' in payload).toBe(false);
+    expect('description' in payload).toBe(false);
+    expect('tags' in payload).toBe(false);
+    expect('assets' in payload).toBe(false);
+    expect(payload).toMatchObject({
+      entity_id: 'arc1',
+      entity_type: 'archive',
+      volume_no: 1,
+      order_index: 1,
+    });
+  });
 });

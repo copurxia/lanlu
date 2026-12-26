@@ -98,14 +98,14 @@ export function AddToTankoubonDialog(props: AddToTankoubonDialogProps) {
       if (result.success) {
         handleOpenChange(false);
         props.onAdded?.();
-        showSuccess('成功添加到合集');
+        showSuccess(t('tankoubon.addSuccess'));
       } else {
-        console.error('添加失败:', result.error);
-        showError(`添加失败: ${result.error || '未知错误'}`);
+        console.error('add to tankoubon failed:', result.error);
+        showError(t('tankoubon.addFailed', { error: result.error || t('tankoubon.unknownError') }));
       }
     } catch (error) {
       console.error('Failed to add archive to tankoubon:', error);
-      showError('添加失败: 网络错误或服务器异常');
+      showError(t('tankoubon.addFailedNetwork'));
     } finally {
       setAdding(null);
     }
@@ -128,15 +128,15 @@ export function AddToTankoubonDialog(props: AddToTankoubonDialogProps) {
           setShowCreateForm(false);
           handleOpenChange(false);
           props.onAdded?.();
-          showSuccess('成功创建合集并添加');
+          showSuccess(t('tankoubon.createAndAddSuccess'));
         } else {
-          console.error('添加失败:', addResult.error);
-          showError(`添加失败: ${addResult.error || '未知错误'}`);
+          console.error('add to tankoubon failed:', addResult.error);
+          showError(t('tankoubon.addFailed', { error: addResult.error || t('tankoubon.unknownError') }));
         }
       }
     } catch (error) {
       console.error('Failed to create tankoubon:', error);
-      showError('创建失败: 网络错误或服务器异常');
+      showError(t('tankoubon.createFailedNetwork'));
     } finally {
       setCreating(false);
     }
@@ -149,10 +149,10 @@ export function AddToTankoubonDialog(props: AddToTankoubonDialogProps) {
     // Get tankoubon name for confirmation message
     const tankoubonName = tankoubons().find(t => t.tankoubon_id === tankoubonId)?.title || '';
     const confirmed = await confirm({
-      title: '确认移除',
-      description: `确定要从合集"${tankoubonName}"中移除当前档案吗？`,
-      confirmText: '移除',
-      cancelText: '取消',
+      title: t('tankoubon.removeConfirmTitle'),
+      description: t('tankoubon.removeConfirmDescription', { name: tankoubonName }),
+      confirmText: t('common.remove'),
+      cancelText: t('common.cancel'),
       variant: 'destructive',
     });
 
@@ -164,10 +164,10 @@ export function AddToTankoubonDialog(props: AddToTankoubonDialogProps) {
 
       // 刷新合集列表以更新UI
       await fetchTankoubons();
-      showSuccess('成功从合集中移除');
+      showSuccess(t('tankoubon.removedSuccess'));
     } catch (error) {
       console.error('Failed to remove archive from tankoubon:', error);
-      showError('移除失败: 网络错误或服务器异常');
+      showError(t('tankoubon.removeFailedNetwork'));
     } finally {
       setRemoving(null);
     }
