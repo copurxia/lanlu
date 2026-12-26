@@ -94,6 +94,8 @@ test('合集末页自动跳转下一话后页码与进度保持一致', async ({
   await page.goto(`/reader?id=${archived.id}&tankoubon=${tankoubon.id}&page=${archived.pageCount}`);
   await expect(page.getByAltText(`页面 ${archived.pageCount}`).first()).toBeVisible();
   await expect(page.getByText(`${archived.pageCount}/${archived.pageCount}`).first()).toBeVisible();
+  await page.waitForTimeout(800);
+  progressRequests.length = 0;
 
   await page.keyboard.press('ArrowRight');
   // Collection end page should not add a phantom page to the page count.
@@ -107,9 +109,21 @@ test('合集末页自动跳转下一话后页码与进度保持一致', async ({
   await expect(page.getByText(`第 1 页，共 ${next.pageCount} 页`).first()).toBeVisible();
 
   await page.waitForTimeout(800);
-  const nextWrites = progressRequests.filter((url) => url.includes(next.id));
-  expect(nextWrites.length).toBeLessThanOrEqual(1);
-  for (const write of nextWrites) {
+  // 切换后不能再向旧归档写入进度，也不能向新归档写入多余进度。
+  expect(progressRequests.filter((url) => url.includes(archived.id))).toHaveLength(0);
+  expect(progressRequests.length).toBeLessThanOrEqual(1);
+  for (const write of progressRequests) {
     expect(write).toMatch(new RegExp(`/${next.id}/progress/1$`));
   }
+});
+
+test('阅读器在缺少ID或归档不存在时展示可返回的错误态', async ({ page }) => {
+  await page.goto('/reader');
+  await expect(page.getByText('缺少归档ID参数').first()).toBeVisible();
+
+  await page.goto('/reader?id=missing-archive-id');
+  await expect(page.getByText('获取归档页面失败').first()).toBeVisible({ timeout: 10_000 });
+  const back = page.getByRole('link', { name: '返回详情页' }).first();
+  await expect(back).toBeVisible();
+  await expect(back).toHaveAttribute('href', '/archive?id=missing-archive-id');
 });

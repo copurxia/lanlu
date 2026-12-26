@@ -9,8 +9,20 @@ test('首页视图菜单可直接选择全部视图并持久化', async ({ page 
   const viewButton = () => page.getByRole('button', { name: /^切换视图 · / }).first();
   await expect(viewButton()).toHaveAttribute('aria-label', '切换视图 · 分类横向');
 
+  await page.waitForLoadState('networkidle');
+  const searchRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/search')) searchRequests.push(request.url());
+  });
+
   await viewButton().click();
   const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(viewButton()).toHaveAttribute('aria-label', '切换视图 · 分类横向');
+
+  await viewButton().click();
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: '分类横向', exact: true })).toHaveAttribute(
     'aria-checked',
@@ -42,6 +54,29 @@ test('首页视图菜单可直接选择全部视图并持久化', async ({ page 
     await expect(viewButton()).toHaveAttribute('aria-label', `切换视图 · ${item.label}`);
     expect(await page.evaluate(() => localStorage.getItem('home_view_mode'))).toBe(item.mode);
   }
+
+  // 菜单项可通过键盘激活。
+  await viewButton().click();
+  const listOption = page
+    .getByRole('menu')
+    .getByRole('menuitemradio', { name: '列表', exact: true });
+  await listOption.focus();
+  await expect(listOption).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(viewButton()).toHaveAttribute('aria-label', '切换视图 · 列表');
+  expect(await page.evaluate(() => localStorage.getItem('home_view_mode'))).toBe('list');
+
+  await viewButton().click();
+  await page.getByRole('menu').getByRole('menuitemradio', { name: '瀑布流', exact: true }).click();
+  await expect(viewButton()).toHaveAttribute('aria-label', '切换视图 · 瀑布流');
+
+  // 首次进入信息流视图时拉取一次；后续纯视图切换复用已加载数据，
+  // 不重复请求信息流或分类行聚合接口。
+  const feedRequests = searchRequests.filter((url) => url.includes('pageSize=20'));
+  const categoryRowRequests = searchRequests.filter((url) => url.includes('aggregate_by=category'));
+  expect(feedRequests).toHaveLength(1);
+  expect(categoryRowRequests).toHaveLength(0);
 
   await page.reload();
   await expect(viewButton()).toHaveAttribute('aria-label', '切换视图 · 瀑布流');

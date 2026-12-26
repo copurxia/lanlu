@@ -95,9 +95,15 @@ export function HomeViewMenu() {
           {(option) => (
             <DropdownMenuItem
               role="menuitemradio"
+              tabIndex={0}
               aria-checked={viewMode() === option.value ? 'true' : 'false'}
               class="gap-2"
               onClick={() => applyModeChange(option.value)}
+              onKeyDown={(event: KeyboardEvent) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                (event.currentTarget as HTMLElement).click();
+              }}
             >
               <Dynamic component={option.icon} class="h-4 w-4 shrink-0" />
               <span class="flex-1">{t(option.labelKey)}</span>

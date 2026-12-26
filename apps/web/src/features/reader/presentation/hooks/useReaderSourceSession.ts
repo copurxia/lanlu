@@ -134,10 +134,11 @@ export function useReaderSourceSession({
     const currentSegments = segments();
 
     if (!queryId) {
-      setSourceArchiveId(null);
-      setPages(() => []);
-      setSegments(() => []);
-      setError(null);
+      // Guard writes to avoid re-triggering this tracked effect in a loop
+      // (always assigning fresh [] arrays would spin forever on /reader).
+      if (currentSourceId !== null) setSourceArchiveId(null);
+      if (currentSegments.length > 0) setSegments(() => []);
+      setPages((prev) => (prev.length === 0 ? prev : []));
       setLoading(false);
       return;
     }

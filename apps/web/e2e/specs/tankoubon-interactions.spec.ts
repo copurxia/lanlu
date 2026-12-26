@@ -231,6 +231,59 @@ test('合集成员编辑采用单层弹窗并在取消或保存后返回合集�
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('添加档案对话框会过滤已有成员并支持取消', async ({ page }) => {
+  const { tankoubon, archives } = readState();
+  await page.goto('/tankoubon?id=' + tankoubon.id);
+  await expect(page.getByText(tankoubon.name).first()).toBeVisible();
+
+  await page.getByRole('button', { name: '添加档案', exact: true }).first().click();
+  const dialog = page.getByRole('dialog').filter({ hasText: '添加档案' }).first();
+  await expect(dialog).toBeVisible();
+  await dialog.getByPlaceholder('搜索档案...').fill(archives.moonlight.title);
+  await dialog.getByRole('button', { name: '搜索', exact: true }).click();
+  await expect(dialog.getByText('未找到匹配的档案').first()).toBeVisible();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('合集批量移出选中成员后档案本身仍保留', async ({ page }) => {
+  const { tankoubon, archives, baseURL } = readState();
+  const archive = archives.hiddenGarden;
+
+  if (!(await archiveIsInTankoubon(page, baseURL, archive.id, tankoubon.id))) {
+    const add = await page.request.put(`${baseURL}/api/tankoubons/${tankoubon.id}/${archive.id}`);
+    expect(add.ok()).toBeTruthy();
+  }
+
+  await page.goto('/tankoubon?id=' + tankoubon.id);
+  await expect(page.getByText(tankoubon.name).first()).toBeVisible();
+  await page.getByPlaceholder('在此合集中筛选...').fill('Hidden_Garden');
+  await expect(page.getByText(archive.title, { exact: true }).first()).toBeVisible();
+
+  await page.getByRole('button', { name: '选择', exact: true }).first().click({ force: true });
+  await page.getByRole('button', { name: '移出合集', exact: true }).click();
+  const confirm = page.getByRole('dialog').filter({ hasText: '从合集中移除已选档案' }).first();
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByText(/已选 1 个档案/)).toBeVisible();
+  await confirm.getByRole('button', { name: '移除', exact: true }).click();
+
+  await expect
+    .poll(() => archiveIsInTankoubon(page, baseURL, archive.id, tankoubon.id))
+    .toBe(false);
+  await expect(page.getByText('已从合集中移除 1 个档案').first()).toBeVisible();
+
+  const search = await page.request.get(
+    `${baseURL}/api/search?page=1&pageSize=50&filter=${encodeURIComponent(archive.title)}`,
+  );
+  expect(search.ok()).toBeTruthy();
+  const payload = await search.json();
+  expect(
+    (Array.isArray(payload?.data) ? payload.data : []).some(
+      (item: any) => String(item?.arcid || item?.id || '') === archive.id,
+    ),
+  ).toBe(true);
+});
+
 test('合集批量操作明确区分移出合集与删除档案', async ({ page }) => {
   const { tankoubon } = readState();
   await page.goto('/tankoubon?id=' + tankoubon.id);
@@ -267,7 +320,14 @@ test('合集可通过确认对话框删除', async ({ page }) => {
   await expect(page.getByText(title).first()).toBeVisible();
   await page.locator('button[title="删除"]').first().click();
 
-  const confirm = page.getByRole('dialog').filter({ hasText: '删除合集' }).first();
+  let confirm = page.getByRole('dialog').filter({ hasText: '删除合集' }).first();
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText(title).first()).toBeVisible();
+
+  await page.locator('button[title="删除"]').first().click();
+  confirm = page.getByRole('dialog').filter({ hasText: '删除合集' }).first();
   await expect(confirm).toBeVisible();
   await confirm.getByRole('button', { name: '删除', exact: true }).click();
 

@@ -115,6 +115,46 @@ test('阅读器设置面板可切换开关并用按钮或键盘缩放', async ({
   await closeSettings(sheet);
 });
 
+test('阅读器开关设置刷新后保持并可恢复', async ({ page }) => {
+  const { archives } = readState();
+  const archive = archives.moonlight;
+
+  await page.goto('/reader?id=' + archive.id + '&page=1');
+  await expect(page.getByAltText('页面 1').first()).toBeVisible();
+
+  const openSettings = async () => {
+    await page.getByRole('button', { name: '设置', exact: true }).first().click();
+    const sheet = page.getByRole('dialog').first();
+    await expect(sheet).toBeVisible();
+    return sheet;
+  };
+  const closeSettings = async (sheet: import('@playwright/test').Locator) => {
+    await sheet.getByRole('button', { name: '关闭', exact: true }).last().click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+
+  let sheet = await openSettings();
+  const autoHide = sheet.getByRole('button', { name: '自动隐藏', exact: true });
+  await expect(autoHide).toHaveAttribute('aria-pressed', 'false');
+  await autoHide.click();
+  await expect(autoHide).toHaveAttribute('aria-pressed', 'true');
+  await closeSettings(sheet);
+
+  await page.reload();
+  await expect(page.getByAltText('页面 1').first()).toBeVisible();
+  sheet = await openSettings();
+  await expect(sheet.getByRole('button', { name: '自动隐藏', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await sheet.getByRole('button', { name: '自动隐藏', exact: true }).click();
+  await expect(sheet.getByRole('button', { name: '自动隐藏', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await closeSettings(sheet);
+});
+
 test('阅读器内可收藏当前档案并同步服务端状态', async ({ page }) => {
   const { archives, baseURL } = readState();
   const archive = archives.hiddenGarden;

@@ -234,9 +234,27 @@ test('归档详情可通过确认流程删除临时上传档案', async ({ page 
   await expect(deleteButton).toBeVisible();
   await deleteButton.click();
 
-  const confirmDialog = page.getByRole('dialog').filter({ hasText: '确认删除' }).first();
+  let confirmDialog = page.getByRole('dialog').filter({ hasText: '确认删除' }).first();
   await expect(confirmDialog).toBeVisible();
   await expect(confirmDialog.getByText('确认删除', { exact: true }).first()).toBeVisible();
+
+  // 取消删除不应移除档案。
+  await confirmDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirmDialog).toHaveCount(0);
+  const stillThere = await page.request.get(
+    baseURL + '/api/search?page=1&pageSize=50&filter=Delete_Me_Comic',
+  );
+  expect(stillThere.ok()).toBeTruthy();
+  const stillPayload = await stillThere.json();
+  expect(
+    (Array.isArray(stillPayload?.data) ? stillPayload.data : []).some(
+      (item: any) => String(item?.arcid || item?.id || '') === archiveId,
+    ),
+  ).toBe(true);
+
+  await page.getByRole('button', { name: '删除', exact: true }).first().click();
+  confirmDialog = page.getByRole('dialog').filter({ hasText: '确认删除' }).first();
+  await expect(confirmDialog).toBeVisible();
   await confirmDialog.getByRole('button', { name: '删除', exact: true }).click();
 
   await expect.poll(() => new URL(page.url()).pathname).toBe('/');

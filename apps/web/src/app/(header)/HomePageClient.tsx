@@ -204,6 +204,8 @@ function HomePageContent() {
     language: language(),
   }));
   const debouncedFetchInput = fetchInput;
+  const buildFeedFetchKey = (input: HomeFetchInput) => JSON.stringify(input);
+  let lastFeedFetchKey: string | null = null;
 
   const isSearchMode = createMemo(() => Boolean(searchQuery()));
   const isHomeLanding = createMemo(() => !isSearchMode() && categoryId() === 'all');
@@ -272,6 +274,7 @@ function HomePageContent() {
       setTotalPages(Math.ceil(totalRecordsAdjusted / pageSize));
     } catch (error) {
       if (isAbortLikeError(error)) return;
+      lastFeedFetchKey = null;
       logger.apiError('fetch archives', error);
     } finally {
       if (requestId === archivesRequestId) {
@@ -384,14 +387,30 @@ function HomePageContent() {
 
       if (previousSurface !== nextSurface) {
         if (nextSurface === 'home-category-rows') {
-          archivesAbortController?.abort();
-          setArchives([]);
+          if (loading()) {
+            archivesAbortController?.abort();
+            setArchives([]);
+            lastFeedFetchKey = null;
+          }
           setCurrentPage(0);
           setLoading(false);
         } else {
-          setLoading(true);
-          setArchives([]);
-          setCurrentPage(nextSurface === 'archive-feed-paged' && normalized === 'list' ? urlPage() : 0);
+          const nextPage = nextSurface === 'archive-feed-paged' && normalized === 'list' ? urlPage() : 0;
+          const canReuseFirstPage =
+            currentPage() === 0 &&
+            nextPage === 0 &&
+            archives().length > 0 &&
+            lastFeedFetchKey === buildFeedFetchKey(fetchInput());
+          if (canReuseFirstPage) {
+            // Switching between feed layouts reuses the loaded first page;
+            // no need to clear data or issue another identical request.
+            setLoading(false);
+          } else {
+            setLoading(true);
+            setArchives([]);
+            setCurrentPage(nextPage);
+            lastFeedFetchKey = null;
+          }
         }
       }
 
@@ -407,13 +426,18 @@ function HomePageContent() {
   onSettled(() => {
     const handleSourceLibraryChanged = () => {
       setCategoryRowsRefreshKey((prev) => prev + 1);
+      if (!showArchiveFeed()) {
+        lastFeedFetchKey = null;
+        return;
+      }
       if (
-        showArchiveFeed() &&
         !searchQuery() &&
         categoryId() !== 'all' &&
         currentPage() === 0
       ) {
-        void fetchArchives({ ...fetchInput(), page: 0 }, { append: false });
+        const nextInput = { ...fetchInput(), page: 0 };
+        lastFeedFetchKey = buildFeedFetchKey(nextInput);
+        void fetchArchives(nextInput, { append: false });
       }
     };
     appEvents.on(AppEvents.SOURCE_LIBRARY_CHANGED, handleSourceLibraryChanged);
@@ -503,11 +527,13 @@ function HomePageContent() {
     const initialized = isInitialized();
     const showFeed = showArchiveFeed();
     const continuous = isContinuousFeed();
-    if (typeof window !== 'undefined' && initialized && showFeed) {
-      fetchArchives(input, {
-        append: continuous && input.page > 0,
-      });
-    }
+    if (typeof window === 'undefined' || !initialized || !showFeed) return;
+    const key = buildFeedFetchKey(input);
+    if (key === lastFeedFetchKey) return;
+    lastFeedFetchKey = key;
+    fetchArchives(input, {
+      append: continuous && input.page > 0,
+    });
   });
 
   createTrackedEffect(() => {
@@ -547,12 +573,17 @@ function HomePageContent() {
         setArchives([]);
         setCurrentPage(0);
         if (input.page === 0) {
-          fetchArchives({ ...input, page: 0 }, { append: false });
+          const nextInput = { ...input, page: 0 };
+          lastFeedFetchKey = buildFeedFetchKey(nextInput);
+          fetchArchives(nextInput, { append: false });
         }
       } else {
+        lastFeedFetchKey = buildFeedFetchKey(input);
         fetchArchives(input, { append: false });
       }
     } else {
+      lastFeedFetchKey = null;
+      setArchives([]);
       setCategoryRowsRefreshKey((prev) => prev + 1);
     }
     if (!searchQuery() && homeViewMode() === 'category-rows') fetchRandomArchives({ force: true });
@@ -606,6 +637,7 @@ function HomePageContent() {
     const handleCategoriesChanged = () => {
       clearHomeRandomRecommendationsCache();
       lastRandomKey = null;
+      lastFeedFetchKey = null;
       void loadCategories();
       setCategoryRowsRefreshKey((prev) => prev + 1);
       if (!searchQuery() && homeViewMode() === 'category-rows') {
@@ -656,6 +688,7 @@ function HomePageContent() {
   });
 
   // Category rows
+  let lastCategoryRowsKey: string | null = null;
   createTrackedEffect(() => {
     if (!showCategoryRowsView()) {
       setCategoryRowsLoading(false);
@@ -669,10 +702,9 @@ function HomePageContent() {
     if (activeCategories.length === 0) {
       setCategoryRows({});
       setCategoryRowsLoading(false);
+      lastCategoryRowsKey = null;
       return;
     }
-    const requestId = (categoryRowsRequestId += 1);
-    let cancelled = false;
     const rowSize = categoryRowSize();
     const sortByValue = sortBy();
     const sortOrderValue = sortOrder();
@@ -683,7 +715,31 @@ function HomePageContent() {
     const favoriteonlyValue = favoriteonly();
     const dateFromValue = dateFrom();
     const dateToValue = dateTo();
-    void categoryRowsRefreshKey();
+    const refreshKey = categoryRowsRefreshKey();
+    const categoryIds = activeCategories.map((c) => String(c.id || '').trim()).filter(Boolean);
+    const rowsKey = JSON.stringify({
+      categoryIds,
+      rowSize,
+      sortByValue,
+      sortOrderValue,
+      groupByTanksValue,
+      langValue,
+      newonlyValue,
+      untaggedonlyValue,
+      favoriteonlyValue,
+      dateFromValue,
+      dateToValue,
+      refreshKey,
+    });
+    if (rowsKey === lastCategoryRowsKey) {
+      setCategoryRowsLoading(false);
+      return;
+    }
+    lastCategoryRowsKey = rowsKey;
+
+    const requestId = (categoryRowsRequestId += 1);
+    let cancelled = false;
+    let completed = false;
 
     const loadCategoryRows = async () => {
       setCategoryRowsLoading(true);
@@ -733,13 +789,22 @@ function HomePageContent() {
         }
       } catch (error) {
         logger.apiError('fetch category rows aggregate', error);
+        if (!cancelled && requestId === categoryRowsRequestId) {
+          lastCategoryRowsKey = null;
+        }
       }
       if (cancelled || requestId !== categoryRowsRequestId) return;
       setCategoryRows(rowData);
       setCategoryRowsLoading(false);
+      completed = true;
     };
     loadCategoryRows();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (!completed && requestId === categoryRowsRequestId) {
+        lastCategoryRowsKey = null;
+      }
+    };
   });
 
   const buildCategoryUrl = (nextCategoryId: string) => {

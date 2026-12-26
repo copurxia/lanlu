@@ -87,6 +87,8 @@ test('上传抽屉可切换到在线下载标签页并校验链接输入', async
 
   const addButton = drawer.getByRole('button', { name: '添加下载任务' });
   await expect(addButton).toBeDisabled();
+  await drawer.locator('#url-input').fill('   \n\t  ');
+  await expect(addButton).toBeDisabled();
   await drawer.locator('#url-input').fill('https://example.invalid/demo.cbz');
   await expect(addButton).toBeEnabled();
 

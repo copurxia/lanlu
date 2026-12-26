@@ -17,6 +17,9 @@ test('主题切换会更新根元素类', async ({ page }) => {
   await expect(toggle).toBeVisible();
   await toggle.click();
   await expect.poll(async () => await html.getAttribute('class')).not.toBe(before);
+  const afterToggle = await html.getAttribute('class');
+  await page.reload();
+  await expect.poll(async () => await html.getAttribute('class')).toBe(afterToggle);
 });
 
 test('分类支持创建、编辑与删除确认流程', async ({ page }) => {
@@ -43,7 +46,15 @@ test('分类支持创建、编辑与删除确认流程', async ({ page }) => {
     .first()
     .locator('xpath=ancestor::div[.//button[@aria-label="删除"]][1]');
   await updatedCard.getByRole('button', { name: '删除' }).click();
-  const confirm = page.getByRole('dialog').last();
+  let confirm = page.getByRole('dialog').last();
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText('E2E Temp Category', { exact: true }).first()).toBeVisible();
+
+  await updatedCard.getByRole('button', { name: '删除' }).click();
+  confirm = page.getByRole('dialog').last();
+  await expect(confirm).toBeVisible();
   await confirm.getByRole('button', { name: '删除', exact: true }).click();
   await expect(page.getByText('E2E Temp Category', { exact: true })).toHaveCount(0);
 });
