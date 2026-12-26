@@ -2,8 +2,8 @@ package cui.dialogs
 
 internal func allocateFileDialogResources(id: Int64, options: FileDialogOptions): FileDialogNativeResources {
     let rawFilters = allocateRawDialogFilters(options.filters.size)
-    let names = Array<CString>(options.filters.size, {_ => nullDialogCString()})
-    let patterns = Array<CString>(options.filters.size, {_ => nullDialogCString()})
+    let names = Array<CString>(options.filters.size, repeat: nullDialogCString())
+    let patterns = Array<CString>(options.filters.size, repeat: nullDialogCString())
     let defaultLocation = optionalDialogCString(options.defaultLocation)
     let idPtr = unsafe { LibC.malloc<Int64>() }
 

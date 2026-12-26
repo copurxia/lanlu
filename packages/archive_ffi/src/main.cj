@@ -219,7 +219,7 @@ public class Archive {
             archive_read_support_filter_all(a)
         }
 
-        let pathPtrs = Array<CString>(archivePaths.size + 1, {_ => CString(CPointer<UInt8>())})
+        let pathPtrs = Array<CString>(archivePaths.size + 1, repeat: CString(CPointer<UInt8>()))
         for (i in 0..archivePaths.size) {
             pathPtrs[i] = unsafe { LibC.mallocCString(archivePaths[i]) }
         }
@@ -424,7 +424,7 @@ public class Archive {
             archive_read_support_filter_all(a)
         }
 
-        let pathPtrs = Array<CString>(archivePaths.size + 1, {_ => CString(CPointer<UInt8>())})
+        let pathPtrs = Array<CString>(archivePaths.size + 1, repeat: CString(CPointer<UInt8>()))
         for (i in 0..archivePaths.size) {
             pathPtrs[i] = unsafe { LibC.mallocCString(archivePaths[i]) }
         }
@@ -582,7 +582,7 @@ public class Archive {
             archive_read_support_filter_all(a)
         }
 
-        let pathPtrs = Array<CString>(archivePaths.size + 1, {_ => CString(CPointer<UInt8>())})
+        let pathPtrs = Array<CString>(archivePaths.size + 1, repeat: CString(CPointer<UInt8>()))
         for (i in 0..archivePaths.size) {
             pathPtrs[i] = unsafe { LibC.mallocCString(archivePaths[i]) }
         }

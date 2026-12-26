@@ -351,12 +351,13 @@ public class PGDatabase {
     static func execParamsText(c: CPointer<Unit>, sql: String, params: Array<PGValue>): PGResult {
         let n = params.size
         let csql = unsafe { LibC.mallocCString(sql) }
-        let cstrs = Array<CString>(n, { i =>
+        let cstrs = Array<CString>(n, repeat: CString(CPointer<UInt8>()))
+        for (i in 0..n) {
             match (params[i]) {
-                case PGNull => CString(CPointer())
-                case _ => unsafe { LibC.mallocCString(pgValueToText(params[i])) }
+                case PGNull => ()
+                case _ => cstrs[i] = unsafe { LibC.mallocCString(pgValueToText(params[i])) }
             }
-        })
+        }
         let rawRes = if (n == 0) {
             unsafe {
                 PQexecParams(c, csql, 0, CPointer<UInt32>(), CPointer<CString>(),

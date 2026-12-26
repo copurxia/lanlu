@@ -117,7 +117,7 @@ public func showMessageBox(options: MessageBoxOptions, window!: ?SdlWindow = Non
     let cMessage = unsafe { LibC.mallocCString(options.message) }
     let rawButtons = unsafe { LibC.malloc<SdlMessageBoxButtonData>(count: options.buttons.size) }
     let rawColorScheme = allocateRawColorScheme(options.colorScheme)
-    let buttonTexts = Array<CString>(options.buttons.size, {_ => nullMessageBoxCString()})
+    let buttonTexts = Array<CString>(options.buttons.size, repeat: nullMessageBoxCString())
     var selectedButton: Int32 = -1
 
     try {

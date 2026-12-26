@@ -96,16 +96,15 @@ class ParamArena {
     func buildParams(): Array<CString> {
         let n = slotOff.size
         if (n == 0) {
-            return Array<CString>(0, { _ => CString(CPointer()) })
+            return Array<CString>()
         }
-        let arr = Array<CString>(n, { i =>
+        let arr = Array<CString>(n, repeat: CString(CPointer<UInt8>()))
+        for (i in 0..n) {
             let off = slotOff[i]
-            if (off < 0) {
-                CString(CPointer())
-            } else {
-                CString(unsafe { buf + off })
+            if (off >= 0) {
+                arr[i] = CString(unsafe { buf + off })
             }
-        })
+        }
         arr
     }
 }

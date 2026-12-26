@@ -89,7 +89,7 @@ public class RestClient {
     }
 
     public func disableX509Verify(): RestClient {
-        _x509Verify = Some(security.X509VerifyOption(enabled: false))
+        _x509Verify = Some(security.X509VerifyOption(enabled: false, requireHttps: true, expectedServerName: "", pinnedSha256: [], hook: None))
         this
     }
 

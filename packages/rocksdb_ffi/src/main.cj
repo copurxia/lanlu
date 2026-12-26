@@ -429,7 +429,7 @@ public class RocksDb {
             return (false, None, "too many RocksDB column families")
         }
 
-        let nativeNames = Array<CString>(columnFamilyNames.size, {_ => CString(CPointer<UInt8>())})
+        let nativeNames = Array<CString>(columnFamilyNames.size, repeat: CString(CPointer<UInt8>()))
         let nativeOptions = Array<CPointer<rocksdb_options_t>>(columnFamilyNames.size, {_ => options})
         let nativeHandles = Array<CPointer<rocksdb_column_family_handle_t>>(columnFamilyNames.size,
             {_ => CPointer<rocksdb_column_family_handle_t>()})
@@ -637,7 +637,7 @@ public class RocksDb {
         }
 
         let nativeKeys = Array<CPointer<UInt8>>(keys.size, {_ => CPointer<UInt8>()})
-        let keyPtrs = Array<CString>(keys.size, {_ => CString(CPointer<UInt8>())})
+        let keyPtrs = Array<CString>(keys.size, repeat: CString(CPointer<UInt8>()))
         let keyLens = Array<UIntNative>(keys.size, {_ => UIntNative(0)})
         let valuePtrs = Array<CPointer<UInt8>>(keys.size, {_ => CPointer<UInt8>()})
         let valueLens = Array<UIntNative>(keys.size, {_ => UIntNative(0)})
@@ -2380,7 +2380,7 @@ public class RocksDbTxn <: Resource {
             return (true, [], "")
         }
 
-        let keyPtrs = Array<CString>(keys.size, {_ => CString(CPointer<UInt8>())})
+        let keyPtrs = Array<CString>(keys.size, repeat: CString(CPointer<UInt8>()))
         let keyLens = Array<UIntNative>(keys.size, {_ => UIntNative(0)})
         let valuePtrs = Array<CPointer<UInt8>>(keys.size, {_ => CPointer<UInt8>()})
         let valueLens = Array<UIntNative>(keys.size, {_ => UIntNative(0)})
@@ -2891,7 +2891,7 @@ public class OptimisticRocksDb {
             return (true, [], "")
         }
 
-        let keyPtrs = Array<CString>(keys.size, {_ => CString(CPointer<UInt8>())})
+        let keyPtrs = Array<CString>(keys.size, repeat: CString(CPointer<UInt8>()))
         let keyLens = Array<UIntNative>(keys.size, {_ => UIntNative(0)})
         let valuePtrs = Array<CPointer<UInt8>>(keys.size, {_ => CPointer<UInt8>()})
         let valueLens = Array<UIntNative>(keys.size, {_ => UIntNative(0)})
