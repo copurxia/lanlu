@@ -1,6 +1,6 @@
 package lanlu_client_next.app
 
-import cui.{FileDialogRequest, FileDialogResult, PixelReleaser, State, Toaster, ToastKind, clearImageCache,
+import cui.{FileDialogRequest, FileDialogResult, PixelReleaser, State, Toaster, ToastKind, clearImageCache, 
     clearPixelImages, onPixelImageEvicted, pixelUploadPerfReset, pixelUploadPerfStats, stageNativePixelImage}
 import lanlu_client_next.i18n.*
 import lanlu_client_next.img.*
@@ -268,8 +268,6 @@ public class ShelfDerived {
     public let recent: ?SearchItem
 
     public init(visible: ArrayList<SearchItem>, historyCount: Int64, recent: ?SearchItem) {
-
-
         this.visible = visible
         this.historyCount = historyCount
         this.recent = recent
@@ -518,8 +516,8 @@ public class AppModel {
     private let persistSettings: (AppSettings) -> Unit
 
     public init(s: AppSettings, persistSettings!: (AppSettings) -> Unit = {
-_ => ()},
-        offlineCachePrewarm!: ?Future<?OfflineCache> = None) {
+            _ => ()
+        }, offlineCachePrewarm!: ?Future<?OfflineCache> = None) {
         settings = s
         this.offlineCachePrewarm = offlineCachePrewarm
         language = State<String>(resolveLanguage(s.languagePreference))
@@ -1075,16 +1073,19 @@ _ => ()},
             accountScope: offlineAccountScope(p.id, p.username, p.token), onOfflineFallback: {=> offlineNotice.mark()})
         a.setToken(p.token)
         api = a
-        let _ = worker.submit("me", {
-            =>
-                // LANLU_PERF 打点：me RPC 实际执行耗时（区分"RPC 慢"与 API 池排队）。
-                let rpcT0 = MonoTime.now()
-                let d = a.me()
-                if (SubtitlePerf.enabled()) {
-                    SubtitlePerf.sampleUs("me_rpc_us", (MonoTime.now() - rpcT0).toMicroseconds())
-                }
-                d
-        })
+        let _ = worker.submit(
+            "me",
+            {
+                =>
+                    // LANLU_PERF 打点：me RPC 实际执行耗时（区分"RPC 慢"与 API 池排队）。
+                    let rpcT0 = MonoTime.now()
+                    let d = a.me()
+                    if (SubtitlePerf.enabled()) {
+                        SubtitlePerf.sampleUs("me_rpc_us", (MonoTime.now() - rpcT0).toMicroseconds())
+                    }
+                    d
+            }
+        )
     }
 
     public func tryResumeSession(): Unit {
@@ -1259,6 +1260,14 @@ _ => ()},
             imageStates.clear()
         }
         isAdmin.value = false
+        // 会话终止后旧 API 实例（含连接池与 Bearer token）必须丢弃，
+        // 否则全局 401 登出后模型仍持有一个已失效的客户端。
+        match (api) {
+            case Some(a) =>
+                api = None
+                a.close()
+            case None => ()
+        }
         navigate(Page.Login)
     }
 
@@ -1267,8 +1276,10 @@ _ => ()},
     // 查询入口：把索引/开关状态同步进 query（query.filter 例外——它只由搜索按钮写入，
     // 本函数不同步 searchText，否则侧栏/排序的即时应用会把未提交的输入框文本一并提交）。
     public func submitSearch(page: Int64): Unit {
-        let a = api ?? return query.page = page
-        query.sortby = SEARCH_SORT_FIELDS[sortIndex.value]
+        query.page = page
+        let a = api ?? return
+        let sortField = SEARCH_SORT_FIELDS[sortIndex.value]
+        query.sortby = sortField
         query.order = if (orderIndex.value == 0) {
             "asc"
         } else {
@@ -1822,6 +1833,7 @@ _ => ()},
 
     private func startArchiveUpload(item: UploadFileItem, overwrite: Bool): Unit {
         let a = api ?? return item.status = "queued"
+        item.status = "queued"
         item.progress = 0
         item.message = "排队中"
         uploadFiles.value = uploadFiles.value
@@ -2134,7 +2146,9 @@ _ => ()},
             seedQ.lang = lang
             seedQ.groupbyTanks = groupbyTanks
             seedRowFromCache(r, seedQ)
-            let _ = worker.submitBulk("row:random", lang,
+            let _ = worker.submitBulk(
+                "row:random",
+                lang,
                 {
                     =>
                         // LANLU_PERF 打点：行搜索 RPC 实际执行耗时（区分 RPC 慢与 API 池排队）。
@@ -2144,7 +2158,8 @@ _ => ()},
                             SubtitlePerf.sampleUs("row_rpc_us", (MonoTime.now() - rpcT0).toMicroseconds())
                         }
                         sp
-                })
+                }
+            )
         } else {
             // 继续阅读 = 最近阅读倒序（固定）；分类行跟随工具条排序/方向。
             // 浏览模式的所有行（包括上面的随机行）都跟随「合集聚合」开关。
@@ -2165,7 +2180,9 @@ _ => ()},
                 }
             }
             seedRowFromCache(r, q)
-            let _ = worker.submitBulk("row:${r.key}", lang,
+            let _ = worker.submitBulk(
+                "row:${r.key}",
+                lang,
                 {
                     =>
                         // LANLU_PERF 打点：行搜索 RPC 实际执行耗时（区分 RPC 慢与 API 池排队）。
@@ -2175,7 +2192,8 @@ _ => ()},
                             SubtitlePerf.sampleUs("row_rpc_us", (MonoTime.now() - rpcT0).toMicroseconds())
                         }
                         sp
-                })
+                }
+            )
         }
     }
 
@@ -3473,8 +3491,8 @@ _ => ()},
         let synced = searchItemFromMeta(meta)
         let apply = {it: SearchItem => copySearchProjection(it, synced)}
         var found = false
-        for (view in [items.value, relatedItems.value, tankMembers.value, shelfFavorites.value,
-            shelfHistory.value, recentRead.value, recentFav.value]) {
+        for (view in [items.value, relatedItems.value, tankMembers.value, shelfFavorites.value, shelfHistory.value,
+            recentRead.value, recentFav.value]) {
             match (view.updateCachedCopy(meta.arcid, apply)) {
                 case Some(it) =>
                     let _ = view.persist(it)
@@ -3493,8 +3511,8 @@ _ => ()},
         if (!found) {
             // 所有视图热窗均未命中：对规范实体键做一次直查直写，后续任意视图按 rank
             // 重读都会拿到新投影；实体本就不在库中（NotFound）时与旧扫描行为一致地跳过。
-            for (view in [items.value, relatedItems.value, tankMembers.value, shelfFavorites.value,
-                shelfHistory.value, recentRead.value, recentFav.value]) {
+            for (view in [items.value, relatedItems.value, tankMembers.value, shelfFavorites.value, shelfHistory.value,
+                recentRead.value, recentFav.value]) {
                 match (view.loadByArcid(meta.arcid)) {
                     case Some(it) =>
                         copySearchProjection(it, synced)
@@ -4166,7 +4184,12 @@ _ => ()},
     // 用本判定在 palette.cj 的明/暗常量间二选一（settings.theme 由 setTheme 即时更新并触发重绘）。
     public func isLight(): Bool {
         match (getVariable("LANLU_FORCE_THEME")) {
-            case Some(v) => if (v == "light") { return true } else if (v == "dark") { return false }
+            case Some(v) =>
+                if (v == "light") {
+                    return true
+                } else if (v == "dark") {
+                    return false
+                }
             case None => ()
         }
         settings.theme == "light"
@@ -5015,7 +5038,7 @@ _ => ()},
         } else if (name == "set.overview") {
             match (r.payload) {
                 case Some(p) =>
-                    let (stats, trend, read, fav) = (p as (UserStats, ArrayList<TrendPoint>, SearchItemView,
+                    let (stats, trend, read, fav) = (p as (UserStats, ArrayList<TrendPoint>, SearchItemView, 
                         SearchItemView)).getOrThrow()
                     userStats.value = stats
                     userTrend.value = trend
@@ -5155,12 +5178,14 @@ _ => ()},
                                 zero++
                             }
                         }
-                        imgDiag("[img] row=${key} items=${row.items.size} coverIdZero=${zero} first=${row.items[0].coverAssetId}")
+                        imgDiag(
+                            "[img] row=${key} items=${row.items.size} coverIdZero=${zero} first=${row.items[0].coverAssetId}")
                     }
                 }
             }
             browseRows.value = browseRows.value
             onRowTaskFinished() // 本批落盘：补发下一批分类行
+
             // LANLU_PERF 打点：首批浏览行到货（首屏内容可用的近似点，只报一次）。
             if (SubtitlePerf.enabled() && !firstRowsEmitted) {
                 firstRowsEmitted = true
@@ -5250,14 +5275,11 @@ _ => ()},
                                 let view = detailPages.value
                                 view.invalidateRank(rank)
                                 match (offlineCacheFor()) {
-                                    case Some(c) =>
-                                        match (settings.activeProfile()) {
-                                            case Some(p) =>
-                                                let _ = c.updatePage(fnv1a64Hex(p.baseUrl),
-                                                    offlineAccountScope(p.id, p.username, p.token), arcid, rank,
-                                                    edited)
-                                            case None => ()
-                                        }
+                                    case Some(c) => match (settings.activeProfile()) {
+                                        case Some(p) => let _ = c.updatePage(fnv1a64Hex(p.baseUrl),
+                                            offlineAccountScope(p.id, p.username, p.token), arcid, rank, edited)
+                                        case None => ()
+                                    }
                                     case None => ()
                                 }
                             case None => ()
@@ -5600,7 +5622,8 @@ _ => ()},
                                 // 逐图明细仅在 LANLU_PERF_VERBOSE=1 时输出：洪泛期 UI 线程
                                 // 同步 println 本身是 pump 尖刺来源；聚合采样不受影响。
                                 if (SubtitlePerf.verbose()) {
-                                    println("[perf] img ${k} ${img.width}x${img.height} e2e=${e2eUs / 1000}ms dl=${dlUs / 1000}ms dec=${decUs / 1000}ms")
+                                    println(
+                                        "[perf] img ${k} ${img.width}x${img.height} e2e=${e2eUs / 1000}ms dl=${dlUs / 1000}ms dec=${decUs / 1000}ms")
                                 }
                                 if (readerTurnPending.contains(k)) {
                                     readerTurnPending.remove(k)
@@ -6390,7 +6413,9 @@ _ => ()},
 
     // ---- 账户安全 ----
     public func actChangeCredentials(username: String, password: String): Unit {
-        let a = api ?? return if (username.size > 0 && username != settings.username) {
+        let a = api ?? return
+        let changedName = username.size > 0 && username != settings.username
+        if (changedName) {
             pendingCredUsername = username
         }
         let _ = submitAct(
@@ -6500,5 +6525,3 @@ _ => ()},
         navigate(Page.Library)
     }
 }
-
-

@@ -223,7 +223,11 @@ class SearchAutocomplete <: Widget {
     }
 
     private func drawPopup(ctx: UiContext, popup: Rect): Unit {
-        let surface = if (model.isLight()) { ctx.theme.panel } else { ctx.theme.panelRaised }
+        let surface = if (model.isLight()) {
+            ctx.theme.panel
+        } else {
+            ctx.theme.panelRaised
+        }
         ctx.renderer.fillRoundedRect(popup, 9.0, surface)
         ctx.renderer.strokeRoundedRect(popup.inset(0.5), 8.5, Pen(width: 1.0, color: ctx.theme.panelEdge))
         let suggestions = model.autocompleteSuggestions.value
@@ -246,6 +250,17 @@ class SearchAutocomplete <: Widget {
         let row = Rect(popup.x + AUTOCOMPLETE_PAD, popup.y + AUTOCOMPLETE_PAD + Float32(index) * AUTOCOMPLETE_ROW_H,
             popup.w - AUTOCOMPLETE_PAD * 2.0, AUTOCOMPLETE_ROW_H)
         let selected = index == selectedIndex.value || row.contains(ctx.mouseX, ctx.mouseY)
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.MenuItem,
+                row,
+                id: "autocomplete:item:${index}",
+                testId: Some("autocomplete.item.${index}"),
+                label: suggestion.label,
+                selected: selected,
+                actions: [SemanticsAction.Click]
+            )
+        )
         if (selected) {
             ctx.renderer.fillRoundedRect(row, 6.0, ctx.theme.accentSoft)
         }

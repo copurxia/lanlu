@@ -291,6 +291,7 @@ class ReaderDock <: Widget {
                 ctx.renderer.popClip()
             }
         }
+        publishDockSemantics(ctx, dy, a255)
         // 字幕/音量弹出面板（Overlay 浮层，事件优先于树，绘制在最顶层）
         if (st.subtitleOpen || st.subtitleAnim.value > 0.0) {
             let popup = subtitlePopupRect(ctx)
@@ -317,6 +318,158 @@ class ReaderDock <: Widget {
         if (ctx.showFocusRing("reader:dock") && active.equals(LaneId.Book) && bookSeekRect.w > 0.0) {
             drawFocusRing(ctx, bookSeekRect.inset(-4.0), 4.0)
         }
+    }
+
+    // ── 语义发布（可访问性/自动化）：容器、lane tab 与当前展开 body 的热区 ──
+
+    private func laneTestId(lane: LaneId): String {
+        match (lane) {
+            case LaneId.Book => "reader.dock.tab.Book"
+            case LaneId.Audio(p) => "reader.dock.tab.Audio.${p}"
+            case LaneId.Video(p) => "reader.dock.tab.Video.${p}"
+            case LaneId.Html(p) => "reader.dock.tab.Html.${p}"
+        }
+    }
+
+    private func laneLabel(lane: LaneId): String {
+        match (lane) {
+            case LaneId.Book => "书页"
+            case LaneId.Audio(_) => "音频"
+            case LaneId.Video(_) => "视频"
+            case LaneId.Html(_) => "网页"
+        }
+    }
+
+    private func publishAction(ctx: UiContext, rect: Rect, testId: String, label: String, enabled!: Bool = true,
+        selected!: Bool = false, value!: String = "") {
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: testId,
+                testId: Some(testId),
+                label: label,
+                value: value,
+                enabled: enabled,
+                selected: selected,
+                actions: [SemanticsAction.Click]
+            )
+        )
+    }
+
+    private func publishSlider(ctx: UiContext, rect: Rect, testId: String, label: String, value: String,
+        enabled!: Bool = true) {
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Slider,
+                rect,
+                id: testId,
+                testId: Some(testId),
+                label: label,
+                value: value,
+                enabled: enabled,
+                actions: [SemanticsAction.Click]
+            )
+        )
+    }
+
+    private func publishDockSemantics(ctx: UiContext, dy: Float32, a: Int64): Unit {
+        if (a <= 0) {
+            return
+        }
+        let shiftedFrame = frame.shift(0.0, dy)
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Other("ReaderDock"),
+                shiftedFrame,
+                id: "reader.dock",
+                testId: Some("reader.dock"),
+                label: "阅读器控制栏",
+                focused: ctx.hasFocus("reader:dock"),
+                actions: [SemanticsAction.Focus]
+            )
+        )
+        for (i in 0..lanes.size) {
+            let lane = lanes[Int64(i)]
+            let tabRect = tabRects[Int64(i)].shift(0.0, dy)
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.Tab,
+                    tabRect,
+                    id: "reader:dock:tab:${lane.toString()}",
+                    testId: Some(laneTestId(lane)),
+                    label: laneLabel(lane),
+                    selected: lane.equals(active),
+                    focused: ctx.hasFocus("reader:dock"),
+                    actions: [SemanticsAction.Click]
+                )
+            )
+        }
+        if (st.body.value <= 0.01) {
+            return
+        }
+        // body 热区几何按 displayed lane 排布；仅在与 active 一致时发布操作节点。
+        if (displayed.equals(active)) {
+            match (displayed) {
+                case LaneId.Book =>
+                    let pageButtonsEnabled = match (model.reader.mode) {
+                        case ReadingMode.Webtoon => false
+                        case _ => true
+                    }
+                    publishAction(ctx, prevRect.shift(0.0, dy), "reader.dock.prev", "上一页",
+                        enabled: pageButtonsEnabled)
+                    publishAction(ctx, nextRect.shift(0.0, dy), "reader.dock.next", "下一页",
+                        enabled: pageButtonsEnabled)
+                    publishSlider(ctx, bookSeekRect.shift(0.0, dy), "reader.dock.seek", "阅读进度",
+                        "${model.reader.displayPage}/${model.reader.displayTotal}")
+                case LaneId.Audio(_) => publishAudioSemantics(ctx, dy)
+                case LaneId.Video(_) =>
+                    publishAudioSemantics(ctx, dy)
+                    publishAction(ctx, subtitleRect.shift(0.0, dy), "reader.dock.subtitle", "字幕")
+                case LaneId.Html(_) =>
+                    let hp = model.htmlPage
+                    let hpReady = hp.state == "ready"
+                    publishSlider(ctx, htmlSeekRect.shift(0.0, dy), "reader.dock.htmlSeek", "页内进度",
+                        if (hpReady) {
+                            "${Int64(hp.htmlPageProgress01() * 100.0)}%"
+                        } else {
+                            "0%"
+                        }, enabled: hpReady)
+                    let fontTier = htmlFontTierIndex(model.reader.htmlFontSize)
+                    let marginTier = htmlMarginTierIndex(model.reader.htmlMargin)
+                    publishAction(ctx, htmlFontDownRect.shift(0.0, dy), "reader.dock.fontDown", "减小字号",
+                        enabled: fontTier > 0, value: "${model.reader.htmlFontSize}px")
+                    publishAction(ctx, htmlFontUpRect.shift(0.0, dy), "reader.dock.fontUp", "增大字号",
+                        enabled: fontTier < 3, value: "${model.reader.htmlFontSize}px")
+                    publishAction(ctx, htmlMarginDownRect.shift(0.0, dy), "reader.dock.marginDown", "减小页边距",
+                        enabled: marginTier > 0, value: "${model.reader.htmlMargin}px")
+                    publishAction(ctx, htmlMarginUpRect.shift(0.0, dy), "reader.dock.marginUp", "增大页边距",
+                        enabled: marginTier < 2, value: "${model.reader.htmlMargin}px")
+            }
+        }
+    }
+
+    private func publishAudioSemantics(ctx: UiContext, dy: Float32): Unit {
+        let pb = model.playback
+        publishAction(ctx, backRect.shift(0.0, dy), "reader.dock.back", "后退5秒")
+        publishAction(ctx, playRect.shift(0.0, dy), "reader.dock.play", if (pb.playing) {
+            "暂停"
+        } else {
+            "播放"
+        }, value: if (pb.playing) {
+            "playing"
+        } else {
+            "paused"
+        })
+        publishAction(ctx, fwdRect.shift(0.0, dy), "reader.dock.fwd", "前进5秒")
+        publishSlider(ctx, audioSeekRect.shift(0.0, dy), "reader.dock.audioSeek", "播放进度",
+            "${formatMediaClock(pb.positionSec)}/${if (pb.durationSec > 0.0) { formatMediaClock(pb.durationSec) } else { "--:--" }}",
+            enabled: pb.durationSec > 0.0 && pb.loaded)
+        publishAction(ctx, muteRect.shift(0.0, dy), "reader.dock.mute", "音量", value: if (pb.muted) {
+            "muted"
+        } else {
+            "on"
+        })
     }
 
     private func dimColor(ctx: UiContext, a: Int64): Color {
@@ -422,8 +575,10 @@ class ReaderDock <: Widget {
         }
         let nw = ctx.renderer.textWidth(num, pointSize: 12.0)
         let nh = ctx.renderer.textHeight(pointSize: 12.0)
-        ctx.renderer.text(num, sr.right() + 6.0 + (70.0 - nw) / 2.0, sr.centerY() - nh * 0.3519, dimColor(ctx, a),
-            pointSize: 12.0)
+        ctx
+            .renderer
+            .text(num, sr.right() + 6.0 + (70.0 - nw) / 2.0, sr.centerY() - nh * 0.3519, dimColor(ctx, a),
+                pointSize: 12.0)
     }
 
     // html lane body：页内滚动进度条（电子书式，页内粒度而非页码粒度）以及
@@ -453,8 +608,10 @@ class ReaderDock <: Widget {
         }
         let nw = ctx.renderer.textWidth(num, pointSize: 12.0)
         let nh = ctx.renderer.textHeight(pointSize: 12.0)
-        ctx.renderer.text(num, sr.right() + 4.0 + (54.0 - nw) / 2.0, sr.centerY() - nh * 0.3519, dimColor(ctx, a),
-            pointSize: 12.0)
+        ctx
+            .renderer
+            .text(num, sr.right() + 4.0 + (54.0 - nw) / 2.0, sr.centerY() - nh * 0.3519, dimColor(ctx, a),
+                pointSize: 12.0)
 
         let divider = fadeColor(ctx.theme.overlayBorder, Float32(a) / 255.0)
         ctx
@@ -778,6 +935,8 @@ class ReaderDock <: Widget {
             case UiEvent.KeyDown(Key.Escape, _) =>
                 closeSubtitlePopup(ctx)
                 true
+            // 面板打开时吞掉鼠标释放，避免点击面板内条目/按钮后释放落到下层 dock 或舞台。
+            case UiEvent.MouseUp(_, _, _) => true
             case _ => false
         }
     }
@@ -878,6 +1037,14 @@ class ReaderDock <: Widget {
                         "${base} · Unsupported"
                     }
                 }
+                if (st.subtitleOpen) {
+                    let rowId = if (i == 0) {
+                        "reader.dock.subtitle.off"
+                    } else {
+                        "reader.dock.subtitle.item.${i}"
+                    }
+                    publishAction(ctx, row, rowId, label, enabled: supported, selected: isSelected)
+                }
                 let textX = row.x + 24.0 // 留对勾位置
                 let textY = row.centerY() - ctx.renderer.textHeight(pointSize: 12.0) * 0.3519
                 let labelRect = Rect(textX, row.y, max(0.0, row.right() - textX - 8.0), row.h)
@@ -957,11 +1124,8 @@ class ReaderDock <: Widget {
                 }
                 false
             case UiEvent.MouseUp(MouseButton.Left, _, _) =>
-                if (st.volumeDragging) {
-                    st.volumeDragging = false
-                    return true
-                }
-                false
+                st.volumeDragging = false
+                true
             case UiEvent.KeyDown(Key.Escape, _) =>
                 closeVolumePopup(ctx)
                 true
@@ -1022,6 +1186,9 @@ class ReaderDock <: Widget {
             "${Int64(pb.volume * 100.0)}%"
         }
         ctx.renderer.textCenter(volumeText, textR, popupAlpha(ctx.theme.mutedText, progress), pointSize: 10.0)
+        if (st.volumeOpen) {
+            publishSlider(ctx, slider, "reader.dock.volume", "音量", volumeText)
+        }
         ctx.renderer.popClip()
         if (!st.volumeOpen && progress <= 0.0) {
             ctx.requestFrame()
@@ -1055,6 +1222,7 @@ class ReaderDock <: Widget {
         if (slideT < 0.5) {
             return false
         } // 滑出中/隐藏：点击穿透回翻页区
+
         // 键盘操作（焦点在本胶囊上时）：Left/Right 翻一页，PageUp/PageDown 翻十页，
         // Home/End 到首末页——与鼠标拖 Book 滑条等效，只是步进式。
         if (ctx.hasFocus("reader:dock")) {

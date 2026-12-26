@@ -814,7 +814,7 @@ func formField(label: String, text: State<String>, placeholder: String, masked!:
     VStack {
         Label(label).fontSize(11.fp).muted()
         ZStack {
-            TextField(text, masked: masked)
+            TextField(text, masked: masked, label: Some(label))
             if (text.value.size == 0 && placeholder.size > 0) {
                 Label(placeholder).fontSize(13.fp).muted().padding(8.vp, 10.vp, 0.vp, 0.vp)
             }
@@ -860,7 +860,8 @@ func pageLoading(model: AppModel, text: String): Unit {
 // 注意：rememberState key 必须按调用点唯一化（由调用方拼 id，见下方注释），
 // 简单起见本实现每次重建生成独立 key——列表行场景用 `switchBindKeyed`。
 func switchBindKeyed(key: String, v0: Bool, onSet: (Bool) -> Unit): Bindable<Bool> {
-    rememberState<Bool>("swbind.${key}", {=> v0}).project(
+    // key 带初值：服务端数据刷新导致 v0 变化时切换新 State，避免沿用旧开关状态（同 users.role）。
+    rememberState<Bool>("swbind.${key}.${v0}", {=> v0}).project(
         get: {v => v},
         set: {
             _, v =>
@@ -926,7 +927,7 @@ private func authPage(model: AppModel): Unit {
                             credPw.value = ""
                         }
                 }
-            ).role(ButtonRole.Primary)
+            ).role(ButtonRole.Primary).testId("settings.auth.saveCred")
         }.hug().padding(0.vp, 12.vp, 0.vp, 0.vp)
     }
 
@@ -938,13 +939,19 @@ private func authPage(model: AppModel): Unit {
                 if (tp.enabled) {
                     settingRow(model, "双重验证已启用",
                         "${tp.credentialName} · 创建于 ${tp.createdAt} · 未使用恢复码数量: ${tp.recoveryCodesRemaining}") {
-                        Button("刷新", {=> model.loadAuthSecurity()}).style(ghostStyleOf(model))
+                        Button("刷新", {=> model.loadAuthSecurity()})
+                            .style(ghostStyleOf(model))
+                            .testId("settings.auth.totp.refresh")
                     }
                     settingRow(model, "恢复码", "重新生成后，旧恢复码将全部失效") {
-                        Button("重新生成恢复码", {=> model.actTotpRegenerate()}).style(ghostStyleOf(model))
+                        Button("重新生成恢复码", {=> model.actTotpRegenerate()})
+                            .style(ghostStyleOf(model))
+                            .testId("settings.auth.totp.regen")
                     }
                     settingRow(model, "关闭双重验证", "") {
-                        Button("关闭双重验证", {=> totpOffOpen.value = true}).role(ButtonRole.Danger)
+                        Button("关闭双重验证", {=> totpOffOpen.value = true})
+                            .role(ButtonRole.Danger)
+                            .testId("settings.auth.totp.disable")
                     }
                 } else {
                     settingRow(model, "双重验证未启用", "TOTP 绑定需扫码，请在 Web 前端或移动端的账户安全页完成设置") {
@@ -985,7 +992,9 @@ private func authPage(model: AppModel): Unit {
                         .muted()
                         .maxLines(1)
                 }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
-                Button("删除", {=> model.actRevokePasskey(pk.id)}).role(ButtonRole.Danger)
+                Button("删除", {=> model.actRevokePasskey(pk.id)})
+                    .role(ButtonRole.Danger)
+                    .testId("settings.auth.passkey.delete.${pk.id}")
             }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(0.vp, 6.vp)
         }
     }
@@ -995,8 +1004,12 @@ private func authPage(model: AppModel): Unit {
     detailCard(model, "登录设备列表") {
         HStack {
             Spacer()
-            Button("退出其他设备", {=> revokeOthersOpen.value = true}).style(ghostStyleOf(model))
-            Button("刷新", {=> model.loadAuthSecurity()}).style(ghostStyleOf(model))
+            Button("退出其他设备", {=> revokeOthersOpen.value = true})
+                .style(ghostStyleOf(model))
+                .testId("settings.auth.sessions.revokeOthers")
+            Button("刷新", {=> model.loadAuthSecurity()})
+                .style(ghostStyleOf(model))
+                .testId("settings.auth.sessions.refresh")
         }.spacing(8.vp)
         let list = model.sessions.value
         if (list.size == 0) {
@@ -1025,9 +1038,13 @@ private func authPage(model: AppModel): Unit {
                 }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
                 if (s.current) {
                     // 登出当前设备等同退出登录，首版走统一占位 toast（同书库惯例）。
-                    Button("登出", {=> model.todoToast("登出当前设备")}).role(ButtonRole.Danger)
+                    Button("登出", {=> model.todoToast("登出当前设备")})
+                        .role(ButtonRole.Danger)
+                        .testId("settings.auth.session.logout.${s.id}")
                 } else {
-                    Button("撤销登录", {=> model.actRevokeSession(s.id)}).role(ButtonRole.Danger)
+                    Button("撤销登录", {=> model.actRevokeSession(s.id)})
+                        .role(ButtonRole.Danger)
+                        .testId("settings.auth.session.revoke.${s.id}")
                 }
             }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(0.vp, 6.vp)
         }
@@ -1044,7 +1061,8 @@ private func authPage(model: AppModel): Unit {
             // cui TextField 无 placeholder 具名参数，沿用 formField 的叠层占位做法。
             HStack {
                 ZStack {
-                    TextField(tokenName.project(get: {v => v}, set: {_, v => v}))
+                    TextField(tokenName.project(get: {v => v}, set: {_, v => v}), key: "auth.tokenName",
+                        label: Some("Token名称")).testId("settings.auth.token.name")
                     if (tokenName.value.size == 0) {
                         Label("Token名称，例如: api, script").fontSize(13.fp).muted().padding(8.vp, 10.vp, 0.vp, 0.vp)
                     }
@@ -1055,7 +1073,7 @@ private func authPage(model: AppModel): Unit {
                     model.actCreateToken(tokenName.value.trimAscii())
                     tokenName.value = ""
                 }
-            }).role(ButtonRole.Primary)
+            }).role(ButtonRole.Primary).testId("settings.auth.token.create")
         }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center)
         let list = model.apiTokens.value
         if (list.size == 0) {
@@ -1072,7 +1090,9 @@ private func authPage(model: AppModel): Unit {
                     pill(model, t.prefix, PillTone.Outline)
                 }
                 Spacer()
-                Button("删除", {=> model.actRevokeToken(t.id)}).role(ButtonRole.Danger)
+                Button("删除", {=> model.actRevokeToken(t.id)})
+                    .role(ButtonRole.Danger)
+                    .testId("settings.auth.token.delete.${t.id}")
             }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(0.vp, 6.vp)
         }
     }

@@ -2,7 +2,7 @@ package lanlu_client_next.ui
 
 import cui.*
 import lanlu_client_next.app.*
-import lanlu_client_next.net.{formatTimestamp, sourceNamespace, ArchiveMeta, ArchivePageView, TankoubonInfo, SearchItem,
+import lanlu_client_next.net.{formatTimestamp, sourceNamespace, ArchiveMeta, ArchivePageView, TankoubonInfo, SearchItem, 
     SearchItemProjectionView, SearchItemView}
 import std.collection.ArrayList
 
@@ -35,8 +35,8 @@ class DangerIconButton <: Widget {
     private let accessibleTestId: String
     private var frame = Rect.zero()
 
-    public init(glyph: GhostGlyph, hoverId: String, size!: Float32 = 34.0, label!: String = "",
-        testId!: String = "", onClick!: () -> Unit) {
+    public init(glyph: GhostGlyph, hoverId: String, size!: Float32 = 34.0, label!: String = "", testId!: String = "",
+        onClick!: () -> Unit) {
         this.glyph = glyph
         this.hoverId = hoverId
         this.onClick = onClick
@@ -52,15 +52,21 @@ class DangerIconButton <: Widget {
 
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: hoverId,
-            testId: if (accessibleTestId.size > 0) { Some(accessibleTestId) } else { None },
-            label: accessibleLabel,
-            focused: ctx.hasFocus(hoverId),
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: if (accessibleTestId.size > 0) {
+                    Some(accessibleTestId)
+                } else {
+                    None
+                },
+                label: accessibleLabel,
+                focused: ctx.hasFocus(hoverId),
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -137,15 +143,17 @@ private class DetailMoreButton <: Widget {
     }
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: hoverId,
-            testId: Some(hoverId),
-            label: accessibleLabel,
-            focused: ctx.hasFocus(hoverId),
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: Some(hoverId),
+                label: accessibleLabel,
+                focused: ctx.hasFocus(hoverId),
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -192,14 +200,16 @@ private class DetailMoreButton <: Widget {
         if (open.value) {
             for (i in 0..actions.size) {
                 let row = Rect(menu.x + 5.0, menu.y + 5.0 + Float32(i) * 36.0, menu.w - 10.0, 36.0)
-                ctx.publishSemantics(SemanticsNode(
-                    SemanticsRole.MenuItem,
-                    row,
-                    id: "${owner}:item:${i}",
-                    label: actions[i].label,
-                    enabled: actions[i].enabled,
-                    actions: [SemanticsAction.Click]
-                ))
+                ctx.publishSemantics(
+                    SemanticsNode(
+                        SemanticsRole.MenuItem,
+                        row,
+                        id: "${owner}:item:${i}",
+                        label: actions[i].label,
+                        enabled: actions[i].enabled,
+                        actions: [SemanticsAction.Click]
+                    )
+                )
             }
         }
         ctx.renderer.fillRoundedRect(menu, 10.0, ctx.theme.panelRaised)
@@ -386,9 +396,11 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
     let overflowActions = ArrayList<DetailMenuAction>()
     moreActions.add(DetailMenuAction(model.t("detail.download"), download, enabled: !isSource || model.isAdmin.value))
     if (!isSource) {
-        moreActions.add(DetailMenuAction(model.t("detail.favorite"), {
-            => model.toggleFavorite(m.arcid, !m.isfavorite)
-        }))
+        moreActions.add(DetailMenuAction(if (m.isfavorite) {
+            model.t("detail.unfavorite")
+        } else {
+            model.t("detail.favorite")
+        }, {=> model.toggleFavorite(m.arcid, !m.isfavorite)}))
     }
     if (!isSource) {
         let readAction = DetailMenuAction(if (m.isnew) {
@@ -412,13 +424,16 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
     let actionIcons: () -> Unit = {
         => if (wideActions) {
             if (!isSource) {
-                GhostIconButton(GhostGlyph.AddTank, "detail:addtank", size: 28.0, label: model.t("dialog.addToCollection"),
-                    testId: "detail.addtank") {
+                GhostIconButton(GhostGlyph.AddTank, "detail:addtank", size: 28.0,
+                    label: model.t("dialog.addToCollection"), testId: "detail.addtank") {
                     => addTankOpen.value = true
                 }
                 GhostIconButton(GhostGlyph.Heart, "detail:fav", size: 28.0, active: m.isfavorite,
-                    label: if (m.isfavorite) { model.t("detail.unfavorite") } else { model.t("detail.favorite") },
-                    testId: "detail.fav") {
+                    label: if (m.isfavorite) {
+                        model.t("detail.unfavorite")
+                    } else {
+                        model.t("detail.favorite")
+                    }, testId: "detail.fav") {
                     => model.toggleFavorite(m.arcid, !m.isfavorite)
                 }
             }
@@ -431,8 +446,11 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
                     GhostGlyph.Named(IconName.Check)
                 } else {
                     GhostGlyph.Named(IconName.Refresh)
-                }, "detail:read-status", size: 28.0, label: if (m.isnew) { "标为已读" } else { "标为未读" },
-                    testId: "detail.readStatus", onClick: toggleRead)
+                }, "detail:read-status", size: 28.0, label: if (m.isnew) {
+                    "标为已读"
+                } else {
+                    "标为未读"
+                }, testId: "detail.readStatus", onClick: toggleRead)
                 GhostIconButton(GhostGlyph.Named(IconName.Pencil), "detail:edit", size: 28.0, label: "编辑",
                     testId: "detail.edit") {
                     => model.openArchiveMetadataEditor(m.arcid)
@@ -446,13 +464,16 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
             }
         } else if (compactActions) {
             if (!isSource) {
-                GhostIconButton(GhostGlyph.AddTank, "detail:addtank", size: 28.0, label: model.t("dialog.addToCollection"),
-                    testId: "detail.addtank") {
+                GhostIconButton(GhostGlyph.AddTank, "detail:addtank", size: 28.0,
+                    label: model.t("dialog.addToCollection"), testId: "detail.addtank") {
                     => addTankOpen.value = true
                 }
                 GhostIconButton(GhostGlyph.Heart, "detail:fav", size: 28.0, active: m.isfavorite,
-                    label: if (m.isfavorite) { model.t("detail.unfavorite") } else { model.t("detail.favorite") },
-                    testId: "detail.fav") {
+                    label: if (m.isfavorite) {
+                        model.t("detail.unfavorite")
+                    } else {
+                        model.t("detail.favorite")
+                    }, testId: "detail.fav") {
                     => model.toggleFavorite(m.arcid, !m.isfavorite)
                 }
             }
@@ -461,7 +482,8 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
                     testId: "detail.download", onClick: download)
             }
             if (overflowActions.size > 0) {
-                DetailMoreButton("archive:${m.arcid}:overflow", overflowActions.toArray(), label: model.t("detail.moreActions"))
+                DetailMoreButton("archive:${m.arcid}:overflow", overflowActions.toArray(),
+                    label: model.t("detail.moreActions"))
             }
         } else {
             DetailMoreButton("archive:${m.arcid}", moreActions.toArray(), label: model.t("detail.moreActions"))
@@ -486,7 +508,9 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
                         } else {
                             "页面预览加载失败"
                         }).fontSize(12.fp).muted().wrap()
-                        Button("重试", {=> model.retryDetail(m.arcid)}).style(ghostStyleOf(model))
+                        Button("重试", {=> model.retryDetail(m.arcid)})
+                            .style(ghostStyleOf(model))
+                            .testId("detail.pages.retry")
                     }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(12.vp)
                 } else if (model.detailPages.value.size == 0) {
                     Label("这个档案没有可预览页面").fontSize(12.fp).muted().padding(12.vp)
@@ -611,8 +635,11 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
         => if (wideActions || compactActions) {
             if (!tankSource) {
                 GhostIconButton(GhostGlyph.Heart, "tank:fav", size: 28.0, active: t.isfavorite,
-                    label: if (t.isfavorite) { model.t("detail.unfavorite") } else { model.t("detail.favorite") },
-                    testId: "tank.fav") {
+                    label: if (t.isfavorite) {
+                        model.t("detail.unfavorite")
+                    } else {
+                        model.t("detail.favorite")
+                    }, testId: "tank.fav") {
                     => model.setTankFavoriteOnDetail(t.id, !t.isfavorite)
                 }
                 GhostIconButton(GhostGlyph.Named(IconName.Pencil), "tank:edit", size: 28.0, label: "编辑",
@@ -635,8 +662,7 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
     // 封面到货等无关状态写引发的重建直接命中缓存，万级成员合集不再每帧 O(n) 过滤。
     let filterMemo = rememberState<MemberFilterMemo>("detail:tank:member-filter", {=> MemberFilterMemo()}).value
     // 已读完计数 memo（与筛选同款 revision memo）：无关状态写引发的重建不再每帧 O(n) 重扫。
-    let doneMemo = rememberState<MemberDoneCountMemo>("detail:tank:member-done-count", {=> MemberDoneCountMemo()})
-        .value
+    let doneMemo = rememberState<MemberDoneCountMemo>("detail:tank:member-done-count", {=> MemberDoneCountMemo()}).value
 
     // 主列：收录档案（网格/列表切换 + 即时筛选 + 计数）→ 相关推荐（无数据隐藏）
     // 多选入口对齐 frontend：成员区无显式按钮，由卡片 hover 浮层勾选钮 / 列表行首
@@ -650,8 +676,9 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
     mainCards.add({
         => detailCard(model, model.t("detail.includedArchives"), count: "${members.size}", tools: {
             => HStack {
-                TextField(model.tankFilter, key: "tank-filter", label: Some(model.t("detail.search"))).width(130.vp).testId(
-                    "tank.filter")
+                TextField(model.tankFilter, key: "tank-filter", label: Some(model.t("detail.search")))
+                    .width(130.vp)
+                    .testId("tank.filter")
                 MiniSeg([model.t("detail.grid"), model.t("detail.list")], model.tankMemberViewIndex, key: "mb-seg")
             }.spacing(8.vp).hug()
         }) {
@@ -802,7 +829,7 @@ private func tankMemberBatchBar(model: AppModel, members: SearchItemView, remove
             model.t("detail.favorite")
         }, {
             => model.batchFavorite(selected, ArrayList<String>(), !allFavorite)
-        }).style(ghostStyleOf(model))
+        }).style(ghostStyleOf(model)).testId("tank.batch.favorite")
         Button(if (allNew) {
             "标为已读"
         } else {
@@ -818,10 +845,14 @@ private func tankMemberBatchBar(model: AppModel, members: SearchItemView, remove
                     model.beginBatchArchiveDownloadSelection(request, selected)
             }
         ).style(ghostStyleOf(model))
-        Button("批量编辑", {=> batchEditOpen.value = true}).style(ghostStyleOf(model))
-        Button(model.t("detail.removeFromCollection"), {=> removeOpen.value = true}).style(ghostStyleOf(model))
+        Button("批量编辑", {=> batchEditOpen.value = true}).style(ghostStyleOf(model)).testId("tank.batch.edit")
+        Button(model.t("detail.removeFromCollection"), {=> removeOpen.value = true})
+            .style(ghostStyleOf(model))
+            .testId("tank.batch.remove")
         if (model.isAdmin.value) {
-            Button(model.t("detail.delete"), {=> batchDelOpen.value = true}).role(ButtonRole.Danger)
+            Button(model.t("detail.delete"), {=> batchDelOpen.value = true})
+                .role(ButtonRole.Danger)
+                .testId("tank.batch.delete")
         }
         Button(
             model.t("detail.exit"),
@@ -870,7 +901,7 @@ private func batchMemberEditModal(model: AppModel, open: State<Bool>, addTags: S
             TextField(summary, key: "tank.batch-edit.summary").fillWidth()
             HStack {
                 Spacer()
-                Button("取消", {=> open.value = false}).style(ghostStyleOf(model))
+                Button("取消", {=> open.value = false}).style(ghostStyleOf(model)).testId("tank.batch.cancel")
                 Button(
                     "应用",
                     {
@@ -882,7 +913,7 @@ private func batchMemberEditModal(model: AppModel, open: State<Bool>, addTags: S
                             removeTags.value = ""
                             summary.value = ""
                     }
-                ).role(ButtonRole.Primary)
+                ).role(ButtonRole.Primary).testId("tank.batch.apply")
             }.spacing(8.vp).hug().fillWidth()
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(430.vp)
     })

@@ -240,8 +240,7 @@ class ReaderStageState {
     let outTween = Tween(TURN_OUT_MS, {t: Float32 => Easing.easeInOutCubic(t)})
     let inTween = Tween(TURN_IN_MS, {t: Float32 => Easing.easeOutCubic(t)})
 
-    func updateVideoTexture(renderer: Renderer, key: String, width: Int32, height: Int32,
-        pixels: CPointer<UInt8>): ?Texture {
+    func updateVideoTexture(renderer: Renderer, key: String, width: Int32, height: Int32, pixels: CPointer<UInt8>): ?Texture {
         if (key != videoTextureKey || width != videoTextureWidth || height != videoTextureHeight) {
             releaseVideoTexture()
             videoTextureKey = key
@@ -688,9 +687,9 @@ class ReaderStage <: Widget {
         // 去重缓存：区间与全部输入不变时，上一轮扫描已请求过区间内所有缺失图片
         //（状态复位/高度变化/滚动都会使对应键失效），跳过整轮扫描。
         let resetEpoch = model.imageResetEpoch
-        if (first == st.webtoonReqFirst && last == st.webtoonReqLast && scroll == st.webtoonReqScroll &&
-            viewport == st.webtoonReqViewport && st.webtoonHeightsVersion == st.webtoonReqHeightsVersion &&
-            resetEpoch == st.webtoonReqResetEpoch) {
+        if (first == st.webtoonReqFirst && last == st.webtoonReqLast && scroll == st.webtoonReqScroll && viewport == st
+            .webtoonReqViewport && st.webtoonHeightsVersion == st.webtoonReqHeightsVersion && resetEpoch == st
+            .webtoonReqResetEpoch) {
             return
         }
         st.webtoonReqFirst = first
@@ -764,6 +763,31 @@ class ReaderStage <: Widget {
     }
 
     public func draw(ctx: UiContext): Unit {
+        let zoomValue = match (model.reader.mode) {
+            case ReadingMode.Webtoon =>
+                if (st.webtoonZoomIndex >= 0) {
+                    "zoomed"
+                } else {
+                    "fit"
+                }
+            case _ =>
+                if (st.zoomed) {
+                    "zoomed"
+                } else {
+                    "fit"
+                }
+        }
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Other("ReaderStage"),
+                frame,
+                id: "reader.stage",
+                testId: Some("reader.stage"),
+                label: "阅读舞台",
+                value: zoomValue,
+                actions: [SemanticsAction.Click]
+            )
+        )
         match (model.reader.mode) {
             case ReadingMode.Webtoon =>
                 st.releaseVideoTexture()
@@ -789,15 +813,15 @@ class ReaderStage <: Widget {
             case None =>
                 st.releaseVideoTexture()
                 match (audioPage) {
-                case Some(i) => drawAudioStage(ctx, i)
-                case None => match (htmlPage) {
-                    case Some(i) =>
-                        ctx.renderer.fill(frame, ctx.theme.stageBg)
-                        drawHtmlStage(ctx, i)
-                    case None =>
-                        ctx.renderer.fill(frame, ctx.theme.stageBg)
-                        drawImageStage(ctx)
-                }
+                    case Some(i) => drawAudioStage(ctx, i)
+                    case None => match (htmlPage) {
+                        case Some(i) =>
+                            ctx.renderer.fill(frame, ctx.theme.stageBg)
+                            drawHtmlStage(ctx, i)
+                        case None =>
+                            ctx.renderer.fill(frame, ctx.theme.stageBg)
+                            drawImageStage(ctx)
+                    }
                 }
         }
         if (model.readerShowInfo.value) {
@@ -1051,13 +1075,12 @@ class ReaderStage <: Widget {
         var currentTexture = st.videoTexture
         let frameStart = MonoTime.now()
         match (pb.takeNativeVideoFrame()) {
-            case Some(video) =>
-                try {
-                    currentTexture = st.updateVideoTexture(ctx.renderer, key, video.width, video.height, video.pointer())
-                    st.recordVideoFrame(pb.clock(), video.width, video.height, video.generation)
-                } finally {
-                    video.close()
-                }
+            case Some(video) => try {
+                currentTexture = st.updateVideoTexture(ctx.renderer, key, video.width, video.height, video.pointer())
+                st.recordVideoFrame(pb.clock(), video.width, video.height, video.generation)
+            } finally {
+                video.close()
+            }
             case None => ()
         }
         if (SubtitlePerf.enabled()) {
@@ -1088,14 +1111,13 @@ class ReaderStage <: Widget {
                                 invalidatePixelImage(subtitleKey)
                             }
                         }
-                        if (st.subtitlePatchWidth > 0 && st.subtitlePatchHeight > 0 &&
-                            st.subtitleCanvasWidth > 0 && st.subtitleCanvasHeight > 0) {
+                        if (st.subtitlePatchWidth > 0 && st.subtitlePatchHeight > 0 && st.subtitleCanvasWidth > 0 &&
+                            st.subtitleCanvasHeight > 0) {
                             let scaleX = videoRect.w / Float32(st.subtitleCanvasWidth)
                             let scaleY = videoRect.h / Float32(st.subtitleCanvasHeight)
                             let patchRect = Rect(videoRect.x + Float32(st.subtitlePatchX) * scaleX,
                                 videoRect.y + Float32(st.subtitlePatchY) * scaleY,
-                                Float32(st.subtitlePatchWidth) * scaleX,
-                                Float32(st.subtitlePatchHeight) * scaleY)
+                                Float32(st.subtitlePatchWidth) * scaleX, Float32(st.subtitlePatchHeight) * scaleY)
                             match (pixelTexture(ctx.renderer, st.subtitleTextureKey)) {
                                 case Some(subtitleTexture) => ctx.renderer.texture(subtitleTexture, patchRect)
                                 case None => ()
@@ -1770,6 +1792,7 @@ class ReaderStage <: Widget {
                 if (audioPage.isNone() && videoPage.isNone() && htmlPage.isNone() && model.reader.doubleTapZoom &&
                     ctx.clickCount >= 2 && frame.contains(x, y)) {
                     st.zoomed = !st.zoomed
+                    ctx.requestFrame()
                     return true
                 }
                 // 音频舞台：播放/±5s 按下即生效；进度条按下起拖。

@@ -26,7 +26,7 @@ func usersPage(model: AppModel): Unit {
             VStack {formField("用户名", newName, "请输入用户名")}.width(320.vp)
             VStack {
                 Label("设为管理员").fontSize(11.fp).muted()
-                Switch("", newAdmin.project(get: {v => v}, set: {_, v => v}))
+                Switch("", newAdmin.project(get: {v => v}, set: {_, v => v})).testId("settings.users.admin")
             }.spacing(5.vp).crossAxisAlignment(CrossAxisAlignment.Start)
             Spacer()
         }.spacing(16.vp).crossAxisAlignment(CrossAxisAlignment.End).hug()
@@ -36,7 +36,7 @@ func usersPage(model: AppModel): Unit {
                     model.actCreateUser(newName.value.trimAscii(), newAdmin.value)
                     newName.value = ""
                 }
-            }).role(ButtonRole.Primary)
+            }).role(ButtonRole.Primary).testId("settings.users.create")
         }.hug().padding(0.vp, 12.vp, 0.vp, 0.vp)
     }
 
@@ -77,13 +77,13 @@ func usersPage(model: AppModel): Unit {
                                 resetPw.value = ""
                                 resetOpen.value = true
                         }
-                    ).style(ghostStyleOf(model)).enabled(!self)
+                    ).style(ghostStyleOf(model)).enabled(!self).testId("settings.users.reset.${u.id}")
                     // 角色开关：cui Bindable 仅 State.project 一种产出途径，按 brief 备选方案——
                     // 本地 rememberState 初值取 u.isAdmin，set 里直接提交服务端（同外观页主题分段写法），
                     // 失败由 handleError 提示，列表随 act.* 内部 reload 刷新。
                     Switch(
                         "管理员",
-                        rememberState<Bool>("users.role.${u.id}", {=> u.isAdmin}).project(
+                        rememberState<Bool>("users.role.${u.id}.${u.isAdmin}", {=> u.isAdmin}).project(
                             get: {v => v},
                             set: {
                                 _, v =>
@@ -91,7 +91,7 @@ func usersPage(model: AppModel): Unit {
                                     return v
                             }
                         )
-                    ).enabled(!self)
+                    ).enabled(!self).testId("settings.users.role.${u.id}")
                     Button(
                         "删除",
                         {
@@ -99,7 +99,7 @@ func usersPage(model: AppModel): Unit {
                                 delId.value = u.id
                                 delOpen.value = true
                         }
-                    ).role(ButtonRole.Danger).enabled(!self)
+                    ).role(ButtonRole.Danger).enabled(!self).testId("settings.users.delete.${u.id}")
                 }
                     .spacing(10.vp)
                     .crossAxisAlignment(CrossAxisAlignment.Center)
@@ -124,7 +124,7 @@ func usersPage(model: AppModel): Unit {
                         resetOpen.value = false
                         model.actResetUserPassword(resetId.value, resetPw.value)
                     }
-                }).role(ButtonRole.Primary)
+                }).role(ButtonRole.Primary).testId("settings.users.resetConfirm")
             }.spacing(8.vp)
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(360.vp)
     })
@@ -142,6 +142,7 @@ func systemPage(model: AppModel): Unit {
     // 四个 Tab 对应设置项的 category 分组。
     let tab = rememberState<Int64>("sys.tab", {=> 0})
     SegmentedControl(["存储设置", "性能设置", "服务器设置", "SSL 设置"], tab.project(get: {v => v}, set: {_, v => v}))
+        .testId("settings.sys.tabs")
     let category = match (tab.value) {
         case 0 => "storage"
         case 1 => "performance"
@@ -183,7 +184,7 @@ func systemPage(model: AppModel): Unit {
                         }
                         model.actSaveSysSettings(entries)
                 }
-            ).role(ButtonRole.Primary).enabled(drafts.size > 0)
+            ).role(ButtonRole.Primary).enabled(drafts.size > 0).testId("settings.sys.save")
         }.flexible(false).fillWidth().padding(0.vp, 12.vp, 0.vp, 0.vp)
     }
 }
@@ -225,12 +226,13 @@ private func sysSettingRow(model: AppModel, s: SysSetting): State<String> {
                 } else {
                     "false"
                 }
-            }))
+            })).testId("sys.${s.key}")
         }
     } else if (s.key == "ROCKSDB_COMPRESSION") {
         let opts = ["none", "snappy", "zlib", "bz2", "lz4", "lz4hc", "xpress", "zstd"]
         settingRow(model, title, "") {
-            Dropdown(opts, draft.project(get: {v => compressionIndex(opts, v)}, set: {_, i => opts[i]}))
+            Dropdown(opts, draft.project(get: {v => compressionIndex(opts, v)}, set: {_, i => opts[i]}),
+                key: "sys.${s.key}").testId("sys.${s.key}")
         }
     } else {
         settingRow(model, title, if (s.valueType == "long") {
@@ -241,7 +243,7 @@ private func sysSettingRow(model: AppModel, s: SysSetting): State<String> {
             HStack {
                 // cui TextField 无 placeholder 参数：ZStack 叠 muted Label 实现（同 formField）。
                 ZStack {
-                    TextField(draft.project(get: {v => v}, set: {_, v => v}))
+                    TextField(draft.project(get: {v => v}, set: {_, v => v}), label: Some(title)).testId("sys.${s.key}")
                     if (draft.value.size == 0 && s.value.size > 0) {
                         Label(s.value).fontSize(13.fp).muted().padding(8.vp, 10.vp, 0.vp, 0.vp)
                     }
@@ -271,10 +273,10 @@ func tasksPage(model: AppModel): Unit {
     // 状态筛选（原型 .ftabs：全部/待执行/执行中/等待中/已完成/失败）。
     HStack {
         SegmentedControl(["全部", "待执行", "执行中", "等待中", "已完成", "失败"],
-            tab.project(get: {v => v}, set: {_, v => v}))
+            tab.project(get: {v => v}, set: {_, v => v})).testId("tasks.tabs")
         Spacer()
         IconButton(IconName.Refresh, label: Some("刷新"), style: Some(ghostStyleOf(model)),
-            onClick: {=> model.restartTaskStream(status)})
+            onClick: {=> model.restartTaskStream(status)}).testId("tasks.refresh")
     }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 
     let cancelId = rememberState<Int64>("tasks.cancelId", {=> -1})
@@ -341,10 +343,10 @@ private func taskCard(model: AppModel, t: TaskRecord, cancelId: State<Int64>, ca
                             cancelId.value = t.id
                             cancelOpen.value = true
                     }
-                )
+                ).testId("tasks.cancel.${t.id}")
             } else if (t.status == "failed" || t.status == "stopped") {
                 IconButton(IconName.Play, label: Some("重试"), style: Some(ghostStyleOf(model)),
-                    onClick: {=> model.actRetryTask(t.id)})
+                    onClick: {=> model.actRetryTask(t.id)}).testId("tasks.retry.${t.id}")
             }
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
         HStack {
@@ -468,7 +470,7 @@ func cronPage(model: AppModel): Unit {
         }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
         Spacer()
         IconButton(IconName.Refresh, label: Some("刷新"), style: Some(ghostStyleOf(model)),
-            onClick: {=> model.loadCron()})
+            onClick: {=> model.loadCron()}).testId("cron.refresh")
         Button(
             "创建定时任务",
             {
@@ -483,7 +485,7 @@ func cronPage(model: AppModel): Unit {
                     draftTimeout.value = 3600
                     editorOpen.value = true
             }
-        ).role(ButtonRole.Primary)
+        ).role(ButtonRole.Primary).testId("cron.create")
     }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 
     // 服务状态卡（原型：运行中/已停止 + 启停 + 统计）。
@@ -507,7 +509,7 @@ func cronPage(model: AppModel): Unit {
                     "停止服务"
                 } else {
                     "启动服务"
-                }, {=> model.actCronServiceToggle()}).style(ghostStyleOf(model))
+                }, {=> model.actCronServiceToggle()}).style(ghostStyleOf(model)).testId("cron.serviceToggle")
                 Spacer()
                 cronStatusMetric("总任务数", st.totalTasks)
                 cronStatusMetric("已启用", st.enabledTasks)
@@ -521,7 +523,7 @@ func cronPage(model: AppModel): Unit {
         ["定时任务列表", "启动任务设置"],
         tab.project(get: {v => v}, set: {_, v => v}),
         key: Some("cron.tabs")
-    ).width(300.vp).height(42.vp)
+    ).width(300.vp).height(42.vp).testId("cron.tabs")
     if (tab.value == 0) {
         cronTaskList(
             model,
@@ -578,10 +580,11 @@ private func cronTaskList(model: AppModel, onEdit!: (CronTask) -> Unit): Unit {
                     pill(model, taskTypeLabel(t.taskType), PillTone.Outline)
                     Spacer()
                     IconButton(IconName.Play, label: Some("立即执行"), style: Some(ghostStyleOf(model)),
-                        onClick: {=> model.actCronTrigger(t.id)})
-                    Switch("", switchBindKeyed("cron.${t.id}", t.enabled, {v => model.actCronToggle(t.id, v)}))
+                        onClick: {=> model.actCronTrigger(t.id)}).testId("cron.trigger.${t.id}")
+                    Switch("", switchBindKeyed("cron.${t.id}", t.enabled, {v => model.actCronToggle(t.id, v)})).testId(
+                        "cron.toggle.${t.id}")
                     IconButton(IconName.Pencil, label: Some("编辑"), style: Some(ghostStyleOf(model)),
-                        onClick: {=> onEdit(t)})
+                        onClick: {=> onEdit(t)}).testId("cron.edit.${t.id}")
                     IconButton(
                         IconName.Trash,
                         label: Some("删除"),
@@ -591,7 +594,7 @@ private func cronTaskList(model: AppModel, onEdit!: (CronTask) -> Unit): Unit {
                                 delId.value = t.id
                                 delOpen.value = true
                         }
-                    )
+                    ).testId("cron.delete.${t.id}")
                 }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
                 HStack {
                     cronMetaCell("Cron 表达式", t.cronExpression)
@@ -630,8 +633,15 @@ private func cronLastRunCell(t: CronTask): Unit {
     HStack {
         Label("上次执行:").fontSize(10.fp).muted()
         if (t.hasLastRun) {
-            Icon(if (t.lastRunSuccess) { IconName.Check } else { IconName.Close }, size: 12.vp,
-                color: if (t.lastRunSuccess) { LANLU_SUCCESS } else { LANLU_DANGER })
+            Icon(if (t.lastRunSuccess) {
+                IconName.Check
+            } else {
+                IconName.Close
+            }, size: 12.vp, color: if (t.lastRunSuccess) {
+                LANLU_SUCCESS
+            } else {
+                LANLU_DANGER
+            })
             Label(t.lastRunAt).fontSize(11.fp).maxLines(1)
         } else {
             Label("从未执行").fontSize(11.fp).maxLines(1)
@@ -708,7 +718,7 @@ private func cronEditorModal(
             }.spacing(18.vp).crossAxisAlignment(CrossAxisAlignment.End).hug().fillWidth()
             HStack {
                 Spacer()
-                Button("取消", {=> open.value = false}).style(ghostStyleOf(model))
+                Button("取消", {=> open.value = false}).style(ghostStyleOf(model)).testId("cron.cancel")
                 Button(
                     "保存",
                     {
@@ -727,7 +737,7 @@ private func cronEditorModal(
                             model.actCronSave(editingId.value, body)
                             open.value = false
                     }
-                ).role(ButtonRole.Primary)
+                ).role(ButtonRole.Primary).testId("cron.save")
             }.spacing(8.vp).hug().fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(620.vp)
     })
@@ -766,7 +776,7 @@ private func startupRow(model: AppModel, label: String, desc: String, key: Strin
                         return v
                 }
             )
-        )
+        ).testId("cron.startup.${key}")
     }
 }
 
@@ -783,10 +793,12 @@ func pluginsPage(model: AppModel): Unit {
     let tab = rememberState<Int64>("plugins.tab", {=> 0})
     HStack {
         SegmentedControl(["全部", "元数据", "下载", "登录", "脚本", "在线源"],
-            tab.project(get: {v => v}, set: {_, v => v}))
+            tab.project(get: {v => v}, set: {_, v => v})).testId("settings.plugins.tabs")
         Spacer()
         // 安装插件（wasm 上传/URL）首版走 todoToast（YAGNI，计划评审已确认）。
-        Button("安装插件", {=> model.todoToast("安装插件（wasm 上传/URL）")}).role(ButtonRole.Primary)
+        Button("安装插件", {=> model.todoToast("安装插件（wasm 上传/URL）")})
+            .role(ButtonRole.Primary)
+            .testId("settings.plugins.install")
     }.crossAxisAlignment(CrossAxisAlignment.Center).hug()
 
     let delNs = rememberState<String>("plugins.delNs", {=> ""})
@@ -886,6 +898,7 @@ private func pluginCard(model: AppModel, p: PluginItem, delNs: State<String>, de
             // cui Switch 两参数均位置参数；绑定件按插件命名空间唯一化 key（见 switchBindKeyed）。
             Switch("", switchBindKeyed("plugin.${p.namespace}", p.enabled, {v => model.actPluginEnabled(p.namespace, v)}))
                 .enabled(p.installed)
+                .testId("plugin.switch.${p.namespace}")
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
         Label("作者: ${p.author} · 版本: ${p.version}").fontSize(11.fp).muted()
         Label(p.description).fontSize(11.fp).muted().maxLines(2)
@@ -897,7 +910,7 @@ private func pluginCard(model: AppModel, p: PluginItem, delNs: State<String>, de
                         delNs.value = p.namespace
                         delOpen.value = true
                 }
-            ).role(ButtonRole.Danger)
+            ).role(ButtonRole.Danger).testId("plugin.delete.${p.namespace}")
             Spacer()
             // 应用字体无 emoji 字形，按钮用文字「配置」。
             Button(
@@ -907,7 +920,7 @@ private func pluginCard(model: AppModel, p: PluginItem, delNs: State<String>, de
                         cfgNs.value = p.namespace
                         cfgOpen.value = true
                 }
-            ).style(ghostStyleOf(model)).enabled(p.installed && p.hasSchema)
+            ).style(ghostStyleOf(model)).enabled(p.installed && p.hasSchema).testId("plugin.config.${p.namespace}")
         }.crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
     }
         .spacing(8.vp)
@@ -930,7 +943,7 @@ private func pluginConfigModal(model: AppModel, cfgNs: State<String>, cfgOpen: S
             HStack {
                 Spacer()
                 Button("取消", {=> cfgOpen.value = false}).style(ghostStyleOf(model))
-                Button("关闭", {=> cfgOpen.value = false}).role(ButtonRole.Primary)
+                Button("关闭", {=> cfgOpen.value = false}).role(ButtonRole.Primary).testId("plugin.config.close")
             }.spacing(8.vp)
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(440.vp)
     })
@@ -949,7 +962,7 @@ func statsPage(model: AppModel): Unit {
     // 系统信息：双列关键指标、扩展状态和 MOTD，与 Web 端信息密度保持一致。
     detailCard(model, "系统信息", tools: {
         => IconButton(IconName.Refresh, label: Some("刷新"), style: Some(ghostStyleOf(model)),
-            onClick: {=> model.loadServerInfo()})
+            onClick: {=> model.loadServerInfo()}).testId("stats.refresh")
     }) {
         match (model.serverInfo.value) {
             case Some(info) => statsSystemInfo(model, info)

@@ -79,8 +79,8 @@ private func shelfSidebar(model: AppModel, derived: ShelfDerived): Unit {
                 count: "${model.shelfFavorites.value.size}", glyph: Some(GhostGlyph.Heart)) {
                 => model.selectShelfTab(0)
             }
-            NavItem(model.t("shelf.history"), active: model.shelfTab.value == 1,
-                count: "${derived.historyCount}", glyph: Some(GhostGlyph.Named(IconName.Clock))) {
+            NavItem(model.t("shelf.history"), active: model.shelfTab.value == 1, count: "${derived.historyCount}",
+                glyph: Some(GhostGlyph.Named(IconName.Clock))) {
                 => model.selectShelfTab(1)
             }
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 8.vp)
@@ -138,9 +138,12 @@ private func shelfToolbar(model: AppModel, count: Int64): Unit {
                         model.setShelfSort(v)
                         v
                 }
-            )
-        ).width(142.vp)
-        GhostIconButton(GhostGlyph.Named(IconName.Refresh), "shelf:refresh") {=> model.refreshShelf()}
+            ),
+            key: "shelf.sort"
+        ).width(142.vp).testId("shelf.sort")
+        GhostIconButton(GhostGlyph.Named(IconName.Refresh), "shelf:refresh", label: "刷新", testId: "shelf.refresh") {
+            => model.refreshShelf()
+        }
     }.spacing(10.vp).hug().padding(SHELF_PADDING, 14.0)
 }
 
@@ -171,10 +174,11 @@ private func activeShelfFailed(model: AppModel): Bool {
 /// 派生缓存的键：任一视图条件或数据尺寸变化都会重算（数据被替换时由
 /// AppModel.invalidateShelfDerived 主动失效，见收藏/历史加载与就地刷新的 4 个点）。
 private func shelfDerivedKey(model: AppModel): String {
-    model.shelfTab.value.toString() + "|" + model.shelfFilter.value.toString() + "|" +
-        model.shelfSearchText.value + "|" + model.shelfFavorites.value.size.toString() + "|" +
-        model.shelfHistory.value.size.toString() + "|" + model.shelfFavoriteSortIndex.value.toString() +
-        "|" + model.shelfHistorySortIndex.value.toString() + "|" + model.language.value
+    model.shelfTab.value.toString() + "|" + model.shelfFilter.value.toString() + "|" + model.shelfSearchText.value + "|" +
+        model.shelfFavorites.value.size.toString() + "|" + model.shelfHistory.value.size.toString() + "|" +
+        model.shelfFavoriteSortIndex.value.toString() + "|" + model.shelfHistorySortIndex.value.toString() + "|" + model
+        .language
+        .value
 }
 
 /// 一次遍历产出书架派生数据：
@@ -301,7 +305,6 @@ private func historyContent(model: AppModel, items: ArrayList<SearchItem>, deriv
         }.spacing(26.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
     }.padding(SHELF_PADDING, 4.0, SHELF_PADDING, 30.0)
 }
-
 
 private func historyGroup(model: AppModel, title: String, items: ArrayList<SearchItem>, cardW: Float32, now: Int64): Unit {
     if (items.size == 0) {

@@ -2,16 +2,81 @@ package lanlu_client_next.testing
 
 import cui.*
 import lanlu_client_next.app.*
+import lanlu_client_next.net.CategoryItem
+import lanlu_client_next.net.SearchItemView
+import lanlu_client_next.net.SubtitleAttachment
+import std.collection.ArrayList
+import std.convert.Parsable
+import std.fs.{Directory, File, OpenMode, Path, remove}
 import std.sync.Mutex
 
 // 页面级 UI 自动化用例：通过 AppHarness（cui_kittest.Harness + 真实 appShell）驱动
 // 指针/键盘/文本事件，断言模型状态与语义节点。网络流程使用 FakeServer，其余走离线 fixture。
 
+private class RecordedRequest {
+    let method: String
+    let path: String
+    let body: String
+
+    init(method: String, path: String, body: String) {
+        this.method = method
+        this.path = path
+        this.body = body
+    }
+}
+
+private func fakeQueryParam(path: String, key: String): String {
+    let begin = match (path.indexOf("?")) {
+        case Some(i) => i + 1
+        case None => return ""
+    }
+    let query = path[begin..]
+    for (part in query.split("&")) {
+        let kv = part.split("=")
+        if (kv.size >= 2 && kv[0] == key) {
+            return kv[1]
+        }
+    }
+    ""
+}
+
+private func fakeParseIds(body: String): Array<Int64> {
+    let out = ArrayList<Int64>()
+    let open = match (body.indexOf("[")) {
+        case Some(i) => i
+        case None => return out.toArray()
+    }
+    let close = match (body.indexOf("]")) {
+        case Some(i) => i
+        case None => return out.toArray()
+    }
+    if (close > open + 1) {
+        for (part in body[(open + 1)..close].split(",")) {
+            match (Int64.tryParse(part.trimAscii())) {
+                case Some(v) => out.add(v)
+                case None => ()
+            }
+        }
+    }
+    out.toArray()
+}
+
 private class UiFake {
     // success | invalid | totp
     var loginMode: String = "success"
     var totpMode: String = "success"
+    // empty | paged | unauthorized | fail
+    var searchMode: String = "empty"
+    // suggest | empty | unauthorized
+    var autocompleteMode: String = "suggest"
+    // 书架搜索（pageSize=1000）的剩余失败次数：>0 时下一次书架请求返回 500。
+    var shelfFailRemaining: Int64 = 0
+    var totpEnabled: Bool = true
+    var cronRunning: Bool = true
+    // missing_task | conflict
+    var uploadInitMode: String = "missing_task"
     private let lock = Mutex()
+    private let log = ArrayList<RecordedRequest>()
     private var favoriteCallsValue: Int64 = 0
     private var favoriteMethodValue: String = ""
     private var metadataCallsValue: Int64 = 0
@@ -20,12 +85,74 @@ private class UiFake {
     private var deleteCallsValue: Int64 = 0
     private var tankAddCallsValue: Int64 = 0
     private var lastTotpBodyValue: String = ""
+    private var filterOrder: Array<Int64> = [1, 2, 3]
 
     private func loginBody(token: String): String {
         "{\"code\":0,\"message\":\"\",\"data\":{\"token\":{\"token\":\"${token}\"}," +
             "\"user\":{\"id\":7,\"username\":\"alice\",\"isAdmin\":true}}}"
     }
 
+    private func record(method: String, path: String, body: String): Unit {
+        synchronized(lock) {
+            log.add(RecordedRequest(method, path, body))
+        }
+    }
+
+    private func okBody(): FakeResponse {
+        FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":null}")
+    }
+
+    func requestCount(method: String, pathContains: String): Int64 {
+        synchronized(lock) {
+            var n = 0
+            for (r in log) {
+                if ((method.size == 0 || r.method == method) && r.path.contains(pathContains)) {
+                    n += 1
+                }
+            }
+            n
+        }
+    }
+
+    func pathCount(pathContains: String): Int64 {
+        requestCount("", pathContains)
+    }
+
+    func lastPath(method: String, pathContains: String): String {
+        synchronized(lock) {
+            var found = ""
+            for (r in log) {
+                if ((method.size == 0 || r.method == method) && r.path.contains(pathContains)) {
+                    found = r.path
+                }
+            }
+            found
+        }
+    }
+
+    func lastBody(method: String, pathContains: String): String {
+        synchronized(lock) {
+            var found = ""
+            for (r in log) {
+                if ((method.size == 0 || r.method == method) && r.path.contains(pathContains)) {
+                    found = r.body
+                }
+            }
+            found
+        }
+    }
+
+    func pathUris(): Array<String> {
+        synchronized(lock) {
+            let out = ArrayList<String>()
+            for (r in log) {
+                out.add("${r.method} ${r.path}")
+            }
+            out.toArray()
+        }
+    }
+
+    // ---- 旧用例使用的计数 getter（保持兼容） ----
     func favoriteCalls(): Int64 {
         synchronized(lock) {
             favoriteCallsValue
@@ -68,12 +195,97 @@ private class UiFake {
         }
     }
 
-    func handle(req: FakeRequest): FakeResponse {
-        let path = req.path
-        if (path == "/api/info") {
-            return FakeResponse(200, body: "{\"name\":\"fake\",\"version\":\"1.0\"}")
+    private func autocompleteBody(): String {
+        "{\"code\":0,\"message\":\"\",\"data\":{\"suggestions\":[" +
+            "{\"value\":\"artist:alpha\",\"label\":\"alpha\",\"display\":\"alpha\"}," +
+            "{\"value\":\"tag:beta\",\"label\":\"beta\",\"display\":\"beta\"}]}}"
+    }
+
+    private func shelfSearchBody(path: String): String {
+        let favoriteOnly = path.contains("favoriteonly=1")
+        let title = if (favoriteOnly) {
+            "收藏条目"
+        } else {
+            "历史条目"
         }
-        if (req.method == "POST" && path == "/api/auth/login") {
+        "{\"data\":[{\"arcid\":\"ARC_SHELF1\",\"title\":\"${title}\",\"pagecount\":24," +
+            "\"progress\":3,\"isnew\":false,\"isfavorite\":${favoriteOnly},\"archivetype\":\"doujinshi\"," +
+            "\"assets\":{\"cover\":0}}],\"page\":1,\"pageSize\":1000,\"recordsFiltered\":1,\"recordsTotal\":1}"
+    }
+
+    private func pagedSearchBody(page: Int64): String {
+        "{\"data\":[{\"arcid\":\"ARC_P${page}\",\"title\":\"分页结果第${page}页\",\"pagecount\":30," +
+            "\"progress\":0,\"isnew\":false,\"isfavorite\":false,\"archivetype\":\"doujinshi\"," +
+            "\"assets\":{\"cover\":0}}],\"page\":${page},\"pageSize\":40,\"recordsFiltered\":80,\"recordsTotal\":80}"
+    }
+
+    private func taskSnapshotBody(status: String): String {
+        let running = "{\"id\":1,\"name\":\"扫描任务\",\"status\":\"running\",\"phase\":\"scan\"," +
+            "\"message\":\"进行中\",\"task_type\":\"scan\",\"plugin_namespace\":\"\",\"progress\":50," +
+            "\"priority\":1,\"trigger_source\":\"manual\",\"created_at\":\"2026-07-19 10:00:00\"," +
+            "\"started_at\":\"2026-07-19 10:00:01\"}"
+        let failed = "{\"id\":2,\"name\":\"失败任务\",\"status\":\"failed\",\"phase\":\"fail\"," +
+            "\"message\":\"失败\",\"task_type\":\"metadata_plugin\",\"plugin_namespace\":\"ehmeta\"," +
+            "\"progress\":0,\"priority\":2,\"trigger_source\":\"cron\",\"created_at\":\"2026-07-19 09:00:00\"," +
+            "\"completed_at\":\"2026-07-19 09:01:00\"}"
+        var tasks = ""
+        var total: Int64 = 0
+        if (status == "running") {
+            tasks = running
+            total = 1
+        } else if (status == "failed") {
+            tasks = failed
+            total = 1
+        } else if (status == "all" || status.size == 0) {
+            tasks = "${running},${failed}"
+            total = 2
+        }
+        "event: snapshot\ndata: {\"v\":2,\"event_type\":\"snapshot\",\"data\":{\"tasks\":[${tasks}],\"total\":${total}}}\n\n"
+    }
+
+    private func sysSettingsBody(): String {
+        "{\"code\":0,\"message\":\"\",\"data\":[" +
+            "{\"key\":\"STORAGE_ENABLED\",\"value\":\"true\",\"valueType\":\"boolean\",\"category\":\"storage\"," +
+            "\"description\":{\"zh\":\"启用存储\",\"en\":\"Enable storage\"}}," +
+            "{\"key\":\"STORAGE_ROOT\",\"value\":\"/data/archives\",\"valueType\":\"string\",\"category\":\"storage\"," +
+            "\"description\":{\"zh\":\"存储根目录\",\"en\":\"Storage root\"}}," +
+            "{\"key\":\"CACHE_TTL\",\"value\":\"3600\",\"valueType\":\"long\",\"category\":\"storage\"," +
+            "\"description\":{\"zh\":\"缓存时长\",\"en\":\"Cache ttl\"}}," +
+            "{\"key\":\"TASKPOOL_WORKERS\",\"value\":\"4\",\"valueType\":\"long\",\"category\":\"performance\"," +
+            "\"description\":{\"zh\":\"工作线程\",\"en\":\"Workers\"}}," +
+            "{\"key\":\"ROCKSDB_COMPRESSION\",\"value\":\"lz4\",\"valueType\":\"string\",\"category\":\"performance\"," +
+            "\"description\":{\"zh\":\"压缩算法\",\"en\":\"Compression\"}}," +
+            "{\"key\":\"SERVER_PORT\",\"value\":\"8080\",\"valueType\":\"long\",\"category\":\"server\"," +
+            "\"description\":{\"zh\":\"服务端口\",\"en\":\"Port\"}}," +
+            "{\"key\":\"SSL_ENABLED\",\"value\":\"false\",\"valueType\":\"boolean\",\"category\":\"ssl\"," +
+            "\"description\":{\"zh\":\"启用SSL\",\"en\":\"SSL\"}}," +
+            "{\"key\":\"ENABLE_INITIAL_SCAN\",\"value\":\"false\",\"valueType\":\"boolean\",\"category\":\"startup\"," +
+            "\"description\":{\"zh\":\"启动扫描\",\"en\":\"Startup scan\"}}" + "]}"
+    }
+
+    private func smartFilterJson(id: Int64): String {
+        match (id) {
+            case 1 => "{\"id\":1,\"name\":\"本周新增\",\"icon\":\"\",\"query\":\"\",\"sort_by\":\"date_added\"," +
+                "\"sort_order\":\"desc\",\"newonly\":true,\"untaggedonly\":false,\"sort_order_num\":1,\"enabled\":true}"
+            case 2 => "{\"id\":2,\"name\":\"待补标签\",\"icon\":\"\",\"query\":\"\",\"sort_by\":\"\"," +
+                "\"sort_order\":\"desc\",\"newonly\":false,\"untaggedonly\":true,\"sort_order_num\":2,\"enabled\":true}"
+            case _ => "{\"id\":3,\"name\":\"高分\",\"icon\":\"\",\"query\":\"score>8\",\"sort_by\":\"\"," +
+                "\"sort_order\":\"desc\",\"newonly\":false,\"untaggedonly\":false,\"sort_order_num\":3,\"enabled\":false}"
+        }
+    }
+
+    func handle(req: FakeRequest): FakeResponse {
+        record(req.method, req.path, req.body)
+        let path = req.path
+        let method = req.method
+        if (path == "/api/info") {
+            return FakeResponse(200,
+                body: "{\"name\":\"Fake Server\",\"version\":\"2.0.0\",\"version_name\":\"Test\"," +
+                    "\"versionName\":\"Test\",\"motd\":\"fake motd\",\"total_archives\":321," +
+                    "\"total_pages_read\":654,\"totalArchives\":321,\"totalPagesRead\":654," +
+                    "\"db_extensions\":[{\"name\":\"sqlite\",\"enabled\":true,\"version\":\"3.0\"}]}")
+        }
+        if (method == "POST" && path == "/api/auth/login") {
             match (loginMode) {
                 case "invalid" => return FakeResponse(401, body: "{\"code\":401,\"message\":\"invalid credentials\"}")
                 case "totp" => return FakeResponse(202,
@@ -82,7 +294,7 @@ private class UiFake {
                 case _ => return FakeResponse(200, body: loginBody("tok-1"))
             }
         }
-        if (req.method == "POST" && path == "/api/auth/login/totp/verify") {
+        if (method == "POST" && path == "/api/auth/login/totp/verify") {
             synchronized(lock) {
                 lastTotpBodyValue = req.body
             }
@@ -91,21 +303,318 @@ private class UiFake {
             }
             return FakeResponse(200, body: loginBody("tok-totp"))
         }
-        if (req.method == "GET" && path == "/api/auth/me") {
+        if (method == "GET" && path == "/api/auth/me") {
             return FakeResponse(200,
                 body: "{\"code\":0,\"message\":\"\",\"data\":{\"user\":{\"id\":7,\"username\":\"alice\"," +
                     "\"isAdmin\":true}}}")
+        }
+        // ---- 账户安全 ----
+        if (method == "GET" && path == "/api/auth/totp/status") {
+            let en = if (totpEnabled) {
+                "true"
+            } else {
+                "false"
+            }
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"enabled\":${en}," +
+                    "\"credentialName\":\"认证器应用\",\"createdAt\":\"2026-03-18\",\"recoveryCodesRemaining\":8}}")
+        }
+        if (method == "DELETE" && path == "/api/auth/totp") {
+            synchronized(lock) {
+                totpEnabled = false
+            }
+            return okBody()
+        }
+        if (method == "POST" && path == "/api/auth/totp/recovery-codes/regenerate") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":[\"RECOVERY-AAAA\",\"RECOVERY-BBBB\"]}")
+        }
+        if (method == "GET" && path == "/api/auth/sessions") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":[" +
+                    "{\"id\":11,\"name\":\"Windows · Chrome\",\"prefix\":\"lanlu_Kd82\"," +
+                    "\"createdAt\":\"2026-07-12\",\"lastUsedAt\":\"2026-07-19 10:00\",\"lastUsedIp\":\"192.168.1.23\",\"current\":true}," +
+                    "{\"id\":9,\"name\":\"Android\",\"prefix\":\"lanlu_3fE0\"," +
+                    "\"createdAt\":\"2026-06-28\",\"lastUsedAt\":\"2026-07-18 22:41\",\"lastUsedIp\":\"192.168.1.45\",\"current\":false}]}")
+        }
+        if (method == "POST" && path == "/api/auth/sessions/revoke-others") {
+            return okBody()
+        }
+        if (method == "DELETE" && path.startsWith("/api/auth/sessions/")) {
+            return okBody()
+        }
+        if (method == "GET" && path == "/api/auth/tokens") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":[{\"id\":3,\"name\":\"sync脚本\",\"prefix\":\"lanlu_t0k3n\"}]}")
+        }
+        if (method == "POST" && path == "/api/auth/tokens") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"id\":5,\"name\":\"新Token\"," +
+                    "\"prefix\":\"lanlu_new\",\"token\":\"lanlu_secret_token\"}}")
+        }
+        if (method == "DELETE" && path.startsWith("/api/auth/tokens/")) {
+            return okBody()
+        }
+        if (method == "GET" && path == "/api/auth/webauthn/credentials") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":[{\"id\":7,\"name\":\"我的工作电脑\"," +
+                    "\"credentialId\":\"9f3a21c7\",\"algorithm\":\"ES256\",\"userVerified\":true," +
+                    "\"lastUsedAt\":\"2026-07-19 09:58\"}]}")
+        }
+        if (method == "DELETE" && path.startsWith("/api/auth/webauthn/credentials/")) {
+            return okBody()
+        }
+        if ((method == "POST" && path == "/api/auth/username") || (method == "POST" && path == "/api/auth/password")) {
+            return okBody()
+        }
+        // ---- 用户管理 ----
+        if (method == "GET" && path == "/api/auth/admin/users") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"users\":[" +
+                    "{\"id\":1,\"username\":\"alice\",\"isAdmin\":false,\"createdAt\":\"2026-01-01\"}," +
+                    "{\"id\":2,\"username\":\"admin\",\"isAdmin\":true,\"createdAt\":\"2025-12-01\"}]}}")
+        }
+        if (method == "POST" && path == "/api/auth/admin/users") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"username\":\"bob\",\"password\":\"InitPass#2026\"}}")
+        }
+        if (method == "POST" && path.contains("/reset-password")) {
+            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":{\"password\":\"ResetPass#2026\"}}")
+        }
+        if (method == "PUT" && path.startsWith("/api/auth/admin/users/")) {
+            return okBody()
+        }
+        if (method == "DELETE" && path.startsWith("/api/auth/admin/users/")) {
+            return okBody()
+        }
+        // ---- 系统设置 / 分类管理 ----
+        if (method == "GET" && path == "/api/admin/system/settings") {
+            return FakeResponse(200, body: sysSettingsBody())
+        }
+        if (method == "PUT" && path == "/api/admin/system/settings/batch") {
+            return okBody()
+        }
+        if (method == "GET" && path == "/api/admin/categories") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":[" +
+                    "{\"id\":1,\"catid\":\"doujinshi\",\"name\":\"同人志\",\"scan_path\":\"/content/doujinshi\"," +
+                    "\"description\":\"同人志分类\",\"sort_order\":1,\"enabled\":true,\"plugins\":[],\"cover_asset_id\":0,\"archive_count\":486}," +
+                    "{\"id\":2,\"catid\":\"artbook\",\"name\":\"画集\",\"scan_path\":\"/content/artbook\"," +
+                    "\"description\":\"画集分类\",\"sort_order\":2,\"enabled\":false,\"plugins\":[],\"cover_asset_id\":0,\"archive_count\":74}]}")
+        }
+        if (method == "POST" && path == "/api/categories/scan") {
+            return okBody()
+        }
+        if (method == "POST" && path.startsWith("/api/categories/") && path.endsWith("/scan")) {
+            return okBody()
+        }
+        if (method == "PUT" && path.startsWith("/api/categories/")) {
+            return okBody()
+        }
+        if (method == "DELETE" && path.startsWith("/api/categories/")) {
+            return okBody()
         }
         if (path.startsWith("/api/categories")) {
             return FakeResponse(200,
                 body: "{\"code\":0,\"message\":\"\",\"data\":[" +
                     "{\"id\":1,\"catid\":\"cat1\",\"name\":\"分类一\",\"archive_count\":2}]}")
         }
+        // ---- 标签管理 / 统计 ----
+        if (method == "GET" && path.startsWith("/api/tags/autocomplete")) {
+            if (autocompleteMode == "unauthorized") {
+                return FakeResponse(401, body: "{\"code\":401,\"message\":\"登录状态已失效，请重新登录\"}")
+            }
+            if (autocompleteMode == "empty") {
+                return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":{\"suggestions\":[]}}")
+            }
+            return FakeResponse(200, body: autocompleteBody())
+        }
+        if (method == "GET" && path == "/api/tags/namespaces") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"namespaces\":[\"parody\",\"female\"]}}")
+        }
+        if (method == "GET" && path.startsWith("/api/tags/cloud")) {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"items\":[{\"tag\":\"汉化\",\"display\":\"汉化\",\"count\":44}," +
+                    "{\"tag\":\"原创\",\"display\":\"原创\",\"count\":38}],\"total\":2}}")
+        }
+        if (method == "GET" && (path == "/api/tags" || path.startsWith("/api/tags?"))) {
+            let offset = fakeQueryParam(path, "offset")
+            if (offset == "20") {
+                return FakeResponse(200,
+                    body: "{\"code\":0,\"message\":\"\",\"data\":{\"items\":[" +
+                        "{\"id\":21,\"namespace\":\"parody\",\"name\":\"second_page\",\"links\":\"\"," +
+                        "\"translations\":{\"zh\":{\"text\":\"第二页标签\"},\"en\":{\"text\":\"Second Page\"}}}]," +
+                        "\"total\":45,\"limit\":20,\"offset\":20}}")
+            }
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"items\":[" +
+                    "{\"id\":1,\"namespace\":\"parody\",\"name\":\"touhou_project\",\"links\":\"\"," +
+                    "\"translations\":{\"zh\":{\"text\":\"东方Project\"},\"en\":{\"text\":\"Touhou Project\"}}}," +
+                    "{\"id\":2,\"namespace\":\"female\",\"name\":\"sole_female\",\"links\":\"\"," +
+                    "\"translations\":{\"zh\":{\"text\":\"纯女主\"},\"en\":{\"text\":\"Sole Female\"}}}]," +
+                    "\"total\":45,\"limit\":20,\"offset\":0}}")
+        }
+        if ((method == "POST" || method == "PUT" || method == "DELETE") && path.startsWith("/api/admin/tags")) {
+            return okBody()
+        }
+        if (method == "GET" && path == "/api/user/stats") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"favoriteCount\":5,\"readCount\":7," +
+                    "\"totalPagesRead\":123,\"totalArchives\":45}}")
+        }
+        if (method == "GET" && path.startsWith("/api/user/trend")) {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"trend\":[{\"date\":\"2026-07-01\",\"count\":2}," +
+                    "{\"date\":\"2026-07-02\",\"count\":4}]}}")
+        }
+        // ---- 智能分类 ----
+        if (method == "GET" && path == "/api/admin/smart_filters") {
+            let parts = ArrayList<String>()
+            let order = synchronized(lock) {
+                filterOrder
+            }
+            for (id in order) {
+                parts.add(smartFilterJson(id))
+            }
+            let joined = String.join(parts.toArray(), delimiter: ",")
+            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":{\"items\":[${joined}]}}")
+        }
+        if (method == "POST" && path == "/api/admin/smart_filters/reorder") {
+            let ids = fakeParseIds(req.body)
+            if (ids.size > 0) {
+                synchronized(lock) {
+                    filterOrder = ids
+                }
+            }
+            return okBody()
+        }
+        if (method == "POST" && path.startsWith("/api/admin/smart_filters/")) {
+            return okBody()
+        }
+        if ((method == "PUT" || method == "DELETE") && path.startsWith("/api/admin/smart_filters/")) {
+            return okBody()
+        }
+        // ---- 插件管理 ----
+        if (method == "GET" && path == "/api/admin/plugins") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":[{" +
+                    "\"name\":\"EhMeta\",\"namespace\":\"ehmeta\",\"version\":\"1.4.2\",\"plugin_type\":\"metadata\"," +
+                    "\"author\":\"lanlup\",\"description\":\"E站元数据\",\"enabled\":true,\"installed\":true,\"has_schema\":true}," +
+                    "{\"name\":\"Hdoujin\",\"namespace\":\"hdoujin\",\"version\":\"0.9.0\",\"plugin_type\":\"metadata\"," +
+                    "\"author\":\"community\",\"description\":\"Hdoujin 元数据下载\",\"enabled\":false,\"installed\":true,\"has_schema\":false}," +
+                    "{\"name\":\"Downloader\",\"namespace\":\"dl\",\"version\":\"1.0\",\"plugin_type\":\"download\"," +
+                    "\"author\":\"x\",\"description\":\"下载器\",\"enabled\":false,\"installed\":true,\"has_schema\":false}]}")
+        }
+        if (method == "GET" && path.startsWith("/api/admin/plugins/") && path.endsWith("/config")) {
+            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":[]}")
+        }
+        if ((method == "PUT" || method == "DELETE") && path.startsWith("/api/admin/plugins/")) {
+            return okBody()
+        }
+        // ---- 定时任务 ----
+        if (method == "GET" && path == "/api/admin/cron/status") {
+            let running = if (synchronized(lock) {
+                cronRunning
+            }) {
+                "true"
+            } else {
+                "false"
+            }
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"running\":${running},\"totalTasks\":2,\"enabledTasks\":2}}")
+        }
+        if (method == "POST" && path == "/api/admin/cron/stop") {
+            synchronized(lock) {
+                cronRunning = false
+            }
+            return okBody()
+        }
+        if (method == "POST" && path == "/api/admin/cron/start") {
+            synchronized(lock) {
+                cronRunning = true
+            }
+            return okBody()
+        }
+        if (method == "GET" && path == "/api/admin/cron/task-types") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"types\":[{\"value\":\"scan_all_categories\",\"label\":\"全库扫描\"}]}}")
+        }
+        if (method == "POST" && path == "/api/admin/cron/validate") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"valid\":true,\"error\":\"\",\"nextRuns\":[\"2026-07-20 06:00:00\"]}}")
+        }
+        if (method == "GET" && path == "/api/admin/cron/tasks") {
+            return FakeResponse(200,
+                body: "{\"code\":0,\"message\":\"\",\"data\":{\"tasks\":[" +
+                    "{\"id\":1,\"name\":\"每日元数据补全\",\"cronExpression\":\"0 6 * * *\",\"taskType\":\"metadata_plugin\"," +
+                    "\"taskParameters\":\"{}\",\"enabled\":true,\"priority\":3,\"timeoutSeconds\":3600,\"runCount\":42," +
+                    "\"lastRunAt\":\"2026-07-19 06:00:00\",\"lastRunSuccess\":true,\"nextRunAt\":\"2026-07-20 06:00:00\"}," +
+                    "{\"id\":2,\"name\":\"每周缓存清理\",\"cronExpression\":\"0 3 * * 0\",\"taskType\":\"clear_cache\"," +
+                    "\"taskParameters\":\"\",\"enabled\":true,\"priority\":1,\"timeoutSeconds\":600,\"runCount\":12}]}}")
+        }
+        if (method == "POST" && path == "/api/admin/cron/tasks") {
+            return okBody()
+        }
+        if (method == "PUT" && path.startsWith("/api/admin/cron/tasks/")) {
+            return okBody()
+        }
+        if (method == "DELETE" && path.startsWith("/api/admin/cron/tasks/")) {
+            return okBody()
+        }
+        if (method == "POST" && path.startsWith("/api/admin/cron/tasks/")) {
+            return okBody()
+        }
+        // ---- 任务池（SSE 快照 + 取消/重试） ----
+        if (method == "GET" && path.startsWith("/api/admin/taskpool/tasks")) {
+            let status = fakeQueryParam(path, "status")
+            return FakeResponse(200, body: taskSnapshotBody(status), contentType: "text/event-stream")
+        }
+        if (method == "POST" && path.startsWith("/api/admin/taskpool/")) {
+            return okBody()
+        }
+        // ---- 搜索（含书架大页与合集成员） ----
         if (path.startsWith("/api/search")) {
+            if (path.contains("tankoubon_id=")) {
+                return FakeResponse(200,
+                    body: "{\"data\":[{\"arcid\":\"ARC_M0\",\"title\":\"第1话 相遇\",\"pagecount\":24," +
+                        "\"progress\":24,\"isnew\":false,\"isfavorite\":false,\"archivetype\":\"doujinshi\"," +
+                        "\"assets\":{\"cover\":0}},{\"arcid\":\"ARC_M1\",\"title\":\"第2话 暗流\",\"pagecount\":28," +
+                        "\"progress\":0,\"isnew\":false,\"isfavorite\":false,\"archivetype\":\"doujinshi\"," +
+                        "\"assets\":{\"cover\":0}}],\"page\":1,\"pageSize\":256,\"recordsFiltered\":2,\"recordsTotal\":2}")
+            }
+            if (path.contains("pageSize=1000")) {
+                let shouldFail = synchronized(lock) {
+                    if (shelfFailRemaining > 0) {
+                        shelfFailRemaining -= 1
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldFail) {
+                    return FakeResponse(500, body: "{\"code\":500,\"message\":\"shelf failure\"}")
+                }
+                return FakeResponse(200, body: shelfSearchBody(path))
+            }
+            if (searchMode == "unauthorized") {
+                return FakeResponse(401, body: "{\"code\":401,\"message\":\"登录状态已失效，请重新登录\"}")
+            }
+            if (searchMode == "fail") {
+                return FakeResponse(500, body: "{\"code\":500,\"message\":\"search failure\"}")
+            }
+            if (searchMode == "paged") {
+                let page = match (Int64.tryParse(fakeQueryParam(path, "page"))) {
+                    case Some(v) => v
+                    case None => 1
+                }
+                return FakeResponse(200, body: pagedSearchBody(page))
+            }
             return FakeResponse(200,
                 body: "{\"data\":[],\"page\":1,\"pageSize\":0,\"recordsFiltered\":0,\"recordsTotal\":0}")
         }
-        if (req.method == "GET" && path.startsWith("/api/archives/ARC_D1/metadata")) {
+        // ---- 详情档案 ----
+        if (method == "GET" && path.startsWith("/api/archives/ARC_D1/metadata")) {
             synchronized(lock) {
                 metadataCallsValue += 1
             }
@@ -120,36 +629,76 @@ private class UiFake {
                 body: "{\"arcid\":\"ARC_D1\",\"title\":\"detail\",\"pagecount\":24,\"isfavorite\":false," +
                     "\"isnew\":${isNewText}}")
         }
-        if ((req.method == "PUT" || req.method == "DELETE") && path == "/api/archives/ARC_D1/isnew") {
+        if (method == "PUT" && path.startsWith("/api/archives/ARC_D1/metadata")) {
+            return okBody()
+        }
+        if ((method == "PUT" || method == "DELETE") && path == "/api/archives/ARC_D1/isnew") {
             synchronized(lock) {
-                isNewValue = (req.method == "PUT")
+                isNewValue = (method == "PUT")
                 isNewCallsValue += 1
             }
-            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":null}")
+            return okBody()
         }
-        if (req.method == "DELETE" && path == "/api/archives/ARC_D1") {
+        if (method == "DELETE" && path.startsWith("/api/archives/") && !path.endsWith("/favorite") &&
+            !path.endsWith("/isnew")) {
             synchronized(lock) {
                 deleteCallsValue += 1
             }
-            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":null}")
+            return okBody()
         }
-        if (req.method == "GET" && path.startsWith("/api/tankoubons")) {
+        if (method == "GET" && path.startsWith("/api/archives/") && path.contains("/tankoubons")) {
             return FakeResponse(200,
                 body: "{\"filtered\":1,\"result\":[{\"tankoubon_id\":\"TANK_1\",\"title\":\"测试合集\"," +
                     "\"children\":[\"ARC_D1\"],\"archive_count\":1,\"pagecount\":24,\"progress\":0}],\"total\":1}")
         }
-        if (req.method == "PUT" && path == "/api/tankoubons/TANK_1/ARC_D1") {
+        if (method == "GET" && path.startsWith("/api/tankoubons/TANK_1/metadata")) {
+            return FakeResponse(200,
+                body: "{\"id\":\"TANK_1\",\"tankoubon_id\":\"TANK_1\",\"title\":\"某个合集\",\"name\":\"某个合集\"," +
+                    "\"description\":\"合集简介\",\"archive_count\":2,\"pagecount\":52,\"progress\":12.0," +
+                    "\"tags\":[\"parody:原作名\"],\"children\":[\"ARC_M0\",\"ARC_M1\"]," +
+                    "\"assets\":{\"cover\":0},\"created_at\":\"2024-06-12 10:00:00\",\"updated_at\":\"2024-11-02 22:14:00\"}")
+        }
+        if (method == "GET" && path.startsWith("/api/recommendations")) {
+            return FakeResponse(200,
+                body: "{\"scene\":\"tankoubon_related\",\"data\":[],\"page\":1,\"pageSize\":12," +
+                    "\"recordsFiltered\":0,\"recordsTotal\":0}")
+        }
+        if (method == "PUT" && path.startsWith("/api/tankoubons?name=")) {
+            return FakeResponse(200, body: "{\"success\":true,\"tankoubon_id\":\"TANK_NEW\"}")
+        }
+        if (method == "PUT" && path.startsWith("/api/tankoubons/TANK_1/favorite")) {
+            return FakeResponse(200, body: "{\"success\":true}")
+        }
+        if (method == "PUT" && path.startsWith("/api/tankoubons/")) {
             synchronized(lock) {
                 tankAddCallsValue += 1
             }
             return FakeResponse(200, body: "{\"success\":true}")
         }
-        if (path == "/api/archives/ARC_D1/favorite" && (req.method == "PUT" || req.method == "DELETE")) {
+        if (method == "DELETE" && path.startsWith("/api/tankoubons/")) {
+            return FakeResponse(200, body: "{\"success\":true}")
+        }
+        if (method == "GET" && path.startsWith("/api/tankoubons")) {
+            return FakeResponse(200,
+                body: "{\"filtered\":1,\"result\":[{\"tankoubon_id\":\"TANK_1\",\"title\":\"测试合集\"," +
+                    "\"children\":[\"ARC_D1\"],\"archive_count\":1,\"pagecount\":24,\"progress\":0}],\"total\":1}")
+        }
+        if (path == "/api/archives/ARC_D1/favorite" && (method == "PUT" || method == "DELETE")) {
             synchronized(lock) {
                 favoriteCallsValue += 1
-                favoriteMethodValue = req.method
+                favoriteMethodValue = method
             }
-            return FakeResponse(200, body: "{\"code\":0,\"message\":\"\",\"data\":null}")
+            return okBody()
+        }
+        if (method == "POST" && path == "/api/assets/upload/init") {
+            if (uploadInitMode == "conflict") {
+                return FakeResponse(409, body: "{\"code\":409,\"message\":\"文件已存在\"}")
+            }
+            // missing_task：空包络让客户端走“服务器未返回上传任务 ID”失败分支。
+            return FakeResponse(200, body: "{}")
+        }
+        if (method == "GET" && path.startsWith("/api/assets/")) {
+            return FakeResponse(404, body: "{\"code\":404,\"message\":\"asset not found\"}")
         }
         // 未知端点：空包络 200，避免误触发 401 全局登出。
         FakeResponse(200, body: "{}")
@@ -1015,9 +1564,10 @@ func detailReadStatusEditDeleteAndAddToTank(): Unit {
         app.harness.getByTestId("detail.addtank").click()
         app.settle()
         @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
-        let listed = app.pumpUntil({=> app.harness.queryByLabel("测试合集").isSome()})
+        let listed = app.pumpUntil({=> app.harness.queryByTestId("dlg.addtank.row:TANK_1").isSome()})
         @Expect(listed, true)
-        let row = app.harness.getByLabel("测试合集")
+        let row = app.harness.getByTestId("dlg.addtank.row:TANK_1")
+        @Expect(row.label, "测试合集")
         let rb = row.bounds
         app.harness.clickAt(rb.x + rb.w / 2.0, rb.y + rb.h / 2.0)
         let added = app.pumpUntil({=> fake.tankAddCalls() > 0})
@@ -1431,5 +1981,2298 @@ func semanticsSnapshotSettingsOverview(): Unit {
         let _ = app.snapshotSemantics("settings_overview")
     } finally {
         app.close()
+    }
+}
+
+// ---- 扩展覆盖：登录/全局失效/书库/搜索/筛选/自动补全/主题 ----
+
+private func clickModalButton(app: AppHarness, label: String): Bool {
+    for (b in app.harness.getAllByRoleAndLabel(SemanticsRole.Button, label)) {
+        if (b.isInModal) {
+            b.click()
+            return true
+        }
+    }
+    false
+}
+
+private func enterLabeledField(app: AppHarness, label: String, text: String): Unit {
+    let field = app.harness.getByRoleAndLabel(SemanticsRole.TextField, label)
+    field.click()
+    app.harness.run()
+    app.harness.typeText(text)
+    app.harness.run()
+}
+
+// 断言请求日志里存在同时包含全部片段的方法+路径（并发行任务会让 lastPath 落到别的请求上）。
+private func hasRequestPath(fake: UiFake, method: String, parts: Array<String>): Bool {
+    for (p in fake.pathUris()) {
+        if (!p.startsWith(method + " ")) {
+            continue
+        }
+        var matched = true
+        for (part in parts) {
+            if (!p.contains(part)) {
+                matched = false
+            }
+        }
+        if (matched) {
+            return true
+        }
+    }
+    false
+}
+
+// 滚动主内容区，直到指定 testId 的节点落在可视窗口内（虚拟化列表只物化视口附近行，
+// 语义节点存在但坐标在窗口外时点击无效，必须先滚动）。
+private func scrollTestIdIntoView(app: AppHarness, testId: String, maxSteps!: Int64 = 60): Unit {
+    // 浏览内容区从工具条下沿开始：用工具条里的稳定节点推算可视上边界，
+    // 避免把被裁剪到工具条上方的行头误判为可见。其他页面（设置/详情滚动区）以顶栏下沿为准。
+    let viewTop: Float32 = match (app.harness.queryByTestId("library.sort")) {
+        case Some(t) => t.bounds.y + t.bounds.h + 36.0
+        case None => 64.0
+    }
+    for (_ in 0..maxSteps) {
+        match (app.harness.queryByTestId(testId)) {
+            case Some(node) =>
+                let b = node.bounds
+                let cy = b.y + b.h / 2.0
+                if (cy >= viewTop && cy <= 885.0) {
+                    return
+                }
+                let dy: Float32 = if (cy > 885.0) {
+                    -20.0
+                } else {
+                    20.0
+                }
+                app.harness.scrollBy(0.0, dy, x: 700.0, y: 500.0)
+                // 滚动可能带缓动：等到多帧后再量坐标，避免用中间帧位置点击。
+                for (_ in 0..16) {
+                    app.step()
+                }
+            case None =>
+                app.harness.scrollBy(0.0, -20.0, x: 700.0, y: 500.0)
+                for (_ in 0..16) {
+                    app.step()
+                }
+        }
+    }
+}
+
+private func stepN(app: AppHarness, n: Int64): Unit {
+    for (_ in 0..n) {
+        app.step()
+    }
+}
+
+private func typeIntoTestId(app: AppHarness, testId: String, text: String, replace!: Bool = false): Unit {
+    app.harness.getByTestId(testId).click()
+    stepN(app, 2)
+    if (replace) {
+        app.harness.pressKey(Key.Letter(65), ctrl: true)
+        stepN(app, 2)
+        app.harness.pressKey(Key.Backspace)
+        stepN(app, 2)
+    }
+    app.harness.typeText(text)
+    stepN(app, 2)
+}
+
+private func typeIntoLabel(app: AppHarness, label: String, text: String, replace!: Bool = false): Unit {
+    app.harness.getByRoleAndLabel(SemanticsRole.TextField, label).click()
+    stepN(app, 2)
+    if (replace) {
+        app.harness.pressKey(Key.Letter(65), ctrl: true)
+        stepN(app, 2)
+        app.harness.pressKey(Key.Backspace)
+        stepN(app, 2)
+    }
+    app.harness.typeText(text)
+    stepN(app, 2)
+}
+
+private func clickConfirmModal(app: AppHarness, label: String): Bool {
+    stepN(app, 6)
+    if (clickModalButton(app, label)) {
+        stepN(app, 2)
+        return true
+    }
+    false
+}
+
+private func totpEnabledFlag(app: AppHarness): Bool {
+    match (app.model.totpStatus.value) {
+        case Some(tp) => tp.enabled
+        case None => false
+    }
+}
+
+private func clickSegment(app: AppHarness, testId: String, index: Int64, count: Int64): Unit {
+    scrollTestIdIntoView(app, testId)
+    let b = app.harness.getByTestId(testId).bounds
+    app.harness.clickAt(b.x + b.w * (Float32(index) + 0.5) / Float32(count), b.y + b.h / 2.0)
+    stepN(app, 3)
+}
+
+@Test
+func loginTotpKeyboardEnterSubmits(): Unit {
+    let fake = UiFake()
+    fake.loginMode = "totp"
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "login", serverUsername: "")
+    try {
+        app.settle()
+        fillLogin(app, "alice", "secret")
+        app.harness.getByTestId("login.submit").click()
+        let challenged = app.pumpUntil({=> app.model.totpChallengeId.value == "ch-1"})
+        @Expect(challenged, true)
+        enterText(app, "login.totp", "654321")
+        app.harness.pressKey(Key.Enter)
+        let ok = app.pumpUntil({=> pageEquals(app.model.page.value, Page.Library)})
+        @Expect(ok, true)
+        @Expect(fake.lastTotpBody().contains("654321"), true)
+        @Expect(selectedToken(app.model), "tok-totp")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func global401LogsOutToLogin(): Unit {
+    let fake = UiFake()
+    fake.searchMode = "unauthorized"
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "search", token: "tok-1")
+    try {
+        app.settle()
+        @Expect(app.model.api.isSome(), true)
+        app.harness.getByTestId("library.refresh").click()
+        let ok = app.pumpUntil({=> pageEquals(app.model.page.value, Page.Login)})
+        @Expect(ok, true)
+        @Expect(fake.requestCount("GET", "/api/search") >= 1, true)
+        @Expect(selectedToken(app.model), "")
+        @Expect(app.model.api.isNone(), true)
+        @Expect(app.harness.queryByTestId("login.submit").isSome(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func shelfRefreshSortAndFailureRetry(): Unit {
+    let fake = UiFake()
+    fake.shelfFailRemaining = 1
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "shelf", token: "tok-1")
+    try {
+        app.settle()
+        app.model.shelfFavorites.value = SearchItemView.empty(queryKey: "empty", language: "en")
+        app.harness.getByTestId("shelf.refresh").click()
+        let failed = app.pumpUntil({=> app.model.shelfFavoritesFailed.value && !app.model.shelfFavoritesLoading.value})
+        @Expect(failed, true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.retry")).isSome(), true)
+        let failedPath = fake.lastPath("GET", "pageSize=1000")
+        @Expect(failedPath.contains("favoriteonly=1"), true)
+        @Expect(failedPath.contains("sortby=created_at"), true)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("shelf.retry")).click()
+        let recovered = app.pumpUntil({
+            => !app.model.shelfFavoritesFailed.value && app.model.shelfFavorites.value.size == 1 &&
+                !app.model.shelfFavoritesLoading.value
+        })
+        @Expect(recovered, true)
+        @Expect(fake.requestCount("GET", "pageSize=1000") >= 2, true)
+        app.harness.getByTestId("shelf.sort").click()
+        let expanded = app.pumpUntil({
+            => match (app.harness.queryByTestId("shelf.sort")) {
+                case Some(s) => s.isExpanded
+                case None => false
+            }
+        })
+        @Expect(expanded, true)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, app.model.t("library.sort.title")).click()
+        let sorted = app.pumpUntil({
+            => app.model.shelfFavoriteSortIndex.value == 1 && !app.model.shelfFavoritesLoading.value
+        })
+        @Expect(sorted, true)
+        let sortedPath = fake.lastPath("GET", "pageSize=1000")
+        @Expect(sortedPath.contains("sortby=title"), true)
+        @Expect(sortedPath.contains("order=asc"), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func libraryBrowseRowActions(): Unit {
+    let fake = UiFake()
+    fake.searchMode = "paged"
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("library.row.reshuffle.random").click()
+        let reshuffled = app.pumpUntil({=> fake.pathCount("sortby=RANDOM") >= 1})
+        @Expect(reshuffled, true)
+        @Expect(fake.lastPath("GET", "sortby=RANDOM").contains("pageSize=12"), true)
+        scrollTestIdIntoView(app, "library.row.retry.CAT_4")
+        app.harness.getByTestId("library.row.retry.CAT_4").click()
+        let retried = app.pumpUntil({
+            => fake.pathCount("category_id=CAT_4") >= 1 && !app.model.browseRows.value[4].failed
+        })
+        @Expect(retried, true)
+        scrollTestIdIntoView(app, "library.row.more.CAT_1")
+        app.harness.getByTestId("library.row.more.CAT_1").click()
+        let category = app.pumpUntil({=> app.model.categoryIndex.value == 1 && !app.model.loading.value})
+        @Expect(category, true)
+        @Expect(app.model.isBrowseMode(), false)
+        @Expect(hasRequestPath(fake, "GET", ["/api/search", "category_id=CAT_1", "pageSize=40"]), true)
+        app.harness.getByTestId("library.nav.all").click()
+        let allMode = app.pumpUntil({=> app.model.isBrowseMode()})
+        @Expect(allMode, true)
+        scrollTestIdIntoView(app, "library.row.more.resume")
+        app.harness.getByTestId("library.row.more.resume").click()
+        let resume = app.pumpUntil({=> app.model.sortIndex.value == 3 && !app.model.loading.value})
+        @Expect(resume, true)
+        @Expect(hasRequestPath(fake, "GET", ["/api/search", "sortby=lastread", "order=desc", "pageSize=40"]), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func librarySearchPaging(): Unit {
+    let fake = UiFake()
+    fake.searchMode = "paged"
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "search", token: "tok-1")
+    try {
+        app.settle()
+        @Expect(app.model.currentPage.value, 1)
+        @Expect(app.model.maxPage(), 2)
+        @Expect(app.harness.getByTestId("library.next").isEnabled, true)
+        @Expect(app.harness.getByTestId("library.prev").isEnabled, false)
+        app.harness.getByTestId("library.next").click()
+        let second = app.pumpUntil({=> app.model.currentPage.value == 2 && !app.model.loading.value})
+        @Expect(second, true)
+        let secondPath = fake.lastPath("GET", "/api/search")
+        @Expect(secondPath.contains("page=2"), true)
+        @Expect(secondPath.contains("pageSize=40"), true)
+        @Expect(app.harness.getByTestId("library.next").isEnabled, false)
+        @Expect(app.harness.getByTestId("library.prev").isEnabled, true)
+        let beforeRefresh = fake.requestCount("GET", "/api/search")
+        app.harness.getByTestId("library.refresh").click()
+        let refreshed = app.pumpUntil(
+            {=> fake.requestCount("GET", "/api/search") > beforeRefresh && !app.model.loading.value})
+        @Expect(refreshed, true)
+        @Expect(fake.lastPath("GET", "/api/search").contains("page=2"), true)
+        app.harness.getByTestId("library.prev").click()
+        let first = app.pumpUntil({=> app.model.currentPage.value == 1 && !app.model.loading.value})
+        @Expect(first, true)
+        @Expect(fake.lastPath("GET", "/api/search").contains("page=1"), true)
+        @Expect(app.harness.getByTestId("library.prev").isEnabled, false)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func libraryImageFailureRetryRequestsAsset(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    try {
+        app.settle()
+        @Expect(app.model.imageState("asset:1404").value, "error")
+        app.harness.getByTestId("image.retry.asset:1404").click()
+        let requested = app.pumpUntil({=> fake.requestCount("GET", "/api/assets/1404") >= 1})
+        @Expect(requested, true)
+        let failedAgain = app.pumpUntil({=> app.model.imageState("asset:1404").value == "error"})
+        @Expect(failedAgain, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func advancedFilterDateRangeApplyReset(): Unit {
+    let app = AppHarness.offline(fixture: "library")
+    try {
+        app.settle()
+        app.harness.getByTestId("library.filter").click()
+        app.settle()
+        enterText(app, "filter.date-from", "2026-01-01")
+        enterText(app, "filter.date-to", "2026-03-31")
+        app.harness.getByTestId("filter.apply").click()
+        app.settle()
+        @Expect(app.model.dateFrom.value, "2026-01-01")
+        @Expect(app.model.dateTo.value, "2026-03-31")
+        @Expect(app.model.query.dateFrom, "2026-01-01")
+        @Expect(app.model.query.dateTo, "2026-03-31")
+        @Expect(app.model.advancedFilterOpen.value, false)
+        @Expect(app.model.isBrowseMode(), false)
+        app.harness.getByTestId("library.filter").click()
+        app.settle()
+        @Expect(app.harness.getByTestId("filter.date-from").value, "2026-01-01")
+        @Expect(app.harness.getByTestId("filter.date-to").value, "2026-03-31")
+        app.harness.getByTestId("filter.reset").click()
+        app.settle()
+        @Expect(app.model.dateFrom.value, "")
+        @Expect(app.model.dateTo.value, "")
+        @Expect(app.model.query.dateFrom, "")
+        @Expect(app.model.advancedFilterOpen.value, false)
+        @Expect(app.model.isBrowseMode(), true)
+        app.harness.getByTestId("library.filter").click()
+        app.settle()
+        @Expect(app.harness.getByTestId("filter.date-from").value, "")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func searchAutocompleteDebounceAndKeyboardChoose(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("library.search").click()
+        app.harness.run()
+        app.harness.typeText("art")
+        app.step()
+        @Expect(fake.pathCount("/api/tags/autocomplete"), 0)
+        @Expect(app.model.autocompleteVisible.value, false)
+        app.harness.advance(250)
+        let loaded = app.pumpUntil({
+            => app.model.autocompleteSuggestions.value.size == 2 && !app.model.autocompleteLoading.value
+        })
+        @Expect(loaded, true)
+        let reqPath = fake.lastPath("GET", "/api/tags/autocomplete")
+        @Expect(reqPath.contains("q=art"), true)
+        @Expect(reqPath.contains("require_bound=1"), true)
+        @Expect(app.harness.getByTestId("autocomplete.item.0").label, "alpha")
+        @Expect(app.harness.getByTestId("autocomplete.item.1").label, "beta")
+        app.harness.pressKey(Key.Down)
+        app.harness.pressKey(Key.Enter)
+        app.harness.run()
+        @Expect(app.model.searchText.value, "artist:alpha")
+        @Expect(app.model.autocompleteVisible.value, false)
+        @Expect(app.harness.queryByTestId("autocomplete.item.0").isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func searchAutocompleteClickAndEscapeDismiss(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("library.search").click()
+        app.harness.run()
+        app.harness.typeText("be")
+        app.step()
+        app.harness.advance(250)
+        let loaded = app.pumpUntil({
+            => app.model.autocompleteSuggestions.value.size == 2 && !app.model.autocompleteLoading.value
+        })
+        @Expect(loaded, true)
+        app.harness.getByTestId("autocomplete.item.1").click()
+        app.harness.run()
+        @Expect(app.model.searchText.value, "tag:beta")
+        @Expect(app.model.autocompleteVisible.value, false)
+        app.harness.typeText(" x")
+        app.step()
+        app.harness.advance(250)
+        let again = app.pumpUntil({
+            => app.model.autocompleteSuggestions.value.size == 2 && !app.model.autocompleteLoading.value && app
+                .model
+                .autocompleteVisible
+                .value
+        })
+        @Expect(again, true)
+        @Expect(app.harness.queryByTestId("autocomplete.item.0").isSome(), true)
+        app.harness.pressKey(Key.Escape)
+        app.harness.run()
+        @Expect(app.model.autocompleteVisible.value, false)
+        @Expect(app.harness.queryByTestId("autocomplete.item.0").isNone(), true)
+        @Expect(app.model.searchText.value, "tag:beta x")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func themeRippleDefersApplyAndRejectsOverlappingSwitch(): Unit {
+    let app = AppHarness.offline(fixture: "settings")
+    try {
+        app.settle()
+        let b = app.harness.getByTestId("titlebar:theme").bounds
+        let cx = b.x + b.w / 2.0
+        let cy = b.y + b.h / 2.0
+        app.harness.clickAt(cx, cy)
+        app.step()
+        @Expect(app.model.themeRipplePending, true)
+        @Expect(app.model.themeRippleTarget, "light")
+        @Expect(app.model.settings.theme, "dark")
+        // 涟漪待处理期间再次请求另一目标应被忽略。
+        app.model.setTheme("dark")
+        @Expect(app.model.themeRippleTarget, "light")
+        app.harness.clickAt(cx, cy)
+        app.step()
+        @Expect(app.model.settings.theme, "light")
+        @Expect(app.model.themeRipplePending, false)
+        @Expect(app.model.themeRippleTarget, "")
+        app.harness.clickAt(cx, cy)
+        app.step()
+        @Expect(app.model.themeRipplePending, true)
+        @Expect(app.model.themeRippleTarget, "dark")
+        app.step()
+        @Expect(app.model.settings.theme, "dark")
+        @Expect(app.model.themeRipplePending, false)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsAuthSecurityActions(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.security").click()
+        let loaded = app.pumpUntil({
+            => app.model.sessions.value.size == 2 && app.model.apiTokens.value.size == 1 &&
+                app.model.passkeys.value.size == 1 && app.model.sessions.value[0].id == 11 && totpEnabledFlag(app)
+        })
+        @Expect(loaded, true)
+        @Expect(app.model.settings.username, "demo_user")
+        // 修改凭据：改名 + 改密，成功后同步本地会话用户名。
+        typeIntoLabel(app, "用户名", "demo_renamed", replace: true)
+        typeIntoLabel(app, "新密码", "NewPass#2026")
+        app.harness.getByTestId("settings.auth.saveCred").click()
+        let saved = app.pumpUntil({
+            => app.model.settings.username == "demo_renamed" && fake.requestCount("GET", "/api/auth/sessions") >= 2
+        })
+        @Expect(saved, true)
+        @Expect(fake.lastBody("POST", "/api/auth/username").contains("demo_renamed"), true)
+        @Expect(fake.lastBody("POST", "/api/auth/password").contains("NewPass#2026"), true)
+        // TOTP 恢复码重新生成 + 刷新状态。
+        scrollTestIdIntoView(app, "settings.auth.totp.regen")
+        app.harness.getByTestId("settings.auth.totp.regen").click()
+        let regen = app.pumpUntil({
+            => fake.requestCount("POST", "/api/auth/totp/recovery-codes/regenerate") >= 1 &&
+                fake.requestCount("GET", "/api/auth/totp/status") >= 2
+        })
+        @Expect(regen, true)
+        let beforeRefresh = fake.requestCount("GET", "/api/auth/totp/status")
+        app.harness.getByTestId("settings.auth.totp.refresh").click()
+        let refreshed = app.pumpUntil({=> fake.requestCount("GET", "/api/auth/totp/status") > beforeRefresh})
+        @Expect(refreshed, true)
+        // 关闭双重验证（二次确认）后状态转为未启用。
+        app.harness.getByTestId("settings.auth.totp.disable").click()
+        @Expect(clickConfirmModal(app, "关闭"), true)
+        let disabled = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/auth/totp") >= 1 && !totpEnabledFlag(app) &&
+                app.harness.queryByRoleAndLabel(SemanticsRole.Label, "双重验证未启用").isSome()
+        })
+        @Expect(disabled, true)
+        // 删除 Passkey。
+        scrollTestIdIntoView(app, "settings.auth.passkey.delete.7")
+        app.harness.getByTestId("settings.auth.passkey.delete.7").click()
+        let passkeyGone = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/auth/webauthn/credentials/7") >= 1 &&
+                fake.requestCount("GET", "/api/auth/webauthn/credentials") >= 2
+        })
+        @Expect(passkeyGone, true)
+        // 当前会话“登出”走占位 toast，不发删除请求。
+        scrollTestIdIntoView(app, "settings.auth.session.logout.11")
+        let toastBefore = app.model.toaster.count()
+        app.harness.getByTestId("settings.auth.session.logout.11").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBefore, true)
+        @Expect(fake.pathCount("/api/auth/sessions/11") == 0, true)
+        // 撤销其他设备会话与刷新会话列表。
+        scrollTestIdIntoView(app, "settings.auth.session.revoke.9")
+        let sessionsBeforeRevoke = fake.requestCount("GET", "/api/auth/sessions")
+        app.harness.getByTestId("settings.auth.session.revoke.9").click()
+        let revoked = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/auth/sessions/9") >= 1 &&
+                fake.requestCount("GET", "/api/auth/sessions") > sessionsBeforeRevoke
+        })
+        @Expect(revoked, true)
+        let beforeSessionsReload = fake.requestCount("GET", "/api/auth/sessions")
+        app.harness.getByTestId("settings.auth.sessions.refresh").click()
+        let sessionsReloaded = app.pumpUntil({=> fake.requestCount("GET", "/api/auth/sessions") > beforeSessionsReload})
+        @Expect(sessionsReloaded, true)
+        app.harness.getByTestId("settings.auth.sessions.revokeOthers").click()
+        @Expect(clickConfirmModal(app, "退出其他设备"), true)
+        let othersRevoked = app.pumpUntil({
+            => fake.requestCount("POST", "/api/auth/sessions/revoke-others") >= 1 &&
+                fake.requestCount("GET", "/api/auth/sessions") > beforeSessionsReload + 1
+        })
+        @Expect(othersRevoked, true)
+        // API Token 创建与删除。
+        scrollTestIdIntoView(app, "settings.auth.token.name")
+        typeIntoLabel(app, "Token名称", "ci-token")
+        app.harness.getByTestId("settings.auth.token.create").click()
+        let tokenCreated = app.pumpUntil({
+            => fake.requestCount("POST", "/api/auth/tokens") >= 1 && fake.requestCount("GET", "/api/auth/tokens") >= 2
+        })
+        @Expect(tokenCreated, true)
+        @Expect(fake.lastBody("POST", "/api/auth/tokens").contains("ci-token"), true)
+        @Expect(app.harness.getByTestId("settings.auth.token.name").value, "")
+        scrollTestIdIntoView(app, "settings.auth.token.delete.3")
+        let tokensBeforeDelete = fake.requestCount("GET", "/api/auth/tokens")
+        app.harness.getByTestId("settings.auth.token.delete.3").click()
+        let tokenDeleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/auth/tokens/3") >= 1 && fake.requestCount("GET", "/api/auth/tokens") >
+                tokensBeforeDelete
+        })
+        @Expect(tokenDeleted, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsUsersCreateRoleResetDelete(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.users").click()
+        let loaded = app.pumpUntil({
+            => app.model.adminUsers.value.size == 2 && app.model.adminUsers.value[0].username == "alice"
+        })
+        @Expect(loaded, true)
+        // 创建管理员用户：输入用户名并打开“设为管理员”开关。
+        scrollTestIdIntoView(app, "settings.users.create")
+        typeIntoLabel(app, "用户名", "bob")
+        @Expect(app.harness.getByTestId("settings.users.admin").isChecked, false)
+        app.harness.getByTestId("settings.users.admin").click()
+        stepN(app, 2)
+        @Expect(app.harness.getByTestId("settings.users.admin").isChecked, true)
+        let usersBeforeCreate = fake.requestCount("GET", "/api/auth/admin/users")
+        app.harness.getByTestId("settings.users.create").click()
+        let created = app.pumpUntil({
+            => fake.requestCount("POST", "/api/auth/admin/users") >= 1 &&
+                fake.requestCount("GET", "/api/auth/admin/users") > usersBeforeCreate
+        })
+        @Expect(created, true)
+        let createBody = fake.lastBody("POST", "/api/auth/admin/users")
+        @Expect(createBody.contains("bob"), true)
+        @Expect(createBody.contains("\"isAdmin\":true"), true)
+        // 切换用户角色。
+        scrollTestIdIntoView(app, "settings.users.role.1")
+        app.harness.getByTestId("settings.users.role.1").click()
+        let roleUpdated = app.pumpUntil({=> fake.requestCount("PUT", "/api/auth/admin/users/1/role") >= 1})
+        @Expect(roleUpdated, true)
+        @Expect(fake.lastBody("PUT", "/api/auth/admin/users/1/role").contains("\"isAdmin\":true"), true)
+        // 重置密码弹窗。
+        scrollTestIdIntoView(app, "settings.users.reset.2")
+        app.harness.getByTestId("settings.users.reset.2").click()
+        let resetOpen = app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isSome()})
+        @Expect(resetOpen, true)
+        typeIntoLabel(app, "新密码", "ResetSecret#1")
+        app.harness.getByTestId("settings.users.resetConfirm").click()
+        let resetDone = app.pumpUntil({
+            => fake.requestCount("POST", "/api/auth/admin/users/2/reset-password") >= 1 &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(resetDone, true)
+        @Expect(fake.lastBody("POST", "/api/auth/admin/users/2/reset-password").contains("ResetSecret#1"), true)
+        // 删除用户（二次确认）。
+        scrollTestIdIntoView(app, "settings.users.delete.2")
+        app.harness.getByTestId("settings.users.delete.2").click()
+        @Expect(clickConfirmModal(app, "删除"), true)
+        let deleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/auth/admin/users/2") >= 1 &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(deleted, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsSystemSaveBatchAndTabs(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.system").click()
+        let loaded = app.pumpUntil({
+            => app.model.sysSettings.value.size == 8 && fake.requestCount("GET", "/api/admin/system/settings") >= 1
+        })
+        @Expect(loaded, true)
+        @Expect(app.harness.queryByTestId("sys.STORAGE_ENABLED").isSome(), true)
+        @Expect(app.harness.queryByTestId("sys.STORAGE_ROOT").isSome(), true)
+        @Expect(app.harness.queryByTestId("sys.CACHE_TTL").isSome(), true)
+        @Expect(app.harness.queryByTestId("sys.TASKPOOL_WORKERS").isNone(), true)
+        scrollTestIdIntoView(app, "sys.STORAGE_ROOT")
+        typeIntoTestId(app, "sys.STORAGE_ROOT", "/srv/archives", replace: true)
+        let getsBeforeSave = fake.requestCount("GET", "/api/admin/system/settings")
+        app.harness.getByTestId("settings.sys.save").click()
+        let saved = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/admin/system/settings/batch") >= 1 &&
+                fake.requestCount("GET", "/api/admin/system/settings") > getsBeforeSave
+        })
+        @Expect(saved, true)
+        let firstBody = fake.lastBody("PUT", "/api/admin/system/settings/batch")
+        @Expect(firstBody.contains("STORAGE_ROOT"), true)
+        @Expect(firstBody.contains("/srv/archives"), true)
+        @Expect(firstBody.contains("STORAGE_ENABLED"), true)
+        @Expect(firstBody.contains("TASKPOOL_WORKERS"), false)
+        // 切到性能设置标签：只显示性能项，保存只提交当前标签草稿。
+        clickSegment(app, "settings.sys.tabs", 1, 4)
+        @Expect(app.harness.queryByTestId("sys.TASKPOOL_WORKERS").isSome(), true)
+        @Expect(app.harness.queryByTestId("sys.ROCKSDB_COMPRESSION").isSome(), true)
+        @Expect(app.harness.queryByTestId("sys.STORAGE_ROOT").isNone(), true)
+        typeIntoTestId(app, "sys.TASKPOOL_WORKERS", "8", replace: true)
+        let getsBeforeSecond = fake.requestCount("GET", "/api/admin/system/settings")
+        app.harness.getByTestId("settings.sys.save").click()
+        let savedPerf = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/admin/system/settings/batch") >= 2 &&
+                fake.requestCount("GET", "/api/admin/system/settings") > getsBeforeSecond
+        })
+        @Expect(savedPerf, true)
+        let secondBody = fake.lastBody("PUT", "/api/admin/system/settings/batch")
+        @Expect(secondBody.contains("TASKPOOL_WORKERS"), true)
+        @Expect(secondBody.contains("8"), true)
+        @Expect(secondBody.contains("STORAGE_ROOT"), false)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsCategoriesManageAndFilter(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.categories").click()
+        let loaded = app.pumpUntil({
+            => app.model.adminCategories.value.size == 2 && !app.model.adminCategories.value[1].enabled &&
+                app.model.adminCategories.value[1].catid == "artbook" &&
+                fake.requestCount("GET", "/api/admin/categories") >= 1
+        })
+        @Expect(loaded, true)
+        @Expect(app.harness.getByTestId("settings.cats.switch.artbook").isChecked, false)
+        @Expect(app.harness.getByTestId("settings.cats.switch.doujinshi").isChecked, true)
+        // 搜索过滤：输入“画”只保留画集卡片，替换为不存在关键字清空，再清空输入框恢复。
+        typeIntoTestId(app, "settings.cats.search", "画")
+        @Expect(app.harness.queryByTestId("settings.cats.switch.artbook").isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.doujinshi").isNone(), true)
+        typeIntoTestId(app, "settings.cats.search", "zzz", replace: true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.artbook").isNone(), true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.doujinshi").isNone(), true)
+        typeIntoTestId(app, "settings.cats.search", "", replace: true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.artbook").isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.doujinshi").isSome(), true)
+        // 状态筛选：已禁用仅剩 artbook，已启用仅剩 doujinshi，回到所有状态。
+        clickSegment(app, "settings.cats.status", 2, 3)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.artbook").isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.doujinshi").isNone(), true)
+        clickSegment(app, "settings.cats.status", 1, 3)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.artbook").isNone(), true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.doujinshi").isSome(), true)
+        clickSegment(app, "settings.cats.status", 0, 3)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.artbook").isSome(), true)
+        @Expect(app.harness.queryByTestId("settings.cats.switch.doujinshi").isSome(), true)
+        // 全库扫描与单分类扫描。
+        let scansBefore = fake.requestCount("GET", "/api/admin/categories")
+        app.harness.getByTestId("settings.cats.scanAll").click()
+        let allScanned = app.pumpUntil({
+            => fake.requestCount("POST", "/api/categories/scan") >= 1 &&
+                fake.requestCount("GET", "/api/admin/categories") > scansBefore
+        })
+        @Expect(allScanned, true)
+        scrollTestIdIntoView(app, "settings.cats.scan.doujinshi")
+        let scansBeforeOne = fake.requestCount("GET", "/api/admin/categories")
+        app.harness.getByTestId("settings.cats.scan.doujinshi").click()
+        let oneScanned = app.pumpUntil({
+            => fake.requestCount("POST", "/api/categories/doujinshi/scan") >= 1 &&
+                fake.requestCount("GET", "/api/admin/categories") > scansBeforeOne
+        })
+        @Expect(oneScanned, true)
+        // 分类启用开关。
+        scrollTestIdIntoView(app, "settings.cats.switch.artbook")
+        let togglesBefore = fake.requestCount("GET", "/api/admin/categories")
+        app.harness.getByTestId("settings.cats.switch.artbook").click()
+        let toggled = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/categories/artbook") >= 1 &&
+                fake.requestCount("GET", "/api/admin/categories") > togglesBefore
+        })
+        @Expect(toggled, true)
+        @Expect(fake.lastBody("PUT", "/api/categories/artbook").contains("\"enabled\":true"), true)
+        // 编辑/创建占位 toast 不发写请求。
+        let toastBeforeEdit = app.model.toaster.count()
+        app.harness.getByTestId("settings.cats.edit.doujinshi").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeEdit, true)
+        let postsBeforeCreateTodo = fake.requestCount("POST", "/api/categories")
+        let toastBeforeCreate = app.model.toaster.count()
+        app.harness.getByTestId("settings.cats.create").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeCreate, true)
+        @Expect(fake.requestCount("POST", "/api/categories"), postsBeforeCreateTodo)
+        // 删除分类（二次确认）后重拉列表。
+        scrollTestIdIntoView(app, "settings.cats.delete.artbook")
+        let beforeDelete = fake.requestCount("GET", "/api/admin/categories")
+        app.harness.getByTestId("settings.cats.delete.artbook").click()
+        @Expect(clickConfirmModal(app, "删除"), true)
+        let deleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/categories/artbook") >= 1 &&
+                fake.requestCount("GET", "/api/admin/categories") > beforeDelete
+        })
+        @Expect(deleted, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsTagsFilterPagingAndDelete(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.tags").click()
+        let loaded = app.pumpUntil({
+            => match (app.model.tagPage.value) {
+                case Some(p) => p.total == 45 && p.items.size == 2 && p.items[0].id == 1 &&
+                    app.model.tagNs.value.size == 2
+                case None => false
+            }
+        })
+        @Expect(loaded, true)
+        @Expect(fake.requestCount("GET", "/api/tags/namespaces") >= 1, true)
+        @Expect(hasRequestPath(fake, "GET", ["/api/tags?", "offset=0", "limit=20"]), true)
+        // 搜索：输入关键词后按 q 重新加载。
+        let getsBeforeSearch = fake.requestCount("GET", "/api/tags?")
+        typeIntoTestId(app, "settings.tags.search", "touhou")
+        let searched = app.pumpUntil({
+            => hasRequestPath(fake, "GET", ["/api/tags?", "q=touhou"]) && fake.requestCount("GET", "/api/tags?") >
+                getsBeforeSearch
+        })
+        @Expect(searched, true)
+        // 命名空间下拉筛选。
+        app.harness.getByTestId("settings.tags.ns").click()
+        stepN(app, 3)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, "parody").click()
+        let nsFiltered = app.pumpUntil({
+            => hasRequestPath(fake, "GET", ["/api/tags?", "q=touhou", "namespace=parody"])
+        })
+        @Expect(nsFiltered, true)
+        // 清空恢复初始筛选与输入框。
+        let getsBeforeClear = fake.requestCount("GET", "/api/tags?")
+        app.harness.getByTestId("settings.tags.clear").click()
+        let cleared = app.pumpUntil({
+            => fake.requestCount("GET", "/api/tags?") > getsBeforeClear && fake
+                .lastPath("GET", "/api/tags?")
+                .contains("offset=0")
+        })
+        @Expect(cleared, true)
+        let clearedPath = fake.lastPath("GET", "/api/tags?")
+        @Expect(clearedPath.contains("q="), false)
+        @Expect(clearedPath.contains("namespace="), false)
+        @Expect(app.harness.getByTestId("settings.tags.search").value, "")
+        // 创建/编辑占位 toast 不发写请求。
+        let toastBeforeEdit = app.model.toaster.count()
+        app.harness.getByTestId("settings.tags.edit.1").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeEdit, true)
+        let toastBeforeCreate = app.model.toaster.count()
+        app.harness.getByTestId("settings.tags.create").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeCreate, true)
+        @Expect(fake.requestCount("PUT", "/api/admin/tags") == 0, true)
+        // 分页：下一页取 offset=20，上一页回 offset=0。
+        @Expect(app.harness.getByTestId("settings.tags.prev").isEnabled, false)
+        @Expect(app.harness.getByTestId("settings.tags.next").isEnabled, true)
+        app.harness.getByTestId("settings.tags.next").click()
+        let secondPage = app.pumpUntil({
+            => hasRequestPath(fake, "GET", ["/api/tags?", "offset=20"]) && match (app.model.tagPage.value) {
+                case Some(p) => p.items.size == 1 && p.items[0].id == 21
+                case None => false
+            }
+        })
+        @Expect(secondPage, true)
+        @Expect(app.harness.getByTestId("settings.tags.prev").isEnabled, true)
+        app.harness.getByTestId("settings.tags.prev").click()
+        let backFirst = app.pumpUntil({
+            => match (app.model.tagPage.value) {
+                case Some(p) => p.items.size == 2 && p.items[0].id == 1
+                case None => false
+            }
+        })
+        @Expect(backFirst, true)
+        @Expect(app.harness.getByTestId("settings.tags.prev").isEnabled, false)
+        // 删除标签（二次确认），视图清空 loadedKey 触发按当前筛选重拉。
+        scrollTestIdIntoView(app, "settings.tags.delete.1")
+        let getsBeforeDelete = fake.requestCount("GET", "/api/tags?")
+        app.harness.getByTestId("settings.tags.delete.1").click()
+        @Expect(clickConfirmModal(app, "删除"), true)
+        let deleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/admin/tags/1") >= 1 && fake.requestCount("GET", "/api/tags?") >
+                getsBeforeDelete
+        })
+        @Expect(deleted, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsSmartFiltersReorderToggleAndDelete(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.smartFilters").click()
+        let loaded = app.pumpUntil({
+            => app.model.smartFilters.value.size == 3 && app.model.smartFilters.value[0].id == 1 &&
+                app.model.smartFilters.value[2].id == 3 && fake.requestCount("GET", "/api/admin/smart_filters") >= 1
+        })
+        @Expect(loaded, true)
+        @Expect(app.harness.getByTestId("settings.filters.up.1").isEnabled, false)
+        @Expect(app.harness.getByTestId("settings.filters.down.1").isEnabled, true)
+        @Expect(app.harness.getByTestId("settings.filters.up.3").isEnabled, true)
+        @Expect(app.harness.getByTestId("settings.filters.down.3").isEnabled, false)
+        // 下移第一项：本地换序立即反馈并提交全量顺序。
+        let getsBeforeMove = fake.requestCount("GET", "/api/admin/smart_filters")
+        app.harness.getByTestId("settings.filters.down.1").click()
+        let movedDown = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/smart_filters/reorder") >= 1 &&
+                fake.requestCount("GET", "/api/admin/smart_filters") > getsBeforeMove &&
+                app.model.smartFilters.value[0].id == 2 && app.model.smartFilters.value[1].id == 1
+        })
+        @Expect(movedDown, true)
+        @Expect(fake.lastBody("POST", "/api/admin/smart_filters/reorder").contains("[2,1,3]"), true)
+        // 上移第二项（id=1）：顺序恢复 [1,2,3]。
+        let getsBeforeMove2 = fake.requestCount("GET", "/api/admin/smart_filters")
+        app.harness.getByTestId("settings.filters.up.1").click()
+        let movedUp = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/smart_filters/reorder") >= 2 &&
+                fake.requestCount("GET", "/api/admin/smart_filters") > getsBeforeMove2 &&
+                app.model.smartFilters.value[0].id == 1 && app.model.smartFilters.value[1].id == 2
+        })
+        @Expect(movedUp, true)
+        @Expect(fake.lastBody("POST", "/api/admin/smart_filters/reorder").contains("[1,2,3]"), true)
+        // 启用开关：POST toggle 后重拉。
+        let getsBeforeToggle = fake.requestCount("GET", "/api/admin/smart_filters")
+        app.harness.getByTestId("settings.filters.toggle.1").click()
+        let toggled = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/smart_filters/1/toggle") >= 1 &&
+                fake.requestCount("GET", "/api/admin/smart_filters") > getsBeforeToggle
+        })
+        @Expect(toggled, true)
+        @Expect(fake.lastBody("POST", "/api/admin/smart_filters/1/toggle").contains("{}"), true)
+        // 添加/编辑占位 toast 不发写请求。
+        let toastBeforeAdd = app.model.toaster.count()
+        app.harness.getByTestId("settings.filters.add").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeAdd, true)
+        let toastBeforeEdit = app.model.toaster.count()
+        app.harness.getByTestId("settings.filters.edit.1").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeEdit, true)
+        @Expect(fake.requestCount("PUT", "/api/admin/smart_filters/1") == 0, true)
+        // 删除智能分类（二次确认）后重拉。
+        scrollTestIdIntoView(app, "settings.filters.delete.3")
+        let getsBeforeDelete = fake.requestCount("GET", "/api/admin/smart_filters")
+        app.harness.getByTestId("settings.filters.delete.3").click()
+        @Expect(clickConfirmModal(app, "删除"), true)
+        let deleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/admin/smart_filters/3") >= 1 &&
+                fake.requestCount("GET", "/api/admin/smart_filters") > getsBeforeDelete
+        })
+        @Expect(deleted, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsTasksStreamFilterActions(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.tasks").click()
+        let loaded = app.pumpUntil({
+            => match (app.model.taskPage.value) {
+                case Some(p) => p.tasks.size == 2 && p.tasks[0].id == 1 && p.tasks[1].id == 2
+                case None => false
+            }
+        })
+        @Expect(loaded, true)
+        @Expect(fake.requestCount("GET", "/api/admin/taskpool/tasks") >= 1, true)
+        @Expect(app.harness.queryByTestId("tasks.cancel.1").isSome(), true)
+        @Expect(app.harness.queryByTestId("tasks.retry.2").isSome(), true)
+        // 取消任务（二次确认）。
+        app.harness.getByTestId("tasks.cancel.1").click()
+        @Expect(clickConfirmModal(app, "取消任务"), true)
+        let cancelled = app.pumpUntil({=> fake.requestCount("POST", "/api/admin/taskpool/1/cancel") >= 1})
+        @Expect(cancelled, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        // 重试失败任务。
+        app.harness.getByTestId("tasks.retry.2").click()
+        let retried = app.pumpUntil({=> fake.requestCount("POST", "/api/admin/taskpool/2/retry") >= 1})
+        @Expect(retried, true)
+        // 切到“失败”筛选：重建 SSE 流只返回失败任务。
+        clickSegment(app, "tasks.tabs", 5, 6)
+        let failedOnly = app.pumpUntil({
+            => hasRequestPath(fake, "GET", ["/api/admin/taskpool/tasks", "status=failed"]) && match (app
+                .model
+                .taskPage
+                .value) {
+                case Some(p) => p.tasks.size == 1 && p.tasks[0].id == 2 && p.tasks[0].status == "failed"
+                case None => false
+            }
+        })
+        @Expect(failedOnly, true)
+        @Expect(app.harness.queryByTestId("tasks.retry.2").isSome(), true)
+        @Expect(app.harness.queryByTestId("tasks.cancel.1").isNone(), true)
+        // 切到“执行中”：只返回运行中任务，并验证手动刷新重建流。
+        clickSegment(app, "tasks.tabs", 2, 6)
+        let runningOnly = app.pumpUntil({
+            => hasRequestPath(fake, "GET", ["/api/admin/taskpool/tasks", "status=running"]) && match (app
+                .model
+                .taskPage
+                .value) {
+                case Some(p) => p.tasks.size == 1 && p.tasks[0].id == 1 && p.tasks[0].status == "running"
+                case None => false
+            }
+        })
+        @Expect(runningOnly, true)
+        @Expect(app.harness.queryByTestId("tasks.cancel.1").isSome(), true)
+        let runningRequests = fake.requestCount("GET", "status=running")
+        app.harness.getByTestId("tasks.refresh").click()
+        let refreshed = app.pumpUntil({
+            => fake.requestCount("GET", "status=running") > runningRequests && match (app.model.taskPage.value) {
+                case Some(p) => p.tasks.size == 1 && p.tasks[0].id == 1
+                case None => false
+            }
+        })
+        @Expect(refreshed, true)
+        // 切到“待执行”：空列表提示。
+        clickSegment(app, "tasks.tabs", 1, 6)
+        let pendingEmpty = app.pumpUntil({
+            => hasRequestPath(fake, "GET", ["/api/admin/taskpool/tasks", "status=pending"]) && match (app
+                .model
+                .taskPage
+                .value) {
+                case Some(p) => p.tasks.size == 0
+                case None => false
+            }
+        })
+        @Expect(pendingEmpty, true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "该状态下没有任务").isSome(), true)
+    } finally {
+        app.model.stopTaskStream()
+        app.close()
+    }
+}
+
+@Test
+func settingsCronServiceEditorAndStartup(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.cron").click()
+        let loaded = app.pumpUntil({
+            => match (app.model.cronStatus.value) {
+                case Some(st) => st.running && app.model.cronTasks.value.size == 2 &&
+                    app.model.sysSettings.value.size == 8
+                case None => false
+            }
+        })
+        @Expect(loaded, true)
+        @Expect(fake.requestCount("GET", "/api/admin/cron/status") >= 1, true)
+        // 停止/启动服务。
+        let statusCount = fake.requestCount("GET", "/api/admin/cron/status")
+        app.harness.getByTestId("cron.serviceToggle").click()
+        let stopped = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/cron/stop") >= 1 &&
+                fake.requestCount("GET", "/api/admin/cron/status") > statusCount && match (app.model.cronStatus.value) {
+                case Some(st) => !st.running
+                case None => false
+            }
+        })
+        @Expect(stopped, true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, "启动服务").isSome(), true)
+        let statusCount2 = fake.requestCount("GET", "/api/admin/cron/status")
+        app.harness.getByTestId("cron.serviceToggle").click()
+        let started = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/cron/start") >= 1 &&
+                fake.requestCount("GET", "/api/admin/cron/status") > statusCount2 && match (app.model.cronStatus.value) {
+                case Some(st) => st.running
+                case None => false
+            }
+        })
+        @Expect(started, true)
+        // 刷新与立即执行。
+        let refreshBefore = fake.requestCount("GET", "/api/admin/cron/status")
+        app.harness.getByTestId("cron.refresh").click()
+        let refreshed = app.pumpUntil({=> fake.requestCount("GET", "/api/admin/cron/status") > refreshBefore})
+        @Expect(refreshed, true)
+        let tasksBeforeTrigger = fake.requestCount("GET", "/api/admin/cron/tasks")
+        app.harness.getByTestId("cron.trigger.1").click()
+        let triggered = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/cron/tasks/1/trigger") >= 1 &&
+                fake.requestCount("GET", "/api/admin/cron/tasks") > tasksBeforeTrigger
+        })
+        @Expect(triggered, true)
+        // 启用开关切换为禁用。
+        let tasksBeforeToggle = fake.requestCount("GET", "/api/admin/cron/tasks")
+        app.harness.getByTestId("cron.toggle.1").click()
+        let toggled = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/cron/tasks/1/disable") >= 1 &&
+                fake.requestCount("GET", "/api/admin/cron/tasks") > tasksBeforeToggle
+        })
+        @Expect(toggled, true)
+        // 编辑任务并保存。
+        app.harness.getByTestId("cron.edit.1").click()
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isSome()}), true)
+        typeIntoLabel(app, "任务名称", "每日任务", replace: true)
+        typeIntoLabel(app, "Cron 表达式", "0 7 * * *", replace: true)
+        let tasksBeforeEdit = fake.requestCount("GET", "/api/admin/cron/tasks")
+        app.harness.getByTestId("cron.save").click()
+        let edited = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/admin/cron/tasks/1") >= 1 &&
+                fake.requestCount("GET", "/api/admin/cron/tasks") > tasksBeforeEdit &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(edited, true)
+        let editBody = fake.lastBody("PUT", "/api/admin/cron/tasks/1")
+        @Expect(editBody.contains("每日任务"), true)
+        @Expect(editBody.contains("0 7 * * *"), true)
+        // 创建任务：空名称校验拦截，不关弹窗不发请求。
+        app.harness.getByTestId("cron.create").click()
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isSome()}), true)
+        let postsBeforeValidate = fake.requestCount("POST", "/api/admin/cron/tasks")
+        let toastBeforeValidate = app.model.toaster.count()
+        app.harness.getByTestId("cron.save").click()
+        stepN(app, 3)
+        @Expect(app.model.toaster.count() > toastBeforeValidate, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        @Expect(fake.requestCount("POST", "/api/admin/cron/tasks"), postsBeforeValidate)
+        typeIntoLabel(app, "任务名称", "新任务")
+        let tasksBeforeCreate = fake.requestCount("GET", "/api/admin/cron/tasks")
+        app.harness.getByTestId("cron.save").click()
+        let created = app.pumpUntil({
+            => fake.requestCount("POST", "/api/admin/cron/tasks") > postsBeforeValidate &&
+                fake.requestCount("GET", "/api/admin/cron/tasks") > tasksBeforeCreate &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(created, true)
+        @Expect(fake.lastPath("POST", "/api/admin/cron/tasks"), "/api/admin/cron/tasks")
+        let createBody = fake.lastBody("POST", "/api/admin/cron/tasks")
+        @Expect(createBody.contains("新任务"), true)
+        @Expect(createBody.contains("scan_all_categories"), true)
+        // 删除定时任务（二次确认）。
+        scrollTestIdIntoView(app, "cron.delete.2")
+        let tasksBeforeDelete = fake.requestCount("GET", "/api/admin/cron/tasks")
+        app.harness.getByTestId("cron.delete.2").click()
+        @Expect(clickConfirmModal(app, "删除"), true)
+        let deleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/admin/cron/tasks/2") >= 1 &&
+                fake.requestCount("GET", "/api/admin/cron/tasks") > tasksBeforeDelete
+        })
+        @Expect(deleted, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        // 启动任务设置：切换开关即保存单键批量接口。
+        clickSegment(app, "cron.tabs", 1, 2)
+        @Expect(app.harness.queryByTestId("cron.startup.ENABLE_INITIAL_SCAN").isSome(), true)
+        let settingsGetsBefore = fake.requestCount("GET", "/api/admin/system/settings")
+        app.harness.getByTestId("cron.startup.ENABLE_INITIAL_SCAN").click()
+        let startupSaved = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/admin/system/settings/batch") >= 1 &&
+                fake.requestCount("GET", "/api/admin/system/settings") > settingsGetsBefore
+        })
+        @Expect(startupSaved, true)
+        let startupBody = fake.lastBody("PUT", "/api/admin/system/settings/batch")
+        @Expect(startupBody.contains("ENABLE_INITIAL_SCAN"), true)
+        @Expect(startupBody.contains("true"), true)
+        @Expect(app.harness.getByTestId("cron.startup.ENABLE_INITIAL_SCAN").isChecked, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsPluginsFilterConfigAndDelete(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.plugins").click()
+        let loaded = app.pumpUntil({
+            => app.model.plugins.value.size == 3 && fake.requestCount("GET", "/api/admin/plugins") >= 1
+        })
+        @Expect(loaded, true)
+        @Expect(app.harness.getByTestId("plugin.switch.ehmeta").isChecked, true)
+        @Expect(app.harness.getByTestId("plugin.switch.hdoujin").isChecked, false)
+        // 启用开关。
+        let pluginGetsBeforeToggle = fake.requestCount("GET", "/api/admin/plugins")
+        app.harness.getByTestId("plugin.switch.hdoujin").click()
+        let toggled = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/admin/plugins/hdoujin/enabled") >= 1 &&
+                fake.requestCount("GET", "/api/admin/plugins") > pluginGetsBeforeToggle
+        })
+        @Expect(toggled, true)
+        @Expect(fake.lastBody("PUT", "/api/admin/plugins/hdoujin/enabled").contains("\"enabled\":true"), true)
+        // 安装占位 toast 不发写请求。
+        let pluginWritesBefore = fake.requestCount("POST", "/api/admin/plugins")
+        let toastBeforeInstall = app.model.toaster.count()
+        app.harness.getByTestId("settings.plugins.install").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > toastBeforeInstall, true)
+        @Expect(fake.requestCount("POST", "/api/admin/plugins"), pluginWritesBefore)
+        // 配置弹窗打开/关闭。
+        scrollTestIdIntoView(app, "plugin.config.ehmeta")
+        app.harness.getByTestId("plugin.config.ehmeta").click()
+        let cfgOpen = app.pumpUntil({
+            => app.harness.queryByRole(SemanticsRole.Dialog).isSome() &&
+                app.harness.queryByRoleAndLabel(SemanticsRole.Label, "配置插件 · ehmeta").isSome()
+        })
+        @Expect(cfgOpen, true)
+        app.harness.getByTestId("plugin.config.close").click()
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isNone()}), true)
+        // 类型筛选：下载只剩 dl，登录为空提示，元数据剩 ehmeta/hdoujin，全部恢复三张卡。
+        clickSegment(app, "settings.plugins.tabs", 2, 6)
+        @Expect(app.harness.queryByTestId("plugin.switch.dl").isSome(), true)
+        @Expect(app.harness.queryByTestId("plugin.switch.ehmeta").isNone(), true)
+        @Expect(app.harness.queryByTestId("plugin.switch.hdoujin").isNone(), true)
+        clickSegment(app, "settings.plugins.tabs", 3, 6)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "暂无插件").isSome(), true)
+        clickSegment(app, "settings.plugins.tabs", 1, 6)
+        @Expect(app.harness.queryByTestId("plugin.switch.ehmeta").isSome(), true)
+        @Expect(app.harness.queryByTestId("plugin.switch.hdoujin").isSome(), true)
+        @Expect(app.harness.queryByTestId("plugin.switch.dl").isNone(), true)
+        clickSegment(app, "settings.plugins.tabs", 0, 6)
+        @Expect(app.harness.queryByTestId("plugin.switch.dl").isSome(), true)
+        // 删除插件（二次确认）。
+        scrollTestIdIntoView(app, "plugin.delete.dl")
+        let pluginGetsBeforeDelete = fake.requestCount("GET", "/api/admin/plugins")
+        app.harness.getByTestId("plugin.delete.dl").click()
+        @Expect(clickConfirmModal(app, "删除"), true)
+        let deleted = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/admin/plugins/dl") >= 1 &&
+                fake.requestCount("GET", "/api/admin/plugins") > pluginGetsBeforeDelete
+        })
+        @Expect(deleted, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsStatsInfoAndRefresh(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        app.harness.getByTestId("settings.nav.stats").click()
+        let loaded = app.pumpUntil({
+            => match (app.model.serverInfo.value) {
+                case Some(info) => info.name == "Fake Server" && info.totalArchives == 321 && info.totalPagesRead == 654 &&
+                    app.model.tagCloud.value.size == 2
+                case None => false
+            } && fake.requestCount("GET", "/api/tags/cloud") >= 1
+        })
+        @Expect(loaded, true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "Fake Server").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "321").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "654").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "sqlite 3.0").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "fake motd").isSome(), true)
+        @Expect(app.model.tagCloud.value[0].tag, "汉化")
+        // 刷新系统信息重新请求 /api/info。
+        let infoBefore = fake.requestCount("GET", "/api/info")
+        app.harness.getByTestId("stats.refresh").click()
+        let refreshed = app.pumpUntil({=> fake.requestCount("GET", "/api/info") > infoBefore})
+        @Expect(refreshed, true)
+        @Expect(match (app.model.serverInfo.value) {
+            case Some(info) => info.name == "Fake Server"
+            case None => false
+        }, true)
+    } finally {
+        app.close()
+    }
+}
+
+// ---- 扩展覆盖辅助：详情菜单/合集/阅读器/上传 ----
+
+private class UiTestRunner <: ProcessRunner {
+    let log = ArrayList<String>()
+
+    public func start(path: String, offsetSec: Float64, muted: Bool): Unit {
+        log.add("start")
+    }
+    public func pause(): Unit {
+        log.add("pause")
+    }
+    public func resume(): Unit {
+        log.add("resume")
+    }
+    public func stop(): Unit {
+        log.add("stop")
+    }
+
+    func label(): String {
+        String.join(log.toArray(), delimiter: ",")
+    }
+}
+
+private func expireToasts(app: AppHarness): Unit {
+    if (app.model.toaster.count() > 0) {
+        app.harness.advance(5000)
+        stepN(app, 3)
+    }
+}
+
+private func stepUntil(app: AppHarness, predicate: () -> Bool, maxSteps!: Int64 = 240): Bool {
+    for (_ in 0..maxSteps) {
+        if (predicate()) {
+            return true
+        }
+        app.step()
+    }
+    predicate()
+}
+
+// 菜单项按纵坐标排序取 label（overlay MenuItem 节点发布顺序与视觉顺序一致，排序避免依赖树序）。
+private func menuItemLabels(app: AppHarness): Array<String> {
+    let nodes = app.harness.getAllByRole(SemanticsRole.MenuItem)
+    let ys = ArrayList<Float32>()
+    let labels = ArrayList<String>()
+    for (n in nodes) {
+        ys.add(n.bounds.y)
+        labels.add(n.label)
+    }
+    for (i in 0..nodes.size) {
+        var best = i
+        for (j in (i + 1)..nodes.size) {
+            if (ys[j] < ys[best]) {
+                best = j
+            }
+        }
+        if (best != i) {
+            let ty = ys[i]
+            ys[i] = ys[best]
+            ys[best] = ty
+            let tl = labels[i]
+            labels[i] = labels[best]
+            labels[best] = tl
+        }
+    }
+    labels.toArray()
+}
+
+private func metaIsNew(app: AppHarness): Bool {
+    match (app.model.meta.value) {
+        case Some(m) => m.isnew
+        case None => false
+    }
+}
+
+private func metaIsFavorite(app: AppHarness): Bool {
+    match (app.model.meta.value) {
+        case Some(m) => m.isfavorite
+        case None => false
+    }
+}
+
+private func testTempDir(): Path {
+    Directory.createTemp(Path("/tmp"))
+}
+
+private func writeTempFile(dir: Path, name: String, size: Int64): String {
+    let path = Path("${dir.toString()}/${name}")
+    File.writeTo(path, Array<UInt8>(size, repeat: 65u8))
+    path.toString()
+}
+
+private func openDetailMoreMenu(app: AppHarness, testId: String): Unit {
+    app.harness.getByTestId(testId).click()
+    stepN(app, 4)
+}
+
+// ---- 详情溢出菜单 / 页面预览重试 / 加入合集 ----
+
+@Test
+func detailOverflowMenuCompactActionsAndKeyboard(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1", width: 1200)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        // 常规桌面宽度：紧凑三按钮 + 更多，其余动作收入溢出菜单。
+        @Expect(app.harness.queryByTestId("detail.addtank").isSome(), true)
+        @Expect(app.harness.queryByTestId("detail.fav").isSome(), true)
+        @Expect(app.harness.queryByTestId("detail.download").isSome(), true)
+        @Expect(app.harness.queryByTestId("detail.readStatus").isNone(), true)
+        @Expect(app.harness.queryByTestId("detail.edit").isNone(), true)
+        @Expect(app.harness.queryByTestId("detail.delete").isNone(), true)
+        let moreId = "detail-more:archive:ARC_D1:overflow:button"
+        @Expect(app.harness.getByTestId(moreId).label, app.model.t("detail.moreActions"))
+        openDetailMoreMenu(app, moreId)
+        let labels = menuItemLabels(app)
+        @Expect(labels.size, 3)
+        @Expect(labels[0], "标为未读")
+        @Expect(labels[1], "编辑")
+        @Expect(labels[2], app.model.t("detail.delete"))
+        // Esc 关闭菜单。
+        app.harness.pressKey(Key.Escape)
+        stepN(app, 2)
+        @Expect(menuItemLabels(app).size, 0)
+        // 键盘 Enter 激活首项：标为未读。
+        openDetailMoreMenu(app, moreId)
+        app.harness.pressKey(Key.Enter)
+        let marked = app.pumpUntil({=> fake.isNewCalls() > 0 && metaIsNew(app)})
+        @Expect(marked, true)
+        @Expect(hasRequestPath(fake, "PUT", ["/api/archives/ARC_D1/isnew"]), true)
+        // 重开首项文案随状态改变；Down + Enter 打开元数据编辑器。
+        openDetailMoreMenu(app, moreId)
+        let labelsAfter = menuItemLabels(app)
+        @Expect(labelsAfter.size, 3)
+        @Expect(labelsAfter[0], "标为已读")
+        app.harness.pressKey(Key.Down)
+        stepN(app, 1)
+        app.harness.pressKey(Key.Enter)
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, false)
+        // 点击删除菜单项打开确认框并可取消。
+        openDetailMoreMenu(app, moreId)
+        let delItem = app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, app.model.t("detail.delete"))
+        delItem.click()
+        stepN(app, 6)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        @Expect(clickModalButton(app, "取消"), true)
+        stepN(app, 4)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC_D1")), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func detailNarrowMoreMenuOrderAndActions(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1", width: 800)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        // 窄屏：所有动作收进单个“更多”菜单。
+        @Expect(app.harness.queryByTestId("detail.addtank").isNone(), true)
+        @Expect(app.harness.queryByTestId("detail.fav").isNone(), true)
+        @Expect(app.harness.queryByTestId("detail.download").isNone(), true)
+        let moreId = "detail-more:archive:ARC_D1:button"
+        @Expect(app.harness.getByTestId(moreId).label, app.model.t("detail.moreActions"))
+        openDetailMoreMenu(app, moreId)
+        let labels = menuItemLabels(app)
+        @Expect(labels.size, 6)
+        @Expect(labels[0], app.model.t("detail.download"))
+        @Expect(labels[1], app.model.t("detail.unfavorite"))
+        @Expect(labels[2], "标为未读")
+        @Expect(labels[3], "加入合集")
+        @Expect(labels[4], "编辑")
+        @Expect(labels[5], app.model.t("detail.delete"))
+        // Down×3 + Enter 打开“加入合集”弹窗，点取消关闭。
+        app.harness.pressKey(Key.Down)
+        stepN(app, 1)
+        app.harness.pressKey(Key.Down)
+        stepN(app, 1)
+        app.harness.pressKey(Key.Down)
+        stepN(app, 1)
+        app.harness.pressKey(Key.Enter)
+        let listed = app.pumpUntil({=> app.harness.queryByTestId("dlg.addtank.row:TANK_1").isSome()})
+        @Expect(listed, true)
+        @Expect(fake.requestCount("GET", "/api/tankoubons") >= 1, true)
+        app.harness.getByTestId("dlg.addtank.cancel").click()
+        let closed = app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isNone()})
+        @Expect(closed, true)
+        // 编辑菜单项打开元数据编辑器。
+        openDetailMoreMenu(app, moreId)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, "编辑").click()
+        stepN(app, 6)
+        @Expect(app.model.metadataEditorOpen.value, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.metadataEditorOpen.value, false)
+        // 点击菜单外部关闭。
+        openDetailMoreMenu(app, moreId)
+        @Expect(menuItemLabels(app).size, 6)
+        app.harness.clickAt(8.0, 420.0)
+        stepN(app, 3)
+        @Expect(menuItemLabels(app).size, 0)
+        // 取消收藏后菜单第二项切换为“收藏”。
+        openDetailMoreMenu(app, moreId)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, app.model.t("detail.unfavorite")).click()
+        let unfav = app.pumpUntil({
+            => fake.favoriteCalls() > 0 && fake.favoriteMethod() == "DELETE" && !metaIsFavorite(app)
+        })
+        @Expect(unfav, true)
+        openDetailMoreMenu(app, moreId)
+        let labels2 = menuItemLabels(app)
+        @Expect(labels2.size, 6)
+        @Expect(labels2[1], app.model.t("detail.favorite"))
+        app.harness.pressKey(Key.Escape)
+        stepN(app, 2)
+        @Expect(menuItemLabels(app).size, 0)
+        // 标为未读。
+        openDetailMoreMenu(app, moreId)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, "标为未读").click()
+        let marked = app.pumpUntil({=> fake.isNewCalls() > 0 && metaIsNew(app)})
+        @Expect(marked, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func detailPagesRetryReloadsDetailCards(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1")
+    try {
+        app.settle()
+        app.model.detailPagesState.value = "error"
+        app.model.detailPagesError.value = "页面预览加载失败"
+        stepN(app, 2)
+        @Expect(app.harness.queryByTestId("detail.pages.retry").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, "重试").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Label, "页面预览加载失败").isSome(), true)
+        scrollTestIdIntoView(app, "detail.pages.retry")
+        let metaBefore = fake.metadataCalls()
+        let filesBefore = fake.requestCount("GET", "/api/archives/ARC_D1/files")
+        let tanksBefore = fake.requestCount("GET", "/api/archives/ARC_D1/tankoubons")
+        let relatedBefore = fake.requestCount("GET", "/api/recommendations")
+        app.harness.getByTestId("detail.pages.retry").click()
+        let reloaded = app.pumpUntil({
+            => fake.metadataCalls() > metaBefore && fake.requestCount("GET", "/api/archives/ARC_D1/files") > filesBefore &&
+                fake.requestCount("GET", "/api/archives/ARC_D1/tankoubons") > tanksBefore &&
+                fake.requestCount("GET", "/api/recommendations") > relatedBefore
+        })
+        @Expect(reloaded, true)
+        @Expect(app.model.detailPagesState.value, "ready")
+        @Expect(app.model.detailPagesError.value, "")
+        @Expect(app.model.detailLoadState.value, "ready")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func detailAddToTankCreateCancelAndExistingRow(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1", width: 1600)
+    try {
+        app.settle()
+        @Expect(app.harness.queryByTestId("detail.addtank").isSome(), true)
+        app.harness.getByTestId("detail.addtank").click()
+        let listed = app.pumpUntil({=> app.harness.queryByTestId("dlg.addtank.row:TANK_1").isSome()})
+        @Expect(listed, true)
+        @Expect(fake.requestCount("GET", "/api/tankoubons") >= 1, true)
+        app.harness.getByTestId("dlg.addtank.cancel").click()
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isNone()}), true)
+        // 重开重新拉取合集列表。
+        let listGets = fake.requestCount("GET", "/api/tankoubons")
+        app.harness.getByTestId("detail.addtank").click()
+        let relisted = app.pumpUntil({
+            => app.harness.queryByTestId("dlg.addtank.row:TANK_1").isSome() &&
+                fake.requestCount("GET", "/api/tankoubons") > listGets
+        })
+        @Expect(relisted, true)
+        // 空名点创建：保持打开且不发请求。
+        let addsBefore = fake.tankAddCalls()
+        let createsBefore = fake.requestCount("PUT", "/api/tankoubons?name=")
+        app.harness.getByTestId("dlg.addtank.create").click()
+        stepN(app, 3)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        @Expect(fake.tankAddCalls(), addsBefore)
+        @Expect(fake.requestCount("PUT", "/api/tankoubons?name="), createsBefore)
+        // 输入名称创建并加入。
+        typeIntoTestId(app, "dlg.addtank.field:ARC_D1", "新合集")
+        app.harness.getByTestId("dlg.addtank.create").click()
+        let created = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/tankoubons?name=") > createsBefore && fake.tankAddCalls() > addsBefore &&
+                app.model.toaster.count() > 0 && app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(created, true)
+        @Expect(hasRequestPath(fake, "PUT", ["/api/tankoubons/TANK_NEW/ARC_D1"]), true)
+        expireToasts(app)
+        // 重开：名称输入框复位。
+        app.harness.getByTestId("detail.addtank").click()
+        let reopened = app.pumpUntil({=> app.harness.queryByTestId("dlg.addtank.row:TANK_1").isSome()})
+        @Expect(reopened, true)
+        @Expect(app.harness.getByTestId("dlg.addtank.field:ARC_D1").value, "")
+        // 点击已有合集行：加入并关闭。
+        let addsBeforeRow = fake.tankAddCalls()
+        app.harness.getByTestId("dlg.addtank.row:TANK_1").click()
+        let added = app.pumpUntil({
+            => fake.tankAddCalls() > addsBeforeRow && app.model.toaster.count() > 0 &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(added, true)
+        @Expect(hasRequestPath(fake, "PUT", ["/api/tankoubons/TANK_1/ARC_D1"]), true)
+        expireToasts(app)
+    } finally {
+        app.close()
+    }
+}
+
+// ---- 合集详情：添加档案对话框与批量操作 ----
+
+private func scrollRowIntoViewTop(app: AppHarness, testId: String, maxSteps!: Int64 = 80): Unit {
+    for (_ in 0..maxSteps) {
+        match (app.harness.queryByTestId(testId)) {
+            case Some(node) =>
+                let b = node.bounds
+                let cy = b.y + b.h / 2.0
+                if (cy >= 96.0 && cy <= 850.0) {
+                    return
+                }
+                let dy: Float32 = if (cy > 850.0) {
+                    -20.0
+                } else {
+                    20.0
+                }
+                app.harness.scrollBy(0.0, dy, x: 420.0, y: 500.0)
+                stepN(app, 16)
+            case None =>
+                app.harness.scrollBy(0.0, 20.0, x: 420.0, y: 500.0)
+                stepN(app, 16)
+        }
+    }
+}
+
+private func addCountLabel(app: AppHarness, count: String): String {
+    app.model.t("dialog.addCount", params: [("count", count)])
+}
+
+@Test
+func tankAddArchivesDialogSearchPickConfirmAndReset(): Unit {
+    let fake = UiFake()
+    fake.searchMode = "paged"
+    let opts = FixtureOptions()
+    opts.tankMemberViewIndex = 1
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "tank", token: "tok-1", fixtureOptions: opts)
+    try {
+        app.settle()
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "添加档案").click()
+        let opened = app.pumpUntil({
+            => app.harness.queryByTestId("dlg.tankadd.row:ARC_P1").isSome() && fake.requestCount("GET", "/api/search") >=
+                1
+        })
+        @Expect(opened, true)
+        @Expect(hasRequestPath(fake, "GET", ["/api/search", "pageSize=100"]), true)
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "0"))
+        // 输入筛选词搜索。
+        let searchesBefore = fake.requestCount("GET", "/api/search")
+        typeIntoTestId(app, "dlg.tankadd.field:TANK_1", "alpha")
+        app.harness.getByTestId("dlg.tankadd.search").click()
+        let searched = app.pumpUntil({
+            => fake.requestCount("GET", "/api/search") > searchesBefore &&
+                app.harness.queryByTestId("dlg.tankadd.row:ARC_P1").isSome()
+        })
+        @Expect(searched, true)
+        @Expect(fake.lastPath("GET", "/api/search").contains("alpha"), true)
+        // 点选/取消/再点选，确认按钮计数同步。
+        app.harness.getByTestId("dlg.tankadd.row:ARC_P1").click()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "1"))
+        app.harness.getByTestId("dlg.tankadd.row:ARC_P1").click()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "0"))
+        app.harness.getByTestId("dlg.tankadd.row:ARC_P1").click()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "1"))
+        let addsBefore = fake.tankAddCalls()
+        app.harness.getByTestId("dlg.tankadd.confirm").click()
+        let confirmed = app.pumpUntil({
+            => fake.tankAddCalls() > addsBefore && app.model.toaster.count() > 0 &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(confirmed, true)
+        @Expect(hasRequestPath(fake, "PUT", ["/api/tankoubons/TANK_1/ARC_P1"]), true)
+        expireToasts(app)
+        // 重开：搜索词与已选清空并重新拉取。
+        let searchGetsBeforeReopen = fake.requestCount("GET", "/api/search")
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "添加档案").click()
+        let reopened = app.pumpUntil({
+            => app.harness.queryByTestId("dlg.tankadd.row:ARC_P1").isSome() && fake.requestCount("GET", "/api/search") >
+                searchGetsBeforeReopen
+        })
+        @Expect(reopened, true)
+        @Expect(app.harness.getByTestId("dlg.tankadd.field:TANK_1").value, "")
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "0"))
+        // 再搜 beta，选中后点取消：不提交，重开仍复位。
+        let searchesBeforeBeta = fake.requestCount("GET", "/api/search")
+        typeIntoTestId(app, "dlg.tankadd.field:TANK_1", "beta")
+        app.harness.getByTestId("dlg.tankadd.search").click()
+        let betaSearched = app.pumpUntil({
+            => fake.requestCount("GET", "/api/search") > searchesBeforeBeta && hasRequestPath(fake, "GET",
+                ["/api/search", "filter=beta"]) && app.harness.queryByTestId("dlg.tankadd.row:ARC_P1").isSome()
+        })
+        @Expect(betaSearched, true)
+        app.harness.getByTestId("dlg.tankadd.row:ARC_P1").click()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "1"))
+        app.harness.getByTestId("dlg.tankadd.cancel").click()
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isNone()}), true)
+        @Expect(fake.tankAddCalls(), addsBefore + 1)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "添加档案").click()
+        let reopenedAgain = app.pumpUntil({=> app.harness.queryByTestId("dlg.tankadd.row:ARC_P1").isSome()})
+        @Expect(reopenedAgain, true)
+        @Expect(app.harness.getByTestId("dlg.tankadd.field:TANK_1").value, "")
+        @Expect(app.harness.getByTestId("dlg.tankadd.confirm").label, addCountLabel(app, "0"))
+        @Expect(fake.tankAddCalls(), addsBefore + 1)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func tankBatchFavoriteReadEditRemoveDelete(): Unit {
+    let fake = UiFake()
+    let opts = FixtureOptions()
+    opts.tankMemberViewIndex = 1
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "tank", token: "tok-1", fixtureOptions: opts)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        // 行首圆圈进入选择模式，再点另一行整行加入选择。
+        let row0 = app.harness.getByTestId("member.row.ARC_M0")
+        let b0 = row0.bounds
+        app.harness.clickAt(b0.x + 17.0, b0.y + b0.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, true)
+        @Expect(app.model.selectedCount(), 1)
+        app.harness.getByTestId("member.row.ARC_M1").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedCount(), 2)
+        scrollTestIdIntoView(app, "tank.batch.favorite")
+        // 批量收藏。
+        @Expect(app.harness.getByTestId("tank.batch.favorite").label, app.model.t("detail.favorite"))
+        app.harness.getByTestId("tank.batch.favorite").click()
+        let favDone = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/archives/ARC_M0/favorite") >= 1 &&
+                fake.requestCount("PUT", "/api/archives/ARC_M1/favorite") >= 1 && app.model.toaster.count() > 0
+        })
+        @Expect(favDone, true)
+        @Expect(app.model.selectionMode.value, true)
+        expireToasts(app)
+        // 批量标为未读。
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "标为未读").click()
+        let readDone = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/archives/ARC_M0/isnew") >= 1 &&
+                fake.requestCount("PUT", "/api/archives/ARC_M1/isnew") >= 1 && app.model.toaster.count() > 0
+        })
+        @Expect(readDone, true)
+        @Expect(app.model.selectionMode.value, true)
+        expireToasts(app)
+        // 批量编辑元数据：加标签/移标签/追加简介。
+        app.harness.getByTestId("tank.batch.edit").click()
+        stepN(app, 6)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        typeIntoTestId(app, "tank.batch-edit.add-tags", "newtag")
+        typeIntoTestId(app, "tank.batch-edit.remove-tags", "oldtag")
+        typeIntoTestId(app, "tank.batch-edit.summary", "追加简介")
+        app.harness.getByTestId("tank.batch.apply").click()
+        let editDone = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/archives/ARC_M0/metadata") >= 1 &&
+                fake.requestCount("PUT", "/api/archives/ARC_M1/metadata") >= 1 && app.model.toaster.count() > 0 &&
+                app.harness.queryByRole(SemanticsRole.Dialog).isNone()
+        })
+        @Expect(editDone, true)
+        let metaBody = fake.lastBody("PUT", "/api/archives/ARC_M0/metadata")
+        @Expect(metaBody.contains("追加简介"), true)
+        @Expect(metaBody.contains("newtag"), true)
+        @Expect(app.model.selectionMode.value, true)
+        expireToasts(app)
+        // 批量从合集移除（二次确认）。
+        app.harness.getByTestId("tank.batch.remove").click()
+        @Expect(clickConfirmModal(app, app.model.t("detail.remove")), true)
+        let removeDone = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/tankoubons/TANK_1/ARC_M0") >= 1 &&
+                fake.requestCount("DELETE", "/api/tankoubons/TANK_1/ARC_M1") >= 1 && !app.model.selectionMode.value &&
+                app.model.toaster.count() > 0
+        })
+        @Expect(removeDone, true)
+        expireToasts(app)
+        // 回到列表顶部重新选择两行，批量删除（二次确认）。
+        scrollRowIntoViewTop(app, "member.row.ARC_M0")
+        let rowA = app.harness.getByTestId("member.row.ARC_M0")
+        let ba = rowA.bounds
+        app.harness.clickAt(ba.x + 17.0, ba.y + ba.h / 2.0)
+        stepN(app, 2)
+        app.harness.getByTestId("member.row.ARC_M1").click()
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, true)
+        @Expect(app.model.selectedCount(), 2)
+        scrollTestIdIntoView(app, "tank.batch.delete")
+        let deletesBefore = fake.deleteCalls()
+        app.harness.getByTestId("tank.batch.delete").click()
+        @Expect(clickConfirmModal(app, app.model.t("detail.delete")), true)
+        let deleteDone = app.pumpUntil({
+            => fake.deleteCalls() >= deletesBefore + 2 && fake.requestCount("DELETE", "/api/archives/ARC_M0") >= 1 &&
+                fake.requestCount("DELETE", "/api/archives/ARC_M1") >= 1 && !app.model.selectionMode.value &&
+                app.model.toaster.count() > 0
+        })
+        @Expect(deleteDone, true)
+        expireToasts(app)
+    } finally {
+        app.close()
+    }
+}
+
+// ---- 阅读器 dock / 上传抽屉扩展 ----
+
+@Test
+func readerDockBookControlsSeekAndZoom(): Unit {
+    let app = AppHarness.offline(fixture: "reader")
+    try {
+        app.settle()
+        @Expect(app.model.reader.displayPage, 12)
+        @Expect(app.harness.queryByTestId("reader.dock").isSome(), true)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Book").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.seek").value, "12/25")
+        app.harness.getByTestId("reader.dock.next").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        app.harness.getByTestId("reader.dock.prev").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 12)
+        let sb = app.harness.getByTestId("reader.dock.seek").bounds
+        app.harness.clickAt(sb.x + sb.w * 0.5, sb.y + sb.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        @Expect(app.harness.getByTestId("reader.dock.seek").value, "13/25")
+        // 双击缩放默认关闭：双击舞台不改变缩放态。
+        app.harness.advance(700)
+        app.step()
+        @Expect(app.harness.getByTestId("reader.stage").value, "fit")
+        app.harness.getByTestId("reader.stage").doubleClick()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("reader.stage").value, "fit")
+        // 在阅读设置抽屉开启双击缩放后，双击舞台在 1×/2× 切换。
+        app.harness.getByTestId("reader.settings").click()
+        app.settle()
+        app.harness.getByTestId("reader.doubleTapZoom").click()
+        app.settle()
+        @Expect(app.model.reader.doubleTapZoom, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        app.harness.advance(700)
+        app.step()
+        app.harness.getByTestId("reader.stage").doubleClick()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("reader.stage").value, "zoomed")
+        app.harness.advance(700)
+        app.step()
+        app.harness.getByTestId("reader.stage").doubleClick()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("reader.stage").value, "fit")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerAudioDockControlsAndVolume(): Unit {
+    let opts = FixtureOptions()
+    opts.readerAudio = true
+    let app = AppHarness.offline(fixture: "reader", fixtureOptions: opts)
+    try {
+        app.settle()
+        @Expect(app.model.reader.displayPage, 6)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Audio.5").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Book").isSelected, false)
+        @Expect(app.harness.getByTestId("reader.dock.back").label, "后退5秒")
+        @Expect(app.harness.getByTestId("reader.dock.play").label, "播放")
+        @Expect(app.harness.getByTestId("reader.dock.play").value, "paused")
+        @Expect(app.harness.getByTestId("reader.dock.fwd").label, "前进5秒")
+        @Expect(app.harness.getByTestId("reader.dock.mute").value, "on")
+        @Expect(app.harness.getByTestId("reader.dock.audioSeek").isEnabled, false)
+        let muteBounds = app.harness.getByTestId("reader.dock.mute").bounds
+        let muteX = muteBounds.x + muteBounds.w / 2.0
+        let muteY = muteBounds.y + muteBounds.h / 2.0
+        let runner = UiTestRunner()
+        app.model.playback.processRunner = Some(runner)
+        app.model.playback.loaded = true
+        app.model.playback.durationSec = 100.0
+        app.model.playback.mediaKey = "ARC_R1:5"
+        app.model.playback.isVideo = false
+        stepN(app, 2)
+        @Expect(app.harness.getByTestId("reader.dock.audioSeek").isEnabled, true)
+        @Expect(app.harness.getByTestId("reader.dock.audioSeek").value, "00:00/01:40")
+        // 播放 / 暂停切换与 runner 调用。
+        app.harness.getByTestId("reader.dock.play").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.playing, true)
+        @Expect(app.harness.getByTestId("reader.dock.play").label, "暂停")
+        @Expect(app.harness.getByTestId("reader.dock.play").value, "playing")
+        @Expect(runner.label().contains("start"), true)
+        app.harness.getByTestId("reader.dock.play").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.playing, false)
+        @Expect(app.harness.getByTestId("reader.dock.play").label, "播放")
+        @Expect(app.harness.getByTestId("reader.dock.play").value, "paused")
+        @Expect(runner.label().contains("pause"), true)
+        // 进度滑条定位到 50%。
+        let asb = app.harness.getByTestId("reader.dock.audioSeek").bounds
+        app.harness.clickAt(asb.x + asb.w * 0.5, asb.y + asb.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.model.playback.positionSec > 49.0 && app.model.playback.positionSec < 51.0, true)
+        // 后退 / 前进 5 秒。
+        app.harness.getByTestId("reader.dock.back").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.positionSec > 44.0 && app.model.playback.positionSec < 46.0, true)
+        app.harness.getByTestId("reader.dock.fwd").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.positionSec > 49.0 && app.model.playback.positionSec < 51.0, true)
+        // 静音按钮打开音量面板。
+        app.harness.clickAt(muteX, muteY)
+        stepN(app, 40)
+        @Expect(app.harness.queryByTestId("reader.dock.volume").isSome(), true)
+        @Expect(app.harness.getByTestId("reader.dock.volume").value, "100%")
+        // 滑条点击到 25%：音量更新且解除静音。
+        let vb = app.harness.getByTestId("reader.dock.volume").bounds
+        app.harness.clickAt(vb.x + vb.w * 0.25, vb.y + vb.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.model.playback.volume > 0.23 && app.model.playback.volume < 0.27, true)
+        @Expect(app.model.playback.muted, false)
+        @Expect(app.harness.getByTestId("reader.dock.volume").value, "25%")
+        // 面板打开时点 dock 静音按钮：切换静音，面板保持打开；MouseUp 不得穿透。
+        app.harness.clickAt(muteX, muteY)
+        stepN(app, 2)
+        @Expect(app.model.playback.muted, true)
+        @Expect(app.harness.queryByTestId("reader.dock.volume").isSome(), true)
+        @Expect(app.harness.getByTestId("reader.dock.volume").value, "Muted")
+        app.harness.clickAt(muteX, muteY)
+        stepN(app, 2)
+        @Expect(app.model.playback.muted, false)
+        @Expect(app.harness.getByTestId("reader.dock.volume").value, "25%")
+        // Esc 关闭音量面板（等收起动画结束再操作 dock）。
+        app.harness.pressKey(Key.Escape)
+        stepN(app, 20)
+        @Expect(app.harness.queryByTestId("reader.dock.volume").isNone(), true)
+        // 切到 Book lane：只切换展开控制组，不翻页。
+        app.harness.getByTestId("reader.dock.tab.Book").click()
+        let bookShown = stepUntil(app, {
+            => app.harness.queryByTestId("reader.dock.prev").isSome() &&
+                app.harness.queryByTestId("reader.dock.seek").isSome() &&
+                app.harness.queryByTestId("reader.dock.play").isNone()
+        }, maxSteps: 260)
+        @Expect(bookShown, true)
+        // 等 body 展开弹簧停稳后再操作 tab（展开中 frame 宽度变化会让旧 bounds 失效）。
+        stepN(app, 60)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Book").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Audio.5").isSelected, false)
+        @Expect(app.harness.getByTestId("reader.dock.seek").value, "6/25")
+        @Expect(app.model.reader.displayPage, 6)
+        // 切回 Audio lane。
+        app.harness.getByTestId("reader.dock.tab.Audio.5").click()
+        let audioShown = stepUntil(app, {
+            => app.harness.queryByTestId("reader.dock.play").isSome() &&
+                app.harness.queryByTestId("reader.dock.prev").isNone()
+        }, maxSteps: 260)
+        @Expect(audioShown, true)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Audio.5").isSelected, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerVideoDockSubtitlePopup(): Unit {
+    let opts = FixtureOptions()
+    let app = AppHarness.offline(fixture: "reader", fixtureOptions: opts)
+    try {
+        app.settle()
+        let runner = UiTestRunner()
+        app.model.playback.processRunner = Some(runner)
+        for (_ in 0..7) {
+            app.harness.pressKey(Key.Left)
+            stepN(app, 1)
+        }
+        app.step()
+        @Expect(app.model.reader.displayPage, 5)
+        let videoShown = stepUntil(app, {=> app.harness.queryByTestId("reader.dock.subtitle").isSome()}, maxSteps: 260)
+        @Expect(videoShown, true)
+        // 等 body 展开弹簧停稳，保证控件 bounds 与可见热区一致。
+        stepN(app, 60)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Video.4").isSelected, true)
+        app.model.playback.isVideo = true
+        app.model.playback.mediaKey = "ARC_R1:4"
+        app.model.playback.loaded = true
+        app.model.playback.durationSec = 100.0
+        let subs = ArrayList<SubtitleAttachment>()
+        let sub = SubtitleAttachment()
+        sub.assetId = 501
+        sub.kind = "srt"
+        sub.name = "zh.srt"
+        sub.language = "zh"
+        subs.add(sub)
+        app.model.playback.loadSubtitles(subs)
+        stepN(app, 2)
+        app.harness.getByTestId("reader.dock.subtitle").click()
+        stepN(app, 40)
+        @Expect(app.harness.queryByTestId("reader.dock.subtitle.off").isSome(), true)
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.off").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.item.1").label, "zh · srt")
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.item.1").isSelected, false)
+        // 点选外挂字幕：选中并保持面板打开，MouseUp 不穿透。
+        app.harness.getByTestId("reader.dock.subtitle.item.1").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.activeSubtitleIndexes.size, 1)
+        @Expect(app.model.playback.activeSubtitleIndexes[0], 0)
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.item.1").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.off").isSelected, false)
+        @Expect(app.harness.queryByTestId("reader.dock.subtitle.item.1").isSome(), true)
+        // Off 清空选中。
+        app.harness.getByTestId("reader.dock.subtitle.off").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.activeSubtitleIndexes.size, 0)
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.off").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.subtitle.item.1").isSelected, false)
+        // 再选一次，Esc 关闭面板且保留选中。
+        app.harness.getByTestId("reader.dock.subtitle.item.1").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.activeSubtitleIndexes.size, 1)
+        app.harness.pressKey(Key.Escape)
+        stepN(app, 3)
+        @Expect(app.harness.queryByTestId("reader.dock.subtitle.item.1").isNone(), true)
+        @Expect(app.harness.queryByTestId("reader.dock.subtitle.off").isNone(), true)
+        @Expect(app.model.playback.activeSubtitleIndexes.size, 1)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerHtmlDockFontMarginAndPageScroll(): Unit {
+    let opts = FixtureOptions()
+    opts.readerHtml = true
+    let app = AppHarness.offline(fixture: "reader", height: 600, fixtureOptions: opts)
+    try {
+        let ready = app.pumpUntil({=> app.model.htmlPage.state == "ready"})
+        @Expect(ready, true)
+        app.settle()
+        @Expect(app.model.reader.displayPage, 25)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Html.24").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.fontUp").value, "16px")
+        @Expect(app.harness.getByTestId("reader.dock.fontUp").isEnabled, true)
+        @Expect(app.harness.getByTestId("reader.dock.fontDown").isEnabled, true)
+        @Expect(app.harness.getByTestId("reader.dock.marginUp").value, "48px")
+        @Expect(app.harness.getByTestId("reader.dock.marginUp").isEnabled, true)
+        @Expect(app.harness.getByTestId("reader.dock.marginDown").isEnabled, true)
+        // 字号档位 16 → 19 → 22（上限禁用），再降回 19 并升回 22。
+        app.harness.getByTestId("reader.dock.fontUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlFontSize, 19)
+        @Expect(app.harness.getByTestId("reader.dock.fontUp").value, "19px")
+        app.harness.getByTestId("reader.dock.fontUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlFontSize, 22)
+        @Expect(app.harness.getByTestId("reader.dock.fontUp").isEnabled, false)
+        @Expect(app.harness.getByTestId("reader.dock.fontDown").isEnabled, true)
+        app.harness.getByTestId("reader.dock.fontUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlFontSize, 22)
+        app.harness.getByTestId("reader.dock.fontDown").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlFontSize, 19)
+        @Expect(app.harness.getByTestId("reader.dock.fontDown").value, "19px")
+        app.harness.getByTestId("reader.dock.fontUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlFontSize, 22)
+        // 页边距档位 48 → 72（上限禁用）→ 48 → 24（下限禁用）→ 48。
+        app.harness.getByTestId("reader.dock.marginUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlMargin, 72)
+        @Expect(app.harness.getByTestId("reader.dock.marginUp").isEnabled, false)
+        app.harness.getByTestId("reader.dock.marginUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlMargin, 72)
+        app.harness.getByTestId("reader.dock.marginDown").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlMargin, 48)
+        app.harness.getByTestId("reader.dock.marginDown").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlMargin, 24)
+        @Expect(app.harness.getByTestId("reader.dock.marginDown").isEnabled, false)
+        @Expect(app.harness.getByTestId("reader.dock.marginDown").value, "24px")
+        app.harness.getByTestId("reader.dock.marginDown").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlMargin, 24)
+        app.harness.getByTestId("reader.dock.marginUp").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.htmlMargin, 48)
+        stepN(app, 5)
+        @Expect(app.model.htmlPage.state, "ready")
+        let maxOff = app.model.htmlPage.maxReadingOffset()
+        @Expect(maxOff > 0.0, true)
+        @Expect(app.model.htmlPage.scrollY() >= -0.5f32 && app.model.htmlPage.scrollY() <= 0.5f32, true)
+        // 空格 / PageDown 向下页内滚动，PageUp 向上。
+        app.harness.pressKey(Key.Space)
+        stepN(app, 2)
+        let s1 = app.model.htmlPage.scrollY()
+        @Expect(s1 > 1.0, true)
+        app.harness.pressKey(Key.PageDown)
+        stepN(app, 2)
+        let s2 = app.model.htmlPage.scrollY()
+        @Expect(s2 > s1, true)
+        app.harness.pressKey(Key.PageUp)
+        stepN(app, 2)
+        let s3 = app.model.htmlPage.scrollY()
+        @Expect(s3 < s2 && s3 >= 0.0f32, true)
+        // 页内进度条定位：80% → 滚动到可读范围 80%，5% → 回到开头附近。
+        let hs = app.harness.getByTestId("reader.dock.htmlSeek").bounds
+        app.harness.clickAt(hs.x + hs.w * 0.8, hs.y + hs.h / 2.0)
+        stepN(app, 2)
+        let seekHigh = app.model.htmlPage.scrollY()
+        @Expect(seekHigh > maxOff * 0.6, true)
+        let hs2 = app.harness.getByTestId("reader.dock.htmlSeek").bounds
+        app.harness.clickAt(hs2.x + hs2.w * 0.05, hs2.y + hs2.h / 2.0)
+        stepN(app, 2)
+        let seekLow = app.model.htmlPage.scrollY()
+        @Expect(seekLow < maxOff * 0.2, true)
+        @Expect(app.model.reader.displayPage, 25)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerDoublePageSpreadNavigation(): Unit {
+    let opts = FixtureOptions()
+    opts.readerDouble = true
+    let app = AppHarness.offline(fixture: "reader", fixtureOptions: opts)
+    try {
+        app.settle()
+        @Expect(app.model.reader.doublePage, true)
+        @Expect(app.model.reader.displayPage, 11)
+        @Expect(app.model.reader.spreadPages().size, 2)
+        @Expect(app.harness.getByTestId("reader.dock.seek").value, "11/25")
+        app.harness.getByTestId("reader.dock.next").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        @Expect(app.model.reader.spreadPages().size, 2)
+        @Expect(app.harness.getByTestId("reader.dock.seek").value, "13/25")
+        app.harness.getByTestId("reader.dock.prev").click()
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 11)
+        @Expect(app.model.reader.spreadPages().size, 2)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerRtlKeyNavigation(): Unit {
+    let opts = FixtureOptions()
+    opts.readerRtl = true
+    let app = AppHarness.offline(fixture: "reader", fixtureOptions: opts)
+    try {
+        app.settle()
+        @Expect(app.model.reader.mode.toSettingString(), "single-rtl")
+        @Expect(app.model.reader.displayPage, 12)
+        app.harness.pressKey(Key.Left)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        app.harness.pressKey(Key.Right)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 12)
+    } finally {
+        app.close()
+    }
+}
+
+// ---- 上传抽屉：拖放校验 / 重试 / 冲突覆盖 ----
+
+@Test
+func uploadDrawerDropValidationAndUploadErrorRetryAndClear(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    let dir = testTempDir()
+    try {
+        app.model.settings.username = "demo_user"
+        app.settle()
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        app.harness.getByTestId("titlebar.userMenu.upload").click()
+        app.settle()
+        @Expect(app.model.uploadDrawerOpen.value, true)
+        let newCbz = writeTempFile(dir, "book.cbz", 32)
+        let emptyCbz = writeTempFile(dir, "empty.cbz", 0)
+        let badTxt = writeTempFile(dir, "note.txt", 16)
+        let initCalls0 = fake.requestCount("POST", "/api/assets/upload/init")
+        // 抽屉外拖放：不添加、不提示。
+        app.harness.dropFile(newCbz, 2.0, 2.0)
+        stepN(app, 3)
+        @Expect(app.model.uploadFiles.value.size, 0)
+        @Expect(app.model.toaster.count(), 0)
+        @Expect(fake.requestCount("POST", "/api/assets/upload/init"), initCalls0)
+        // 无可用分类：拒绝并提示。
+        let savedCats = app.model.categories.value
+        app.model.categories.value = ArrayList<CategoryItem>()
+        stepN(app, 2)
+        var dz = app.harness.getByTestId("upload.dropZone").bounds
+        app.harness.dropFile(newCbz, dz.x + dz.w / 2.0, dz.y + dz.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 0)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(fake.requestCount("POST", "/api/assets/upload/init"), initCalls0)
+        expireToasts(app)
+        app.model.categories.value = savedCats
+        stepN(app, 2)
+        // 键盘选择第二个分类。
+        app.harness.getByTestId("upload.category").click()
+        app.settle()
+        app.harness.pressKey(Key.Down)
+        app.settle()
+        app.harness.pressKey(Key.Enter)
+        app.settle()
+        @Expect(app.model.uploadCategoryIndex.value, 1)
+        dz = app.harness.getByTestId("upload.dropZone").bounds
+        let dzx = dz.x + dz.w / 2.0
+        let dzy = dz.y + dz.h / 2.0
+        // 不支持的扩展名。
+        app.harness.dropFile(badTxt, dzx, dzy)
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 0)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(fake.requestCount("POST", "/api/assets/upload/init"), initCalls0)
+        expireToasts(app)
+        // 空文件。
+        app.harness.dropFile(emptyCbz, dzx, dzy)
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 0)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(fake.requestCount("POST", "/api/assets/upload/init"), initCalls0)
+        expireToasts(app)
+        // 同帧重复拖入同一文件：只入队一次，重复提示。
+        app.harness.dropFile(newCbz, dzx, dzy)
+        app.harness.dropFile(newCbz, dzx, dzy)
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 1)
+        @Expect(app.model.uploadFiles.value[0].status, "queued")
+        @Expect(app.model.toaster.count() > 0, true)
+        expireToasts(app)
+        // 有活动任务：清空与关闭均被拒绝。
+        let activeBefore = app.model.toaster.count()
+        app.harness.getByTestId("upload.clearAll").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 1)
+        @Expect(app.model.toaster.count() > activeBefore, true)
+        expireToasts(app)
+        let closeBefore = app.model.toaster.count()
+        app.harness.getByTestId("upload.close").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadDrawerOpen.value, true)
+        @Expect(app.model.toaster.count() > closeBefore, true)
+        expireToasts(app)
+        // 服务器返回缺少 taskId：任务失败、显示错误消息并 toast。
+        let failed = app.pumpUntil({
+            => app.model.uploadFiles.value.size == 1 && app.model.uploadFiles.value[0].status == "error" &&
+                fake.requestCount("POST", "/api/assets/upload/init") >= 1
+        })
+        @Expect(failed, true)
+        @Expect(app.model.uploadFiles.value[0].message.size > 0, true)
+        @Expect(app.model.toaster.count() > 0, true)
+        expireToasts(app)
+        // 重试：立即回到排队态，再次失败。
+        let initBeforeRetry = fake.requestCount("POST", "/api/assets/upload/init")
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "重试").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 1)
+        @Expect(app.model.uploadFiles.value[0].status, "queued")
+        let failedAgain = app.pumpUntil({
+            => fake.requestCount("POST", "/api/assets/upload/init") > initBeforeRetry &&
+                app.model.uploadFiles.value.size == 1 && app.model.uploadFiles.value[0].status == "error"
+        })
+        @Expect(failedAgain, true)
+        expireToasts(app)
+        // 移除失败任务。
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "移除").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 0)
+        // 重新拖入并清空全部。
+        app.harness.dropFile(newCbz, dzx, dzy)
+        let failedThird = app.pumpUntil({
+            => app.model.uploadFiles.value.size == 1 && app.model.uploadFiles.value[0].status == "error"
+        })
+        @Expect(failedThird, true)
+        expireToasts(app)
+        app.harness.getByTestId("upload.clearAll").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 0)
+    } finally {
+        app.close()
+        try {
+            remove(dir, recursive: true)
+        } catch (_: Exception) {
+            ()
+        }
+    }
+}
+
+@Test
+func uploadDrawerConflictForceOverwriteAndRemove(): Unit {
+    let fake = UiFake()
+    fake.uploadInitMode = "conflict"
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    let dir = testTempDir()
+    try {
+        app.model.settings.username = "demo_user"
+        app.settle()
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        app.harness.getByTestId("titlebar.userMenu.upload").click()
+        app.settle()
+        let file = writeTempFile(dir, "dup.cbz", 64)
+        let dz = app.harness.getByTestId("upload.dropZone").bounds
+        app.harness.dropFile(file, dz.x + dz.w / 2.0, dz.y + dz.h / 2.0)
+        let conflict = app.pumpUntil({
+            => app.model.uploadFiles.value.size == 1 && app.model.uploadFiles.value[0].status == "fileExists" &&
+                fake.requestCount("POST", "/api/assets/upload/init") >= 1
+        })
+        @Expect(conflict, true)
+        @Expect(app.model.uploadFiles.value[0].message, "文件已存在")
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, "强制覆盖").isSome(), true)
+        @Expect(fake.lastBody("POST", "/api/assets/upload/init").contains("\"overwrite\":false"), true)
+        let initBefore = fake.requestCount("POST", "/api/assets/upload/init")
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "强制覆盖").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 1)
+        @Expect(app.model.uploadFiles.value[0].status, "queued")
+        let overwritten = app.pumpUntil({
+            => fake.requestCount("POST", "/api/assets/upload/init") > initBefore && app.model.uploadFiles.value.size == 1 &&
+                app.model.uploadFiles.value[0].status == "fileExists"
+        })
+        @Expect(overwritten, true)
+        @Expect(fake.lastBody("POST", "/api/assets/upload/init").contains("\"overwrite\":true"), true)
+        expireToasts(app)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "移除").click()
+        stepN(app, 2)
+        @Expect(app.model.uploadFiles.value.size, 0)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, "强制覆盖").isNone(), true)
+    } finally {
+        app.close()
+        try {
+            remove(dir, recursive: true)
+        } catch (_: Exception) {
+            ()
+        }
     }
 }

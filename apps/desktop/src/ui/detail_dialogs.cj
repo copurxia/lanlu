@@ -145,7 +145,9 @@ func addToTankDialog(model: AppModel, open: State<Bool>, arcid: String): Unit {
                                                     =>
                                                         open.value = false
                                                         model.addArchivesToTank(t.id, arcidListOf(arcid))
-                                                }
+                                                },
+                                                label: t.name,
+                                                testId: "dlg.addtank.row:${t.id}"
                                             ) {
                                                 ZStack {
                                                     HoverSensor("dlg.tankrow:${t.id}")
@@ -174,13 +176,18 @@ func addToTankDialog(model: AppModel, open: State<Bool>, arcid: String): Unit {
                 }
                 Label(model.t("dialog.newCollection")).fontSize(11.fp).muted()
                 HStack {
-                    TextField(newName, key: "dlg.addtank.field:${arcid}", onSubmit: {=>
-                        let name = newName.value.trimAscii()
-                        if (name.size > 0) {
-                            open.value = false
-                            model.createTankAndAdd(name, arcidListOf(arcid))
+                    TextField(
+                        newName,
+                        key: "dlg.addtank.field:${arcid}",
+                        onSubmit: {
+                            =>
+                                let name = newName.value.trimAscii()
+                                if (name.size > 0) {
+                                    open.value = false
+                                    model.createTankAndAdd(name, arcidListOf(arcid))
+                                }
                         }
-                    }).flex()
+                    ).flex()
                     Button(
                         model.t("dialog.createAndAdd"),
                         {
@@ -191,11 +198,13 @@ func addToTankDialog(model: AppModel, open: State<Bool>, arcid: String): Unit {
                                     model.createTankAndAdd(name, arcidListOf(arcid))
                                 }
                         }
-                    ).role(ButtonRole.Primary)
+                    ).role(ButtonRole.Primary).testId("dlg.addtank.create")
                 }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
                 HStack {
                     Spacer()
-                    Button(model.t("common.cancel"), {=> open.value = false}).style(ghostStyleOf(model))
+                    Button(model.t("common.cancel"), {=> open.value = false})
+                        .style(ghostStyleOf(model))
+                        .testId("dlg.addtank.cancel")
                 }.hug().fillWidth()
             }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().width(360.vp)
             LoadPoll({=> !open.value || cell.fetch().isSome() || cell.error().size > 0})
@@ -228,8 +237,8 @@ private func submitAddToTankList(model: AppModel, cell: DialogCell<ArrayList<Tan
 // ---- 合集详情「添加档案」----
 
 func tankAddArchivesDialog(model: AppModel, open: State<Bool>, tankId: String): Unit {
-    let cell = rememberState<DialogCell<SearchItemView>>("dlg.tankadd.cell:${tankId}",
-        {=> DialogCell<SearchItemView>()}).value
+    let cell = rememberState<DialogCell<SearchItemView>>("dlg.tankadd.cell:${tankId}", {=> DialogCell<SearchItemView>()})
+        .value
     let query = rememberState<String>("dlg.tankadd.q:${tankId}", {=> ""})
     let picked = rememberState<HashSet<String>>("dlg.tankadd.picked:${tankId}", {=> HashSet<String>()})
     // 关闭后复位（下次打开重拉并清空已选/搜索词）。
@@ -266,12 +275,12 @@ func tankAddArchivesDialog(model: AppModel, open: State<Bool>, tankId: String): 
                     VStack {
                         Label(model.t("dialog.addArchives")).fontSize(15.fp)
                         HStack {
-                            TextField(query, key: "dlg.tankadd.field:${tankId}", onSubmit: {=>
-                                submitTankAddSearch(model, cell, tankId, query.value.trimAscii())
+                            TextField(query, key: "dlg.tankadd.field:${tankId}", onSubmit: {
+                                => submitTankAddSearch(model, cell, tankId, query.value.trimAscii())
                             }).flex()
                             Button(model.t("dialog.search"), {
                                 => submitTankAddSearch(model, cell, tankId, query.value.trimAscii())
-                            }).style(ghostStyleOf(model))
+                            }).style(ghostStyleOf(model)).testId("dlg.tankadd.search")
                         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
                         if (cell.error().size > 0) {
                             HStack {
@@ -309,7 +318,9 @@ func tankAddArchivesDialog(model: AppModel, open: State<Bool>, tankId: String): 
                                                                     picked.value.add(it.arcid)
                                                                 }
                                                                 picked.value = picked.value
-                                                        }
+                                                        },
+                                                        label: it.title,
+                                                        testId: "dlg.tankadd.row:${it.arcid}"
                                                     ) {
                                                         HStack {
                                                             VStack {
@@ -351,7 +362,9 @@ func tankAddArchivesDialog(model: AppModel, open: State<Bool>, tankId: String): 
                         }
                         HStack {
                             Spacer()
-                            Button(model.t("common.cancel"), {=> open.value = false}).style(ghostStyleOf(model))
+                            Button(model.t("common.cancel"), {=> open.value = false})
+                                .style(ghostStyleOf(model))
+                                .testId("dlg.tankadd.cancel")
                             Button(model.t("dialog.addCount", params: [("count", "${picked.value.size}")]), {
                                 => if (picked.value.size > 0) {
                                     open.value = false
@@ -361,7 +374,7 @@ func tankAddArchivesDialog(model: AppModel, open: State<Bool>, tankId: String): 
                                     }
                                     model.addArchivesToTank(tankId, ids)
                                 }
-                            }).role(ButtonRole.Primary)
+                            }).role(ButtonRole.Primary).testId("dlg.tankadd.confirm")
                         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
                     }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().width(420.vp)
                     LoadPoll({=> !open.value || cell.fetch().isSome() || cell.error().size > 0})
@@ -371,8 +384,7 @@ func tankAddArchivesDialog(model: AppModel, open: State<Bool>, tankId: String): 
 }
 
 // 发起一轮对话框内搜索：结果直接写格（worker 去重兜底，连点搜索只跑一个在途）。
-private func submitTankAddSearch(model: AppModel, cell: DialogCell<SearchItemView>, tankId: String,
-    filter: String): Unit {
+private func submitTankAddSearch(model: AppModel, cell: DialogCell<SearchItemView>, tankId: String, filter: String): Unit {
     cell.begin()
     match (model.api) {
         case Some(a) =>

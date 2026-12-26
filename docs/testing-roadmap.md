@@ -113,7 +113,7 @@
 | 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜有（#26：重试策略/分片重试/read timeout/离线回退 6 例，假时钟） | fake HTTP server｜有（#26：`FakeHttpServer` 127.0.0.1 临时端口） | 服务端 fixture｜部分（#24 契约 fixture 4 例） | — | 断网 soak｜无 | Ph2 |
 | 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜有（#26：`model_flow_test.cj` 10 例） | fake net/storage｜有（#26：fake HTTP + 注入临时 OfflineCache） | — | headless 场景｜无 | — | Ph2 |
 | 桌面 storage/offline | schema/version｜有（`db_schema_test`） | 临时目录 CRUD｜有（`offline_cache_test` 等） | 崩溃/重启恢复｜有（#26：运行中 DB 目录快照重开 2 例，含 WAL/progress retry 状态） | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
-| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 + CUI 语义/路由单测（`ui_session_test.cj` 8 例）+ `cui_kittest` 自测 14 例 | 页面级 UI 自动化｜`AppHarness` 46 例（登录/书库/书架/详情/合集/阅读器/设置/筛选/上传/主题/语言/服务器弹窗/标题栏；4 个语义快照 + 可访问名检查） | 语义快照｜4 页 golden（`tests/snapshots/semantics/`） | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
+| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 + CUI 语义/路由单测（`ui_session_test.cj` 8 例）+ `cui_kittest` 自测 14 例 | 页面级 UI 自动化｜`AppHarness` 80 例（登录/书库/书架/搜索补全/详情与溢出菜单/合集/阅读器及 dock/设置各板块/高级筛选/上传拖放与冲突/主题/语言/服务器弹窗/标题栏；4 个语义快照 + 可访问名检查） | 语义快照｜4 页 golden（`tests/snapshots/semantics/`） | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
 | 桌面 lcodec/lwindow/lgpu | ABI/符号｜部分 | 17/47 等现有例｜部分 | stub FFI/离屏渲染｜部分 | 协议 fixture｜无 | render smoke｜部分 | GPU/真机｜无 | Ph1/Ph4 |
 
 ### 4.3 Web、移动端、extension、MCP 矩阵
@@ -715,7 +715,7 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
   `overlayPressSwallowsReleaseAfterClosing` 回归浮层按压归属；本机 SDL 桩基线下新增全通过。
 - **client-next 接入**：`appRoot` 迁入 `src/ui/root_view.cj`；`src/testing/` 提供 `AppHarness`（离线 fixture 与
   `withServer` + 共享 `FakeServer`）、从 `snapshot_harness.cj` 收敛的 fixture 数据、`pumpUntil` 后台 worker 泵；
-  `app_ui_test.cj` 46 条页面级用例覆盖登录成功/失败/TOTP 与 TOTP 失败返回/恢复码重提、服务器弹窗空地址校验/新增探测/
+  `app_ui_test.cj` 80 条页面级用例覆盖登录成功/失败/TOTP 与 TOTP 失败返回/恢复码重提、服务器弹窗空地址校验/新增探测/
   编辑取消/删除确认、书库搜索/卡片跳转/导航筛选/排序下拉/侧栏分类与分组下拉、书架标签页快捷筛选/搜索/历史续读与返回、
   详情收藏/已读切换/编辑/删除/加入合集/页面预览/所属合集与相关推荐跳转、合集详情收藏/编辑/删除/筛选/成员打开、
   合集成员多选/批量栏与批量编辑/移除确认、阅读器点击与键盘翻页/模式切换/自动隐藏/设置与侧栏抽屉/页缩略图跳转、
@@ -735,6 +735,19 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
   `ClickArea`/内部按钮永远收不到事件（改为子树优先消费事件，整块区域仅在子树未处理时触发）；
   元数据编辑器无可用插件时插件下拉每帧重复写入同值 State 导致空闲态持续 `stateChanged=true`（改为仅在选中项
   非零且越界时归零）。
+- **后续扩展（2026-12-26，第三轮，共 80 条）**：在既有 46 条基础上补齐剩余用户可操作路径——详情溢出菜单
+  （紧凑布局与键盘）、详情窄屏更多菜单顺序与操作、页面预览失败重试、加入合集新建/取消、合集成员批量收藏/已读/
+  编辑/移除/删除、加入合集档案对话框搜索选择确认与重置、阅读器 dock 书页控制与双击缩放、音频 dock 播放/进度/音量
+  弹窗/跨 tab 保持、视频字幕弹窗选择/关闭、HTML 正文字号与边距/键盘与滚动条跳转、双页跨页与 RTL 方向键导航、
+  书库分页/行操作/图片失败重试、搜索自动补全防抖/键盘/点击/Esc、书架刷新排序与失败重试、高级筛选日期范围、
+  主题波纹切主延迟与重叠拒绝、设置认证安全与用户/系统/分类/标签/智能筛选/任务流/定时任务/插件/统计各板块、
+  上传抽屉拖放路径校验/空文件与扩展名拒绝/上传错误重试与移除/冲突强制覆盖/清空确认、标题栏用户菜单等。新增用例
+  全部走真实 UI 事件（点击、键盘、滚轮、拖放、坐标、双击）并断言模型与可见语义。同步修复的真实缺陷：阅读器
+  字幕弹窗与音量弹窗 MouseUp 未消费导致事件穿透（关闭弹窗/拖动后误触发下层 dock 控件）；`startArchiveUpload`
+  失败重试时未重置任务状态为 queued；`logout` 与凭据变更/上传启动路径中 `?? return` 紧跟 if 语句的解析陷阱
+  清理；设置表单与 `switchBindKeyed`、`users.role` 的 rememberState key 增加动态状态段避免切换后状态陈旧；
+  `MiniSeg` 每段发布语义节点；`TextField` 增加外部文本同步（`observedText`/`syncExternalText`）以反映模型侧
+  重置后的输入框显示。
 - **接线**：`tools/deps-rules.toml` 登记 `cui_kittest`（`lanlu_client_next` allowed_deps 增加 `cui_kittest`）；
   `.github/workflows/client-next.yml` push/PR paths 补 `packages/cangjie-gui/**`、`packages/cangjie-kittest/**`，
   依赖完整性检查加入新包，Linux build-test 增加 `cui_kittest` 自测步骤；xtask 真实仓库闭包测试补两个新路径

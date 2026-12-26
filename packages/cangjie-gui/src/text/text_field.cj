@@ -3,7 +3,7 @@ package cui.text
 import lbase.{Rect, Size}
 import cui.base.{FontSizes, IconName, Key, MouseButton, UiEvent, drawIcon, textSurroundingSink}
 import cui.input.{Clipboard, Keyboard}
-import cui.core.{Bindable, CUI_CONTROL_H, CursorShape, SemanticsAction, SemanticsNode, SemanticsRole, State, UiContext,
+import cui.core.{Bindable, CUI_CONTROL_H, CursorShape, SemanticsAction, SemanticsNode, SemanticsRole, State, UiContext, 
     Widget, claimHoverIfInside, emit, localState, registerFocusable, resolveControlKey}
 
 // SDL reports letter keys as their uppercase ASCII code, so the editing shortcuts read as
@@ -26,6 +26,9 @@ public class TextField <: Widget {
     // Horizontal follow window: how many pixels the text is slid left so the caret stays
     // inside the field's inner width. Retained across rebuilds; recomputed each draw.
     private let xOffset: State<Float32>
+    // 最近一次由本控件确认的文本值：用于识别外部程序化替换（如自动补全选词），
+    // 外部替换后把光标/选区收拢到末尾，避免残留旧偏移把后续输入插到中间。
+    private let observedText: State<String>
     private var autofocusRequested = false
     private let autofocusDone: State<Bool>
     private let isEditable: Bool
@@ -86,6 +89,7 @@ public class TextField <: Widget {
         }
         this.history = localState<UndoHistory>("TextField:${ident}:history") {UndoHistory()}.value
         this.xOffset = localState<Float32>("TextField:${ident}:xoff") {0.0}
+        this.observedText = localState<String>("TextField:${ident}:seen") {text.value}
         this.autofocusDone = localState<Bool>("TextField:${ident}:autofocused") {false}
         // A read-only field is not an editing stop, so it stays out of Tab traversal (mirrors TextArea).
         if (editable) {
@@ -127,38 +131,43 @@ public class TextField <: Widget {
             case None => ""
         }
         let shownValue = if (isMasked) {
-            if (text.value.size > 0) { "••••" } else { "" }
+            if (text.value.size > 0) {
+                "••••"
+            } else {
+                ""
+            }
         } else {
             text.value
         }
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.TextField,
-            rect,
-            id: id,
-            label: accessibleName,
-            value: shownValue,
-            enabled: isEditable,
-            focused: ctx.hasFocus(id),
-            actions: [SemanticsAction.Click, SemanticsAction.TypeText, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.TextField,
+                rect,
+                id: id,
+                label: accessibleName,
+                value: shownValue,
+                enabled: isEditable,
+                focused: ctx.hasFocus(id),
+                actions: [SemanticsAction.Click, SemanticsAction.TypeText, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
+        syncExternalText()
         let edit = editState()
         edit.normalizeCursor()
         if (hasChrome) {
             drawTextBoxChrome(ctx, frame, id)
         }
         match (leading) {
-            case Some(icon) =>
-                drawIcon(ctx.renderer, icon, Rect(frame.x + 8.0, frame.centerY() - 7.0, 14.0, 14.0),
-                    ctx.theme.mutedText)
+            case Some(icon) => drawIcon(ctx.renderer, icon, Rect(frame.x + 8.0, frame.centerY() - 7.0, 14.0, 14.0),
+                ctx.theme.mutedText)
             case None => ()
         }
         match (trailing) {
-            case Some(icon) =>
-                drawIcon(ctx.renderer, icon, Rect(frame.right() - 22.0, frame.centerY() - 7.0, 14.0, 14.0),
-                    ctx.theme.mutedText)
+            case Some(icon) => drawIcon(ctx.renderer, icon, Rect(frame.right() - 22.0, frame.centerY() - 7.0, 14.0, 14.0),
+                ctx.theme.mutedText)
             case None => ()
         }
         // 显示层文本：掩码模式下每个字素替换为掩码符，选区/光标偏移同步换算到显示串，
@@ -268,6 +277,7 @@ public class TextField <: Widget {
     }
 
     public func handle(ctx: UiContext, event: UiEvent): Bool {
+        syncExternalText()
         // A read-only field is not an editing target, so it does not request the text cursor.
         if (isEditable) {
             claimHoverIfInside(ctx, event, frame, id, CursorShape.Text)
@@ -409,6 +419,7 @@ public class TextField <: Widget {
         action()
         if (text.value != before.text) {
             history.commit(before, ctx.frame.elapsedMs)
+            observedText.value = text.value
         }
         true
     }
@@ -419,8 +430,21 @@ public class TextField <: Widget {
 
     private func applySnapshot(state: TextSnapshot): Unit {
         text.value = state.text
+        observedText.value = state.text
         cursorStateValue.value = state.cursor
         anchorStateValue.value = state.anchor
+    }
+
+    // Programmatic replacement (owner-assigned value such as an autocomplete pick) lands
+    // without an edit event: adopt the new value and collapse the caret at its end.
+    private func syncExternalText(): Unit {
+        let value = text.value
+        if (value != observedText.value) {
+            observedText.value = value
+            let end = value.size
+            let _ = cursorStateValue.setIfChanged(end)
+            let _ = anchorStateValue.setIfChanged(end)
+        }
     }
 
     // Held Shift extends the selection; a plain arrow collapses it.
@@ -448,9 +472,11 @@ public class TextField <: Widget {
             copySelection(edit)
             return true
         } else if (code == LETTER_X) {
-            return recordedEdit(ctx, {=> if (copySelection(edit)) {
-                let _ = edit.deleteSelection()
-            }})
+            return recordedEdit(ctx, {
+                => if (copySelection(edit)) {
+                    let _ = edit.deleteSelection()
+                }
+            })
         } else if (code == LETTER_V) {
             return recordedEdit(ctx, {=> pasteClipboard(edit)})
         } else if (code == LETTER_Z) {

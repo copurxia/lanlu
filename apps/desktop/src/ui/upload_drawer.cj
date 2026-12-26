@@ -181,7 +181,7 @@ private func uploadListHeader(model: AppModel): Unit {
             Button("清除已完成", {=> model.clearCompletedUploads()}).style(ghostStyleOf(model))
         }
         if (total > 0) {
-            Button("清除全部", {=> model.clearUploads()}).style(ghostStyleOf(model))
+            Button("清除全部", {=> model.clearUploads()}).style(ghostStyleOf(model)).testId("upload.clearAll")
         }
     }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 }

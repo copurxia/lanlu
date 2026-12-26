@@ -2,7 +2,7 @@ package lanlu_client_next.ui
 
 import cui.*
 import lanlu_client_next.app.*
-import lanlu_client_next.net.{ArchivePageView, SearchItem, SearchItemProjectionView, SearchItemView, TankoubonInfo,
+import lanlu_client_next.net.{ArchivePageView, SearchItem, SearchItemProjectionView, SearchItemView, TankoubonInfo, 
     TankoubonView, PageInfo, percentEncode}
 import std.collection.{ArrayList, HashMap, HashSet}
 import std.env.getVariable
@@ -537,16 +537,22 @@ public class GhostIconButton <: Widget {
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: hoverId,
-            testId: if (accessibleTestId.size > 0) { Some(accessibleTestId) } else { None },
-            label: accessibleLabel,
-            focused: ctx.hasFocus(hoverId),
-            selected: active,
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: if (accessibleTestId.size > 0) {
+                    Some(accessibleTestId)
+                } else {
+                    None
+                },
+                label: accessibleLabel,
+                focused: ctx.hasFocus(hoverId),
+                selected: active,
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -637,15 +643,17 @@ public class ThemeToggleButton <: Widget {
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: hoverId,
-            testId: Some(hoverId),
-            label: model.t("titlebar.theme"),
-            focused: ctx.hasFocus(hoverId),
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: Some(hoverId),
+                label: model.t("titlebar.theme"),
+                focused: ctx.hasFocus(hoverId),
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -732,8 +740,22 @@ public class MiniSeg <: Widget {
         Size(w, 26.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        for (i in 0..items.size) {
+            let item = itemRect(ctx, i)
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.Button,
+                    item,
+                    id: "${segId}:${i}",
+                    testId: Some("${segId}:${i}"),
+                    label: items[i],
+                    selected: Int64(i) == selected.value,
+                    actions: [SemanticsAction.Click]
+                )
+            )
+        }
     }
 
     private func itemRect(ctx: UiContext, i: Int64): Rect {
@@ -921,16 +943,22 @@ public class NavItem <: Widget {
 
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: hoverId,
-            testId: if (testIdValue.size > 0) { Some(testIdValue) } else { None },
-            label: label,
-            focused: ctx.hasFocus(hoverId),
-            selected: active,
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: if (testIdValue.size > 0) {
+                    Some(testIdValue)
+                } else {
+                    None
+                },
+                label: label,
+                focused: ctx.hasFocus(hoverId),
+                selected: active,
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -1014,8 +1042,7 @@ public func remoteImage(model: AppModel, key: String, url: String, w: Length, h:
     } else if (st.value == "loading") {
         imagePlaceholder(model, w, h, "加载中…")
     } else if (st.value == "error") {
-        ClickArea(onClick: {=> model.retryImage(key, url) }, label: "加载失败，点击重试",
-            testId: "image.retry.${key}") {
+        ClickArea(onClick: {=> model.retryImage(key, url)}, label: "加载失败，点击重试", testId: "image.retry.${key}") {
             imagePlaceholder(model, w, h, "加载失败，点击重试")
         }
     } else {
@@ -1193,8 +1220,8 @@ private func cardEntranceCurve(progress: Float32): Float32 {
     for (_ in 0..12) {
         parameter = (low + high) / 2.0
         let u = 1.0 - parameter
-        let bx = 3.0 * u * u * parameter * 0.16 + 3.0 * u * parameter * parameter * 0.3 +
-            parameter * parameter * parameter
+        let bx = 3.0 * u * u * parameter * 0.16 + 3.0 * u * parameter * parameter * 0.3 + parameter * parameter *
+            parameter
         if (bx < x) {
             low = parameter
         } else {
@@ -1205,8 +1232,7 @@ private func cardEntranceCurve(progress: Float32): Float32 {
     3.0 * u * u * parameter + 3.0 * u * parameter * parameter + parameter * parameter * parameter
 }
 
-private func cardEntranceSegment(progress: Float32, start: Float32, end: Float32, from: Float32,
-    to: Float32): Float32 {
+private func cardEntranceSegment(progress: Float32, start: Float32, end: Float32, from: Float32, to: Float32): Float32 {
     let local = cardEntranceCurve((progress - start) / (end - start))
     from + (to - from) * local
 }
@@ -1577,8 +1603,7 @@ public func archiveCard(model: AppModel, item: SearchItem, coverW: Float32, inde
 }
 
 // 书架历史卡片复用同一封面骨架，但 meta 改为“相对阅读时间 · 页数”。
-public func archiveCardWithMeta(model: AppModel, item: SearchItem, coverW: Float32, meta: String,
-    index!: Int64 = 0): Unit {
+public func archiveCardWithMeta(model: AppModel, item: SearchItem, coverW: Float32, meta: String, index!: Int64 = 0): Unit {
     homeCoverCard(model, item.arcid, item.title, meta, coverW, item.coverAssetId, {=> model.openDetail(item.arcid)},
         {=> model.toggleFavoriteOnCard(item.arcid)}, {=> model.enterSelection(item.arcid)}, isNew: item.isnew,
         tank: false, favorited: item.isfavorite, pct: progressPct(item.pagecount, item.progress),
@@ -1630,7 +1655,11 @@ private func homeCoverCard(model: AppModel, id: String, title: String, meta: Str
         } else {
             onClick()
         }
-    }, label: title, testId: if (tank) { "library.tank.${id}" } else { "library.card.${id}" }) {
+    }, label: title, testId: if (tank) {
+        "library.tank.${id}"
+    } else {
+        "library.card.${id}"
+    }) {
         ZStack {
             // 入场播完（progress 达 1.0）后 ticker 不再挂树；状态由分支外的 rememberState
             // 驻留（key 不变），选择态/收藏态重建或列表复用都不会重播。
@@ -1661,7 +1690,12 @@ private func homeCoverCard(model: AppModel, id: String, title: String, meta: Str
                     if (coverAssetId > 0) {
                         remoteImage(model, "asset:${coverAssetId}", "/api/assets/${coverAssetId}",
                             Length(coverW, LengthUnit.Vp), Length(coverH, LengthUnit.Vp),
-                            zoom: 1.0 + CARD_ZOOM * zoomSpring.value, radius: if ((getVariable("LANLU_NO_RDD") ?? "0") == "1") { 0.0 } else { coverW * 0.072 })
+                            zoom: 1.0 + CARD_ZOOM * zoomSpring.value,
+                            radius: if ((getVariable("LANLU_NO_RDD") ?? "0") == "1") {
+                                0.0
+                            } else {
+                                coverW * 0.072
+                            })
                     } else {
                         noCoverBox(model, coverW, coverH)
                     }
@@ -1700,7 +1734,7 @@ private func homeCoverCard(model: AppModel, id: String, title: String, meta: Str
                     if (pct > 0) {
                         CoverProgress(pct)
                     }
-                    // 浮层内容不能反向参与封面测量；封面槽位始终保持调用方给定的固定尺寸。
+                // 浮层内容不能反向参与封面测量；封面槽位始终保持调用方给定的固定尺寸。
                 }.alignment(Alignment.TopLeading).width(coverW).height(coverH)
                 Label(title).maxLines(1).fontSize(12.5.fp)
                 Label(meta).fontSize(11.fp).muted()
@@ -1862,9 +1896,9 @@ public func sectionHeader(title: String, trailing: () -> Unit): Unit {
 // scroll：外置横向滚动位置（默认 None 用行内局部状态）。浏览页纵向虚拟化后行会随
 // 滚动卸载/重建，局部状态被 StateStore 清除，调用方需外置持有才能保住横滚位置。
 public func cardRow(model: AppModel, rowKey: String, items: SearchItemView, coverW: Float32, stripH: Float32,
-    recommendationScene!: String = "", seedType!: String = "", seedId!: String = "",
-    scroll!: ?State<Float32> = None): Unit {
-    LazyRow(items.size, coverW, spacing: 14.0, scroll: scroll, key: {i => searchItemKey(items[i])}, id: "browse:${rowKey}") {
+    recommendationScene!: String = "", seedType!: String = "", seedId!: String = "", scroll!: ?State<Float32> = None): Unit {
+    LazyRow(items.size, coverW, spacing: 14.0, scroll: scroll, key: {i => searchItemKey(items[i])},
+        id: "browse:${rowKey}") {
         i =>
             let item = items[i]
             if (recommendationScene.size > 0 && item.arcid.size > 0) {
@@ -2689,8 +2723,8 @@ public func tankCardRow(model: AppModel, tanks: ArrayList<TankoubonInfo>, rowId:
 }
 
 // RocksDB-backed 版本：按 rank 从有界视图取合集，不复制全量对象数组。
-public func tankCardRow(model: AppModel, tanks: TankoubonView, rowId: String,
-    recommendationScene!: String = "", seedType!: String = "", seedId!: String = ""): Unit {
+public func tankCardRow(model: AppModel, tanks: TankoubonView, rowId: String, recommendationScene!: String = "",
+    seedType!: String = "", seedId!: String = ""): Unit {
     let items = ArrayList<TankCardItem>()
     for (i in 0..tanks.size) {
         match (tanks.itemAt(i)) {
@@ -2795,8 +2829,7 @@ public func pagePreview(model: AppModel, arcid: String, pages: ArchivePageView, 
 
 // 缩略图态（原型 .pv-grid）：auto-fill minmax(96px,1fr) → 列数按主列宽现算；
 // 单元格 16:10，左上页码 pill，右上媒体类型图标，已读半透明。
-private func pvGrid(model: AppModel, arcid: String, pages: ArchivePageView, readUpTo: Int64,
-    onOpenPage: (Int64) -> Unit): Unit {
+private func pvGrid(model: AppModel, arcid: String, pages: ArchivePageView, readUpTo: Int64, onOpenPage: (Int64) -> Unit): Unit {
     let w = model.detailWidth.value - 36.0 // 减去 d-card 两侧 18vp 内边距
     var cols = if (w <= 0.0) {
         6
@@ -2888,8 +2921,7 @@ private func pvThumb(model: AppModel, arcid: String, no: Int64, page: PageInfo, 
     let thumbKey = pagePreviewThumbKey(arcid, page)
     let thumbUrl = pagePreviewThumbUrl(arcid, page)
     // ClickArea 是发射类不是 Widget，opacity 要下放到内部 ZStack（传感器全透明不受影响）。
-    ClickArea(onClick: onOpen, label: "第${no}页 ${pageFileName(page)}",
-        testId: "page.thumb.${arcid}.${no}") {
+    ClickArea(onClick: onOpen, label: "第${no}页 ${pageFileName(page)}", testId: "page.thumb.${arcid}.${no}") {
         ZStack {
             HoverSensor("pv:${no}")
             VStack {}.fillWidth().height(h).background(thumbBg, 9.vp)
@@ -3110,12 +3142,12 @@ public func memberGridContent(model: AppModel, members: SearchItemProjectionView
     ClipLazyGrid(members.size, cols, coverH + MEMBER_TEXT_H, spacing: 16.0, columnSpacing: 12.0, id: "member-grid",
         itemAt: {i => (i, members[i])}) {
         pair =>
-        let (index, item) = pair
-        if (model.selectionMode.value) {
-            memberSelectCard(model, item, cellW)
-        } else {
-            memberCard(model, item, cellW, onEnterSelection, onRemove, index: index)
-        }
+            let (index, item) = pair
+            if (model.selectionMode.value) {
+                memberSelectCard(model, item, cellW)
+            } else {
+                memberCard(model, item, cellW, onEnterSelection, onRemove, index: index)
+            }
     }
 }
 
@@ -3160,8 +3192,7 @@ private func memberSelectCard(model: AppModel, item: SearchItem, coverW: Float32
     }
     let selected = model.isSelected(item.arcid)
     let coverH = coverW * 4.0 / 3.0
-    ClickArea(onClick: {=> model.toggleSelected(item.arcid)}, label: item.title,
-        testId: "member.select.${item.arcid}") {
+    ClickArea(onClick: {=> model.toggleSelected(item.arcid)}, label: item.title, testId: "member.select.${item.arcid}") {
         VStack {
             if (item.coverAssetId > 0) {
                 remoteImage(model, "asset:${item.coverAssetId}", "/api/assets/${item.coverAssetId}",

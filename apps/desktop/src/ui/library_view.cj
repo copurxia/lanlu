@@ -60,40 +60,50 @@ public func libraryView(model: AppModel): Unit {
         Flexible {
             SizeProbe(width: model.contentWidth) {
                 ZStack {
-                VStack {
-                    toolbar(model)
-                    // 工具条下不画分割线：原型 .home-tools 无底边线，主区唯一的横向分界是顶栏底线。
-                    if (model.isBrowseMode()) {
-                        browseContent(model)
-                    } else {
-                        searchContent(model)
-                    }
-                }
-                // 多选批量栏（第二波，frontend HomeBatchActionBar）：选择模式且有选中时
-                // 悬浮底部居中胶囊；Spacer 列把它压到内容区底边并留出 14vp 间距。
-                if (model.selectionMode.value && model.selectedCount() > 0) {
                     VStack {
-                        Spacer()
-                        batchActionBar(model, {
-                            =>
-                                // 合集条目不可加入合集：只快照档案列。
-                                let (arcids, _) = splitSelection(model)
-                                addTankArcids.value = arcids
-                                addTankOpen.value = true
-                        }, {=> deleteOpen.value = true })
-                    }.fillWidth().padding(0.vp, 0.vp, 0.vp, 14.vp)
-                }
-            }.alignment(Alignment.TopLeading)
+                        toolbar(model)
+                        // 工具条下不画分割线：原型 .home-tools 无底边线，主区唯一的横向分界是顶栏底线。
+                        if (model.isBrowseMode()) {
+                            browseContent(model)
+                        } else {
+                            searchContent(model)
+                        }
+                    }
+                    // 多选批量栏（第二波，frontend HomeBatchActionBar）：选择模式且有选中时
+                    // 悬浮底部居中胶囊；Spacer 列把它压到内容区底边并留出 14vp 间距。
+                    if (model.selectionMode.value && model.selectedCount() > 0) {
+                        VStack {
+                            Spacer()
+                            batchActionBar(
+                                model,
+                                {
+                                    =>
+                                        // 合集条目不可加入合集：只快照档案列。
+                                        let (arcids, _) = splitSelection(model)
+                                        addTankArcids.value = arcids
+                                        addTankOpen.value = true
+                                },
+                                {=> deleteOpen.value = true}
+                            )
+                        }.fillWidth().padding(0.vp, 0.vp, 0.vp, 14.vp)
+                    }
+                }.alignment(Alignment.TopLeading)
             }
         }
     }.spacing(0.0)
     // 批量删除二次确认（Modal 不占布局，挂根级即可）。
-    confirmModal(model, deleteOpen, model.t("library.deleteTitle"), model.t("library.deleteDetail"),
-        model.t("library.delete"), {
-        =>
-            let (arcids, tankIds) = splitSelection(model)
-            model.batchDelete(arcids, tankIds)
-    })
+    confirmModal(
+        model,
+        deleteOpen,
+        model.t("library.deleteTitle"),
+        model.t("library.deleteDetail"),
+        model.t("library.delete"),
+        {
+            =>
+                let (arcids, tankIds) = splitSelection(model)
+                model.batchDelete(arcids, tankIds)
+        }
+    )
     addToTankDialog(model, addTankOpen, addTankArcids)
     advancedFilterDialog(model)
 }
@@ -102,7 +112,11 @@ public func libraryView(model: AppModel): Unit {
 // 品牌块与「设置」项已上移顶栏（#topbar 的品牌区与 ⚙ 钮），侧栏只留浏览/分类两组。
 
 private func sidebar(model: AppModel): Unit {
-    let bg = if (model.isLight()) { LANLU_L_BG } else { LANLU_BG }  // EF F1 F5
+    let bg = if (model.isLight()) {
+        LANLU_L_BG
+    } else {
+        LANLU_BG
+    } // EF F1 F5
     VStack {
         // 「浏览」分组：互斥单选，点击即生效。
         // 计数只展示有真实数据源的项：后端对「全部/仅收藏/仅未读/仅无标签」均无独立
@@ -129,9 +143,9 @@ private func sidebar(model: AppModel): Unit {
             navGroupHeader(model.t("library.categories"))
             ScrollView(key: "sidebar-categories") {
                 VStack {
-                    ForEachIndexed(model.categories.value) { i, c =>
-                        NavItem(c.name, active: model.categoryIndex.value == i + 1,
-                            count: "${c.archiveCount}", testId: "library.nav.category.${i}") {
+                    ForEachIndexed(model.categories.value) {
+                        i, c => NavItem(c.name, active: model.categoryIndex.value == i + 1, count: "${c.archiveCount}",
+                            testId: "library.nav.category.${i}") {
                             => model.selectCategory(i + 1)
                         }
                     }
@@ -141,7 +155,7 @@ private func sidebar(model: AppModel): Unit {
                 }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
             }
         }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).padding(10.vp, 8.vp)
-        // 固定 224vp 宽且不参与主轴弹性分配（hug 是 VStack 专有链式，须在通用修饰器之前）
+    // 固定 224vp 宽且不参与主轴弹性分配（hug 是 VStack 专有链式，须在通用修饰器之前）
     }.hug().width(224.vp).background(bg)
 }
 
@@ -151,8 +165,8 @@ private func navGroupHeader(text: String): Unit {
 
 // 「全部档案」的激活态：无任何侧栏过滤且未选分类（搜索词不影响导航激活态）。
 private func allFilterInactive(model: AppModel): Bool {
-    !model.favOnly.value && !model.newOnly.value && !model.untaggedOnly.value &&
-        model.dateFrom.value.size == 0 && model.dateTo.value.size == 0 && model.categoryIndex.value == 0
+    !model.favOnly.value && !model.newOnly.value && !model.untaggedOnly.value && model.dateFrom.value.size == 0 &&
+        model.dateTo.value.size == 0 && model.categoryIndex.value == 0
 }
 
 // ---- 工具条（原型 .home-tools：排序/方向/合集聚合下拉 + 右侧计数 + 纯图标刷新钮）----
@@ -166,28 +180,49 @@ private func toolbar(model: AppModel): Unit {
         // 排序/方向变更即时生效：project 绑定的 set 里写回索引并收束查询；
         // 选中未变（重复点同一项）时不发请求。下拉限宽（默认 190 太占工具条），
         // 标签最长 4 字（更新时间）在 150/110vp 下完整可见。
-        Dropdown(sortLabels(model), model.sortIndex.project(get: {v => v}, set: {_, v =>
-            if (model.sortIndex.value != v) {
-                model.sortIndex.value = v
-                model.applyFilters()
-            }
-            return v
-        })).width(150.vp).testId("library.sort")
-        Dropdown(orderLabels(model), model.orderIndex.project(get: {v => v}, set: {_, v =>
-            if (model.orderIndex.value != v) {
-                model.orderIndex.value = v
-                model.applyFilters()
-            }
-            return v
-        })).width(110.vp).testId("library.order")
+        Dropdown(
+            sortLabels(model),
+            model.sortIndex.project(
+                get: {v => v},
+                set: {
+                    _, v =>
+                        if (model.sortIndex.value != v) {
+                            model.sortIndex.value = v
+                            model.applyFilters()
+                        }
+                        return v
+                }
+            )
+        ).width(150.vp).testId("library.sort")
+        Dropdown(
+            orderLabels(model),
+            model.orderIndex.project(
+                get: {v => v},
+                set: {
+                    _, v =>
+                        if (model.orderIndex.value != v) {
+                            model.orderIndex.value = v
+                            model.applyFilters()
+                        }
+                        return v
+                }
+            )
+        ).width(110.vp).testId("library.order")
         // 合集聚合开关：接入查询（groupby_tanks）；变更即按新规格重取（见 model）。
-        Dropdown(tankGroupLabels(model), model.tankGroupIndex.project(get: {v => v}, set: {_, v =>
-            if (model.tankGroupIndex.value != v) {
-                model.tankGroupIndex.value = v
-                model.applyTankGroupChange()
-            }
-            return v
-        })).width(140.vp).testId("library.tankGroup")
+        Dropdown(
+            tankGroupLabels(model),
+            model.tankGroupIndex.project(
+                get: {v => v},
+                set: {
+                    _, v =>
+                        if (model.tankGroupIndex.value != v) {
+                            model.tankGroupIndex.value = v
+                            model.applyTankGroupChange()
+                        }
+                        return v
+                }
+            )
+        ).width(140.vp).testId("library.tankGroup")
         Spacer()
         // 原型 .result-cnt：右对齐 muted 12fp；浏览模式无查询总数，只在搜索/过滤模式展示。
         if (!model.isBrowseMode() && !narrow) {
@@ -263,11 +298,11 @@ private class RowHeightProbe <: Widget {
 
 private func browseRowSection(model: AppModel, row: BrowseRow): Unit {
     VStack {
-        sectionHeader(row.title) {=> rowTrailing(model, row) }
+        sectionHeader(row.title) {=> rowTrailing(model, row)}
         if (row.loading) {
             rowStripPlaceholder(model.t("library.loading"))
         } else if (row.failed) {
-            ClickArea(onClick: {=> model.retryRow(row.key) }, label: model.t("library.loadFailed"),
+            ClickArea(onClick: {=> model.retryRow(row.key)}, label: model.t("library.loadFailed"),
                 testId: "library.row.retry.${row.key}") {
                 rowStripPlaceholder(model.t("library.loadFailed"))
             }
@@ -283,19 +318,23 @@ private func browseRowSection(model: AppModel, row: BrowseRow): Unit {
 // 行头右侧操作：随机行「换一批」；继续阅读/分类行「查看更多」。
 private func rowTrailing(model: AppModel, row: BrowseRow): Unit {
     if (row.key == "random") {
-        reshuffleLink(model) {=> model.refreshRandomRow() }
+        reshuffleLink(model, "library.row.reshuffle.${row.key}") {=> model.refreshRandomRow()}
     } else if (row.key == "resume") {
-        moreLink(model, model.t("library.more")) {=> model.viewAllRow(row.key) }
+        moreLink(model, model.t("library.more"), "library.row.more.${row.key}") {=> model.viewAllRow(row.key)}
     } else {
-        moreLink(model, model.t("library.more")) {=> model.openCategory(row.catid) }
+        moreLink(model, model.t("library.more"), "library.row.more.${row.key}") {=> model.openCategory(row.catid)}
     }
 }
 
 // 「换一批」：无边框 icon+文字链接（原型 .row-head .more：muted 12fp，hover accent；
 // 与「查看更多」同为行头轻量操作，不用带边框的 IconButton）。
-private func reshuffleLink(model: AppModel, onClick: () -> Unit): Unit {
-    let muted = if (model.isLight()) { LANLU_L_MUTED } else { LANLU_MUTED }
-    ClickArea(onClick: onClick, label: model.t("library.reshuffle")) {
+private func reshuffleLink(model: AppModel, testId: String, onClick: () -> Unit): Unit {
+    let muted = if (model.isLight()) {
+        LANLU_L_MUTED
+    } else {
+        LANLU_MUTED
+    }
+    ClickArea(onClick: onClick, label: model.t("library.reshuffle"), testId: testId) {
         HStack {
             Icon(IconName.Refresh, size: 13.vp, color: muted)
             Label(model.t("library.reshuffle")).fontSize(12.fp).foregroundColor(muted)
@@ -303,10 +342,14 @@ private func reshuffleLink(model: AppModel, onClick: () -> Unit): Unit {
     }
 }
 
-private func moreLink(model: AppModel, text: String, onClick: () -> Unit): Unit {
+private func moreLink(model: AppModel, text: String, testId: String, onClick: () -> Unit): Unit {
     // 原型 .row-head .more：常态 muted、hover 才 accent（构建期无 hover 上下文，取常态色）。
-    let muted = if (model.isLight()) { LANLU_L_MUTED } else { LANLU_MUTED }
-    ClickArea(onClick: onClick, label: text) {
+    let muted = if (model.isLight()) {
+        LANLU_L_MUTED
+    } else {
+        LANLU_MUTED
+    }
+    ClickArea(onClick: onClick, label: text, testId: testId) {
         HStack {
             Label(text).fontSize(12.fp).foregroundColor(muted)
             Icon(IconName.ChevronRight, size: 12.vp, color: muted)
@@ -319,8 +362,11 @@ private func rowStripPlaceholder(text: String): Unit {
     // 占位条会被收束到行头宽度而左漂；文案在整行宽、284vp 高条内居中。
     VStack {
         Label(text).fontSize(12.fp).muted()
-    }.mainAxisAlignment(MainAxisAlignment.Center).crossAxisAlignment(CrossAxisAlignment.Center)
-        .fillWidth().height(BROWSE_STRIP_H)
+    }
+        .mainAxisAlignment(MainAxisAlignment.Center)
+        .crossAxisAlignment(CrossAxisAlignment.Center)
+        .fillWidth()
+        .height(BROWSE_STRIP_H)
 }
 
 // ---- 搜索/过滤模式 ----
@@ -348,10 +394,11 @@ private func searchGrid(model: AppModel): Unit {
     // 行高 = 封面 + 标题/meta 文本区；LazyGrid 行高固定，按测得宽度逐帧现算。
     // (count, itemAt) 形式直接读 model 的 ArrayList，不为网格每帧 toArray 全量拷贝（评审 #29）。
     let items = model.items.value
-    LazyGrid(items.size, cols, coverH + CARD_TEXT_H, spacing: GRID_SPACING,
-        columnSpacing: GRID_SPACING, id: "search-grid", itemAt: {i => (i, items[i])}) { pair =>
-        let (index, item) = pair
-        searchItemCard(model, item, cellW, index: index)
+    LazyGrid(items.size, cols, coverH + CARD_TEXT_H, spacing: GRID_SPACING, columnSpacing: GRID_SPACING,
+        id: "search-grid", itemAt: {i => (i, items[i])}) {
+        pair =>
+            let (index, item) = pair
+            searchItemCard(model, item, cellW, index: index)
     // Float32 走 padding 的 vp 重载（.vp 后缀仅 Int64/Float64 有）。
     }.padding(GRID_PADDING)
 }
@@ -359,16 +406,24 @@ private func searchGrid(model: AppModel): Unit {
 // 列数 = clamp(floor(宽/196), 3, 10)；宽未知（首帧 State 初值 0）按 5 列保守起画，
 // SizeProbe 一帧内写入真实宽度后收敛。
 private func gridColumns(w: Float32): Int64 {
-    if (w <= 0.0) { return 5 }
+    if (w <= 0.0) {
+        return 5
+    }
     var n = Int64(w / 196.0)
-    if (n < 3) { n = 3 }
-    if (n > 10) { n = 10 }
+    if (n < 3) {
+        n = 3
+    }
+    if (n > 10) {
+        n = 10
+    }
     n
 }
 
 // 卡片宽随列数：内容宽减去两侧 padding 与列间距后均分。
 private func gridCellWidth(w: Float32, cols: Int64): Float32 {
-    if (w <= 0.0) { return BROWSE_COVER_W }
+    if (w <= 0.0) {
+        return BROWSE_COVER_W
+    }
     (w - 2.0 * GRID_PADDING - Float32(cols - 1) * GRID_SPACING) / Float32(cols)
 }
 
@@ -382,13 +437,17 @@ private func loadingState(model: AppModel): Unit {
 
 // 空态：居中 muted 图标 + 引导文案 + 主色重试按钮。
 private func emptyState(model: AppModel): Unit {
-    let muted = if (model.isLight()) { LANLU_L_MUTED } else { LANLU_MUTED }
+    let muted = if (model.isLight()) {
+        LANLU_L_MUTED
+    } else {
+        LANLU_MUTED
+    }
     VStack {
         Icon(IconName.OpenFolder, size: 40.vp, color: muted)
         Label(model.t("library.empty")).fontSize(16.fp)
         Label(model.t("library.emptyDetail")).fontSize(12.fp).muted()
-        IconButton(IconName.Refresh, label: Some(model.t("library.reload")), role: ButtonRole.Primary) {=>
-            model.submitSearch(1)
+        IconButton(IconName.Refresh, label: Some(model.t("library.reload")), role: ButtonRole.Primary) {
+            => model.submitSearch(1)
         }
     }.spacing(12.vp).mainAxisAlignment(MainAxisAlignment.Center).crossAxisAlignment(CrossAxisAlignment.Center)
 }
@@ -397,13 +456,18 @@ private func emptyState(model: AppModel): Unit {
 
 private func pager(model: AppModel): Unit {
     HStack {
-        IconButton(IconName.ChevronLeft, label: Some(model.t("library.previous")), style: Some(ghostStyleOf(model))) {=>
-            if (model.currentPage.value > 1) { model.submitSearch(model.currentPage.value - 1) }
+        IconButton(IconName.ChevronLeft, label: Some(model.t("library.previous")), style: Some(ghostStyleOf(model))) {
+            => if (model.currentPage.value > 1) {
+                model.submitSearch(model.currentPage.value - 1)
+            }
         }.enabled(model.currentPage.value > 1).testId("library.prev")
-        Label(model.t("library.page", params: [("current", "${model.currentPage.value}"),
-            ("total", "${model.maxPage()}")])).fontSize(12.fp).muted()
-        IconButton(IconName.ChevronRight, label: Some(model.t("library.next")), style: Some(ghostStyleOf(model))) {=>
-            if (model.currentPage.value < model.maxPage()) { model.submitSearch(model.currentPage.value + 1) }
+        Label(model.t("library.page", params: [("current", "${model.currentPage.value}"), ("total", "${model.maxPage()}")]))
+            .fontSize(12.fp)
+            .muted()
+        IconButton(IconName.ChevronRight, label: Some(model.t("library.next")), style: Some(ghostStyleOf(model))) {
+            => if (model.currentPage.value < model.maxPage()) {
+                model.submitSearch(model.currentPage.value + 1)
+            }
         }.enabled(model.currentPage.value < model.maxPage()).testId("library.next")
     }.spacing(12.vp).mainAxisAlignment(MainAxisAlignment.Center).hug().padding(10.vp)
 }

@@ -404,6 +404,10 @@ public class Harness {
         pendingEvents.add(UiEvent.MouseWheel(dx, dy, x, y))
     }
 
+    public func dropFile(path: String, x: Float32, y: Float32): Unit {
+        pendingEvents.add(UiEvent.DropFile(path, x, y))
+    }
+
     func clickNode(node: SemanticsNode): Unit {
         clickAt(node.bounds.x + node.bounds.w / 2.0, node.bounds.y + node.bounds.h / 2.0)
     }
