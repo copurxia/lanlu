@@ -246,6 +246,7 @@ public class DesktopApp {
             let mayIdleWait = snapshotPath.isNone() && profiler.isNone()
             // 空闲循环阻塞在事件等待上：后台线程写 State 时靠这个出口唤醒
             stateWakeSink = { => requestWake() }
+            let session = UiSession(ctx, stateStore, body, surfaceDrawErrors: false)
             while (!ctx.shouldClose) {
                 let iterationStartMs = window.ticks()
                 var timedDue = isDeadlineDue(nextTimedFrameMs, iterationStartMs)
@@ -295,31 +296,28 @@ public class DesktopApp {
 
                 var rendered = false
                 if (mustRender) {
-                    let tBuild = FrameProfiler.now()
-                    let widget = buildRoot(body, stateStore)
-                    lastWidget = Some(widget)
-                    let tLayout = FrameProfiler.now()
-                    ctx.adoptFocusRing(stateStore.focusRing())
-                    widget.layout(ctx, Rect(0.0, 0.0, Float32(viewportW), Float32(viewportH)))
-                    let tEvents = FrameProfiler.now()
-                    dispatchCollectedEvents(widget, events)
-                    dispatchEvent(widget, UiEvent.Frame(frame))
-                    let tDraw = FrameProfiler.now()
-                    frames += 1
-                    lastCpuNs = FrameProfiler.now() - tBuild
-                    let (beginNs, treeNs, resolveNs, presentNs) = draw(widget)
-                    fpsMeter.record(FrameProfiler.now(), lastCpuNs + beginNs + treeNs + resolveNs, presentNs)
-                    lastRenderedGen = stateGen
-                    continuousRequested = ctx.takeFrameRequest()
-                    // Widgets re-register their deadlines during this frame's draw, replacing the
-                    // (possibly just expired) previous one.
-                    nextTimedFrameMs = ctx.takeTimedFrameRequest()
-                    renderedWidth = viewportW
-                    renderedHeight = viewportH
-                    rendered = true
-                    match (profiler) {
-                        case Some(p) => p.record(tLayout - tBuild, tEvents - tLayout, tDraw - tEvents, beginNs, treeNs,
-                            resolveNs, presentNs)
+                    session.prepareFrame(events.toArray())
+                    match (session.widgetSnapshot()) {
+                        case Some(widget) =>
+                            lastWidget = Some(widget)
+                            frames += 1
+                            lastCpuNs = session.lastBuildNs + session.lastLayoutNs + session.lastEventNs
+                            let (beginNs, treeNs, resolveNs, presentNs) = draw(widget)
+                            fpsMeter.record(FrameProfiler.now(), lastCpuNs + beginNs + treeNs + resolveNs, presentNs)
+                            lastRenderedGen = stateGen
+                            let outcome = session.completeFrame()
+                            continuousRequested = outcome.continuousRequested
+                            // Widgets re-register their deadlines during this frame's draw, replacing the
+                            // (possibly just expired) previous one.
+                            nextTimedFrameMs = outcome.timedDeadlineMs
+                            renderedWidth = viewportW
+                            renderedHeight = viewportH
+                            rendered = true
+                            match (profiler) {
+                                case Some(p) => p.record(session.lastBuildNs, session.lastLayoutNs, session.lastEventNs,
+                                    beginNs, treeNs, resolveNs, presentNs)
+                                case None => ()
+                            }
                         case None => ()
                     }
                 } else {
@@ -455,77 +453,6 @@ public class DesktopApp {
         }
     }
 
-    // Dispatches the collected events in arrival order against the freshly built tree, bracketing each
-    // with the same pointer bookkeeping the loop used to do inline — the per-event sequence
-    // (prepare, route, complete) is unchanged, only deferred past the render decision.
-    private func dispatchCollectedEvents(widget: Widget, events: ArrayList<UiEvent>): Unit {
-        for (event in events) {
-            preparePointer(event)
-            routeEvent(widget, event)
-            completePointer(event)
-        }
-    }
-
-    /*
-     * Routes one input event. Window-level events belong to the shell and are handled
-     * before the overlays, so a modal dialog can neither swallow a quit request nor keep
-     * the logical size stale through a resize. The open overlays (dropdowns, menus,
-     * dialogs) then see the event before the tree, top-most first — a click inside a
-     * popup is not stolen by the dialog or control drawn underneath it, and a dialog
-     * consumes whatever its popups decline, protecting the backdrop tree. Pointer
-     * bookkeeping brackets BOTH paths: click counting and hover resolution run for
-     * overlay-hosted controls (a Modal's fields) exactly as for tree controls, keeping
-     * double-clicks and cursor shapes alive there.
-     */
-    private func routeEvent(widget: Widget, event: UiEvent): Unit {
-        match (event) {
-            case UiEvent.Quit => ctx.requestClose()
-            case UiEvent.WindowResized(w, h) =>
-                window.width = Int32(Float32(w) / window.scale)
-                window.height = Int32(Float32(h) / window.scale)
-                // 本帧已按旧尺寸 build/layout（视口在事件分发前读取），必须再渲一帧按新尺寸
-                // 重排：否则下一循环直接进入 idle 等待，UI 会一直停留在旧布局（被新渲染
-                // 视口裁剪/留白），直到某个无关输入事件碰巧唤醒。
-                ctx.requestFrame()
-            case UiEvent.MouseMove(_, _) =>
-                // Resolve which control the pointer is over, then reflect its requested
-                // shape in the system cursor. Bracketing keeps hover single-winner.
-                ctx.beginHoverTest()
-                if (!ctx.dispatchOverlay(event)) {
-                    dispatchEvent(widget, event)
-                }
-                ctx.settleHover()
-                applyDesiredCursor()
-            case UiEvent.MouseDown(MouseButton.Left, x, y) =>
-                // Click counting runs before any dispatch so controls can read it while
-                // handling the press, wherever the press lands.
-                ctx.recordPress(x, y)
-                if (ctx.dispatchOverlay(event)) {
-                    return // popups and dialogs manage focus themselves
-                }
-                // A primary press in the tree either moves focus to the claiming control
-                // or blurs the current one, matching desktop conventions.
-                ctx.beginPointerPress()
-                dispatchEvent(widget, event)
-                ctx.settleFocusAfterPress()
-            case UiEvent.KeyDown(Key.Tab, _) =>
-                if (ctx.dispatchOverlay(event)) {
-                    return
-                }
-                // Tab traversal is a shell responsibility: it walks the build-order
-                // focus ring and is not forwarded to the focused control, so a text
-                // field cannot swallow it. Shift reverses direction.
-                if (Keyboard.modifiers().shift) {
-                    ctx.focusPrevious()
-                } else {
-                    ctx.focusNext()
-                }
-            case _ =>
-                if (!ctx.dispatchOverlay(event)) {
-                    dispatchEvent(widget, event)
-                }
-        }
-    }
 
     // Draws one frame, returning the nanosecond durations of its sub-phases (scene begin, tree draw,
     // supersample resolve, present) for the profiler. The timestamps are a handful of clock reads —
@@ -535,37 +462,7 @@ public class DesktopApp {
         let t0 = FrameProfiler.now()
         ctx.renderer.beginScene(Float32(window.width), Float32(window.height), ctx.theme.bg)
         let t1 = FrameProfiler.now()
-        // Cleared before the tree so only a control hovered this frame shows a tooltip; the
-        // tree registers into the slot during draw, and the overlay is painted last, on top.
-        ctx.clearTooltip()
-        // Cleared before the tree so a closed popup leaves no overlay; each open control
-        // re-registers during draw, and the stack is painted last, above the tree —
-        // bottom-up, so a popup opened inside a dialog paints above the dialog.
-        ctx.clearActiveOverlay()
-        // Cleared before the tree so only this frame's focused caret (re-reported during
-        // draw, including inside dialog overlays) anchors the IME candidate window.
-        ctx.clearTextInputAnchor()
-        // 容错：单个 widget 的绘制异常不应该让整个应用终止（真机曾因一次 lgpu 异常整进程 abort）。
-        // 记录到 $HOME/draw_error.txt 便于定位，然后继续本帧其余绘制。
-        try {
-            widget.draw(ctx)
-        } catch (e: Exception) {
-            let home = getVariable("HOME") ?? "."
-            try {
-                File.writeTo(Path(home + "/draw_error.txt"), (e.toString() + "\n").toArray())
-            } catch (_) {}
-        }
-        // Tooltips yield to an open popup or dialog — standard desktop behaviour, and it
-        // stops a background control's bubble from ghosting through the modal backdrop.
-        if (!ctx.hasOverlay()) {
-            drawTooltip(ctx, Float32(window.width), Float32(window.height))
-        }
-        // 层断点（lgpu 后端）：浮层（Modal/Drawer/菜单/Toast）在树绘制结束后才注册并绘制，
-        // 而后端"每段先矩形后纹理"的合批顺序会把浮层里的全屏纹理（模糊遮罩/背景快照）排到
-        // 树的矩形下面 —— 真机表现为"弹窗没有遮罩背景"。断点让此后录制的浮层图元整体
-        // 画在树内容之上；SDL/无后端路径该调用是空操作，无行为变化。
-        ctx.renderer.layerMark()
-        ctx.drawActiveOverlay()
+        drawTreePass(ctx, widget, false)
         applyTextInputAnchor()
         // 后覆盖层绘制（在全部 overlay 之上，用于主题涟漪等全局过渡动画）
         ctx.renderer.clearClipStack()
@@ -630,9 +527,6 @@ public class DesktopApp {
         }
     }
 
-    private func dispatchEvent(widget: Widget, event: UiEvent): Unit {
-        let _ = widget.handle(ctx, event)
-    }
 
     // Applies the hovered control's requested shape, skipping the SDL call when it is
     // already active. Cursor feedback is non-critical polish: a platform that refuses a
@@ -724,34 +618,6 @@ public class DesktopApp {
         FrameInfo(currentTick, tickDelta(previousTick, currentTick))
     }
 
-    private func preparePointer(event: UiEvent): Unit {
-        match (event) {
-            case UiEvent.MouseMove(x, y) => rememberMouse(x, y)
-            case UiEvent.MouseDown(MouseButton.Left, x, y) =>
-                rememberMouse(x, y)
-                ctx.leftMouseDown = true
-            case UiEvent.MouseUp(MouseButton.Left, x, y) => rememberMouse(x, y)
-            case UiEvent.DropFile(_, x, y) => rememberMouse(x, y)
-            case UiEvent.DropText(_, x, y) => rememberMouse(x, y)
-            case UiEvent.DropPosition(x, y) => rememberMouse(x, y)
-            case _ => ()
-        }
-    }
-
-    private func completePointer(event: UiEvent): Unit {
-        match (event) {
-            case UiEvent.MouseUp(MouseButton.Left, _, _) =>
-                ctx.leftMouseDown = false
-                ctx.clearDrag()
-                ctx.clearPress()
-            case _ => ()
-        }
-    }
-
-    private func rememberMouse(x: Float32, y: Float32): Unit {
-        ctx.mouseX = x
-        ctx.mouseY = y
-    }
 
     private func closeManagedResources(): Unit {
         var i = resources.size - 1

@@ -248,8 +248,13 @@ public class Label <: Widget {
         Size(min(available.w, cachedLinesWidest), max(minH, textBlock + 6.0))
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Label,
+            rect,
+            label: text
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -700,8 +705,16 @@ public class Button <: Widget {
         Size(min(available.w, max(72.0, ctx.renderer.textWidth(title, pointSize: ps) + 24.0)), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: controlId,
+            label: title,
+            focused: ctx.hasFocus(controlId),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

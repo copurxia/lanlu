@@ -27,20 +27,24 @@ func advancedFilterDialog(model: AppModel): Unit {
             VStack {
                 Label(model.t("library.sortBy")).fontSize(11.fp).muted()
                 Dropdown(advancedSortLabels(model), model.advancedSortIndex.project(get: {v => v}, set: {_, v => v}),
-                    key: "filter.sort").fillWidth()
+                    key: "filter.sort").fillWidth().testId("filter.sort")
                 SegmentedControl(
                     [model.t("library.order.asc"), model.t("library.order.desc")],
                     model.advancedOrderIndex.project(get: {v => v}, set: {_, v => v})
-                ).fillWidth()
+                ).fillWidth().testId("filter.order")
             }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
             Divider()
             VStack {
-                Switch(model.t("library.newOnly"), model.advancedNewOnly.project(get: {v => v}, set: {_, v => v})).key(
-                    "filter.new-only")
+                Switch(model.t("library.newOnly"), model.advancedNewOnly.project(get: {v => v}, set: {_, v => v}))
+                    .key("filter.new-only")
+                    .testId("filter.new-only")
                 Switch(model.t("library.untaggedOnly"),
-                    model.advancedUntaggedOnly.project(get: {v => v}, set: {_, v => v})).key("filter.untagged-only")
+                    model.advancedUntaggedOnly.project(get: {v => v}, set: {_, v => v}))
+                    .key("filter.untagged-only")
+                    .testId("filter.untagged-only")
                 Switch(model.t("library.favoriteOnly"), model.advancedFavOnly.project(get: {v => v}, set: {_, v => v}))
                     .key("filter.favorite-only")
+                    .testId("filter.favorite-only")
                 Switch(
                     model.t("library.groupByTanks"),
                     model.advancedTankGroupIndex.project(
@@ -53,18 +57,22 @@ func advancedFilterDialog(model: AppModel): Unit {
                             }
                         }
                     )
-                ).key("filter.group-tanks")
+                ).key("filter.group-tanks").testId("filter.group-tanks")
             }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
             Divider()
             HStack {
                 Spacer()
-                Button(model.t("common.cancel"), {=> model.advancedFilterOpen.value = false}).style(ghostStyleOf(model))
+                Button(model.t("common.cancel"), {=> model.advancedFilterOpen.value = false})
+                    .style(ghostStyleOf(model))
+                    .testId("filter.cancel")
                 Button(model.t("common.reset"), {=> model.resetAdvancedFilter()})
                     .style(ghostStyleOf(model))
                     .enabled(!model.loading.value)
+                    .testId("filter.reset")
                 Button(model.t("common.filter"), {=> model.applyAdvancedFilter()})
                     .role(ButtonRole.Primary)
                     .enabled(!model.loading.value)
+                    .testId("filter.apply")
             }.spacing(8.vp).fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(420.vp)
     })
@@ -73,7 +81,7 @@ func advancedFilterDialog(model: AppModel): Unit {
 private func filterDateField(label: String, value: State<String>, key: String): Unit {
     VStack {
         Label(label).fontSize(11.fp).muted()
-        TextField(value, trailingIcon: Some(IconName.Calendar), key: key).fillWidth()
+        TextField(value, trailingIcon: Some(IconName.Calendar), key: key, label: Some(label)).fillWidth().testId(key)
         Label("YYYY-MM-DD").fontSize(10.fp).muted()
     }.spacing(5.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
 }

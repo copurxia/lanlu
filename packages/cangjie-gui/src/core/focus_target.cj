@@ -16,11 +16,21 @@ public class FocusTarget <: Widget {
     private let id: String
     private let child: Widget
     private let onClick: () -> Unit
+    private let accessibleLabel: String
+    private let accessibleTestId: String
     private var frame = Rect.zero()
 
-    public init(onClick!: () -> Unit, key!: ?String = None, body!: () -> Unit) {
+    public init(
+        onClick!: () -> Unit,
+        key!: ?String = None,
+        label!: String = "",
+        testId!: String = "",
+        body!: () -> Unit
+    ) {
         this.id = resolveControlKey(key, "FocusTarget")
         this.onClick = onClick
+        this.accessibleLabel = label
+        this.accessibleTestId = testId
         this.child = buildChild(body)
         registerFocusable(this.id)
         emit(this)
@@ -39,6 +49,20 @@ public class FocusTarget <: Widget {
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         child.layout(ctx, rect)
+        let nodeTestId: ?String = if (accessibleTestId.size > 0) {
+            Some(accessibleTestId)
+        } else {
+            None
+        }
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: id,
+            testId: nodeTestId,
+            label: accessibleLabel,
+            focused: ctx.hasFocus(id),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

@@ -28,9 +28,44 @@ public struct KeyModifiers {
     }
 }
 
+private var modifierOverride: ?KeyModifiers = None
+
 public class Keyboard {
     public static func modifiers(): KeyModifiers {
-        KeyModifiers(unsafe { SDL_GetModState() })
+        match (modifierOverride) {
+            case Some(value) => value
+            case None => KeyModifiers(unsafe { SDL_GetModState() })
+        }
+    }
+
+    /**
+     * Test hook for deterministic simulated input: overrides the modifier state reported
+     * while events are dispatched. Call clearModifiersOverride() to restore the real state.
+     */
+    public static func overrideModifiers(
+        shift!: Bool = false,
+        ctrl!: Bool = false,
+        alt!: Bool = false,
+        gui!: Bool = false
+    ): Unit {
+        var mask: UInt16 = 0
+        if (shift) {
+            mask = mask | SDL_KMOD_LSHIFT
+        }
+        if (ctrl) {
+            mask = mask | SDL_KMOD_LCTRL
+        }
+        if (alt) {
+            mask = mask | SDL_KMOD_LALT
+        }
+        if (gui) {
+            mask = mask | SDL_KMOD_LGUI
+        }
+        modifierOverride = Some(KeyModifiers(mask))
+    }
+
+    public static func clearModifiersOverride(): Unit {
+        modifierOverride = None
     }
 }
 

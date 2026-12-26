@@ -66,6 +66,10 @@ public import cui.core.Panel
 public import cui.core.ScrollBar
 public import cui.core.SmoothScroll
 public import cui.core.ScrollView
+public import cui.core.SemanticsAction
+public import cui.core.SemanticsNode
+public import cui.core.SemanticsRecorder
+public import cui.core.SemanticsRole
 public import cui.core.SizeProbe
 public import cui.core.Spacer
 public import cui.core.Spring
@@ -136,6 +140,8 @@ public import cui.controls.TreeView
 public import cui.controls.WordCloud
 public import cui.controls.WordCloudItem
 public import cui.desktop.DesktopApp
+public import cui.desktop.FrameOutcome
+public import cui.desktop.UiSession
 public import cui.media.CanvasWidget
 public import cui.media.GradientDirection
 public import cui.media.GradientScrim

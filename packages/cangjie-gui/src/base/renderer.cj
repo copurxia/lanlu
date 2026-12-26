@@ -150,6 +150,9 @@ public class Renderer <: Canvas {
     // 可选的后端（P4 迁移用）：设置后所有图元改由它绘制（当前用于 lgpu/wgpu 验证）。
     // 纹理创建/离屏目标仍走 SDL，切到 lgpu 的页面暂时不要用纹理。
     private var backend: ?Canvas = None
+    // Headless test sessions enable this so every draw entry point is a safe no-op instead of
+    // throwing "missing renderer backend". Production and plain Renderer.headless() keep throwing.
+    private var headlessDrawNoop: Bool = false
 
     /// 切换底层绘制后端；传 None 恢复 SDL。
     public func useBackend(canvas: ?Canvas): Unit {
@@ -159,6 +162,19 @@ public class Renderer <: Canvas {
     /// 当前后端（供本包其它文件的扩展方法使用；private 字段跨文件不可见）。
     public func backendCanvas(): ?Canvas {
         backend
+    }
+
+    /** Makes draw primitives no-ops on a backend-less headless renderer (used by UiSession tests). */
+    public func enableHeadlessDraw(): Unit {
+        if (ptr.isNull() && backend.isNone()) {
+            headlessDrawNoop = true
+        }
+    }
+
+    private func noBackend(op: String): Unit {
+        if (!headlessDrawNoop) {
+            throw CuiException(op + ": 无渲染后端（SDL 路径已移除）")
+        }
     }
 
     /// 当前是否由替代后端绘制（调试/自检用）。
@@ -497,14 +513,14 @@ public class Renderer <: Canvas {
     public func line(x1: Float32, y1: Float32, x2: Float32, y2: Float32, color: Color): Unit {
         match (backend) {
             case Some(b) => b.line(x1, y1, x2, y2, color)
-            case None => throw CuiException("line(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("line()")
         }
     }
 
     public func rect(rect: Rect, color: Color): Unit {
         match (backend) {
             case Some(b) => b.strokeRect(rect, Pen(color: color, width: 1.0))
-            case None => throw CuiException("rect(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("rect()")
         }
     }
 
@@ -537,7 +553,7 @@ public class Renderer <: Canvas {
     public func fill(rect: Rect, color: Color): Unit {
         match (backend) {
             case Some(b) => b.fill(rect, color)
-            case None => throw CuiException("fill(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("fill()")
         }
     }
 
@@ -546,14 +562,14 @@ public class Renderer <: Canvas {
     public func fillRectGradient(rect: Rect, from: Color, to: Color, vertical: Bool): Unit {
         match (backend) {
             case Some(b) => b.fillRectGradient(rect, from, to, vertical)
-            case None => throw CuiException("fillRectGradient(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("fillRectGradient()")
         }
     }
 
     public func fillHorizontalGradient(rect: Rect, left: Color, right: Color): Unit {
         match (backend) {
             case Some(b) => b.fillRectGradient(rect, left, right, false)
-            case None => throw CuiException("fillHorizontalGradient(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("fillHorizontalGradient()")
         }
     }
 
@@ -561,7 +577,7 @@ public class Renderer <: Canvas {
     public func fillVerticalGradient(rect: Rect, top: Color, bottom: Color): Unit {
         match (backend) {
             case Some(b) => b.fillRectGradient(rect, top, bottom, true)
-            case None => throw CuiException("fillVerticalGradient(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("fillVerticalGradient()")
         }
     }
 
@@ -570,34 +586,58 @@ public class Renderer <: Canvas {
      * smooth at any angle and consecutive polyline segments join without notches.
      */
     public func strokeLine(x1: Float32, y1: Float32, x2: Float32, y2: Float32, pen: Pen): Unit {
-        match (backend) { case Some(b) => b.strokeLine(x1, y1, x2, y2, pen); return; case None => () }
-        geometry.strokeSegment(ptr, Point(x1, y1), Point(x2, y2), pen)
+        match (backend) {
+            case Some(b) => b.strokeLine(x1, y1, x2, y2, pen)
+            case None =>
+                if (headlessDrawNoop) {
+                    return
+                }
+                geometry.strokeSegment(ptr, Point(x1, y1), Point(x2, y2), pen)
+        }
     }
 
     /**
      * A rectangle outline with lightly rounded joins, stroked as one anti-aliased ring.
      */
     public func strokeRect(rect: Rect, pen: Pen): Unit {
-        match (backend) { case Some(b) => b.strokeRect(rect, pen); return; case None => () }
-        strokeRoundedRect(rect, pen.width * 0.6, pen)
+        match (backend) {
+            case Some(b) => b.strokeRect(rect, pen)
+            case None =>
+                if (headlessDrawNoop) {
+                    return
+                }
+                strokeRoundedRect(rect, pen.width * 0.6, pen)
+        }
     }
 
     /**
      * A rounded-rectangle outline stroked as one anti-aliased ring centred on the path.
      */
     public func strokeRoundedRect(rect: Rect, radius: Float32, pen: Pen): Unit {
-        match (backend) { case Some(b) => b.strokeRoundedRect(rect, radius, pen); return; case None => () }
-        geometry.strokeRoundedRect(ptr, rect, roundedRadius(rect, radius), pen)
+        match (backend) {
+            case Some(b) => b.strokeRoundedRect(rect, radius, pen)
+            case None =>
+                if (headlessDrawNoop) {
+                    return
+                }
+                geometry.strokeRoundedRect(ptr, rect, roundedRadius(rect, radius), pen)
+        }
     }
 
     public func fillRoundedRect(rect: Rect, radius: Float32, color: Color): Unit {
-        match (backend) { case Some(b) => b.fillRoundedRect(rect, radius, color); return; case None => () }
-        let r = roundedRadius(rect, radius)
-        if (r <= 0.5) {
-            fill(rect, color)
-            return
+        match (backend) {
+            case Some(b) => b.fillRoundedRect(rect, radius, color)
+            case None =>
+                if (headlessDrawNoop) {
+                    return
+                }
+                let r = roundedRadius(rect, radius)
+                if (r <= 0.5) {
+                    fill(rect, color)
+                    return
+                }
+                geometry.fillRoundedRect(ptr, rect, r, color)
         }
-        geometry.fillRoundedRect(ptr, rect, r, color)
     }
 
     /**
@@ -607,14 +647,14 @@ public class Renderer <: Canvas {
     public func fillRoundedRectSoft(rect: Rect, radius: Float32, color: Color, feather!: Float32): Unit {
         match (backend) {
             case Some(b) => b.fillRoundedRectSoft(rect, radius, color, feather: feather)
-            case None => throw CuiException("fillRoundedRectSoft(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("fillRoundedRectSoft()")
         }
     }
 
     public func circle(cx: Float32, cy: Float32, radius: Float32, color: Color, segments!: Int64 = 0): Unit {
         match (backend) {
             case Some(b) => b.strokeCircle(cx, cy, radius, Pen(width: 1.0, color: color), segments: segments)
-            case None => throw CuiException("circle(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("circle()")
         }
     }
 
@@ -625,13 +665,19 @@ public class Renderer <: Canvas {
     public func strokeCircle(cx: Float32, cy: Float32, radius: Float32, pen: Pen, segments!: Int64 = 0): Unit {
         match (backend) {
             case Some(b) => b.strokeCircle(cx, cy, radius, pen, segments: segments)
-            case None => throw CuiException("strokeCircle(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("strokeCircle()")
         }
     }
 
     public func fillCircle(cx: Float32, cy: Float32, radius: Float32, color: Color): Unit {
-        match (backend) { case Some(b) => b.fillCircle(cx, cy, radius, color); return; case None => () }
-        geometry.fillCircle(ptr, Point(cx, cy), radius, color)
+        match (backend) {
+            case Some(b) => b.fillCircle(cx, cy, radius, color)
+            case None =>
+                if (headlessDrawNoop) {
+                    return
+                }
+                geometry.fillCircle(ptr, Point(cx, cy), radius, color)
+        }
     }
 
     /**
@@ -644,7 +690,7 @@ public class Renderer <: Canvas {
             case Some(b) =>
                 let d = Rect(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
                 b.drawTextureRounded(texture.id, d, Option<Rect>.None, radius, 1.0)
-            case None => throw CuiException("fillTexturedCircle(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("fillTexturedCircle()")
         }
     }
 
@@ -657,7 +703,7 @@ public class Renderer <: Canvas {
             case Some(b) =>
                 let d = Rect(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
                 b.drawTextureRounded(texture.id, d, Some(d), radius, texture.alphaFactor())
-            case None => throw CuiException("textureClippedCircle(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("textureClippedCircle()")
         }
     }
 
@@ -669,7 +715,7 @@ public class Renderer <: Canvas {
                 // 几何用 frame（Cover 适配的 destination 可能横向溢出 frame，SDF 圆角与
                 // 可见区域都应以 frame 为准 —— 真机曾表现为相邻封面连成一条色带）。
                 b.drawTextureRounded(texture.id, frame, Option<Rect>.None, roundedRadius(frame, radius), 1.0)
-            case None => throw CuiException("textureRoundedRect(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("textureRoundedRect()")
         }
     }
 
@@ -678,7 +724,7 @@ public class Renderer <: Canvas {
         alpha: Float32): Unit {
         match (backend) {
             case Some(b) => b.drawTextureRounded(id, destination, source, radius, alpha)
-            case None => throw CuiException("drawTextureRounded(): 无渲染后端（SDL 路径已移除）")
+            case None => noBackend("drawTextureRounded()")
         }
     }
 

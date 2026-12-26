@@ -3,9 +3,9 @@ package cui.text
 import lbase.{Point, Rect, Size}
 import cui.base.{FontSizes, Key, MouseButton, UiEvent, textSurroundingSink}
 import cui.input.{Clipboard, Keyboard}
-import cui.core.{Bindable, CUI_SMALL_H, CursorShape, ScrollBar, State, UiContext, Widget, claimHoverIfInside, 
-    clampScrollOffset, drawSurface, drawVerticalScrollBar, emit, localState, registerFocusable, resolveControlKey, 
-    SmoothScroll, scrollLineIndex, scrollLineRemainder}
+import cui.core.{Bindable, CUI_SMALL_H, CursorShape, ScrollBar, SemanticsAction, SemanticsNode, SemanticsRole, State, UiContext,
+    Widget, claimHoverIfInside, clampScrollOffset, drawSurface, drawVerticalScrollBar, emit, localState, registerFocusable,
+    resolveControlKey, SmoothScroll, scrollLineIndex, scrollLineRemainder}
 
 // SDL reports letter keys as their uppercase ASCII code (see the Ctrl+letter shortcuts).
 private let AREA_LETTER_A: UInt8 = 65
@@ -38,6 +38,7 @@ class TextLineCache {
 
 public class TextArea <: Widget {
     private let id: String
+    private let accessibleLabel: ?String
     private let text: Bindable<String>
     private var scrollStateValue: State<Float32>
     private let scrollMotion: SmoothScroll
@@ -60,10 +61,12 @@ public class TextArea <: Widget {
         scroll!: ?State<Float32> = None,
         cursor!: ?State<Int64> = None,
         anchor!: ?State<Int64> = None,
-        editable!: Bool = true
+        editable!: Bool = true,
+        label!: ?String = None
     ) {
         let ident = resolveControlKey(key, "TextArea")
         this.id = ident
+        this.accessibleLabel = label
         this.text = text
         let initialScroll = match (scroll) {
             case Some(value) => value
@@ -124,8 +127,22 @@ public class TextArea <: Widget {
         Size(available.w, available.h)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        let accessibleName = match (accessibleLabel) {
+            case Some(value) => value
+            case None => ""
+        }
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.TextArea,
+            rect,
+            id: id,
+            label: accessibleName,
+            value: text.value,
+            enabled: isEditable,
+            focused: ctx.hasFocus(id),
+            actions: [SemanticsAction.Click, SemanticsAction.TypeText, SemanticsAction.Focus]
+        ))
     }
 
     // The document split into lines, cached by text revision so scrolling never re-splits per frame.

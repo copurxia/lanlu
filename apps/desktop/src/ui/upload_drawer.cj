@@ -7,15 +7,26 @@ import std.collection.ArrayList
 private let UPLOAD_DRAWER_WIDTH: Float32 = 560.0
 
 public func uploadDrawer(window: SdlWindow, model: AppModel): Unit {
+    uploadDrawerShellWith(model, {=> openArchivePicker(window, model)})
+}
+
+// 上传抽屉主体（不依赖 SdlWindow；无头 UI 自动化用空文件选择回调）。
+public func uploadDrawerShell(model: AppModel): Unit {
+    uploadDrawerShellWith(model, {=> ()})
+}
+
+private func uploadDrawerShellWith(model: AppModel, onPick: () -> Unit): Unit {
     Drawer(model.uploadDrawerOpen, edge: DrawerEdge.Right, width: UPLOAD_DRAWER_WIDTH,
         onDismiss: {=> model.closeUploadDrawer()}) {
         VStack {
             uploadHeader(model)
             Divider()
             VStack {
-                SegmentedControl(["上传档案", "在线下载"], model.uploadTabIndex, key: "upload:tabs").fillWidth()
+                SegmentedControl(["上传档案", "在线下载"], model.uploadTabIndex, key: "upload:tabs")
+                    .fillWidth()
+                    .testId("upload.tabs")
                 if (model.uploadTabIndex.value == 0) {
-                    uploadTabContent(window, model)
+                    uploadTabContent(model, onPick)
                 } else {
                     downloadTabContent(model)
                 }
@@ -24,9 +35,9 @@ public func uploadDrawer(window: SdlWindow, model: AppModel): Unit {
     }
 }
 
-private func uploadTabContent(window: SdlWindow, model: AppModel): Unit {
+private func uploadTabContent(model: AppModel, onPick: () -> Unit): Unit {
     uploadCategoryPicker(model)
-    ArchiveDropZone(model, {=> openArchivePicker(window, model)}).height(150.vp).fillWidth()
+    ArchiveDropZone(model, onPick).height(150.vp).fillWidth()
     uploadListHeader(model)
     ScrollView(key: "archive-upload-list") {
         VStack {
@@ -59,7 +70,10 @@ private func downloadTabContent(model: AppModel): Unit {
         Label("下载链接 · 每行一个").fontSize(12.fp)
         TextArea(model.downloadUrlsText, key: "download:urls").height(110.vp).fillWidth()
     }.spacing(7.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
-    Button("添加下载任务", {=> model.addDownloadTasks()}).role(ButtonRole.Primary).fillWidth()
+    Button("添加下载任务", {=> model.addDownloadTasks()})
+        .role(ButtonRole.Primary)
+        .fillWidth()
+        .testId("upload.addDownloads")
     downloadListHeader(model)
     ScrollView(key: "download-task-list") {
         VStack {
@@ -94,8 +108,8 @@ private func uploadHeader(model: AppModel): Unit {
             Label("分片上传到 Lanlu 书库").fontSize(10.5.fp).muted()
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
         Spacer()
-        IconButton(IconName.Close, style: Some(ghostStyleOf(model)), onClick: {=> model.closeUploadDrawer()}).key(
-            "upload:close")
+        IconButton(IconName.Close, label: Some(model.t("common.close")), style: Some(ghostStyleOf(model)),
+            onClick: {=> model.closeUploadDrawer()}).key("upload:close").testId("upload.close")
     }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(18.vp, 20.vp).fillWidth()
 }
 
@@ -110,7 +124,9 @@ private func uploadCategoryPicker(model: AppModel): Unit {
             })
         }.spacing(6.vp).hug()
         if (model.categories.value.size > 0) {
-            Dropdown(uploadCategoryLabels(model), model.uploadCategoryIndex, key: "upload:category").fillWidth()
+            Dropdown(uploadCategoryLabels(model), model.uploadCategoryIndex, key: "upload:category")
+                .fillWidth()
+                .testId("upload.category")
         } else {
             HStack {
                 Spinner(14.0, if (model.isLight()) {
@@ -393,8 +409,18 @@ private class ArchiveDropZone <: Widget {
         Size(available.w, 150.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: Some("upload.dropZone"),
+                label: "拖放档案到这里，或点击选择文件",
+                actions: [SemanticsAction.Click]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {

@@ -100,6 +100,23 @@ class ModifiedWidget <: Widget {
                 // unshifted, but the child's frame is translated, so hit testing follows the
                 // shifted position — chrome slid off-screen is not clickable.
                 child.layout(ctx, rect.shift(dx, dy))
+            case WidgetModifier.Enabled(isEnabled) =>
+                if (isEnabled) {
+                    child.layout(ctx, rect)
+                } else {
+                    match (ctx.semantics) {
+                        case Some(recorder) => recorder.pushAnnotation(None, None, None, None, Some(false))
+                        case None => ()
+                    }
+                    try {
+                        child.layout(ctx, rect)
+                    } finally {
+                        match (ctx.semantics) {
+                            case Some(recorder) => recorder.popAnnotation()
+                            case None => ()
+                        }
+                    }
+                }
             case _ => child.layout(ctx, rect)
         }
     }

@@ -110,10 +110,18 @@ private func sidebar(model: AppModel): Unit {
         // 按「不留假数据」原则四项都不带计数；分类计数来自 CategoryItem.archiveCount。
         VStack {
             navGroupHeader(model.t("library.browse"))
-            NavItem(model.t("library.all"), active: allFilterInactive(model)) {=> model.selectBrowseFilter(0) }
-            NavItem(model.t("library.favorites"), active: model.favOnly.value) {=> model.selectBrowseFilter(1) }
-            NavItem(model.t("library.unread"), active: model.newOnly.value) {=> model.selectBrowseFilter(2) }
-            NavItem(model.t("library.untagged"), active: model.untaggedOnly.value) {=> model.selectBrowseFilter(3) }
+            NavItem(model.t("library.all"), active: allFilterInactive(model), testId: "library.nav.all") {
+                => model.selectBrowseFilter(0)
+            }
+            NavItem(model.t("library.favorites"), active: model.favOnly.value, testId: "library.nav.favorites") {
+                => model.selectBrowseFilter(1)
+            }
+            NavItem(model.t("library.unread"), active: model.newOnly.value, testId: "library.nav.unread") {
+                => model.selectBrowseFilter(2)
+            }
+            NavItem(model.t("library.untagged"), active: model.untaggedOnly.value, testId: "library.nav.untagged") {
+                => model.selectBrowseFilter(3)
+            }
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 8.vp)
         // 「分类」分组：占满侧栏剩余高度，列表内部滚动；计数来自 CategoryItem.archiveCount。
         // 组间不画分割线：原型侧栏只靠 .side-sec 小标题分组，无分隔线。
@@ -123,7 +131,9 @@ private func sidebar(model: AppModel): Unit {
                 VStack {
                     ForEachIndexed(model.categories.value) { i, c =>
                         NavItem(c.name, active: model.categoryIndex.value == i + 1,
-                            count: "${c.archiveCount}") {=> model.selectCategory(i + 1) }
+                            count: "${c.archiveCount}", testId: "library.nav.category.${i}") {
+                            => model.selectCategory(i + 1)
+                        }
                     }
                     if (model.categories.value.size == 0) {
                         Label(model.t("library.noCategories")).fontSize(12.fp).muted().padding(12.vp, 0.vp)
@@ -162,14 +172,14 @@ private func toolbar(model: AppModel): Unit {
                 model.applyFilters()
             }
             return v
-        })).width(150.vp)
+        })).width(150.vp).testId("library.sort")
         Dropdown(orderLabels(model), model.orderIndex.project(get: {v => v}, set: {_, v =>
             if (model.orderIndex.value != v) {
                 model.orderIndex.value = v
                 model.applyFilters()
             }
             return v
-        })).width(110.vp)
+        })).width(110.vp).testId("library.order")
         // 合集聚合开关：接入查询（groupby_tanks）；变更即按新规格重取（见 model）。
         Dropdown(tankGroupLabels(model), model.tankGroupIndex.project(get: {v => v}, set: {_, v =>
             if (model.tankGroupIndex.value != v) {
@@ -177,7 +187,7 @@ private func toolbar(model: AppModel): Unit {
                 model.applyTankGroupChange()
             }
             return v
-        })).width(140.vp)
+        })).width(140.vp).testId("library.tankGroup")
         Spacer()
         // 原型 .result-cnt：右对齐 muted 12fp；浏览模式无查询总数，只在搜索/过滤模式展示。
         if (!model.isBrowseMode() && !narrow) {
@@ -186,8 +196,9 @@ private func toolbar(model: AppModel): Unit {
         // 多选入口对齐 frontend：无显式开关，由卡片 hover 浮层的勾选按钮进入
         // （CardHoverActions → model.enterSelection），退出由批量栏承担。
         // 原型 .home-tools 的 ⟳：纯图标无边框钮。
-        GhostIconButton(GhostGlyph.Named(IconName.Refresh), "toolbar:refresh") {=>
-            model.refreshLibrary()
+        GhostIconButton(GhostGlyph.Named(IconName.Refresh), "toolbar:refresh", label: model.t("library.reload"),
+            testId: "library.refresh") {
+            => model.refreshLibrary()
         }
     }.spacing(10.vp).hug().padding(16.vp, 10.vp)
 }
@@ -256,7 +267,8 @@ private func browseRowSection(model: AppModel, row: BrowseRow): Unit {
         if (row.loading) {
             rowStripPlaceholder(model.t("library.loading"))
         } else if (row.failed) {
-            ClickArea(onClick: {=> model.retryRow(row.key) }) {
+            ClickArea(onClick: {=> model.retryRow(row.key) }, label: model.t("library.loadFailed"),
+                testId: "library.row.retry.${row.key}") {
                 rowStripPlaceholder(model.t("library.loadFailed"))
             }
         } else {
@@ -283,7 +295,7 @@ private func rowTrailing(model: AppModel, row: BrowseRow): Unit {
 // 与「查看更多」同为行头轻量操作，不用带边框的 IconButton）。
 private func reshuffleLink(model: AppModel, onClick: () -> Unit): Unit {
     let muted = if (model.isLight()) { LANLU_L_MUTED } else { LANLU_MUTED }
-    ClickArea(onClick: onClick) {
+    ClickArea(onClick: onClick, label: model.t("library.reshuffle")) {
         HStack {
             Icon(IconName.Refresh, size: 13.vp, color: muted)
             Label(model.t("library.reshuffle")).fontSize(12.fp).foregroundColor(muted)
@@ -294,7 +306,7 @@ private func reshuffleLink(model: AppModel, onClick: () -> Unit): Unit {
 private func moreLink(model: AppModel, text: String, onClick: () -> Unit): Unit {
     // 原型 .row-head .more：常态 muted、hover 才 accent（构建期无 hover 上下文，取常态色）。
     let muted = if (model.isLight()) { LANLU_L_MUTED } else { LANLU_MUTED }
-    ClickArea(onClick: onClick) {
+    ClickArea(onClick: onClick, label: text) {
         HStack {
             Label(text).fontSize(12.fp).foregroundColor(muted)
             Icon(IconName.ChevronRight, size: 12.vp, color: muted)
@@ -387,11 +399,11 @@ private func pager(model: AppModel): Unit {
     HStack {
         IconButton(IconName.ChevronLeft, label: Some(model.t("library.previous")), style: Some(ghostStyleOf(model))) {=>
             if (model.currentPage.value > 1) { model.submitSearch(model.currentPage.value - 1) }
-        }.enabled(model.currentPage.value > 1)
+        }.enabled(model.currentPage.value > 1).testId("library.prev")
         Label(model.t("library.page", params: [("current", "${model.currentPage.value}"),
             ("total", "${model.maxPage()}")])).fontSize(12.fp).muted()
         IconButton(IconName.ChevronRight, label: Some(model.t("library.next")), style: Some(ghostStyleOf(model))) {=>
             if (model.currentPage.value < model.maxPage()) { model.submitSearch(model.currentPage.value + 1) }
-        }.enabled(model.currentPage.value < model.maxPage())
+        }.enabled(model.currentPage.value < model.maxPage()).testId("library.next")
     }.spacing(12.vp).mainAxisAlignment(MainAxisAlignment.Center).hug().padding(10.vp)
 }

@@ -95,69 +95,76 @@ private func settingsNav(model: AppModel, section: State<Int64>): Unit {
                 // 导航前置图标对齐原型 #set-nav .side-item .ico（书库侧栏无图标，仅设置导航有）。
                 VStack {
                     NavItem(model.t("common.overview"), active: section.value == 0,
-                        glyph: GhostGlyph.Named(IconName.User)) {
+                        glyph: GhostGlyph.Named(IconName.User), testId: "settings.nav.overview") {
                         => section.value = 0
                     }
                     NavItem(model.t("settings.accountSecurity"), active: section.value == 1,
-                        glyph: GhostGlyph.Named(IconName.Lock)) {
+                        glyph: GhostGlyph.Named(IconName.Lock), testId: "settings.nav.security") {
                         => section.value = 1
                     }
                     navHeader(model.t("settings.client"))
-                    NavItem(model.t("settings.appearance"), active: section.value == 2, glyph: GhostGlyph.Theme) {
+                    NavItem(model.t("settings.appearance"), active: section.value == 2, glyph: GhostGlyph.Theme,
+                        testId: "settings.nav.appearance") {
                         => section.value = 2
                     }
-                    NavItem(model.t("settings.language"), active: section.value == 3, glyph: GhostGlyph.Globe) {
+                    NavItem(model.t("settings.language"), active: section.value == 3, glyph: GhostGlyph.Globe,
+                        testId: "settings.nav.language") {
                         => section.value = 3
                     }
-                    NavItem(model.t("settings.cache"), active: section.value == 4, glyph: GhostGlyph.Disk) {
+                    NavItem(model.t("settings.cache"), active: section.value == 4, glyph: GhostGlyph.Disk,
+                        testId: "settings.nav.cache") {
                         => section.value = 4
                     }
                     NavItem(model.t("settings.diagnostics"), active: section.value == 5,
-                        glyph: GhostGlyph.Named(IconName.NewDocument)) {
+                        glyph: GhostGlyph.Named(IconName.NewDocument), testId: "settings.nav.diagnostics") {
                         => section.value = 5
                     }
                     if (model.isAdmin.value) {
                         navHeader(model.t("settings.server"))
                         NavItem(model.t("settings.categoryManagement"), active: section.value == 6,
-                            glyph: GhostGlyph.Named(IconName.OpenFolder)) {
+                            glyph: GhostGlyph.Named(IconName.OpenFolder), testId: "settings.nav.categories") {
                             => section.value = 6
                         }
-                        NavItem(model.t("settings.tagManagement"), active: section.value == 7, glyph: GhostGlyph.Tag) {
+                        NavItem(model.t("settings.tagManagement"), active: section.value == 7, glyph: GhostGlyph.Tag,
+                            testId: "settings.nav.tags") {
                             => section.value = 7
                         }
                         NavItem(model.t("settings.smartCategories"), active: section.value == 8,
-                            glyph: GhostGlyph.Sparkle) {
+                            glyph: GhostGlyph.Sparkle, testId: "settings.nav.smartFilters") {
                             => section.value = 8
                         }
                         navHeader(model.t("settings.systemManagement"))
                         NavItem(model.t("settings.userManagement"), active: section.value == 9,
-                            glyph: GhostGlyph.Named(IconName.User)) {
+                            glyph: GhostGlyph.Named(IconName.User), testId: "settings.nav.users") {
                             => section.value = 9
                         }
                         NavItem(model.t("settings.systemSettings"), active: section.value == 10,
-                            glyph: GhostGlyph.Monitor) {
+                            glyph: GhostGlyph.Monitor, testId: "settings.nav.system") {
                             => section.value = 10
                         }
-                        NavItem(model.t("settings.taskHistory"), active: section.value == 11, glyph: GhostGlyph.Menu) {
+                        NavItem(model.t("settings.taskHistory"), active: section.value == 11, glyph: GhostGlyph.Menu,
+                            testId: "settings.nav.tasks") {
                             => section.value = 11
                         }
                         NavItem(model.t("settings.scheduledTasks"), active: section.value == 12,
-                            glyph: GhostGlyph.Named(IconName.Clock)) {
+                            glyph: GhostGlyph.Named(IconName.Clock), testId: "settings.nav.cron") {
                             => section.value = 12
                         }
-                        NavItem(model.t("settings.pluginManagement"), active: section.value == 13, glyph: GhostGlyph.Box) {
+                        NavItem(model.t("settings.pluginManagement"), active: section.value == 13, glyph: GhostGlyph.Box,
+                            testId: "settings.nav.plugins") {
                             => section.value = 13
                         }
-                        NavItem(model.t("settings.statistics"), active: section.value == 14, glyph: GhostGlyph.Chart) {
+                        NavItem(model.t("settings.statistics"), active: section.value == 14, glyph: GhostGlyph.Chart,
+                            testId: "settings.nav.stats") {
                             => section.value = 14
                         }
                     }
                     navHeader(model.t("settings.other"))
-                    NavItem(model.t("settings.about"), active: section.value == 15, glyph: GhostGlyph.Info) {
+                    NavItem(model.t("settings.about"), active: section.value == 15, glyph: GhostGlyph.Info,
+                        testId: "settings.nav.about") {
                         => section.value = 15
                     }
-                }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
-                    .padding(10.vp, 10.vp, 10.vp, 0.vp)
+                }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 10.vp, 10.vp, 0.vp)
                 Divider()
                 // 返回入口在顶栏返回钮（同详情页），菜单内不再放「返回书库」。
                 Label("v0.1.0 · CangjieGUI").fontSize(11.fp).muted().padding(14.vp, 0.vp, 14.vp, 10.vp)
@@ -275,9 +282,10 @@ private func overviewPage(model: AppModel, logoutOpen: State<Bool>): Unit {
             // 图标钮对齐 client SettingsScreen overviewActions：⇄ 切换服务器（默认弱色）、
             // 门/箭头退出登录（danger 红）。
             GhostIconButton(GhostGlyph.Swap, "overview.switchServer", size: 36.0,
+                label: model.t("overview.switchServer"), testId: "overview.switchServer",
                 onClick: {=> model.navigate(Page.Login)})
-            GhostIconButton(GhostGlyph.LogOut, "overview.logout", size: 36.0,
-                color: Some(LANLU_DANGER), onClick: {=> logoutOpen.value = true})
+            GhostIconButton(GhostGlyph.LogOut, "overview.logout", size: 36.0, color: Some(LANLU_DANGER),
+                label: model.t("overview.logout"), testId: "overview.logout", onClick: {=> logoutOpen.value = true})
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
     }
 
@@ -365,9 +373,13 @@ private func statCard(model: AppModel, ico: GhostGlyph, num: String, label: Stri
             Label(num).fontSize(18.fp)
             Label(label).fontSize(10.fp).muted()
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start)
-    // 卡片底色 + 1px 描边（原型 .stat-card：--bg-card 白卡 + border 1px var(--border)）；
-    // 缺背景/描边时内容像浮在页面上，层次不清。
-    }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).flex().padding(12.vp, 14.vp)
+        // 卡片底色 + 1px 描边（原型 .stat-card：--bg-card 白卡 + border 1px var(--border)）；
+        // 缺背景/描边时内容像浮在页面上，层次不清。
+    }
+        .spacing(10.vp)
+        .crossAxisAlignment(CrossAxisAlignment.Center)
+        .flex()
+        .padding(12.vp, 14.vp)
         .surface(SurfaceStyle(cardBg, border: edgeOf(model), radius: 14.0, borderWidth: 1.0))
 }
 
@@ -473,8 +485,8 @@ class TrendLineChart <: Widget {
                 if (right - x < w) {
                     w = right - x
                 }
-                ctx.renderer.fillVerticalGradient(Rect(x, yLine, w, hArea), accent
-                    .withAlpha(topAlpha), accent.withAlpha(0))
+                ctx.renderer.fillVerticalGradient(Rect(x, yLine, w, hArea), accent.withAlpha(topAlpha),
+                    accent.withAlpha(0))
             }
             x += sliceW
         }
@@ -494,8 +506,7 @@ class TrendLineChart <: Widget {
     }
 
     // 折线在横坐标 x 处的插值高度（分段线性）。
-    private func trendYAt(px: ArrayList<Float32>, py: ArrayList<Float32>, left: Float32,
-        plotW: Float32, x: Float32): Float32 {
+    private func trendYAt(px: ArrayList<Float32>, py: ArrayList<Float32>, left: Float32, plotW: Float32, x: Float32): Float32 {
         let n = px.size
         if (x <= left) {
             return py[0]
@@ -595,22 +606,34 @@ private func scanSystemFonts(): ArrayList<FontItem> {
     list
 }
 
+// 当前应显示的主题分段索引：优先跟随待处理目标，避免涟漪动画期间分段回跳；
+// 外部入口（标题栏主题钮）切换后也由它直接派生，不能只读缓存初值。
+private func displayedThemeIndex(model: AppModel): Int64 {
+    let mode = if (model.themeRippleTarget.size > 0) {
+        model.themeRippleTarget
+    } else {
+        model.settings.theme
+    }
+    themeToIndex(mode)
+}
+
 private func appearancePage(model: AppModel): Unit {
     pageHeader("外观", "界面主题，切换后立即生效并持久化")
     detailCard(model, "主题") {
         settingRowIcon(model, "主题", "暗色为默认；切换经 setTheme 落盘并即时应用", GhostGlyph.Theme) {
-            // 分段初值取自持久化设置；set 里写回 model.setTheme（落盘 + 回调应用主题）。
+            // get 每帧从模型派生（标题栏与设置页共享单一事实来源）；set 写回 model.setTheme。
+            let themeIdx = rememberState<Int64>("settings.themeIdx", {=> displayedThemeIndex(model)})
             SegmentedControl(
                 ["暗色", "亮色"],
-                rememberState<Int64>("settings.themeIdx", {=> themeToIndex(model.settings.theme)}).project(
-                    get: {v => v},
+                themeIdx.project(
+                    get: {_ => displayedThemeIndex(model)},
                     set: {
                         _, v =>
                             model.setTheme(indexToTheme(v))
                             return v
                     }
                 )
-            )
+            ).testId("settings.theme")
         }
     }
     fontCard(model)
@@ -642,7 +665,7 @@ private func fontCard(model: AppModel): Unit {
     }
     detailCard(model, "界面字体") {
         settingRowIcon(model, "字体", "选择系统字体；需重启客户端生效", GhostGlyph.Pages) {
-            Dropdown(labels.toArray(), selected, key: "fontSelect")
+            Dropdown(labels.toArray(), selected, key: "fontSelect").testId("settings.font")
         }
     }
     // 检测用户选择变更，写入设置并落盘
@@ -670,7 +693,7 @@ private func languagePage(model: AppModel): Unit {
                     }
                 ),
                 key: "languageSelect"
-            )
+            ).testId("settings.language")
         }
     }
 }
@@ -681,7 +704,10 @@ private func cachePage(model: AppModel): Unit {
         Label(model.cacheInfo.value).fontSize(12.fp).muted()
         HStack {
             // 清理成功由 model.clearCache 内部 toast（磁盘 + 两级纹理缓存一并复位）。
-            Button(model.t("cache.clear"), {=> model.clearCache()}).key("cache.clear").role(ButtonRole.Danger)
+            Button(model.t("cache.clear"), {=> model.clearCache()})
+                .key("cache.clear")
+                .role(ButtonRole.Danger)
+                .testId("settings.cache.clear")
             Label(model.t("cache.currentServerOnly")).fontSize(11.fp).muted()
         }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
     }
@@ -697,17 +723,20 @@ private func aboutPage(model: AppModel): Unit {
     detailCard(model, model.t("about.client")) {
         Label("v0.1.0 · CangjieGUI").fontSize(12.fp).muted()
         // 链接类入口暂无对应能力，点击走统一「暂未实现」toast（同书库惯例）。
-        ClickArea(onClick: {=> model.todoToast(model.t("about.project"))}) {
+        ClickArea(onClick: {=> model.todoToast(model.t("about.project"))}, label: model.t("about.project"),
+            testId: "settings.about.project") {
             settingRowIcon(model, model.t("about.project"), "", GhostGlyph.Home) {
                 Icon(IconName.ChevronRight, size: 13.vp, color: muted)
             }
         }
-        ClickArea(onClick: {=> model.todoToast(model.t("about.licenses"))}) {
+        ClickArea(onClick: {=> model.todoToast(model.t("about.licenses"))}, label: model.t("about.licenses"),
+            testId: "settings.about.licenses") {
             settingRowIcon(model, model.t("about.licenses"), "", GhostGlyph.Pages) {
                 Icon(IconName.ChevronRight, size: 13.vp, color: muted)
             }
         }
-        ClickArea(onClick: {=> model.todoToast(model.t("about.checkUpdates"))}) {
+        ClickArea(onClick: {=> model.todoToast(model.t("about.checkUpdates"))}, label: model.t("about.checkUpdates"),
+            testId: "settings.about.checkUpdates") {
             settingRowIcon(model, model.t("about.checkUpdates"), model.t("about.latest"),
                 GhostGlyph.Named(IconName.Refresh)) {
                 Icon(IconName.ChevronRight, size: 13.vp, color: muted)

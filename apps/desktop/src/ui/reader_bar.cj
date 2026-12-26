@@ -172,8 +172,18 @@ private class ReaderModeButton <: Widget {
         Size(12.0 + 14.0 + 6.0 + ctx.renderer.textWidth(label(), pointSize: 12.5) + 12.0, 34.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: hoverId,
+            testId: Some("reader.mode"),
+            label: model.t("reader.readingMode"),
+            value: label(),
+            focused: ctx.hasFocus(hoverId),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -231,6 +241,11 @@ private func pagePill(model: AppModel): Unit {
 
 // 阅读器顶栏。window 仅用于窗口控制三钮（最小化/最大化/关闭）。
 public func readerTitleBar(window: SdlWindow, model: AppModel): Unit {
+    readerTitleBarShell(model, minimize: {=> window.minimize()}, maximize: {=> toggleWindowMaximize(window)})
+}
+
+// 阅读器顶栏主体（不依赖 SdlWindow，供无头 UI 自动化复用同一视图树）。
+public func readerTitleBarShell(model: AppModel, minimize!: () -> Unit, maximize!: () -> Unit): Unit {
     let light = model.isLight()
     let bg = if (light) { LANLU_L_BG } else { LANLU_BG }
     // 标题区：档案名（主文字色；原型 <b> 粗体，cui 无字重原语，以色彩分层代替）
@@ -264,25 +279,33 @@ public func readerTitleBar(window: SdlWindow, model: AppModel): Unit {
         // 底边 1px panelEdge（原型 border-bottom）。
         ReaderBarEdge()
         HStack {
-            GhostIconButton(GhostGlyph.Back, "readerbar:back") {=>
-                model.openDetail(model.readerArcid)
+            GhostIconButton(GhostGlyph.Back, "readerbar:back", label: model.t("nav.back"), testId: "reader.back") {
+                => model.openDetail(model.readerArcid)
             }
-            GhostIconButton(GhostGlyph.Menu, "readerbar:pagenav") {=> model.toggleReaderSidebar() }
+            GhostIconButton(GhostGlyph.Menu, "readerbar:pagenav", label: model.t("reader.pageNav"),
+                testId: "reader.pageNav") {
+                => model.toggleReaderSidebar()
+            }
             // 标题 flex 吃掉中间剩余宽（原型 .tb-title flex:1；超长整体省略号截断）。
             ReaderTitle(archiveTitle, chapter).flex()
             pagePill(model)
             ThemeToggleButton(model, "readerbar:theme")
             ReaderModeButton(model)
-            GhostIconButton(GhostGlyph.Heart, "readerbar:fav", active: favorited) {=>
-                model.toggleReaderFavorite()
+            GhostIconButton(GhostGlyph.Heart, "readerbar:fav", active: favorited,
+                label: if (favorited) { model.t("detail.unfavorite") } else { model.t("detail.favorite") },
+                testId: "reader.fav") {
+                => model.toggleReaderFavorite()
             }
-            GhostIconButton(GhostGlyph.Gear, "readerbar:settings") {=> model.toggleReaderSettings() }
+            GhostIconButton(GhostGlyph.Gear, "readerbar:settings", label: model.t("reader.settings"),
+                testId: "reader.settings") {
+                => model.toggleReaderSettings()
+            }
             // 三键平台化（docs/lwindow-title-buttons-plan.md）：同主标题栏，
             // 平台提供三键时不再自绘，右侧留出系统三键宽度。
             if (platformBtnW <= 0.0) {
                 WinSep()
-                WinControlButton(WinGlyph.Min, "readerbar:min") { _ => window.minimize() }
-                WinControlButton(WinGlyph.Max, "readerbar:max") { _ => toggleWindowMaximize(window) }
+                WinControlButton(WinGlyph.Min, "readerbar:min") { _ => minimize() }
+                WinControlButton(WinGlyph.Max, "readerbar:max") { _ => maximize() }
                 WinControlButton(WinGlyph.Close, "readerbar:close") { ctx => ctx.requestClose() }
             }
         }.spacing(6.0).crossAxisAlignment(CrossAxisAlignment.Center)
@@ -341,6 +364,11 @@ private class ReaderChromeTicker <: Widget {
 // 阅读器顶栏 + chrome 显隐动画。chrome 可见或滑动未停时构建子树并位移绘制；
 // 完全隐藏且停稳后整栏不构建（不吃事件、不注册焦点，同 Drawer 的收尾思路）。
 public func readerTopBarChrome(window: SdlWindow, model: AppModel): Unit {
+    readerTopBarChromeShell(model, minimize: {=> window.minimize()}, maximize: {=> toggleWindowMaximize(window)})
+}
+
+// 阅读器顶栏显隐动画容器（不依赖 SdlWindow，供无头 UI 自动化复用同一视图树）。
+public func readerTopBarChromeShell(model: AppModel, minimize!: () -> Unit, maximize!: () -> Unit): Unit {
     let visible = model.reader.chromeVisible
     // 弹簧跨帧驻留；初值取当前可见性（静态首帧即停稳，快照稳定，同 Drawer 惯例）。
     let spring = rememberState<Spring>("reader:topbar:slide",
@@ -354,7 +382,7 @@ public func readerTopBarChrome(window: SdlWindow, model: AppModel): Unit {
         ReaderChromeTicker(spring, visible, t)
         // 位移量 = (1-t)×栏高：t=1 原位，t=0 整体上滑出屏（弹簧过冲 t>1 时自然回弹）。
         ZStack {
-            readerTitleBar(window, model)
+            readerTitleBarShell(model, minimize: minimize, maximize: maximize)
         }.alignment(Alignment.TopLeading).offset(x: 0.0, y: -(1.0 - t) * Float32(READER_BAR_HEIGHT))
     }
 }

@@ -10,6 +10,7 @@ override-compile-option = "-O2"
 
 [dependencies]
 cui = { path = "../../packages/cangjie-gui" }
+cui_kittest = { path = "../../packages/cangjie-kittest" }
 lwindow = { path = "../../packages/lwindow" }
 portcheck = { path = "../../packages/portcheck" }
 lcodec = { path = "../../packages/lcodec" }

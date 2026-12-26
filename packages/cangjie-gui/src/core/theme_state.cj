@@ -236,6 +236,8 @@ public struct Theme {
 public class UiContext {
     public let renderer: Renderer
     public var theme: Theme
+    /** Optional per-frame semantic tree recorder (enabled by UiSession / kittest). */
+    public var semantics: ?SemanticsRecorder = None
     public var focusId: String = ""
     // Whether the focused control should paint a ring: true when focus last moved by keyboard
     // (Tab traversal or autofocus), false when a pointer press claimed it — the :focus-visible
@@ -261,6 +263,9 @@ public class UiContext {
     // draws each layer's content, so a popup opened inside a dialog registers — and
     // paints — above it. Events walk the stack top-down (see `dispatchOverlay`).
     private let overlays = ArrayList<Overlay>()
+    // Press ownership across an overlay closing mid-gesture (see dispatchOverlay).
+    private var overlayPressOwner: String = ""
+    private var overlayPressCaptured: Bool = false
     /** Physical pixels per virtual pixel; set from the window content scale. */
     public var displayScale: Float32 = 1.0
     /** User font scale applied to `fp` lengths; `1.0` keeps `fp` equal to `vp`. */
@@ -301,6 +306,14 @@ public class UiContext {
 
     public func requestClose(): Unit {
         shouldClose = true
+    }
+
+    /** Publishes one semantic node for this frame. No-op when recording is disabled. */
+    public func publishSemantics(node: SemanticsNode): Unit {
+        match (semantics) {
+            case Some(recorder) => recorder.register(node)
+            case None => ()
+        }
     }
 
     // Set by a widget during handle or draw when it needs the next frame rendered even without any
@@ -416,7 +429,11 @@ public class UiContext {
             }
         }
         let next = if (current < 0) {
-            if (step > 0) { 0 } else { count - 1 }
+            if (step > 0) {
+                0
+            } else {
+                count - 1
+            }
         } else {
             (((current + step) % count) + count) % count
         }
@@ -617,6 +634,24 @@ public class UiContext {
      * a custom shell (not just `DesktopApp`) can route events through the overlays.
      */
     public func dispatchOverlay(event: UiEvent): Bool {
+        // Track which overlay consumed the current press. If that overlay closes on press
+        // (dropdown/context menu selection), the matching release must be swallowed instead
+        // of falling through to the tree or a modal beneath it. Owner identity survives a
+        // per-frame re-registration, so a still-open dialog/drawer still receives its release.
+        match (event) {
+            case UiEvent.MouseDown(_, _, _) =>
+                overlayPressOwner = ""
+                overlayPressCaptured = false
+            case UiEvent.MouseUp(_, _, _) =>
+                let captured = overlayPressCaptured
+                let owner = overlayPressOwner
+                overlayPressCaptured = false
+                overlayPressOwner = ""
+                if (captured && !hasOverlayOwner(owner)) {
+                    return true
+                }
+            case _ => ()
+        }
         // Walk a snapshot: a handler may close (remove) overlays mid-dispatch. An entry
         // removed by a layer above it is skipped rather than offered a stale event.
         let snapshot = overlays.toArray()
@@ -624,9 +659,29 @@ public class UiContext {
         while (i >= 0) {
             let overlay = snapshot[i]
             if (isRegistered(overlay) && overlay.dispatch(this, event)) {
+                match (event) {
+                    case UiEvent.MouseDown(_, _, _) =>
+                        if (!overlay.owner.isEmpty()) {
+                            overlayPressOwner = overlay.owner
+                            overlayPressCaptured = true
+                        }
+                    case _ => ()
+                }
                 return true
             }
             i -= 1
+        }
+        false
+    }
+
+    private func hasOverlayOwner(owner: String): Bool {
+        if (owner.isEmpty()) {
+            return false
+        }
+        for (candidate in overlays) {
+            if (candidate.owner == owner) {
+                return true
+            }
         }
         false
     }
@@ -648,8 +703,29 @@ public class UiContext {
      */
     public func drawActiveOverlay(): Unit {
         var i = 0
+        var modalBelow = false
         while (i < overlays.size) {
-            overlays[i].render(this)
+            let overlay = overlays[i]
+            // The modal layer and every overlay above it belong to the modal's semantic
+            // scope: nodes published during their draw (e.g. dropdown menu items) must not
+            // be marked occluded by the modal backdrop.
+            let inModal = modalBelow || overlay.modal
+            if (inModal) {
+                match (semantics) {
+                    case Some(recorder) => recorder.beginModalScope()
+                    case None => ()
+                }
+            }
+            overlay.render(this)
+            if (inModal) {
+                match (semantics) {
+                    case Some(recorder) => recorder.endModalScope()
+                    case None => ()
+                }
+            }
+            if (overlay.modal) {
+                modalBelow = true
+            }
             i += 1
         }
     }

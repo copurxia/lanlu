@@ -56,19 +56,6 @@ func probeTraceLine(line: String): Unit {
     probeTrace(line)
 }
 
-// 根路由：按 model.page 切页（无路由框架，状态驱动）。
-func rootView(model: AppModel): Unit {
-    match (model.page.value) {
-        case Page.Login => loginView(model)
-        case Page.Library => libraryView(model) // Task 8 提供
-        case Page.Shelf => shelfView(model)
-        case Page.Detail(_) => detailView(model) // Task 11：档案详情（共用骨架）
-        case Page.Tank(_) => tankView(model) // Task 11：合集详情（共用骨架）
-        case Page.Reader(_, _) => readerView(model)
-        case Page.Settings => settingsView(model)
-    }
-}
-
 // 标题栏拖动区：titleBarDragRects/readerBarDragRects 给出顶栏死区矩形（DRAGGABLE 内
 // 鼠标事件不投递给应用，交互控件必须全部落在矩形之外；几何预算与取舍见 ui/titlebar.cj、
 // ui/reader_bar.cj 注释）。坐标为逻辑 vp，内部已处理 scale；阅读器换用专用顶栏且
@@ -627,7 +614,7 @@ public func runApp(): Int64 {
                 }.alignment(Alignment.TopLeading)
                 case _ => VStack {
                     titleBar(app.sdlWindow, model)
-                    rootView(model)
+                    appRoot(model)
                 }.spacing(0.0)
             }
             // 页面切换交叉淡化：navigate() 推迟切页，本层在旧页留存的那一帧捕获

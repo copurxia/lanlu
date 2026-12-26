@@ -86,14 +86,18 @@ private class ReaderSwitch <: Widget {
     private let onToggle: () -> Unit
     private let spring: Spring
     private let hoverId: String
+    private let testIdValue: String
+    private let accessibleLabel: String
     private var on: Bool
     private var frame = Rect.zero()
 
-    public init(key: String, light: Bool, on: Bool, onToggle: () -> Unit) {
+    public init(key: String, light: Bool, on: Bool, label: String, onToggle: () -> Unit) {
         this.light = light
         this.on = on
         this.onToggle = onToggle
         this.hoverId = "readerswitch:${key}"
+        this.testIdValue = key
+        this.accessibleLabel = label
         // 弹簧初值取当前态（静态首帧即停稳，快照稳定，同 cui Switch 惯例）。
         this.spring = rememberState<Spring>("readerswitch:${key}:knob", {
             => Spring(if (on) {
@@ -109,8 +113,19 @@ private class ReaderSwitch <: Widget {
         Size(SWITCH_W, SWITCH_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Switch,
+                rect,
+                id: hoverId,
+                testId: Some(testIdValue),
+                label: accessibleLabel,
+                checked: Some(on),
+                actions: [SemanticsAction.Toggle, SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -220,7 +235,7 @@ private func panelSection(text: String): Unit {
 private func panelSwitchRow(model: AppModel, key: String, label: String, on: Bool, onToggle: () -> Unit): Unit {
     HStack {
         Label(label).fontSize(13.fp).flex()
-        ReaderSwitch(key, model.isLight(), on, onToggle)
+        ReaderSwitch(key, model.isLight(), on, label, onToggle)
     }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(2.0, 9.0)
 }
 
@@ -235,7 +250,9 @@ private func autoPlayIntervalRow(model: AppModel): Unit {
     HStack {
         Slider(model.autoPlayIntervalSlider, key: "reader:autoPlayInterval", lower: 1.0, upper: 10.0, step: 1.0).flex()
         Label(model.t("reader.seconds", params: [("count", "${model.reader.autoPlayIntervalSec}")]))
-            .fontSize(12.fp).muted().padding(8.0, 0.0, 0.0, 0.0)
+            .fontSize(12.fp)
+            .muted()
+            .padding(8.0, 0.0, 0.0, 0.0)
     }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(2.0, 0.0, 10.0, 9.0)
 }
 
@@ -263,8 +280,7 @@ private func readerSettingsBody(model: AppModel): Unit {
     // 之后各节由 panelSection 自带 18/8 外边距。
     VStack {
         Label(model.t("reader.settings")).fontSize(14.fp).padding(0.0, 0.0, 0.0, 4.0)
-        ReaderSettingsSubtitle(model, archiveTitle, model.reader.pageCount, mediaSummary)
-            .padding(0.0, 0.0, 0.0, 16.0)
+        ReaderSettingsSubtitle(model, archiveTitle, model.reader.pageCount, mediaSummary).padding(0.0, 0.0, 0.0, 16.0)
         panelSection(model.t("reader.readingMode"))
         ReaderModeSeg(model)
         panelSection(model.t("reader.pageLayout"))
@@ -451,8 +467,26 @@ private class ReaderSidebarTabs <: Widget {
         Size(available.w, 52.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        let labels = [model.t("reader.thumbnails"), model.t("reader.list"), model.t("reader.fileTree")]
+        let inner = Rect(rect.x + 10.0, rect.y + 10.0, rect.w - 20.0, 34.0)
+        let gap: Float32 = 2.0
+        let w = (inner.w - gap * 2.0) / 3.0
+        for (i in 0..3) {
+            let r = Rect(inner.x + Float32(i) * (w + gap), inner.y, w, inner.h)
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.Tab,
+                    r,
+                    id: "reader:sidebar:tab:${i}",
+                    testId: Some("reader.sidebar.tab.${i}"),
+                    label: labels[Int64(i)],
+                    selected: selected.value == Int64(i),
+                    actions: [SemanticsAction.Click, SemanticsAction.Focus]
+                )
+            )
+        }
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -596,8 +630,37 @@ private class ReaderPageThumb <: Widget {
         Size(READER_THUMB_W, READER_THUMB_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        var title = ""
+        match (model.reader.pageAt(index)) {
+            case Some(p) => title = if (p.title.size > 0) {
+                p.title
+            } else {
+                p.id
+            }
+            case None => ()
+        }
+        let label = model.t("reader.page", params: [("page", "${index + 1}")]) + (if (title.size > 0) {
+            " · " + title
+        } else {
+            ""
+        })
+        let current = match (model.reader.currentReal) {
+            case Some(i) => i == index
+            case None => false
+        }
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.ListItem,
+                rect,
+                id: hoverId,
+                testId: Some("reader.page.${index}"),
+                label: label,
+                selected: current,
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -676,8 +739,8 @@ private class ReaderSegmentHeader <: Widget {
         let iconSize: Float32 = 12.0
         let textX = x + iconSize + 6.0
         let fitted = sidebarEllipsize(ctx, title, frame.right() - 8.0 - textX, ps)
-        drawIcon(ctx.renderer, IconName.ChevronDown,
-            Rect(x, frame.centerY() - iconSize / 2.0, iconSize, iconSize), ctx.theme.accent)
+        drawIcon(ctx.renderer, IconName.ChevronDown, Rect(x, frame.centerY() - iconSize / 2.0, iconSize, iconSize),
+            ctx.theme.accent)
         ctx.renderer.text(fitted, textX, frame.centerY() - th * 0.3519, ctx.theme.accent, pointSize: ps)
     }
 
@@ -728,8 +791,37 @@ private class ReaderPageRow <: Widget {
         })
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        var title = ""
+        match (model.reader.pageAt(index)) {
+            case Some(p) => title = if (p.title.size > 0) {
+                p.title
+            } else {
+                p.id
+            }
+            case None => ()
+        }
+        let label = model.t("reader.page", params: [("page", "${index + 1}")]) + (if (title.size > 0) {
+            " · " + title
+        } else {
+            ""
+        })
+        let current = match (model.reader.currentReal) {
+            case Some(r0) => index == r0
+            case None => false
+        }
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.ListItem,
+                rect,
+                id: hoverId,
+                testId: Some("reader.page.${index}"),
+                label: label,
+                selected: current,
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     // 页类型字标：emoji 🎬🎵📄 在随仓字体（NotoSansCJK/msyh）无字形，用单汉字代替。

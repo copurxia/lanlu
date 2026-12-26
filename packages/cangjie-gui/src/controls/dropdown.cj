@@ -2,9 +2,9 @@ package cui.controls
 
 import lbase.{Color, Pen, Rect, Size, clampF32}
 import cui.base.{FontSizes, Key, MouseButton, SurfaceStyle, UiEvent}
-import cui.core.{Bindable, CUI_CONTROL_H, CUI_SMALL_H, CursorShape, Easing, Overlay, ScrollBar, SmoothScroll, State, 
-    Tween, UiContext, Widget, resolveControlKey, claimHoverIfInside, clampScrollOffset, drawSurface, 
-    drawVerticalScrollBar, emit, localState, registerFocusable, scrollBarGutter}
+import cui.core.{Bindable, CUI_CONTROL_H, CUI_SMALL_H, CursorShape, Easing, Overlay, ScrollBar, SemanticsAction, SemanticsNode,
+    SemanticsRole, SmoothScroll, State, Tween, UiContext, Widget, resolveControlKey, claimHoverIfInside,
+    clampScrollOffset, drawSurface, drawVerticalScrollBar, emit, localState, registerFocusable, scrollBarGutter}
 
 private let DROPDOWN_DEFAULT_W: Float32 = 190.0
 private let DROPDOWN_POPUP_PAD: Float32 = 5.0
@@ -70,8 +70,19 @@ public class Dropdown <: Widget {
         Size(min(available.w, DROPDOWN_DEFAULT_W), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        let current = currentLabel()
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.ComboBox,
+            rect,
+            id: id,
+            label: current,
+            value: current,
+            focused: ctx.hasFocus(id),
+            expanded: Some(open.value),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -316,6 +327,18 @@ public class Dropdown <: Widget {
         var y = list.y - (visibleOffset - Float32(i) * CUI_SMALL_H)
         while (i < items.size && y < list.bottom()) {
             let row = Rect(popup.x + 4.0, y, rowW, CUI_SMALL_H)
+            if (open.value) {
+                let itemId = id + ".item." + i.toString()
+                ctx.publishSemantics(SemanticsNode(
+                    SemanticsRole.MenuItem,
+                    row,
+                    id: itemId,
+                    testId: Some(itemId),
+                    label: items[i],
+                    selected: i == selected.value,
+                    actions: [SemanticsAction.Click]
+                ))
+            }
             if (i == selected.value) {
                 // When a different row is chosen, carry that row into the field during the
                 // return leg. At p=1 it is still where the user clicked; at p=0 its centre and

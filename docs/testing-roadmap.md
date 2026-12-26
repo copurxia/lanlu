@@ -113,7 +113,7 @@
 | 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜有（#26：重试策略/分片重试/read timeout/离线回退 6 例，假时钟） | fake HTTP server｜有（#26：`FakeHttpServer` 127.0.0.1 临时端口） | 服务端 fixture｜部分（#24 契约 fixture 4 例） | — | 断网 soak｜无 | Ph2 |
 | 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜有（#26：`model_flow_test.cj` 10 例） | fake net/storage｜有（#26：fake HTTP + 注入临时 OfflineCache） | — | headless 场景｜无 | — | Ph2 |
 | 桌面 storage/offline | schema/version｜有（`db_schema_test`） | 临时目录 CRUD｜有（`offline_cache_test` 等） | 崩溃/重启恢复｜有（#26：运行中 DB 目录快照重开 2 例，含 WAL/progress retry 状态） | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
-| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 | widget 状态｜无 | — | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
+| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 + CUI 语义/路由单测（`ui_session_test.cj` 8 例）+ `cui_kittest` 自测 14 例 | 页面级 UI 自动化｜`AppHarness` 31 例（登录/书库/详情/阅读器/设置/筛选/上传/主题/语言/服务器弹窗；4 个语义快照 + 可访问名检查） | 语义快照｜4 页 golden（`tests/snapshots/semantics/`） | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
 | 桌面 lcodec/lwindow/lgpu | ABI/符号｜部分 | 17/47 等现有例｜部分 | stub FFI/离屏渲染｜部分 | 协议 fixture｜无 | render smoke｜部分 | GPU/真机｜无 | Ph1/Ph4 |
 
 ### 4.3 Web、移动端、extension、MCP 矩阵
@@ -699,6 +699,41 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
 - 本机验证环境：Ubuntu 24.04 + 系统 libvips/rocksdb/ffmpeg/libass/vlc + SDL3 桩库；
   CI 仍是 Ubuntu 26.04 + 真实 SDL3。本 issue 新增用例不依赖 SDL 绘制。
   详见 `docs/issues/26/{requirements,design,tests,review}.md`。
+
+### 10.1.10 client-next UI 自动化测试体系（2026-12-26，P1–P3）
+
+- **计划与落地**：按 `docs/client-next-ui-automation-plan.md` 实施 egui_kittest 风格分层——
+  `packages/cangjie-gui` 增加语义节点树（`core/semantics.cj`）、标准控件/浮层语义发布、
+  `.testId/.semantics` 修饰器与公开帧驱动 `UiSession`（`desktop/ui_session.cj`，`DesktopApp.run` 委托同一路由）；
+  新增独立包 `packages/cangjie-kittest`（`cui_kittest`，仅依赖 `cui` + std），提供 `HarnessBuilder` /
+  `Harness` / `Node` 查询、真实 UiEvent 动作、`run/runUntil` 稳定等待、可访问名检查、语义快照与诊断；
+  自测 14 例通过（Button/Checkbox/TextField/Tab 焦点/Modal 遮挡与 Esc/Dropdown 浮层选项与外部点击/
+  选中释放不穿透底层控件/懒加载列表滚动/Tooltip 延迟/焦点动作/诊断/无障碍/快照格式）。
+- **CUI 路由回归**：新增 `packages/cangjie-gui/src/desktop/ui_session_test.cj` 8 例，覆盖 Tab/Shift+Tab、
+  Modal 遮挡与背景点击拦截/Esc、Dropdown 浮层优先与外部点击关闭、标准控件语义与 `.testId`、
+  Drawer 关闭后语义清空、双击计数、hover 单赢家、WindowResized 重排；另在 `controls_test.cj` 新增
+  `overlayPressSwallowsReleaseAfterClosing` 回归浮层按压归属；本机 SDL 桩基线下新增全通过。
+- **client-next 接入**：`appRoot` 迁入 `src/ui/root_view.cj`；`src/testing/` 提供 `AppHarness`（离线 fixture 与
+  `withServer` + 共享 `FakeServer`）、从 `snapshot_harness.cj` 收敛的 fixture 数据、`pumpUntil` 后台 worker 泵；
+  `app_ui_test.cj` 31 条页面级用例覆盖登录成功/失败/TOTP、书库搜索/卡片跳转/导航筛选/排序下拉、详情收藏/页面预览、
+  阅读器点击与键盘翻页/模式切换/自动隐藏/设置与侧栏抽屉/页缩略图跳转、设置主题与外观同步/语言切换/缓存清理 Toast/
+  退出登录确认、高级筛选草稿隔离/Apply/Reset 与弹窗内下拉、上传抽屉（上传/下载页、URL 校验、任务入队、分类键盘选择）、
+  标题栏主题切换、服务器弹窗空地址校验与新增探测，以及 4 个语义快照（`login_empty`/`library_browse`/`detail`/`settings_overview`）
+  与可访问名检查；`KITTEST_UPDATE_SNAPSHOTS=1` 更新 golden，常规运行逐字比对。
+- **过程中修复的真实 UI 缺陷**：`add_to_tank_dialog.cj` 每帧无条件写 `addtank.wasopen` State 导致空闲态
+  持续 `stateChanged=true`（library 页 `settle()` 永不收敛）；`Drawer` 关闭滑出末帧仍布局内容导致语义节点残留；
+  `ThemeToggleButton` 写普通字段后未请求下一帧导致 headless 帧循环提前停在待处理主题；Dropdown 弹层选项与
+  Tooltip 未发布语义节点；设置外观页分段控件缓存 `settings.themeIdx` 未跟随标题栏主题切换（改为每帧由
+  `model.settings.theme`/待处理目标派生）；Modal 内 Dropdown 浮层菜单项在 draw 阶段发布语义被误标
+  `occluded=true`（`Overlay` 增加 modal 标记，`drawActiveOverlay` 为 modal 及其上层浮层维护语义作用域）；
+  浮层 MouseDown 选中后立即移除导致同批 MouseUp 穿透到底层 MouseUp-only 自绘控件（`UiContext.dispatchOverlay`
+  记录按压归属 owner，浮层已关闭时吞掉对应释放）。
+- **接线**：`tools/deps-rules.toml` 登记 `cui_kittest`（`lanlu_client_next` allowed_deps 增加 `cui_kittest`）；
+  `.github/workflows/client-next.yml` push/PR paths 补 `packages/cangjie-gui/**`、`packages/cangjie-kittest/**`，
+  依赖完整性检查加入新包，Linux build-test 增加 `cui_kittest` 自测步骤；xtask 真实仓库闭包测试补两个新路径
+  （`desktop` 分组与 `lanlu_client_next` 下游传播）；README/新包 README/本路线图同步。
+- **边界**：第一版不做像素截图比对（仍受 lgpu 离屏 surface 阻塞）；不承诺 Windows GUI 自动化（D-07）；
+  `--snapshot` BMP 冒烟保留为独立 advisory 链路。
 
 ### 10.2 五阶段路线图
 

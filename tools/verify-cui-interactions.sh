@@ -84,7 +84,18 @@ KNOWN_SDL="SDL_CaptureMouse SDL_ConvertSurface SDL_CreateSurfaceFrom SDL_CreateT
 DISCOVERED="$(cd "$PKG" && { find target -name '*.a' -print0 2>/dev/null | xargs -0 nm -uA 2>/dev/null || true; } \
   | awk '{print $NF}' | grep -E '^(SDL_|TTF_)' || true)"
 SYMS="$( { printf '%s\n' $KNOWN_SDL; printf '%s\n' "$DISCOVERED"; } | grep -E '^(SDL_|TTF_)' | sort -u)"
-{ echo '#include <stdint.h>'; printf '%s\n' "$SYMS" | sed 's/.*/void &(void) {}/'; } >> "$STUB/stub.c"
+{
+  echo '#include <stdint.h>'
+  # SDL_GetModState returns uint16_t; a void stub leaves garbage in the return register and
+  # randomly injects modifier bits into keyboard tests.
+  printf '%s\n' "$SYMS" | while IFS= read -r sym; do
+    if [ "$sym" = "SDL_GetModState" ]; then
+      echo 'uint16_t SDL_GetModState(void) { return 0; }'
+    else
+      echo "void $sym(void) {}"
+    fi
+  done
+} >> "$STUB/stub.c"
 
 gcc -shared -fPIC -o "$STUB/libvips.so" "$STUB/stub.c"
 # 同一份桩也导出成 libSDL3.so / libSDL3_ttf.so：manifest 里声明的是 -lSDL3/-lSDL3_ttf

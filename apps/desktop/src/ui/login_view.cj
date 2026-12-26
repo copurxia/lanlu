@@ -69,7 +69,8 @@ func serverListPanel(model: AppModel): Unit {
             Label(model.t("login.server")).fontSize(15.fp)
             Spacer()
             // 原型是金色软底小方块（30×30），用矢量图标避免依赖全角加号字形。
-            ClickArea(onClick: {=> model.openServerModal("") }) {
+            ClickArea(onClick: {=> model.openServerModal("") }, label: model.t("login.addServer"),
+                testId: "login.addServer") {
                 Icon(IconName.Plus, size: 14.vp, color: accentOf(model))
                     .padding(9.vp, 4.vp).background(accentSoftOf(model), 8.vp)
             }
@@ -85,7 +86,7 @@ func serverListPanel(model: AppModel): Unit {
                     Label(model.t("login.noServersDetail"))
                         .fontSize(11.fp).muted().tight()
                     IconButton(IconName.Plus, label: Some(model.t("login.addServer")), role: ButtonRole.Primary,
-                        onClick: {=> model.openServerModal("") })
+                        onClick: {=> model.openServerModal("") }).testId("login.addServer.empty")
                 }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).padding(24.vp, 20.vp)
             }.padding(12.vp, 0.vp)
         } else {
@@ -112,7 +113,7 @@ func serverCard(model: AppModel, p: ServerProfile): Unit {
     } else {
         Color.rgba(0, 0, 0, 0)
     }
-    ClickArea(onClick: {=> model.selectServer(p.id) }) {
+    ClickArea(onClick: {=> model.selectServer(p.id) }, label: displayName(p), testId: "login.server.${p.id}") {
         ZStack {
             SurfaceCard(fill, edge, radius: 11.0, shadow: Color.rgba(0, 0, 0, 0))
             HStack {
@@ -142,13 +143,15 @@ func serverCard(model: AppModel, p: ServerProfile): Unit {
 func cardActions(model: AppModel, p: ServerProfile, confirming: Bool): Unit {
     if (confirming) {
         Button(model.t("login.confirmDelete"), {=> model.requestDeleteServer(p.id) })
-            .key("server.delete.${p.id}").role(ButtonRole.Danger)
+            .key("server.delete.${p.id}").role(ButtonRole.Danger).testId("login.server.confirmDelete.${p.id}")
     } else {
         // 原型是无底小图标按钮（hover 才显底）：裸 Icon + ClickArea，不用 IconButton 的整块面。
-        ClickArea(onClick: {=> model.openServerModal(p.id) }) {
+        ClickArea(onClick: {=> model.openServerModal(p.id) }, label: model.t("login.edit"),
+            testId: "login.server.edit.${p.id}") {
             Icon(IconName.Pencil, size: 14.vp).padding(6.vp)
         }
-        ClickArea(onClick: {=> model.requestDeleteServer(p.id) }) {
+        ClickArea(onClick: {=> model.requestDeleteServer(p.id) }, label: model.t("login.delete"),
+            testId: "login.server.delete.${p.id}") {
             Icon(IconName.Trash, size: 14.vp).padding(6.vp)
         }
     }
@@ -216,7 +219,7 @@ func tintBar(text: String, fg: Color, bg: Color, border: Color, icon!: ?IconName
 
 // 主按钮的「连接中」态（原型按钮内置 spinner + 文案 + 禁用感）：
 // Spinner + 文案铺在 accent 底上；在途任务由 worker 去重，天然防连点。
-func busyPrimaryButton(model: AppModel, title: String, onClick: () -> Unit): Unit {
+func busyPrimaryButton(model: AppModel, title: String, onClick: () -> Unit, testId!: String = ""): Unit {
     if (model.loading.value) {
         HStack {
             Spinner(14.0, accentTextOf(model))
@@ -224,7 +227,7 @@ func busyPrimaryButton(model: AppModel, title: String, onClick: () -> Unit): Uni
         }.spacing(8.vp).mainAxisAlignment(MainAxisAlignment.Center)
          .width(320.vp).padding(0.vp, 9.vp).background(accentOf(model), 10.vp)
     } else {
-        Button(title, onClick).role(ButtonRole.Primary).width(320.vp)
+        Button(title, onClick).role(ButtonRole.Primary).width(320.vp).testId(testId)
     }
 }
 
@@ -260,11 +263,12 @@ func passwordFormPanel(model: AppModel, p: ServerProfile): Unit {
     VStack {
         Label(model.t("login.username")).fontSize(12.fp).muted().tight()
         TextField(user, key: "login-user-${p.id}", leadingIcon: IconName.User,
+            label: Some(model.t("login.username")),
             onSubmit: {=> model.loginSelected(user.value.trimAscii(), pass.value)})
             // 先 autofocus（TextField 构建方法）再 width：width 是 Widget 接口方法，
             // 返回 Widget，链在它后面的具体控件方法会解析失败。
             .autofocus()
-            .width(320.vp)
+            .width(320.vp).testId("login.username")
     }.spacing(6.vp)
     VStack {
         Label(model.t("login.password")).fontSize(12.fp).muted().tight()
@@ -272,11 +276,14 @@ func passwordFormPanel(model: AppModel, p: ServerProfile): Unit {
         // 同 key 的 rememberState 保留已输入内容）。
         TextField(pass, key: "login-pass-${p.id}", masked: !showPass.value, leadingIcon: IconName.Lock,
             trailingIcon: Some(if (showPass.value) { IconName.EyeOff } else { IconName.Eye }),
+            label: Some(model.t("login.password")),
             onTrailingClick: {=> showPass.value = !showPass.value },
             onSubmit: {=> model.loginSelected(user.value.trimAscii(), pass.value)}).width(320.vp)
+            .testId("login.password")
     }.spacing(6.vp)
     VStack {
-        busyPrimaryButton(model, model.t("login.signIn"), {=> model.loginSelected(user.value.trimAscii(), pass.value) })
+        busyPrimaryButton(model, model.t("login.signIn"), {=> model.loginSelected(user.value.trimAscii(), pass.value) },
+            testId: "login.submit")
     }.padding(0.vp, 6.vp, 0.vp, 0.vp)
 }
 
@@ -289,21 +296,24 @@ func totpFormPanel(model: AppModel): Unit {
     VStack {
         Label(model.t("login.code")).fontSize(12.fp).muted().tight()
         TextField(code, key: "login-totp", leadingIcon: IconName.Lock,
+            label: Some(model.t("login.code")),
             onSubmit: {=> model.verifyTotp(code.value.trimAscii(), recovery.value.trimAscii())})
             .autofocus()
-            .width(320.vp)
+            .width(320.vp).testId("login.totp")
     }.spacing(6.vp)
     VStack {
         Label(model.t("login.recovery")).fontSize(12.fp).muted().tight()
         TextField(recovery, key: "login-recovery", leadingIcon: IconName.Pencil,
+            label: Some(model.t("login.recovery")),
             onSubmit: {=> model.verifyTotp(code.value.trimAscii(), recovery.value.trimAscii())})
-            .width(320.vp)
+            .width(320.vp).testId("login.recovery")
     }.spacing(6.vp)
     VStack {
         busyPrimaryButton(model, model.t("login.verify"),
-            {=> model.verifyTotp(code.value.trimAscii(), recovery.value.trimAscii()) })
+            {=> model.verifyTotp(code.value.trimAscii(), recovery.value.trimAscii()) }, testId: "login.verify")
     }.padding(0.vp, 6.vp, 0.vp, 0.vp)
-    ClickArea(onClick: {=> model.dismissTotp() }) {
+    ClickArea(onClick: {=> model.dismissTotp() }, label: model.t("login.backPassword"),
+        testId: "login.backPassword") {
         HStack {
             Icon(IconName.ChevronLeft, size: 13.vp, color: accentOf(model))
             Label(model.t("login.backPassword")).fontSize(12.fp).foregroundColor(accentOf(model))
@@ -334,21 +344,22 @@ func serverEditModal(model: AppModel): Unit {
             Label(if (eid.size > 0) { model.t("login.editServer") } else { model.t("login.addServer") }).fontSize(15.fp)
             Label(model.t("login.serverNameHint")).fontSize(12.fp).muted()
             TextField(name, key: "srv-name", leadingIcon: IconName.Pencil,
+                label: Some(model.t("login.serverNameHint")),
                 onSubmit: {=> model.saveServer(name.value.trimAscii(), url.value)})
                 .autofocus()
-                .width(320.vp)
+                .width(320.vp).testId("server.name")
             Label(model.t("login.serverAddress")).fontSize(12.fp).muted()
-            TextField(url, key: "srv-url", leadingIcon: IconName.Server,
-                onSubmit: {=> model.saveServer(name.value.trimAscii(), url.value)}).width(320.vp)
+            TextField(url, key: "srv-url", leadingIcon: IconName.Server, label: Some(model.t("login.serverAddress")),
+                onSubmit: {=> model.saveServer(name.value.trimAscii(), url.value)}).width(320.vp).testId("server.url")
             HStack {
                 Button(model.t("login.testConnection"), {=> model.testConnection(url.value) })
-                    .key("server.test").style(ghostStyleOf(model))
+                    .key("server.test").style(ghostStyleOf(model)).testId("server.test")
                 Spacer()
                 Button(model.t("common.cancel"), {=> model.serverModalOpen.value = false })
-                    .key("server.cancel").style(ghostStyleOf(model))
+                    .key("server.cancel").style(ghostStyleOf(model)).testId("server.cancel")
                 Button(model.t("common.save"), {=> model.saveServer(name.value.trimAscii(), url.value) })
                     .key("server.save")
-                    .role(ButtonRole.Primary)
+                    .role(ButtonRole.Primary).testId("server.save")
             }.spacing(8.vp)
             testResultLabel(model)
         }.spacing(10.vp).hug()

@@ -84,6 +84,27 @@ cd apps/desktop
 LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH cjpm test
 ```
 
+### UI 自动化测试（cui_kittest）
+
+`src/testing/` 提供无窗口 UI 测试支撑，测试与生产共用 CUI 的 `UiSession` 帧驱动与壳侧事件路由：
+
+- `app_harness.cj`：`AppHarness`。`AppHarness.offline(fixture: "...")` 离线构造页面与内存设置；
+  `AppHarness.withServer(handler, fixture: "...")` 接本地 `FakeServer`（`fake_server.cj`）驱动登录/
+  网络流程；`pumpUntil(predicate)` 泵后台 worker 并逐帧推进到条件成立或超时。
+- `fixtures.cj`：与 `--seed-*` 快照入口共用的离线 fixture 数据（library/search/shelf/detail/
+  tank/reader/settings/login 等）。
+- `app_ui_test.cj`：31 条页面级 UI 自动化用例，覆盖登录成功/失败/TOTP、书库搜索/卡片跳转/导航筛选/
+  排序下拉、详情收藏与页面预览、阅读器点击/键盘翻页/模式切换/自动隐藏/设置与侧栏抽屉/页缩略图跳转、
+  设置主题与外观同步/语言切换/缓存清理 Toast/退出登录确认、高级筛选草稿隔离/应用/重置与弹窗内下拉、
+  上传抽屉（上传/下载页、URL 校验、任务入队、分类键盘选择）、标题栏主题切换、服务器弹窗空地址校验与
+  新增探测，以及 4 个静态页语义快照与可访问名检查。默认固定英文 locale 与离线数据，不访问真实网络、
+  不需要显示设备。
+
+语义快照位于 `tests/snapshots/semantics/`（`login_empty.txt`、`library_browse.txt`、`detail.txt`、
+`settings_overview.txt`）。常规 `cjpm test` 会逐字比对快照；有意变更界面语义时运行
+`KITTEST_UPDATE_SNAPSHOTS=1 cjpm test` 更新并提交差异。第一版不做像素截图对比（见
+`docs/client-next-ui-automation-plan.md` 与 `packages/cangjie-kittest/README.md`）。
+
 ## 多语言开发
 
 语言偏好保存在设置库（RocksDB 单键 JSON 快照）的 `appearance.language`，可取 `system`、`zh` 或 `en`。界面词条集中在
@@ -92,9 +113,11 @@ LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH cjpm test
 
 ## GitHub CI
 
-GitHub Actions 工作流位于 `.github/workflows/client-next.yml`，在 `apps/desktop` 或其仓库内依赖变更时运行，
-也支持手动触发。CI 固定使用仓颉 STS 1.1.3：Linux 执行生产构建、全量测试和
-`SDL_VIDEODRIVER=dummy` 无头快照冒烟测试；Windows 执行生产构建并检查 `main.exe`，暂不运行测试。
+GitHub Actions 工作流位于 `.github/workflows/client-next.yml`，在 `apps/desktop` 或其仓库内依赖
+（含 `packages/cangjie-gui`、`packages/cangjie-kittest`）变更时运行，也支持手动触发。CI 固定使用
+仓颉 STS 1.1.3：Linux 执行生产构建、`cui_kittest` 自测、桌面全量测试（含 UI 自动化与语义快照比对）和
+`SDL_VIDEODRIVER=dummy` 无头快照冒烟测试；Windows 执行生产构建、`rocksdb_ffi` FFI 测试并检查
+`main.exe`，不运行桌面 UI 自动化测试（D-07 不承诺 Windows GUI 自动化）。
 
 运行前需在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Variables** 中配置
 `STDX_URL` 和 `STDX_WINDOWS_URL`，分别指向 Linux 与 Windows x86_64 cjnative static stdx 压缩包。
@@ -115,6 +138,9 @@ SDL_VIDEODRIVER=dummy \
     LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH \
     ./target/release/bin/main --snapshot /tmp/client-next.bmp
 ```
+
+这是 BMP 渲染冒烟链路（依赖 lgpu 渲染后端，CI 中为 advisory）；与上文 `cui_kittest` 的
+**语义快照**（纯文本节点树、headless renderer、确定性比对）是两条独立链路。
 
 ## 配置与数据
 
@@ -142,12 +168,13 @@ SDL_VIDEODRIVER=dummy \
 ```text
 apps/desktop/
 ├── src/
-│   ├── main.cj            # 入口 + 根路由（按 model.page 切页）
-│   ├── theme.cj           # 主题
+│   ├── main.cj            # 入口（根视图路由在 ui/root_view.cj）
 │   ├── app/               # AppModel（状态/会话/任务泵）、设置持久化、路由
 │   ├── net/               # HTTP API 封装、DTO/JSON 解析、工作线程
 │   ├── img/               # 图片磁盘缓存（解码已迁 packages/lcodec）
-│   └── ui/                # 登录/书库/详情/阅读器/设置 五个页面 + 公共控件
+│   ├── testing/           # AppHarness、fixture、FakeServer 与页面级 UI 自动化用例
+│   └── ui/                # 登录/书库/详情/阅读器/设置 页面、主题与公共控件
+├── tests/snapshots/semantics/  # 语义快照 golden 文本
 ├── cjpm.toml
 └── README.md
 ```

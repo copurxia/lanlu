@@ -107,6 +107,13 @@ protected func drawTooltip(ctx: UiContext, windowWidth: Float32, windowHeight: F
     }
     let x = clampF32(anchor.centerX() - width / 2.0, TOOLTIP_MARGIN, max(TOOLTIP_MARGIN, windowWidth - width - TOOLTIP_MARGIN))
     let bubble = Rect(x, y, width, height)
+    ctx.publishSemantics(SemanticsNode(
+        SemanticsRole.Other("Tooltip"),
+        bubble,
+        id: "tooltip",
+        label: text,
+        actions: []
+    ))
 
     ctx.renderer.fillRoundedRect(bubble, ctx.theme.smallRadius, ctx.theme.text.withAlpha(240))
     ctx.renderer.textCenter(text, bubble, ctx.theme.bg, pointSize: FontSizes.CAPTION)

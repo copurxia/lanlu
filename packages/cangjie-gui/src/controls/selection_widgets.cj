@@ -2,8 +2,8 @@ package cui.controls
 
 import lbase.{Color, Rect, Size}
 import cui.base.{FontSizes, Key, MouseButton, UiEvent}
-import cui.core.{Bindable, CUI_CONTROL_H, CUI_SMALL_H, CursorShape, ScrollBar, Spring, State, UiContext, Widget, 
-    requireControlId, claimHoverIfInside, clampScrollOffset, drawFocusRing, drawSurface, drawVerticalScrollBar, emit, 
+import cui.core.{Bindable, CUI_CONTROL_H, CUI_SMALL_H, CursorShape, ScrollBar, SemanticsAction, SemanticsNode, SemanticsRole, Spring, State, UiContext, Widget,
+    requireControlId, claimHoverIfInside, clampScrollOffset, drawFocusRing, drawSurface, drawVerticalScrollBar, emit,
     SmoothScroll, focusableControlIdentity, localState, reregisterFocusable, scrollLineIndex, scrollLineRemainder}
 
 public class Checkbox <: Widget {
@@ -43,8 +43,17 @@ public class Checkbox <: Widget {
         Size(min(available.w, ctx.renderer.textWidth(label) + 34.0), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Checkbox,
+            rect,
+            id: controlId,
+            label: label,
+            focused: ctx.hasFocus(controlId),
+            checked: Some(checked.value),
+            actions: [SemanticsAction.Toggle, SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

@@ -160,9 +160,22 @@ public class WinControlButton <: Widget {
         Size(WIN_BTN_W, WIN_BTN_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
+        let label = match (glyph) {
+            case WinGlyph.Min => "Minimize"
+            case WinGlyph.Max => "Maximize"
+            case WinGlyph.Close => "Close"
+        }
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: hoverId,
+            testId: Some(hoverId),
+            label: label,
+            actions: [SemanticsAction.Click]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -528,9 +541,32 @@ private class NavPill <: Widget {
         Size(w, 32.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
+        let shelf = model.isShelfContext()
+        let ids = ["titlebar:nav:home", "titlebar:nav:shelf", "titlebar:nav:sources"]
+        let testIds = ["nav.home", "nav.shelf", "nav.sources"]
+        for (i in 0..labels.size) {
+            let enabled = i < 2
+            let selected = if (i == 0) {
+                !shelf
+            } else if (i == 1) {
+                shelf
+            } else {
+                false
+            }
+            ctx.publishSemantics(SemanticsNode(
+                SemanticsRole.Button,
+                itemRect(ctx, i),
+                id: ids[i],
+                testId: Some(testIds[i]),
+                label: labels[i],
+                enabled: enabled,
+                selected: selected,
+                actions: if (enabled) { [SemanticsAction.Click] } else { [] }
+            ))
+        }
     }
 
     private func itemRect(ctx: UiContext, index: Int64): Rect {
@@ -664,9 +700,18 @@ private class UserMenuChip <: Widget {
         Size(w, 32.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: USER_MENU_OWNER,
+            testId: Some("titlebar.userMenu"),
+            label: model.settings.username,
+            focused: ctx.hasFocus(USER_MENU_OWNER),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -857,6 +902,21 @@ private class UserMenuChip <: Widget {
         let separatorY = shell.y + USER_MENU_PADDING + USER_MENU_ROW_HEIGHT * 2.0 + USER_MENU_GROUP_GAP / 2.0
         ctx.renderer.fill(Rect(shell.x + 10.0, separatorY, shell.w - 20.0, 1.0), userMenuAlpha(border, progress))
 
+        if (open.value) {
+            let plain = popupRect(ctx)
+            let itemTestIds = ["titlebar.userMenu.upload", "titlebar.userMenu.settings",
+                "titlebar.userMenu.switchServer", "titlebar.userMenu.logout"]
+            for (i in 0..USER_MENU_ITEM_COUNT) {
+                ctx.publishSemantics(SemanticsNode(
+                    SemanticsRole.MenuItem,
+                    rowRect(plain, i),
+                    id: "usermenu.item.${i}",
+                    testId: Some(itemTestIds[i]),
+                    label: itemLabel(i),
+                    actions: [SemanticsAction.Click]
+                ))
+            }
+        }
         for (i in 0..USER_MENU_ITEM_COUNT) {
             let row = rowRect(shell, i)
             let selected = i == highlight.value
@@ -1202,7 +1262,8 @@ private func titleBarLogoutConfirmModal(model: AppModel, logoutOpen: State<Bool>
             Label(model.t("titlebar.logoutDescription")).fontSize(12.fp).muted()
             HStack {
                 Spacer()
-                Button(model.t("common.cancel"), {=> logoutOpen.value = false}).style(ghostStyleOf(model))
+                Button(model.t("common.cancel"), {=> logoutOpen.value = false}).style(ghostStyleOf(model)).testId(
+                    "titlebar.logout.cancel")
                 Button(
                     model.t("overview.logout"),
                     {
@@ -1210,7 +1271,7 @@ private func titleBarLogoutConfirmModal(model: AppModel, logoutOpen: State<Bool>
                             logoutOpen.value = false
                             model.logout()
                     }
-                ).role(ButtonRole.Danger)
+                ).role(ButtonRole.Danger).testId("titlebar.logout.confirm")
             }.spacing(8.vp)
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(340.vp)
     })
@@ -1229,6 +1290,12 @@ internal func toggleWindowMaximize(window: SdlWindow): Unit {
 // 最小化/最大化/关闭。登录页只保留品牌与右侧主题/窗口控制（无可搜内容、无会话用户）。
 // 最小化/最大化经 SdlWindow 扩展直达，关闭走 ctx.requestClose()。
 public func titleBar(window: SdlWindow, model: AppModel): Unit {
+    titleBarShell(model, window.width, minimize: {=> window.minimize()}, maximize: {=> toggleWindowMaximize(window)})
+}
+
+// 顶栏主体（不依赖 SdlWindow，供无头 UI 自动化复用同一视图树）。
+public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -> Unit,
+    maximize!: () -> Unit): Unit {
     let logoutOpen = rememberState<Bool>("titlebar:logout-open", {=> false})
     let onLogin = match (model.page.value) {
         case Page.Login => true
@@ -1257,7 +1324,8 @@ public func titleBar(window: SdlWindow, model: AppModel): Unit {
         TitleBarBackground()
         HStack {
             if (showBack) {
-                GhostIconButton(GhostGlyph.Back, "titlebar:back") {
+                GhostIconButton(GhostGlyph.Back, "titlebar:back", label: model.t("nav.back"),
+                    testId: "titlebar.back") {
                     => model.leaveDetailOrSettings()
                 }
             }
@@ -1275,8 +1343,9 @@ public func titleBar(window: SdlWindow, model: AppModel): Unit {
                         model.shelfSearchText
                     } else {
                         model.searchText
-                    }, key: SEARCH_FIELD_ID, chrome: false).padding(SEARCH_ICON_INSET + 4.0, 0.0, SEARCH_KBD_INSET + 4.0,
-                        0.0)
+                    }, key: SEARCH_FIELD_ID, chrome: false,
+                        label: Some(if (onShelf) { model.t("shelf.search") } else { model.t("nav.search") })).padding(
+                        SEARCH_ICON_INSET + 4.0, 0.0, SEARCH_KBD_INSET + 4.0, 0.0).testId("library.search")
                     SearchPlaceholder(model, onShelf)
                     if (!onShelf) {
                         SearchAutocomplete(model, SEARCH_FIELD_ID)
@@ -1284,9 +1353,12 @@ public func titleBar(window: SdlWindow, model: AppModel): Unit {
                     SearchExpandTicker(searchTween, searchProgress)
                 }
                     .alignment(Alignment.TopLeading)
-                    .width(searchLayoutWidth(window.width, showBack, onLibrary, searchProgress))
+                    .width(searchLayoutWidth(viewportWidth, showBack, onLibrary, searchProgress))
                 if (onLibrary) {
-                    GhostIconButton(GhostGlyph.Filter, "titlebar:filter") {=> model.openAdvancedFilter()}
+                    GhostIconButton(GhostGlyph.Filter, "titlebar:filter", label: model.t("library.advancedFilter"),
+                        testId: "library.filter") {
+                        => model.openAdvancedFilter()
+                    }
                 }
                 Spacer()
                 NavPill(model)
@@ -1301,8 +1373,8 @@ public func titleBar(window: SdlWindow, model: AppModel): Unit {
             // 三键由系统绘制在窗口右上角，业务层不再自绘，只在右侧留出它的宽度。
             if (platformBtnW <= 0.0) {
                 WinSep()
-                WinControlButton(WinGlyph.Min, "titlebar:min") {_ => window.minimize()}
-                WinControlButton(WinGlyph.Max, "titlebar:max") {_ => toggleWindowMaximize(window)}
+                WinControlButton(WinGlyph.Min, "titlebar:min") {_ => minimize()}
+                WinControlButton(WinGlyph.Max, "titlebar:max") {_ => maximize()}
                 WinControlButton(WinGlyph.Close, "titlebar:close") {ctx => ctx.requestClose()}
             }
         }.spacing(10.0).crossAxisAlignment(CrossAxisAlignment.Center)

@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "apps/desktop/**"
+      - "packages/cangjie-gui/**"
+      - "packages/cangjie-kittest/**"
       - "packages/lbase/**"
       - "packages/lcodec/**"
       - "packages/lgpu/**"
@@ -29,6 +31,8 @@ on:
   pull_request:
     paths:
       - "apps/desktop/**"
+      - "packages/cangjie-gui/**"
+      - "packages/cangjie-kittest/**"
       - "packages/lbase/**"
       - "packages/lcodec/**"
       - "packages/lgpu/**"
@@ -302,6 +306,7 @@ jobs:
           set -euo pipefail
           required_files=(
             packages/cangjie-gui/cjpm.toml
+            packages/cangjie-kittest/cjpm.toml
             packages/vips_ffi/cjpm.toml
             packages/libvlc_ffi/cjpm.toml
             packages/libavformat_ffi/cjpm.toml
@@ -448,6 +453,14 @@ jobs:
           cd packages/lcodec
           cjpm test --no-color --timeout-each 60s
 
+      # CUI 语义/交互测试 harness 自测（headless，无需显示设备）
+      - name: Run cui_kittest tests
+        run: |
+          set -eux
+          unset GIT_DIR GIT_WORK_TREE
+          cd packages/cangjie-kittest
+          cjpm test --no-color --timeout-each 60s
+
       # 编译与执行拆步：若挂起，日志会停在最后一条编译命令上，而不是整段空白。
       # --parallel 1 是 Gitea 侧的定案（串行仅 18 秒，恢复并行收益接近零）。
       - name: Compile client-next tests
@@ -559,6 +572,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $requiredFiles = @(
             "packages/cangjie-gui/cjpm.toml",
+            "packages/cangjie-kittest/cjpm.toml",
             "packages/vips_ffi/cjpm.toml",
             "packages/libvlc_ffi/cjpm.toml",
             "packages/libavformat_ffi/cjpm.toml",

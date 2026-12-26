@@ -3,13 +3,12 @@ package cui.controls
 import lbase.{Color, Rect, Size}
 import cui.base.{Key, SurfaceStyle, Texture, UiEvent}
 import cui.input.Keyboard
-import cui.core.{Bindable, Easing, Overlay, State, Tween, UiContext, Widget, buildChild, controlIdentity, drawSurface, 
-    emit, focusableCountNow, focusablesSince, localState}
+import cui.core.{Bindable, Easing, Overlay, SemanticsAction, SemanticsNode, SemanticsRole, State, Tween, UiContext}
+import cui.core.{Widget, buildChild, controlIdentity, drawSurface, emit, focusableCountNow, focusablesSince, localState}
 
 /// 诊断出口：调用方（引擎/测试）注册后，Modal 会把遮罩相关尺寸交给它记录。
 /// 用 sink 而不是直接写文件 —— lgui 与 cui 不持有任何平台路径（分层守卫会拦）。
 public var modalDiagSink: Option<(String) -> Unit> = None
-
 private let MODAL_PADDING: Float32 = 22.0
 private let MODAL_MAX_W: Float32 = 460.0
 private let MODAL_ANIMATION_MS: Int64 = 180
@@ -105,7 +104,28 @@ public class Modal <: Widget {
                 let h = size.h + contentPadding * 2.0
                 let offsetY = MODAL_ENTER_OFFSET_Y * (1.0 - transitionT)
                 dialogRect = Rect((ctx.viewportWidth - w) / 2.0, (ctx.viewportHeight - h) / 2.0 + offsetY, w, h)
-                body.layout(ctx, dialogRect.inset(contentPadding))
+                match (ctx.semantics) {
+                    case Some(recorder) => recorder.beginModalScope()
+                    case None => ()
+                }
+                try {
+                    body.layout(ctx, dialogRect.inset(contentPadding))
+                } finally {
+                    match (ctx.semantics) {
+                        case Some(recorder) => recorder.endModalScope()
+                        case None => ()
+                    }
+                }
+                ctx.publishSemantics(
+                    SemanticsNode(
+                        SemanticsRole.Dialog,
+                        dialogRect,
+                        id: overlayOwner,
+                        visible: presented.value,
+                        modal: true,
+                        actions: [SemanticsAction.Focus]
+                    )
+                )
                 if (!presented.value && transitionT <= 0.0) {
                     releaseBlurTexture()
                     // The current tree still contains the closing body. Rebuild once more so it
@@ -123,7 +143,8 @@ public class Modal <: Widget {
         if (presented.value || transitionT > 0.0) {
             match (content) {
                 case Some(_) => ctx.setOverlay(
-                    Overlay(handleEvent: {c, e => handleModal(c, e)}, render: {c => drawModal(c)}, owner: overlayOwner))
+                    Overlay(handleEvent: {c, e => handleModal(c, e)}, render: {c => drawModal(c)}, owner: overlayOwner,
+                        modal: true))
                 case None => ()
             }
         }
@@ -211,8 +232,14 @@ public class Modal <: Widget {
             match (modalDiagSink) {
                 case Some(sink) =>
                     let line = "modal viewport=" + ctx.viewportWidth.toString() + "x" + ctx.viewportHeight.toString() +
-                        " dialogRect=" + dialogRect.x.toString() + "," + dialogRect.y.toString() + " " + dialogRect.w.toString() + "x" + dialogRect.h.toString() +
-                        " blurTex=" + (if (blurTexture.value.isSome()) { "some" } else { "none" })
+                        " dialogRect=" + dialogRect.x.toString() + "," + dialogRect.y.toString() + " " +
+                        dialogRect.w.toString() + "x" + dialogRect.h.toString() + " blurTex=" + (if (blurTexture
+                        .value
+                        .isSome()) {
+                        "some"
+                    } else {
+                        "none"
+                    })
                     sink(line)
                 case None => ()
             }
@@ -268,7 +295,7 @@ public class Modal <: Widget {
         // 开 blurBackdrop 时面板 85% 半透明，背后已模糊的画面透出来就是毛玻璃；
         // 之前一直是不透明纯色 —— 真机反馈"弹窗应该有透明背景"就是这一条。
         let fill = if (blurBackdrop) {
-            ctx.theme.field.withAlpha(217)   // 85%
+            ctx.theme.field.withAlpha(217) // 85%
         } else {
             ctx.theme.field
         }

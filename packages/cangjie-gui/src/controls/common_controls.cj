@@ -2,8 +2,9 @@ package cui.controls
 
 import lbase.{Pen, Rect, Size}
 import cui.base.{FontSizes, Key, MouseButton, UiEvent}
-import cui.core.{Bindable, CUI_CONTROL_H, CursorShape, Spring, UiContext, Widget, requireControlId, claimHoverIfInside, drawFocusRing,
-    drawSurface, emit, focusableControlIdentity, localState, reregisterFocusable, registerFocusable, resolveControlKey}
+import cui.core.{Bindable, CUI_CONTROL_H, CursorShape, SemanticsAction, SemanticsNode, SemanticsRole, Spring, UiContext, Widget,
+    requireControlId, claimHoverIfInside, drawFocusRing, drawSurface, emit, focusableControlIdentity, localState,
+    reregisterFocusable, registerFocusable, resolveControlKey}
 
 private let SWITCH_TRACK_W: Float32 = 40.0
 private let SWITCH_TRACK_H: Float32 = 22.0
@@ -48,8 +49,17 @@ public class Switch <: Widget {
         Size(min(available.w, SWITCH_TRACK_W + 12.0 + ctx.renderer.textWidth(label)), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Switch,
+            rect,
+            id: controlId,
+            label: label,
+            focused: ctx.hasFocus(controlId),
+            checked: Some(checked.value),
+            actions: [SemanticsAction.Toggle, SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -121,8 +131,18 @@ public class RadioButton <: Widget {
         Size(min(available.w, ctx.renderer.textWidth(label) + 34.0), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.RadioButton,
+            rect,
+            id: controlId,
+            label: label,
+            focused: ctx.hasFocus(controlId),
+            checked: Some(isSelected()),
+            selected: isSelected(),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

@@ -132,8 +132,20 @@ public class IconButton <: Widget {
         Size(min(available.w, width), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        let accessibleName = match (labelText) {
+            case Some(value) => value
+            case None => ""
+        }
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: controlId,
+            label: accessibleName,
+            focused: ctx.hasFocus(controlId),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

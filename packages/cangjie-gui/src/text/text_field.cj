@@ -3,8 +3,8 @@ package cui.text
 import lbase.{Rect, Size}
 import cui.base.{FontSizes, IconName, Key, MouseButton, UiEvent, drawIcon, textSurroundingSink}
 import cui.input.{Clipboard, Keyboard}
-import cui.core.{Bindable, CUI_CONTROL_H, CursorShape, State, UiContext, Widget, claimHoverIfInside, emit, localState,
-    registerFocusable, resolveControlKey}
+import cui.core.{Bindable, CUI_CONTROL_H, CursorShape, SemanticsAction, SemanticsNode, SemanticsRole, State, UiContext,
+    Widget, claimHoverIfInside, emit, localState, registerFocusable, resolveControlKey}
 
 // SDL reports letter keys as their uppercase ASCII code, so the editing shortcuts read as
 // the familiar Ctrl+letter table.
@@ -40,6 +40,8 @@ public class TextField <: Widget {
     private let trailing: ?IconName
     private let onTrailing: ?() -> Unit
     private let onSubmit: ?() -> Unit
+    // Accessible name for UI automation / accessibility queries (optional).
+    private let accessibleLabel: ?String
     // 输入法组合串（preedit）：只影响显示，commit 时才写进真实值。
     private let preedit: State<String> = State<String>("")
     private let preeditCursor: State<Int64> = State<Int64>(0)
@@ -56,7 +58,8 @@ public class TextField <: Widget {
         leadingIcon!: ?IconName = None,
         trailingIcon!: ?IconName = None,
         onTrailingClick!: ?() -> Unit = None,
-        onSubmit!: ?() -> Unit = None
+        onSubmit!: ?() -> Unit = None,
+        label!: ?String = None
     ) {
         let ident = resolveControlKey(key, "TextField")
         this.id = ident
@@ -68,6 +71,7 @@ public class TextField <: Widget {
         this.trailing = trailingIcon
         this.onTrailing = onTrailingClick
         this.onSubmit = onSubmit
+        this.accessibleLabel = label
         this.cursorStateValue = match (cursor) {
             case Some(value) => value
             case None => localState<Int64>("TextField:${ident}:cursor") {text.value.size}
@@ -116,8 +120,27 @@ public class TextField <: Widget {
         Size(available.w, CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        let accessibleName = match (accessibleLabel) {
+            case Some(value) => value
+            case None => ""
+        }
+        let shownValue = if (isMasked) {
+            if (text.value.size > 0) { "••••" } else { "" }
+        } else {
+            text.value
+        }
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.TextField,
+            rect,
+            id: id,
+            label: accessibleName,
+            value: shownValue,
+            enabled: isEditable,
+            focused: ctx.hasFocus(id),
+            actions: [SemanticsAction.Click, SemanticsAction.TypeText, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

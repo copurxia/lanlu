@@ -58,6 +58,30 @@ public interface Widget {
         }
     }
 
+    /**
+     * Attaches a stable selector for UI automation and accessibility tooling. The id is
+     * exposed through the semantic tree and used by Harness queries (getByTestId).
+     */
+    func testId(value: String): Widget {
+        wrapWithSemantics(this, Some(value), None, None, None)
+    }
+
+    /**
+     * Overrides the semantic role (and optionally label/value) published for this widget or
+     * subtree. Useful for custom-painted controls that have no built-in semantics.
+     */
+    func semantics(role: SemanticsRole): Widget {
+        wrapWithSemantics(this, None, Some(role), None, None)
+    }
+
+    func semantics(role: SemanticsRole, label!: String): Widget {
+        wrapWithSemantics(this, None, Some(role), Some(label), None)
+    }
+
+    func semantics(role: SemanticsRole, label!: String, value!: String): Widget {
+        wrapWithSemantics(this, None, Some(role), Some(label), Some(value))
+    }
+
     /** Constrains this widget to an exact width, e.g. `.width(160.vp)`. */
     func width(value: Length): Widget {
         applyModifier(this, WidgetModifier.Width(value))

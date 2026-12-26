@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[3]
 # 曾漏包的占位文件 → (必须命中的目标, 必须为 true 的 CI 分组)
 MISSED_PACKAGES = {
     "packages/lbase/src/canvas.cj": ({"lbase"}, {"desktop"}),
+    "packages/cangjie-gui/src/cui.cj": ({"cui"}, {"desktop"}),
+    "packages/cangjie-kittest/src/harness.cj": ({"cui_kittest"}, {"desktop"}),
     "packages/lcodec/src/decode.cj": ({"lcodec"}, {"desktop", "build"}),
     "packages/lwindow/src/events.cj": ({"lwindow"}, {"desktop"}),
     "packages/lwp/src/lwp.cj": ({"lwp"}, {"desktop"}),
@@ -34,6 +36,8 @@ MISSED_PACKAGES = {
 # 依赖闭包必须继续向上传播（lbase 等不能只触发自己）。
 DOWNSTREAM = {
     "packages/lbase/src/canvas.cj": {"lanlu_client_next"},
+    "packages/cangjie-gui/src/cui.cj": {"lanlu_client_next"},
+    "packages/cangjie-kittest/src/harness.cj": {"lanlu_client_next"},
     "packages/lcodec/src/decode.cj": {"lanlu_client_next"},
     "packages/lwindow/src/events.cj": {"lanlu_client_next"},
     "packages/lwp/src/lwp.cj": {"lanlu_client_next"},

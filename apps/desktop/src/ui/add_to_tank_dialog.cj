@@ -50,10 +50,11 @@ public func addToTankDialog(model: AppModel, open: State<Bool>, arcids: State<Ar
         filter.value = ""
         newName.value = ""
         loadTankPickerList(model, cell)
+        wasOpen.value = true
     } else if (!open.value && wasOpen.value) {
         cell.reset()
+        wasOpen.value = false
     }
-    wasOpen.value = open.value
 
     Modal(open, body: {
         => ZStack {

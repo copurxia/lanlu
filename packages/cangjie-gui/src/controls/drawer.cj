@@ -118,7 +118,10 @@ public class Drawer <: Widget {
                     case DrawerEdge.Right => ctx.viewportWidth - w * t
                 }
                 panelRect = Rect(x, 0.0, w, ctx.viewportHeight)
-                body.layout(ctx, panelRect)
+                // 关闭且滑出到边缘的帧不再布局内容，避免已消失抽屉的语义节点残留在本帧。
+                if (presented.value || t > 0.0) {
+                    body.layout(ctx, panelRect)
+                }
             case None => ()
         }
     }

@@ -2,7 +2,7 @@ package cui.controls
 
 import lbase.{Rect, Size}
 import cui.base.{FrameInfo, Key, MouseButton, Renderer, UiEvent}
-import cui.core.{Button, Spacer, State, StateStore, Theme, UiContext, Widget, buildRoot, emit}
+import cui.core.{Button, Overlay, Spacer, State, StateStore, Theme, UiContext, Widget, buildRoot, emit}
 
 private func controlTestContext(): UiContext {
     UiContext(Renderer.headless(), Theme.light())
@@ -130,6 +130,33 @@ func dropdownOpensThenSelectsAnItemViaTheOverlay(): Unit {
     @Expect(ctx.dispatchOverlay(UiEvent.MouseDown(MouseButton.Left, 100.0, 85.0)))
     @Expect(selected.value, Int64(1))
     @Expect(!ctx.hasOverlay())
+}
+
+// A press consumed by a closing overlay still owns its release: the shell swallows the MouseUp
+// so it cannot click through to the tree or a modal underneath. A lone release is not captured.
+@Test
+func overlayPressSwallowsReleaseAfterClosing(): Unit {
+    let ctx = controlTestContext()
+    ctx.viewportWidth = 300.0
+    ctx.viewportHeight = 400.0
+    ctx.setOverlay(
+        Overlay(
+            handleEvent: {
+                c, e => match (e) {
+                    case UiEvent.MouseDown(MouseButton.Left, _, _) =>
+                        c.removeOverlay("menu")
+                        true
+                    case _ => false
+                }
+            },
+            render: {_ => ()},
+            owner: "menu"
+        )
+    )
+    @Expect(ctx.dispatchOverlay(UiEvent.MouseDown(MouseButton.Left, 100.0, 85.0)))
+    @Expect(!ctx.hasOverlay())
+    @Expect(ctx.dispatchOverlay(UiEvent.MouseUp(MouseButton.Left, 100.0, 85.0)))
+    @Expect(!ctx.dispatchOverlay(UiEvent.MouseUp(MouseButton.Left, 100.0, 85.0)))
 }
 
 // The menu grows on both sides of the field instead of jumping below it. With row 1 selected,

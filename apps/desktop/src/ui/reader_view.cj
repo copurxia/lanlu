@@ -107,7 +107,8 @@ private func readerBody(model: AppModel): Unit {
             // 因此用 Flexible(weight:) 包裹分配比例。
             if (tapTurns) {
                 Flexible(weight: 3.0) {
-                    ClickArea(onClick: {=> model.readerTurnPage(false) }) {
+                    ClickArea(onClick: {=> model.readerTurnPage(false) }, label: model.t("reader.prevPage"),
+                        testId: "reader.prev") {
                         // 透明撑开：Panel 会绘制不透明底色盖住页面，故用 Spacer。
                         Spacer().fillHeight()
                     }
@@ -121,13 +122,14 @@ private func readerBody(model: AppModel): Unit {
                     if (model.reader.autoHide) {
                         model.toggleReaderChrome()
                     }
-                }) {
+                }, label: model.t("reader.toggleChrome"), testId: "reader.toggleChrome") {
                     Spacer().fillHeight()
                 }
             }
             if (tapTurns) {
                 Flexible(weight: 3.0) {
-                    ClickArea(onClick: {=> model.readerTurnPage(true) }) {
+                    ClickArea(onClick: {=> model.readerTurnPage(true) }, label: model.t("reader.nextPage"),
+                        testId: "reader.next") {
                         Spacer().fillHeight()
                     }
                 }

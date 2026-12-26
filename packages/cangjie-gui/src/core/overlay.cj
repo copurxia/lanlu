@@ -18,11 +18,16 @@ public class Overlay {
     private let onEvent: (UiContext, UiEvent) -> Bool
     private let onRender: (UiContext) -> Unit
     let owner: String
+    // Modal layers occlude the backdrop tree semantically; overlays drawn above a modal
+    // (e.g. a dropdown opened inside a dialog) stay in the modal's semantic scope.
+    let modal: Bool
 
-    public init(handleEvent!: (UiContext, UiEvent) -> Bool, render!: (UiContext) -> Unit, owner!: String = "") {
+    public init(handleEvent!: (UiContext, UiEvent) -> Bool, render!: (UiContext) -> Unit, owner!: String = "",
+        modal!: Bool = false) {
         this.onEvent = handleEvent
         this.onRender = render
         this.owner = owner
+        this.modal = modal
     }
 
     func dispatch(ctx: UiContext, event: UiEvent): Bool {

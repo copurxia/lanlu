@@ -32,6 +32,7 @@ note = "FFI 绑定包，只允许依赖标准库；如需依赖请在本文件�
 path = "apps/desktop"
 allowed_deps = [
   "cui",           # → M6 之后仍需
+  "cui_kittest",   # → 测试期依赖（UI 自动化 harness）
   "lwindow",       # → 平台抽象
   "portcheck",     # → 移植自检
   "lcodec",        # → 解码统合层（图片解码经此，不再直接依赖 vips_ffi）
@@ -64,6 +65,11 @@ path = "packages/cangjie-gui"
 allowed_deps = ["lbase", "lcodec", "sdl_stub_ffi", "lwindow"]
 forbidden = ["lgui", "lgpu", "lwp"]
 note = "P6 吸收完成：lgui 包已删除，SDL 过渡代码并入本包（M6 彻底清除 SDL 时移除 sdl_stub_ffi）"
+
+[package.cui_kittest]
+path = "packages/cangjie-kittest"
+allowed_deps = ["cui"]
+note = "独立 UI 自动化测试包：只依赖 cui 与标准库，不引入原生/第三方依赖"
 
 # 解码统合层：允许依赖 vips_ffi（FFI 绑定）；业务层经 lcodec 间接使用，不再直连
 [package.lcodec]

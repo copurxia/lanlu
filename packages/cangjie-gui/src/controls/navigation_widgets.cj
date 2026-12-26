@@ -3,9 +3,9 @@ package cui.controls
 import std.collection.ArrayList
 import lbase.{Rect, Size, clampF32}
 import cui.base.{Key, MouseButton, UiEvent}
-import cui.core.{Bindable, CUI_CONTROL_H, CUI_GAP, CursorShape, Spring, UiContext, Widget, buildChildren,
-    buildKeyedChild, claimHoverIfInside, drawFocusRing, drawSurface, emit, focusableControlIdentity, localState,
-    requireControlId, unregisterFocusable}
+import cui.core.{Bindable, CUI_CONTROL_H, CUI_GAP, CursorShape, SemanticsAction, SemanticsNode, SemanticsRole, Spring,
+    UiContext, Widget, buildChildren, buildKeyedChild, claimHoverIfInside, drawFocusRing, drawSurface, emit,
+    focusableControlIdentity, localState, requireControlId, unregisterFocusable}
 
 public class SegmentedControl <: Widget {
     private let items: Array<String>
@@ -39,8 +39,22 @@ public class SegmentedControl <: Widget {
         Size(min(available.w, desired), CUI_CONTROL_H)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        let current = if (items.size > 0) {
+            items[clampIndex(selected.value, items.size)]
+        } else {
+            ""
+        }
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.ComboBox,
+            rect,
+            id: controlId,
+            label: current,
+            value: current,
+            focused: ctx.hasFocus(controlId),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {

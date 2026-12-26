@@ -1,4 +1,4 @@
-package lanlu_client_next
+package lanlu_client_next.ui
 
 import std.env.getVariable
 import cui.{Color, Theme}
@@ -19,7 +19,7 @@ public func lanluThemeDark(): Theme {
         LANLU_ACCENT_TEXT,
         LANLU_DANGER,
         LANLU_FIELD,
-        LANLU_PANEL_RAISED,               // fieldActive：激活/hover（= panelRaised）
+        LANLU_PANEL_RAISED, // fieldActive：激活/hover（= panelRaised）
         panelRaised: LANLU_PANEL_RAISED,
         accentSoft: LANLU_ACCENT_SOFT,
         shadow: Color.rgba(0, 0, 0, 72),
@@ -51,7 +51,7 @@ public func lanluThemeLight(): Theme {
         LANLU_L_ACCENT_TEXT,
         LANLU_DANGER,
         LANLU_L_FIELD,
-        LANLU_L_PANEL_RAISED,             // fieldActive（= panelRaised）
+        LANLU_L_PANEL_RAISED, // fieldActive（= panelRaised）
         panelRaised: LANLU_L_PANEL_RAISED,
         accentSoft: LANLU_L_ACCENT_SOFT,
         shadow: Color.rgba(0, 0, 0, 28),
@@ -75,7 +75,12 @@ public func lanluThemeLight(): Theme {
 /// 联调/截图钩子：LANLU_FORCE_THEME=light|dark 覆盖启动主题。
 public func forcedThemeMode(): ?String {
     match (getVariable("LANLU_FORCE_THEME")) {
-        case Some(v) => if (v == "light" || v == "dark") { return v } else { return None }
+        case Some(v) =>
+            if (v == "light" || v == "dark") {
+                return v
+            } else {
+                return None
+            }
         case None => return None
     }
 }

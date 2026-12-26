@@ -170,11 +170,12 @@ class ClickSensor <: Widget {
 // 因此以 ZStack 叠层代替包裹——底层传感器随 ZStack 拉伸充满整个区域，内容绘制在上层；
 // 事件自顶向下分发，内容未消费的左键抬起最终落到传感器触发 onClick。
 public class ClickArea {
-    public init(onClick!: () -> Unit, body!: () -> Unit) {
+    public init(onClick!: () -> Unit, label!: String = "", testId!: String = "", body!: () -> Unit) {
         // 改用框架的 FocusTarget：行为壳一个不少（点击聚焦、按下+框内抬起才触发、悬停手型），
         // 另外把整块区域登记成焦点停靠点——Enter/Space 可激活、Tab 能到达、键盘焦点时画统一外环
         // （审计缺口 #2：应用层 17 类自绘点击件此前全都不在 Tab 环里）。
-        FocusTarget(onClick: onClick) {
+        // label/testId 透传给 FocusTarget 的语义节点（UI 自动化与可访问名用）。
+        FocusTarget(onClick: onClick, label: label, testId: testId) {
             ZStack {
                 body()
             }.alignment(Alignment.TopLeading)
@@ -508,17 +509,21 @@ public class GhostIconButton <: Widget {
     private let size: Float32
     // 固定图标色（如退出登录用 danger 红，对齐 client LogOut 图标）；None 走默认态色。
     private let tint: ?Color
+    private let accessibleLabel: String
+    private let accessibleTestId: String
     private var frame = Rect.zero()
 
     // size：默认 34（顶栏/阅读器）；详情操作卡用 28（原型 .action-icons .icon-btn 32px 的紧凑近似）。
     public init(glyph: GhostGlyph, hoverId: String, size!: Float32 = 34.0, active!: Bool = false, color!: ?Color = None,
-        onClick!: () -> Unit) {
+        label!: String = "", testId!: String = "", onClick!: () -> Unit) {
         this.glyph = glyph
         this.hoverId = hoverId
         this.onClick = onClick
         this.active = active
         this.size = size
         this.tint = color
+        this.accessibleLabel = label
+        this.accessibleTestId = testId
         // 自绘图标钮自己就是控件，用 registerFocusStop 登记停靠点（hoverId 本身唯一，直接复用）；
         // 屏幕阅读/键盘用户 Tab 到它时 Enter/Space 激活，焦点态画统一外环。
         registerFocusStop(hoverId)
@@ -532,6 +537,16 @@ public class GhostIconButton <: Widget {
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: hoverId,
+            testId: if (accessibleTestId.size > 0) { Some(accessibleTestId) } else { None },
+            label: accessibleLabel,
+            focused: ctx.hasFocus(hoverId),
+            selected: active,
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -619,9 +634,18 @@ public class ThemeToggleButton <: Widget {
         Size(34.0, 34.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: hoverId,
+            testId: Some(hoverId),
+            label: model.t("titlebar.theme"),
+            focused: ctx.hasFocus(hoverId),
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -670,6 +694,8 @@ public class ThemeToggleButton <: Widget {
                     } else {
                         "dark"
                     }, x, y, frame.centerX(), frame.centerY())
+                    // 涟漪待处理标记是普通字段（非 State），主动请求下一帧让 ThemeRipple 接手。
+                    ctx.requestFrame()
                     return true
                 }
             case _ => ()
@@ -873,15 +899,17 @@ public class NavItem <: Widget {
     private let onClick: () -> Unit
     private let hoverId: String
     private let glyph: ?GhostGlyph
+    private let testIdValue: String
     private var frame = Rect.zero()
 
     public init(label: String, active!: Bool = false, count!: String = "", glyph!: ?GhostGlyph = None,
-        onClick!: () -> Unit) {
+        testId!: String = "", onClick!: () -> Unit) {
         this.label = label
         this.count = count
         this.active = active
         this.onClick = onClick
         this.glyph = glyph
+        this.testIdValue = testId
         // 侧栏条目按文案唯一（全部/仅收藏/…/分类名），整树每帧重建不留残留。
         this.hoverId = "NavItem:${label}"
         emit(this)
@@ -891,8 +919,18 @@ public class NavItem <: Widget {
         Size(min(available.w, 226.0), 34.0)
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        ctx.publishSemantics(SemanticsNode(
+            SemanticsRole.Button,
+            rect,
+            id: hoverId,
+            testId: if (testIdValue.size > 0) { Some(testIdValue) } else { None },
+            label: label,
+            focused: ctx.hasFocus(hoverId),
+            selected: active,
+            actions: [SemanticsAction.Click, SemanticsAction.Focus]
+        ))
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -976,7 +1014,8 @@ public func remoteImage(model: AppModel, key: String, url: String, w: Length, h:
     } else if (st.value == "loading") {
         imagePlaceholder(model, w, h, "加载中…")
     } else if (st.value == "error") {
-        ClickArea(onClick: {=> model.retryImage(key, url)}) {
+        ClickArea(onClick: {=> model.retryImage(key, url) }, label: "加载失败，点击重试",
+            testId: "image.retry.${key}") {
             imagePlaceholder(model, w, h, "加载失败，点击重试")
         }
     } else {
@@ -1591,7 +1630,7 @@ private func homeCoverCard(model: AppModel, id: String, title: String, meta: Str
         } else {
             onClick()
         }
-    }) {
+    }, label: title, testId: if (tank) { "library.tank.${id}" } else { "library.card.${id}" }) {
         ZStack {
             // 入场播完（progress 达 1.0）后 ticker 不再挂树；状态由分支外的 rememberState
             // 驻留（key 不变），选择态/收藏态重建或列表复用都不会重播。
@@ -2849,7 +2888,8 @@ private func pvThumb(model: AppModel, arcid: String, no: Int64, page: PageInfo, 
     let thumbKey = pagePreviewThumbKey(arcid, page)
     let thumbUrl = pagePreviewThumbUrl(arcid, page)
     // ClickArea 是发射类不是 Widget，opacity 要下放到内部 ZStack（传感器全透明不受影响）。
-    ClickArea(onClick: onOpen) {
+    ClickArea(onClick: onOpen, label: "第${no}页 ${pageFileName(page)}",
+        testId: "page.thumb.${arcid}.${no}") {
         ZStack {
             HoverSensor("pv:${no}")
             VStack {}.fillWidth().height(h).background(thumbBg, 9.vp)
@@ -3004,7 +3044,7 @@ private func pvRow(model: AppModel, no: Int64, name: String, icon: ?IconName, re
             LANLU_TEXT
         }
     }
-    ClickArea(onClick: onOpen) {
+    ClickArea(onClick: onOpen, label: name, testId: "page.row.${no}") {
         ZStack {
             HoverSensor("pvrow:${no}")
             HoverFill("pvrow:${no}", 8.0)
@@ -3120,7 +3160,8 @@ private func memberSelectCard(model: AppModel, item: SearchItem, coverW: Float32
     }
     let selected = model.isSelected(item.arcid)
     let coverH = coverW * 4.0 / 3.0
-    ClickArea(onClick: {=> model.toggleSelected(item.arcid)}) {
+    ClickArea(onClick: {=> model.toggleSelected(item.arcid)}, label: item.title,
+        testId: "member.select.${item.arcid}") {
         VStack {
             if (item.coverAssetId > 0) {
                 remoteImage(model, "asset:${item.coverAssetId}", "/api/assets/${item.coverAssetId}",
@@ -3195,7 +3236,7 @@ public func memberListContent(model: AppModel, members: SearchItemProjectionView
                     } else {
                         model.openDetail(it.arcid)
                     }
-                }) {
+                }, label: it.title, testId: "member.row.${it.arcid}") {
                     HStack {
                         if (selecting) {
                             VStack {
