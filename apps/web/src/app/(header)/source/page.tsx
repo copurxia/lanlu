@@ -366,10 +366,10 @@ export default function SourcePage() {
     plugin: string,
     query: string,
     page: number,
-    options?: { bypassCache?: boolean }
+    options?: { bypassCache?: boolean; sort?: string; filters?: Record<string, unknown> }
   ) => {
-    const sort = sortValue();
-    const filters = { ...filterValues() };
+    const sort = options?.sort ?? sortValue();
+    const filters = { ...(options?.filters ?? filterValues()) };
     const requestId = (browseRequestId += 1);
     browseAbortController?.abort();
     clearPrefetch();
@@ -480,10 +480,13 @@ export default function SourcePage() {
           }
         })
         .catch(() => {});
-      if (isInitialSelection && initialUrlState.query.trim()) {
-        void handleSearch(initialUrlState.page);
+      if (isInitialSelection) {
+        void performBrowse(plugin, initialUrlState.query.trim(), initialUrlState.page, {
+          sort: initialUrlState.sort,
+          filters: initialUrlState.filters,
+        });
       } else {
-        void loadHome(isInitialSelection ? initialUrlState.page : 1);
+        void performBrowse(plugin, '', 1, { sort: 'date', filters: {} });
       }
     }
   );
@@ -686,10 +689,9 @@ export default function SourcePage() {
                   setFilterValues(next);
                   syncUrlParams(selectedPlugin(), searchQuery(), 1, sortValue(), next);
                   setCurrentPage(1);
-                  if (searchQuery().trim()) {
-                    void handleSearch(1);
-                  } else {
-                    void loadHome(1);
+                  const plugin = selectedPlugin();
+                  if (plugin) {
+                    void performBrowse(plugin, searchQuery().trim(), 1, { sort: sortValue(), filters: next });
                   }
                 };
                 if (filter.type === 'tabs') {

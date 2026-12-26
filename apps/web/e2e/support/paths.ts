@@ -15,5 +15,7 @@ export const STATE_FILE = path.join(RUNTIME_DIR, 'state.json');
 export const STACK_FILE = path.join(RUNTIME_DIR, 'stack.json');
 export const STORAGE_STATE_FILE = path.join(RUNTIME_DIR, 'storage-state.json');
 
+export const FIXTURE_PLUGINS_DIR = path.join(E2E_ROOT, 'fixtures', 'plugins');
+
 export const FRONTEND_OUT_DIR = path.join(WEB_ROOT, 'out');
 export const DEFAULT_SERVER_BIN = path.join(REPO_ROOT, 'apps', 'server', 'target', 'release', 'bin', 'main');

@@ -48,10 +48,8 @@ test('插件页可打开安装对话框并检查更新，在线源页面可搜�
   await expect(page.getByRole('heading', { name: '在线源', exact: true }).first()).toBeVisible();
   const sourceInput = page.getByPlaceholder('搜索在线归档...');
   await expect(sourceInput).toBeVisible();
-  await sourceInput.fill('test');
-  await expect(page.getByText('请选择在线源插件并搜索').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: '搜索', exact: true }).last()).toBeDisabled();
-  await expect(page.getByRole('heading', { name: '在线源', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('combobox').first()).toContainText('虚拟在线源');
+  await expect(page.getByRole('button', { name: '搜索', exact: true }).last()).toBeEnabled();
 });
 
 test('用户管理支持创建、重置密码校验、角色切换与删除', async ({ page }) => {

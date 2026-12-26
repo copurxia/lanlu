@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { E2EClient } from './api';
-import { generateSeedLibrary, SEED_ARCHIVES, SEED_CATEGORY_NAME, SEED_TANKOUBON_NAME } from '../support/fixtures';
-import { DEFAULT_SERVER_BIN, FRONTEND_OUT_DIR, REPO_ROOT, RUNTIME_DIR, STACK_FILE, STATE_FILE, WEB_ROOT } from '../support/paths';
+import { generateSeedLibrary, makePng, SEED_ARCHIVES, SEED_CATEGORY_NAME, SEED_TANKOUBON_NAME } from '../support/fixtures';
+import { DEFAULT_SERVER_BIN, FIXTURE_PLUGINS_DIR, FRONTEND_OUT_DIR, REPO_ROOT, RUNTIME_DIR, STACK_FILE, STATE_FILE, WEB_ROOT } from '../support/paths';
 import type { E2EState, SeedArchiveKey, SeededArchive } from '../support/state';
 
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -311,6 +311,15 @@ async function startStackInternal(): Promise<void> {
   for (const dir of ['assets', 'cache', 'logs', 'plugins', 'library']) {
     fs.mkdirSync(path.join(RUNTIME_DIR, 'data', dir), { recursive: true });
   }
+  if (fs.existsSync(FIXTURE_PLUGINS_DIR)) {
+    for (const name of fs.readdirSync(FIXTURE_PLUGINS_DIR)) {
+      if (!name.endsWith('.wasm')) continue;
+      fs.copyFileSync(
+        path.join(FIXTURE_PLUGINS_DIR, name),
+        path.join(RUNTIME_DIR, 'data', 'plugins', name),
+      );
+    }
+  }
   fs.mkdirSync(path.join(RUNTIME_DIR, 'frontend'), { recursive: true });
   fs.symlinkSync(FRONTEND_OUT_DIR, path.join(RUNTIME_DIR, 'frontend', 'out'), 'dir');
 
@@ -356,6 +365,47 @@ async function startStackInternal(): Promise<void> {
 
   const api = new E2EClient(baseURL);
   await api.login('admin', adminSecret);
+
+  // Wait for the startup plugin scan to register the fixture source plugins.
+  {
+    const pluginDeadline = Date.now() + 30_000;
+    let registered = false;
+    while (Date.now() < pluginDeadline) {
+      const plugins = await api.request<Array<{ namespace?: string }>>('GET', '/api/admin/source-plugins');
+      const namespaces = new Set((Array.isArray(plugins) ? plugins : []).map((plugin) => String(plugin.namespace || '')));
+      if (
+        namespaces.has('lanlu-virtual-source') &&
+        namespaces.has('lanlu-virtual-source-alt')
+      ) {
+        registered = true;
+        break;
+      }
+      await sleep(300);
+    }
+    if (!registered) {
+      throw new Error(
+        `fixture source plugins were not registered within 30s. Server log tail:\n${tailFile(serverOutFile)}`,
+      );
+    }
+  }
+
+  // The fixture source plugins reference demo cover assets (ids 4-9).
+  // Seed matching placeholder assets so /source loads without 404 image errors.
+  const virtualCoverIds = [4, 5, 6, 7, 8, 9];
+  const virtualCoverPng = makePng(32, 48, [70, 130, 200], 0);
+  for (const id of virtualCoverIds) {
+    fs.writeFileSync(path.join(RUNTIME_DIR, 'data', 'assets', `${id}.png`), virtualCoverPng);
+  }
+  const virtualCoverRows = virtualCoverIds
+    .map((id) => `(${id}, 'cover', 'e2e-virtual-${id}.png', 'image/png', 'png', ${virtualCoverPng.length}, '')`)
+    .join(', ');
+  runSync(psql, [
+    dbConn,
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-c',
+    `INSERT INTO assets (id, kind, original_filename, content_type, file_ext, byte_size, thumbhash) VALUES ${virtualCoverRows} ON CONFLICT (id) DO UPDATE SET content_type = 'image/png', file_ext = 'png', byte_size = ${virtualCoverPng.length}; SELECT setval(pg_get_serial_sequence('assets', 'id'), GREATEST((SELECT COALESCE(MAX(id), 1) FROM assets), 100), true);`,
+  ]);
 
   const libraryDir = path.join(RUNTIME_DIR, 'data', 'library', 'e2e-demo');
   generateSeedLibrary(libraryDir);
