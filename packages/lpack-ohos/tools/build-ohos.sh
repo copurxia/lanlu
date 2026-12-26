@@ -75,7 +75,9 @@ DEPS=$LPLAT/deps
 # vips shim 已下线：lcodec 在 OHOS 直连系统 ImageSource（libimage_source/libpixelmap，
 # 随系统提供），不再需要 vips 形状的中间层。AVIF 系统解码器不支持的分支（4:4:4 等）
 # 由 lcodec 的 libavif 回退承接（avif_backend.cj，当前未随包时明确跳过）。
-"$DEPS/rocksdb/build-ohos.sh" "$PKG/packages/rocksdb_ffi/native/liblanlu_rocksdb_bridge.so"
+"$DEPS/rocksdb/build-ohos.sh" "$RES/ohos-stubs/liblanlu_rocksdb_bridge.so"
+"$DEPS/libavformat/build-ohos.sh" "$RES/ohos-stubs/liblanlu_avformat_bridge.so"
+"$DEPS/libass/build-ohos.sh" "$RES/ohos-stubs/liblanlu_ass_bridge.so"
 "$DEPS/libvlc/build-ohos.sh" "$RES/ohos-stubs/libvlc.so"
 bash "$DEPS/lgpu/build-ohos.sh"
 # lcodec 原生后端（libblur 高斯模糊）：cdylib，随 HAP 打包、运行时 dlopen
@@ -172,7 +174,7 @@ PFX=$RES/sdl3-ohos/prefix-single/lib
 PK=$PKGS
 ENG=$BUILD/target/aarch64-linux-ohos/release/lanlu_client_next
 export OHOS_STRIP=$NATIVE/llvm/bin/llvm-strip
-export OHOS_EXTRA_LIBS="$ST:$ST/ffmpeg:$PFX:$PK/webview/native/target/release:$PK/rocksdb_ffi/native:$PK/libavformat_ffi/native:$PK/libass_ffi/native:$PK/fontkit_ffi/native/target/release:$PK/lcodec/native/target/ohos:$ENG:$LWP_OHOS_LIB"
+export OHOS_EXTRA_LIBS="$ST:$ST/ffmpeg:$PFX:$PK/webview/native/target/release:$PK/fontkit_ffi/native/target/release:$PK/lcodec/native/target/ohos:$ENG:$LWP_OHOS_LIB"
 ps aux | grep -iE 'hvigor|daemon-process-boot-script' | grep -v grep | awk '{print $2}' | xargs -r kill -9 2>/dev/null || true
 true
 # 不动 .hvigor（守护进程持有 FUSE 句柄），只清生成物
@@ -181,7 +183,7 @@ rm -rf "$BUILD/target/ohos/hap/entry/.cxx" 2>/dev/null || true
 # 4.4) vips shim 残留清理：lcodec 已直连系统 ImageSource，HAP 不再带 libvips.so。
 rm -f "$RES/ohos-stubs/libvips.so" 2>/dev/null || true
 # 4.5) 瘦身：strip 源库调试信息（hapgen 复制时带入 HAP）
-for d in "$ST" "$ST/ffmpeg" "$PFX" "$PK/webview/native/target/release" "$PK/rocksdb_ffi/native" "$PK/libavformat_ffi/native" "$PK/libass_ffi/native" "$PK/fontkit_ffi/native/target/release" "$ENG"; do
+for d in "$ST" "$ST/ffmpeg" "$PFX" "$PK/webview/native/target/release" "$PK/fontkit_ffi/native/target/release" "$ENG"; do
   find "$d" -maxdepth 1 -name '*.so*' -type f -exec "$NATIVE/llvm/bin/llvm-strip" --strip-debug {} \; 2>/dev/null || true
 done
 HAPGEN=$LPACK/target/release/bin/main

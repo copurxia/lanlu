@@ -31,6 +31,8 @@ packages/postgresql-driver/native/*.o
 packages/postgresql-driver/native/lib*.a
 **/native/*.o
 **/native/lib*.a
+**/native/*.so
+packages/libvlc_ffi/*.so
 
 # Python 缓存（tools/*.py）
 __pycache__/

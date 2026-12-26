@@ -6,12 +6,17 @@ description = "Memory-safe Cangjie wrapper for libass subtitle rendering"
 output-type = "static"
 [dependencies]
 
-[ffi.c]
+# 桥库自动链接按目标平台限定：宿主构链接 native/ 下的 .a；OHOS 目标不自动
+# 指向共享 native/，改由 lpack-ohos profile 链接 ohos-stubs 里的 AArch64 .so。
+[target.x86_64-unknown-linux-gnu.ffi.c]
 lanlu_ass_bridge = { path = "./native" }
 
 [target.x86_64-unknown-linux-gnu]
 # Ubuntu runtime images may only contain the soname link, without libass-dev's libass.so symlink.
-link-option = "-llanlu_ass_bridge -l:libass.so.9"
+link-option = "-L ./native -l:liblanlu_ass_bridge.a -l:libass.so.9 -lfreetype"
+
+[target.x86_64-w64-mingw32.ffi.c]
+lanlu_ass_bridge = { path = "./native" }
 
 [target.x86_64-w64-mingw32]
-link-option = "-llanlu_ass_bridge -lass"
+link-option = "-L ./native -llanlu_ass_bridge -lass"

@@ -8,10 +8,12 @@
  * opaque.  The declared API baseline is libass 0.13.0.1 (soname 9).
  */
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define LIBASS_VERSION 0x01300001
+#define ASS_FONTPROVIDER_NONE 0
 #define ASS_FONTPROVIDER_AUTODETECT 1
 
 typedef struct ass_library ASS_Library;
@@ -29,9 +31,12 @@ typedef struct ass_image {
     struct ass_image *next;
 } ASS_Image;
 
+typedef void (*ass_msg_cb)(int level, const char *fmt, va_list args, void *data);
+
 int ass_library_version(void);
 ASS_Library *ass_library_init(void);
 void ass_library_done(ASS_Library *library);
+void ass_set_message_cb(ASS_Library *library, ass_msg_cb msg_cb, void *data);
 ASS_Renderer *ass_renderer_init(ASS_Library *library);
 void ass_renderer_done(ASS_Renderer *renderer);
 void ass_set_frame_size(ASS_Renderer *renderer, int width, int height);
