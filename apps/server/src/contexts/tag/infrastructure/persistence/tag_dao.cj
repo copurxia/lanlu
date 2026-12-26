@@ -510,8 +510,7 @@ public class TagDao {
                                         " OR " + wrapSearchExpr("translations::text", unaccentFunction) + " ILIKE " + patternExpr + ")"
                                 let searchPattern = "%${q}%"
                                 params.add(vtext(searchPattern))
-                                params.add(vtext(searchPattern))
-                                paramIndex += 2
+                                paramIndex += 1
                             }
                         case None => ()
                     }
@@ -588,8 +587,7 @@ public class TagDao {
                                         " OR " + wrapSearchExpr("translations::text", unaccentFunction) + " ILIKE " + patternExpr + ")"
                                 let searchPattern = "%${q}%"
                                 params.add(vtext(searchPattern))
-                                params.add(vtext(searchPattern))
-                                paramIndex += 2
+                                paramIndex += 1
                             }
                         case None => ()
                     }
@@ -656,8 +654,7 @@ public class TagDao {
                                         " OR " + wrapSearchExpr("translations::text", unaccentFunction) + " ILIKE " + patternExpr + ")"
                                 let searchPattern = "%${q}%"
                                 params.add(vtext(searchPattern))
-                                params.add(vtext(searchPattern))
-                                paramIndex += 2
+                                paramIndex += 1
                             }
                         case None => ()
                     }

@@ -87,7 +87,7 @@ export function AuthTokensCard(props: AuthSectionContext) {
             <CardDescription>{t('auth.newTokenHint')}</CardDescription>
           </CardHeader>
           <CardContent class="space-y-2">
-            <Input readOnly value={newTokenValue()} />
+            <Input readOnly value={newTokenValue()} aria-label={t('auth.newToken')} />
           </CardContent>
         </Card>
       ) : null}

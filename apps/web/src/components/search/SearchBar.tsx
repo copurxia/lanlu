@@ -84,6 +84,8 @@ export function SearchBar(props: SearchBarProps) {
           type="submit"
           size="icon"
           class={(props.compact ?? true) ? 'shrink-0 h-8 w-8' : 'shrink-0 h-10 w-10'}
+          aria-label={t('common.search')}
+          title={t('common.search')}
         >
           <Search class="w-4 h-4" />
         </Button>

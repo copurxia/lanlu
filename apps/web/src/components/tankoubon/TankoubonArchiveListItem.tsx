@@ -84,8 +84,9 @@ export function TankoubonArchiveListItem(props: TankoubonArchiveListItemProps) {
           type="button"
           variant="ghost"
           size="icon"
-          class="h-6 w-6 text-muted-foreground hover:text-foreground"
-          title={t('common.edit')}
+          class="h-7 w-7 text-muted-foreground hover:text-foreground"
+          title={`${t('common.edit')} ${props.archive.title}`}
+          aria-label={`${t('common.edit')} ${props.archive.title}`}
           onClick={() => props.onEdit(props.archive)}
         >
           <Edit class="h-3.5 w-3.5" />
@@ -94,8 +95,9 @@ export function TankoubonArchiveListItem(props: TankoubonArchiveListItemProps) {
           type="button"
           variant="ghost"
           size="icon"
-          class="h-6 w-6 text-muted-foreground hover:text-destructive"
-          title={t('tankoubon.removeArchive')}
+          class="h-7 w-7 text-muted-foreground hover:text-destructive"
+          title={`${t('tankoubon.removeArchive')} ${props.archive.title}`}
+          aria-label={`${t('tankoubon.removeArchive')} ${props.archive.title}`}
           disabled={!!props.isRemoving}
           onClick={() => props.onRemove(props.archive)}
         >

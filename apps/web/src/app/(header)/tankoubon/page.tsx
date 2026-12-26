@@ -98,6 +98,7 @@ function TankoubonDetailContent() {
 
   // Edit archive state (from collection edit sidebar)
   const [editingArchive, setEditingArchive] = createSignal<Archive | null>(null);
+  const [reopenEditAfterMemberEdit, setReopenEditAfterMemberEdit] = createSignal(false);
 
   // Add archive dialog state
   const [addArchiveDialogOpen, setAddArchiveDialogOpen] = createSignal(false);
@@ -356,24 +357,28 @@ function TankoubonDetailContent() {
     try {
       setDeleting(true);
       await TankoubonService.deleteTankoubon(current.tankoubon_id);
+      success(t('tankoubon.deleteSuccess'));
       navigate('/');
     } catch (error) {
       logger.operationFailed('delete tankoubon', error);
+      showError(t('tankoubon.deleteFailed'));
       setDeleting(false);
     }
   };
 
   // Handle remove archive from tankoubon
-  const handleRemoveArchive = async (arcid: string) => {
+  const handleRemoveArchive = async (arcid: string, title?: string) => {
     const current = tankoubon();
     if (!current) return;
 
     try {
       setRemovingArcids((prev) => new Set(prev).add(arcid));
       await TankoubonService.removeArchiveFromTankoubon(current.tankoubon_id, arcid);
+      success(t('tankoubon.removeArchiveSuccess').replace('{title}', title || arcid));
       void fetchTankoubon();
     } catch (error) {
       logger.operationFailed('remove archive', error);
+      showError(t('tankoubon.removeArchiveFailed'));
     } finally {
       setRemovingArcids((prev) => {
         const next = new Set(prev);
@@ -386,7 +391,7 @@ function TankoubonDetailContent() {
   const confirmRemoveArchive = async () => {
     const target = removeTarget();
     if (!target) return;
-    await handleRemoveArchive(target.arcid);
+    await handleRemoveArchive(target.arcid, target.title);
     setRemoveDialogOpen(false);
     setRemoveTarget(null);
   };
@@ -520,16 +525,16 @@ function TankoubonDetailContent() {
     const ids = Array.from(selectedArchiveIds());
 
     const confirmed = await confirm({
-      title: t('common.delete'),
-      description: t('home.batchDeleteConfirm').replace('{count}', String(count)),
-      confirmText: t('common.delete'),
+      title: t('home.batchDeleteArchives'),
+      description: t('home.batchDeleteArchivesConfirm').replace('{count}', String(count)),
+      confirmText: t('home.batchDeleteArchives'),
       cancelText: t('common.cancel'),
       variant: 'destructive',
     });
     if (!confirmed) return;
 
     const jobs: Array<() => Promise<void>> = ids.map((id) => () => ArchiveService.deleteArchive(id));
-    await runBatchAction(t('common.delete'), jobs);
+    await runBatchAction(t('home.batchDeleteArchives'), jobs);
     exitSelectionMode();
     await fetchTankoubon();
   };
@@ -653,23 +658,24 @@ function TankoubonDetailContent() {
       onClick: () => void handleBatchReadStatus(),
     },
     {
-      id: 'delete',
-      label: t('common.delete'),
-      title: t('common.delete'),
-      icon: <Trash2 class="mr-1 h-4 w-4" />,
-      disabled: !canBatchDelete() || batchActionRunning() || batchEditApplying() || batchRemovingArchives(),
-      destructive: true,
-      onClick: () => void handleBatchDelete(),
-    },
-    {
       id: 'remove-selected',
       label: t('tankoubon.removeSelected'),
-      title: t('tankoubon.removeSelected'),
+      title: t('tankoubon.removeSelectedHint'),
       icon: batchRemovingArchives()
         ? <Spinner size="sm" class="mr-1" />
         : <Minus class="mr-1 h-4 w-4" />,
       disabled: !hasAnySelected() || batchActionRunning() || batchEditApplying() || batchRemovingArchives(),
       onClick: () => { setRemoveSelectedDialogOpen(true); },
+    },
+    {
+      id: 'delete',
+      label: t('home.batchDeleteArchives'),
+      title: t('home.batchDeleteArchives'),
+      icon: <Trash2 class="mr-1 h-4 w-4" />,
+      disabled: !canBatchDelete() || batchActionRunning() || batchEditApplying() || batchRemovingArchives(),
+      destructive: true,
+      dividerBefore: true,
+      onClick: () => void handleBatchDelete(),
     },
   ]);
 
@@ -932,7 +938,11 @@ function TankoubonDetailContent() {
           archives={archives()}
           removingArcids={removingArcids()}
           canonicalizeTag={toCanonicalTag}
-          onArchiveEdit={setEditingArchive}
+          onArchiveEdit={(archive) => {
+            setReopenEditAfterMemberEdit(true);
+            setEditDialogOpen(false);
+            setEditingArchive(archive);
+          }}
           onArchiveRemove={(archive) => {
             setRemoveTarget(archive);
             setRemoveDialogOpen(true);
@@ -952,10 +962,14 @@ function TankoubonDetailContent() {
               initialTags={archive().tags}
               thumbnailAssetId={getCoverAssetId(archive())}
               onOpenChange={(open) => {
-                if (!open) setEditingArchive(null);
+                if (open) return;
+                setEditingArchive(null);
+                void fetchArchives();
+                if (!reopenEditAfterMemberEdit()) return;
+                setReopenEditAfterMemberEdit(false);
+                setEditDialogOpen(true);
               }}
               onSaved={() => {
-                setEditingArchive(null);
                 void fetchArchives();
               }}
             />

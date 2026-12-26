@@ -10,6 +10,8 @@ function readValue<T>(value: MaybeAccessor<T>): T {
   return typeof value === 'function' ? (value as () => T)() : value;
 }
 
+const PROGRESS_DEBOUNCE_MS = 500;
+
 export function useReaderProgressTracking({
   id,
   currentPage,
@@ -25,61 +27,86 @@ export function useReaderProgressTracking({
   splitCoverMode: MaybeAccessor<boolean>;
   currentItemType?: MaybeAccessor<ReaderItemType | null>;
 }) {
-  const imageLoadTimeoutRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
-  const currentPageRef: { current: number } = { current: 0 };
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSentKey: string | null = null;
+  let sendQueue: Promise<void> = Promise.resolve();
 
-  const updateReadingProgress = async (page: number) => {
+  const resolveTarget = () => {
     const archiveId = readValue(id);
-    if (!archiveId) return;
+    const length = readValue(pagesLength);
+    const page = readValue(currentPage);
+    if (!archiveId || length <= 0 || page < 0 || page >= length) return null;
 
-    try {
-      const actualPage = computeProgressPage({
-        currentPage: page,
-        pagesLength: readValue(pagesLength),
-        doublePageMode: readValue(doublePageMode),
-        splitCoverMode: readValue(splitCoverMode),
-        currentItemType: currentItemType !== undefined ? readValue(currentItemType) : undefined,
-      });
+    const actualPage = computeProgressPage({
+      currentPage: page,
+      pagesLength: length,
+      doublePageMode: readValue(doublePageMode),
+      splitCoverMode: readValue(splitCoverMode),
+      currentItemType: currentItemType !== undefined ? readValue(currentItemType) : undefined,
+    });
+    const progressPage = actualPage + 1;
+    return {
+      archiveId,
+      progressPage,
+      key: `${archiveId}:${progressPage}`,
+    };
+  };
 
-      await ArchiveService.updateProgress(archiveId, actualPage + 1);
-    } catch (err) {
-      logger.operationFailed('update reading progress', err);
+  const flush = () => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
     }
+
+    const target = resolveTarget();
+    if (!target) return;
+    // Avoid duplicate PUTs for the same archive/page (initial mount, effect
+    // cleanups, visibility changes and pagehide all funnel through here).
+    if (lastSentKey === target.key) return;
+
+    lastSentKey = target.key;
+    sendQueue = sendQueue.then(async () => {
+      try {
+        await ArchiveService.updateProgress(target.archiveId, target.progressPage);
+      } catch (err) {
+        if (lastSentKey === target.key) lastSentKey = null;
+        logger.operationFailed('update reading progress', err);
+      }
+    });
+  };
+
+  const schedule = () => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      flush();
+    }, PROGRESS_DEBOUNCE_MS);
   };
 
   createTrackedEffect(() => {
-    currentPageRef.current = readValue(currentPage);
-  });
+    readValue(id);
+    readValue(currentPage);
+    readValue(pagesLength);
+    readValue(doublePageMode);
+    readValue(splitCoverMode);
+    if (currentItemType !== undefined) readValue(currentItemType);
 
-  createTrackedEffect(() => {
-    const page = readValue(currentPage);
-    const length = readValue(pagesLength);
-    if (length > 0 && page >= 0) {
-      if (imageLoadTimeoutRef.current) {
-        clearTimeout(imageLoadTimeoutRef.current);
-      }
+    schedule();
 
-      imageLoadTimeoutRef.current = setTimeout(() => {
-        void updateReadingProgress(page);
-      }, 500);
-
-      return () => {
-        if (imageLoadTimeoutRef.current) {
-          clearTimeout(imageLoadTimeoutRef.current);
-        }
-      };
-    }
-  });
-
-  // Flush immediately when the tab is hidden or closed so progress is not lost
-  // between the debounce window and unmount.
-  onSettled(() => {
-    const flush = () => {
-      const length = readValue(pagesLength);
-      if (length > 0 && currentPageRef.current >= 0) {
-        void updateReadingProgress(currentPageRef.current);
+    return () => {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
       }
     };
+  });
+
+  // Flush pending progress immediately when the tab is hidden/closed or the
+  // reader unmounts so progress is not lost inside the debounce window.
+  onSettled(() => {
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
     };
@@ -88,22 +115,7 @@ export function useReaderProgressTracking({
     return () => {
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  });
-
-  createTrackedEffect(() => {
-    // Track the same reactive inputs the original cleanup dependency list watched.
-    readValue(pagesLength);
-    readValue(id);
-    readValue(doublePageMode);
-    readValue(splitCoverMode);
-    if (currentItemType !== undefined) readValue(currentItemType);
-
-    return () => {
-      const length = readValue(pagesLength);
-      if (length > 0 && currentPageRef.current >= 0) {
-        void updateReadingProgress(currentPageRef.current);
-      }
+      flush();
     };
   });
 }

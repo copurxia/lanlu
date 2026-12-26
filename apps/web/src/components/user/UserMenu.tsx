@@ -90,7 +90,12 @@ export function UserMenu() {
         subtitle={t("user.loggedIn")}
         onSelect={handleSelect}
         triggerElement={
-          <Button variant="ghost" class="relative h-10 w-10 rounded-full">
+          <Button
+            variant="ghost"
+            class="relative h-10 w-10 rounded-full"
+            aria-label={auth.user?.username || t("user.menu")}
+            title={auth.user?.username || t("user.menu")}
+          >
             <Avatar class="h-10 w-10">
               <AvatarImage
                 src={auth.user?.avatarAssetId ? '/api/assets/' + auth.user.avatarAssetId : ""}

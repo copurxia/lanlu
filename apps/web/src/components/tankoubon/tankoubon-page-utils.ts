@@ -188,16 +188,17 @@ export function buildTankoubonMemberPayload(
   item: TankoubonMemberMetadataPatch,
   options?: { includeChildren?: boolean }
 ) {
+  const assets = buildMetadataAssetInputs({
+    cover: item.cover || undefined,
+    backdrop: item.backdrop || undefined,
+    clearlogo: item.clearlogo || undefined,
+  });
   return {
-    title: item.title || '',
+    ...(item.title !== undefined ? { title: item.title } : {}),
     type: 0,
-    description: item.description || '',
-    tags: normalizeMemberTags(item.tags),
-    assets: buildMetadataAssetInputs({
-      cover: item.cover || undefined,
-      backdrop: item.backdrop || undefined,
-      clearlogo: item.clearlogo || undefined,
-    }),
+    ...(item.description !== undefined ? { description: item.description } : {}),
+    ...(item.tags !== undefined ? { tags: normalizeMemberTags(item.tags) } : {}),
+    ...(assets ? { assets } : {}),
     ...(options?.includeChildren ? { children: [] } : {}),
     entity_id: item.entity_id,
     entity_type: item.entity_type || 'archive',

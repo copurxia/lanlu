@@ -282,6 +282,7 @@ export function ReaderFloatingControls(props: {
                     onClick={props.onToggleFavorite}
                     class={mobileActionButtonClass}
                     title={t('reader.favorite')}
+                    aria-label={t('reader.favorite')}
                   >
                     <Heart class="h-4 w-4" />
                   </Button>
@@ -755,6 +756,7 @@ export function ReaderFloatingControls(props: {
             onClick={props.onToggleFavorite}
             class={desktopIconButtonClass}
             title={t('reader.favorite')}
+            aria-label={t('reader.favorite')}
           >
             <Heart class="w-4 h-4" />
           </Button>

@@ -335,15 +335,15 @@ export function ArchiveDetailContent() {
     const current = archiveMetadata.metadata;
     if (!current) return;
     if (!isAdmin()) {
-      showError('只有管理员才能删除档案');
+      showError(t('archive.deleteAdminOnly'));
       return;
     }
 
     const confirmed = await confirm({
-      title: '确认删除',
-      description: `确定要删除档案 "${current.title}" 吗？\n\n此操作不可恢复，将删除：\n- 档案数据库记录\n- 用户收藏记录\n- 阅读状态记录\n- 标签关联`,
-      confirmText: '删除',
-      cancelText: '取消',
+      title: t('archive.deleteConfirmTitle'),
+      description: t('archive.deleteConfirmMessage', { title: current.title }),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
       variant: 'destructive',
     });
 
@@ -352,12 +352,12 @@ export function ArchiveDetailContent() {
     setDeleteLoading(true);
     try {
       await ArchiveService.deleteArchive(current.arcid);
-      success('档案删除成功');
+      success(t('archive.deleteSuccess'));
       navigate('/');
     } catch (err) {
       logger.operationFailed('delete archive', err);
-      const errorMessage = extractApiError(err, '删除失败');
-      showError(`删除失败: ${errorMessage}`);
+      const errorMessage = extractApiError(err, t('archive.deleteFailed'));
+      showError(`${t('archive.deleteFailed')}: ${errorMessage}`);
     } finally {
       setDeleteLoading(false);
     }
@@ -758,8 +758,8 @@ export function ArchiveDetailContent() {
             open={libraryDialogOpen()}
             onOpenChange={setLibraryDialogOpen}
             title={t('archive.addToCategory')}
-            description={'将 "' + (md().title || '') + '" 添加到现有分类'}
-            confirmLabel="确认添加"
+            description={t('archive.addToCategoryDescription', { title: md().title || '' })}
+            confirmLabel={t('archive.addToCategoryConfirm')}
             initialCategoryId={libraryInitialCategoryId()}
             loading={librarySaving()}
             onConfirm={handleConfirmAddToLibrary}

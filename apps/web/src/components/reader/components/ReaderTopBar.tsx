@@ -45,6 +45,7 @@ export function ReaderTopBar(props: {
               class="border-border bg-background hover:bg-accent hover:text-accent-foreground pointer-events-auto relative z-50"
               tabIndex={props.showToolbar ? 0 : -1}
               onClick={props.onBack}
+              aria-label={props.t('reader.back')}
             >
               <ArrowLeft class="w-4 h-4 mr-2" />
               <span class="hidden sm:inline">{props.t('reader.back')}</span>
@@ -69,6 +70,7 @@ export function ReaderTopBar(props: {
                 ${props.showToolbar ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4 pointer-events-none'}
               `}
               title={props.t('reader.navigation')}
+              aria-label={props.t('reader.navigation')}
             >
               <Menu class="w-5 h-5" />
             </Button>

@@ -1,4 +1,4 @@
-import { createSignal, createTrackedEffect, For } from 'solid-js';
+import { createSignal, createTrackedEffect, createUniqueId, For } from 'solid-js';
 import { Dynamic } from '@solidjs/web';
 import { logger } from '@/lib/utils/logger';
 import { Button } from '@/components/ui/button';
@@ -31,6 +31,7 @@ interface SmartFilter {
 }
 
 export default function SmartFiltersPage() {
+  const fieldId = createUniqueId();
   const lang = useLanguage();
   const t = lang.t;
   const auth = useAuth();
@@ -139,10 +140,10 @@ export default function SmartFiltersPage() {
 
   const handleDelete = async (id: number) => {
     const confirmed = await confirm({
-      title: '确认删除',
-      description: t('common.confirm') + '?',
-      confirmText: '删除',
-      cancelText: '取消',
+      title: t('settings.smartFilterDeleteConfirmTitle'),
+      description: t('settings.smartFilterDeleteConfirm'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
       variant: 'destructive',
     });
 
@@ -151,7 +152,7 @@ export default function SmartFiltersPage() {
     try {
       await apiClient.delete(`/api/admin/smart_filters/${id}`);
       loadFilters();
-      success('删除成功');
+      success(t('settings.smartFilterDeletedSuccess'));
     } catch (error) {
       logger.operationFailed('delete smart filter', error);
     }
@@ -335,6 +336,8 @@ export default function SmartFiltersPage() {
                             size="icon"
                             onClick={() => handleMoveDown(index())}
                             class="h-8 w-8"
+                            aria-label={t('common.moveDown')}
+                            title={t('common.moveDown')}
                           >
                             <ChevronDown class="h-4 w-4" />
                           </Button>
@@ -345,15 +348,33 @@ export default function SmartFiltersPage() {
                             size="icon"
                             onClick={() => handleMoveUp(index())}
                             class="h-8 w-8"
+                            aria-label={t('common.moveUp')}
+                            title={t('common.moveUp')}
                           >
                             <ChevronUp class="h-4 w-4" />
                           </Button>
                         )}
-                        <Switch checked={filter.enabled} onCheckedChange={() => handleToggle(filter.id)} />
-                        <Button variant="ghost" size="icon" onClick={() => handleEdit(filter)}>
+                        <Switch
+                          checked={filter.enabled}
+                          onCheckedChange={() => handleToggle(filter.id)}
+                          aria-label={filter.name}
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleEdit(filter)}
+                          aria-label={t('common.edit')}
+                          title={t('common.edit')}
+                        >
                           <Pencil class="h-4 w-4" />
                         </Button>
-                        <Button variant="ghost" size="icon" onClick={() => handleDelete(filter.id)}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDelete(filter.id)}
+                          aria-label={t('common.delete')}
+                          title={t('common.delete')}
+                        >
                           <Trash2 class="h-4 w-4 text-destructive" />
                         </Button>
                       </div>
@@ -399,6 +420,8 @@ export default function SmartFiltersPage() {
                           size="icon"
                           onClick={() => handleMoveDown(index())}
                           class="h-8 w-8"
+                          aria-label={t('common.moveDown')}
+                          title={t('common.moveDown')}
                         >
                           <ChevronDown class="h-4 w-4" />
                         </Button>
@@ -409,15 +432,33 @@ export default function SmartFiltersPage() {
                           size="icon"
                           onClick={() => handleMoveUp(index())}
                           class="h-8 w-8"
+                          aria-label={t('common.moveUp')}
+                          title={t('common.moveUp')}
                         >
                           <ChevronUp class="h-4 w-4" />
                         </Button>
                       )}
-                      <Switch checked={filter.enabled} onCheckedChange={() => handleToggle(filter.id)} />
-                      <Button variant="ghost" size="icon" onClick={() => handleEdit(filter)}>
+                      <Switch
+                        checked={filter.enabled}
+                        onCheckedChange={() => handleToggle(filter.id)}
+                        aria-label={filter.name}
+                      />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleEdit(filter)}
+                        aria-label={t('common.edit')}
+                        title={t('common.edit')}
+                      >
                         <Pencil class="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" onClick={() => handleDelete(filter.id)}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDelete(filter.id)}
+                        aria-label={t('common.delete')}
+                        title={t('common.delete')}
+                      >
                         <Trash2 class="h-4 w-4 text-destructive" />
                       </Button>
                     </div>
@@ -434,16 +475,18 @@ export default function SmartFiltersPage() {
           <DialogBody class="space-y-4">
             <div class="grid grid-cols-2 gap-4">
               <div class="space-y-2">
-                <label class="text-sm font-medium">{t('settings.smartFilterName')} (中文)</label>
+                <label for={`${fieldId}-name-zh`} class="text-sm font-medium">{t('settings.smartFilterName')} (中文)</label>
                 <Input
+                  id={`${fieldId}-name-zh`}
                   value={formData().name || ''}
                   onChange={(e: any) => setFormData({ ...formData(), name: e.target.value })}
                   placeholder={t('settings.smartFilterNamePlaceholder')}
                 />
               </div>
               <div class="space-y-2">
-                <label class="text-sm font-medium">{t('settings.smartFilterName')} (English)</label>
+                <label for={`${fieldId}-name-en`} class="text-sm font-medium">{t('settings.smartFilterName')} (English)</label>
                 <Input
+                  id={`${fieldId}-name-en`}
                   value={formData().translations?.en?.text || ''}
                   onChange={(e: any) => setFormData({
                     ...formData(),
@@ -463,7 +506,7 @@ export default function SmartFiltersPage() {
                 value={formData().icon || 'Filter'}
                 onValueChange={(value: string) => setFormData({ ...formData(), icon: value })}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label={t('settings.smartFilterIcon')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -482,8 +525,9 @@ export default function SmartFiltersPage() {
             </div>
 
             <div class="space-y-2">
-              <label class="text-sm font-medium">{t('search.keyword')}</label>
+              <label for={`${fieldId}-query`} class="text-sm font-medium">{t('search.keyword')}</label>
               <Input
+                id={`${fieldId}-query`}
                 value={formData().query || ''}
                 onChange={(e: any) => setFormData({ ...formData(), query: e.target.value })}
                 placeholder={t('search.keywordPlaceholder')}
@@ -497,7 +541,7 @@ export default function SmartFiltersPage() {
                   value={formData().sort_by || '_default'}
                   onValueChange={(value: string) => setFormData({ ...formData(), sort_by: value })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t('search.sortBy')}>
                     <SelectValue placeholder={t('settings.smartFilterDefault')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -517,7 +561,7 @@ export default function SmartFiltersPage() {
                   value={formData().sort_order || 'desc'}
                   onValueChange={(value: string) => setFormData({ ...formData(), sort_order: value })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t('common.sort')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -530,8 +574,9 @@ export default function SmartFiltersPage() {
 
             <div class="grid grid-cols-2 gap-4">
               <div class="space-y-2">
-                <label class="text-sm font-medium">{t('settings.smartFilterDateFrom')}</label>
+                <label for={`${fieldId}-date-from`} class="text-sm font-medium">{t('settings.smartFilterDateFrom')}</label>
                 <Input
+                  id={`${fieldId}-date-from`}
                   value={formData().date_from || ''}
                   onChange={(e: any) => setFormData({ ...formData(), date_from: e.target.value })}
                   placeholder="-7 (7 days ago)"
@@ -539,8 +584,9 @@ export default function SmartFiltersPage() {
                 <p class="text-xs text-muted-foreground">{t('settings.smartFilterDateFromHint')}</p>
               </div>
               <div class="space-y-2">
-                <label class="text-sm font-medium">{t('settings.smartFilterDateTo')}</label>
+                <label for={`${fieldId}-date-to`} class="text-sm font-medium">{t('settings.smartFilterDateTo')}</label>
                 <Input
+                  id={`${fieldId}-date-to`}
                   value={formData().date_to || ''}
                   onChange={(e: any) => setFormData({ ...formData(), date_to: e.target.value })}
                   placeholder="0 (today)"
@@ -554,6 +600,7 @@ export default function SmartFiltersPage() {
                 <Switch
                   checked={formData().newonly || false}
                   onCheckedChange={(checked: boolean) => setFormData({ ...formData(), newonly: checked })}
+                  aria-label={t('search.newOnly')}
                 />
               </div>
               <div class="flex items-center justify-between">
@@ -561,6 +608,7 @@ export default function SmartFiltersPage() {
                 <Switch
                   checked={formData().untaggedonly || false}
                   onCheckedChange={(checked: boolean) => setFormData({ ...formData(), untaggedonly: checked })}
+                  aria-label={t('search.untaggedOnly')}
                 />
               </div>
             </div>

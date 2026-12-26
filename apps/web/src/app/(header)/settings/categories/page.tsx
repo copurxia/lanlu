@@ -458,6 +458,7 @@ export default function CategoriesSettingsPage() {
                           checked={category.enabled}
                           onCheckedChange={(checked: boolean) => handleToggleEnabled(category.catid, checked)}
                           disabled={loading()}
+                          aria-label={category.name}
                         />
                       </div>
                       <CardDescription class="line-clamp-2">
@@ -481,6 +482,8 @@ export default function CategoriesSettingsPage() {
                           size="sm"
                           onClick={() => handleEditCategory(category)}
                           disabled={loading()}
+                          aria-label={t('common.edit')}
+                          title={t('common.edit')}
                         >
                           <Edit2 class="w-4 h-4" />
                         </Button>
@@ -489,6 +492,8 @@ export default function CategoriesSettingsPage() {
                           size="sm"
                           onClick={() => handleDeleteCategory(category.catid)}
                           disabled={loading()}
+                          aria-label={t('common.delete')}
+                          title={t('common.delete')}
                         >
                           <Trash2 class="w-4 h-4" />
                         </Button>

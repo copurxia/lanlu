@@ -278,10 +278,10 @@ export default function TagsSettingsPage() {
 
   const handleDeleteTag = async (tagId: number) => {
     const confirmed = await confirm({
-      title: '确认删除标签',
+      title: t('settings.tagDeleteConfirmTitle'),
       description: t('settings.tagDeleteConfirm'),
-      confirmText: '删除',
-      cancelText: '取消',
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
       variant: 'destructive',
     });
 
@@ -403,10 +403,10 @@ export default function TagsSettingsPage() {
       if (!file) return;
 
       const confirmed = await confirm({
-        title: '确认导入标签',
+        title: t('settings.tagImportConfirmTitle'),
         description: t('settings.tagImportConfirm'),
-        confirmText: '导入',
-        cancelText: '取消',
+        confirmText: t('common.import'),
+        cancelText: t('common.cancel'),
       });
 
       if (!confirmed) {
