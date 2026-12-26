@@ -84,6 +84,7 @@ function LanguageActionRow({
       activeOpacity={0.78}
       accessibilityLabel={label}
       accessibilityRole="button"
+      accessibilityState={{selected: active}}
       onPress={onPress}
       style={styles.actionRow}>
       <View style={styles.iconWrap}>

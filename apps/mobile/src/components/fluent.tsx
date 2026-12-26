@@ -139,6 +139,7 @@ export function FluentTextField(props: TextInputProps & {label?: string}) {
       ) : null}
       <TextInput
         {...props}
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
         placeholderTextColor={colors.textMuted}
         style={[styles.input, props.style]}
       />
