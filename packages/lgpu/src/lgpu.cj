@@ -245,7 +245,7 @@ public class Surface <: Resource {
         checkRc(unsafe { lgpu_frame_begin(handle, r, g, b, a) }, "lgpu_frame_begin")
     }
 
-    /// 设置当前裁剪矩形（像素）；w/h <= 0 取消裁剪。
+    /// 设置当前裁剪矩形（像素）：w/h 为 0 取消裁剪；w/h 为负表示空裁剪（整帧不绘制）。
     public func setClip(x: Float32, y: Float32, w: Float32, h: Float32): Unit {
         checkRc(unsafe { lgpu_set_clip(handle, x, y, w, h) }, "lgpu_set_clip")
     }

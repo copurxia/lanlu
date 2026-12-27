@@ -822,11 +822,21 @@ fn acquire_frame(ctx: &mut SurfaceCtx, device: &wgpu::Device) -> Option<FrameTar
     None
 }
 
-/// 把 clip 矩形（像素，命中测试用 top-left 原点）转成 scissor（整数、裁到 surface 内）。
-fn apply_scissor(pass: &mut wgpu::RenderPass<'_>, clip: [f32; 4], width: u32, height: u32) {
-    if clip[2] <= 0.0 || clip[3] <= 0.0 {
-        pass.set_scissor_rect(0, 0, width, height);
-        return;
+/// 把 clip 矩形（像素，命中测试用 top-left 原点）换算成整数 scissor。
+///
+/// 约定区分三种情况：
+/// - 宽或高为负：显式空裁剪（嵌套裁剪栈求交为空），scissor 归零，不绘制任何像素；
+/// - 宽或高为 0：取消裁剪（哨兵 [0,0,0,0]），整帧可见；
+/// - 其他：裁到 surface 边界内。
+///
+/// 旧实现把 `w <= 0 || h <= 0` 一律当作取消裁剪，导致横向/纵向列表里滚出视口的
+/// 项（与父裁剪求交为空，宽或高为 0）反而拿到整屏 scissor，整张卡片画到侧栏/窗口外。
+fn scissor_rect(clip: [f32; 4], width: u32, height: u32) -> (u32, u32, u32, u32) {
+    if clip[2] < 0.0 || clip[3] < 0.0 {
+        return (0, 0, 0, 0);
+    }
+    if clip[2] == 0.0 || clip[3] == 0.0 {
+        return (0, 0, width, height);
     }
     let x0 = clip[0].max(0.0).floor() as u32;
     let y0 = clip[1].max(0.0).floor() as u32;
@@ -835,10 +845,15 @@ fn apply_scissor(pass: &mut wgpu::RenderPass<'_>, clip: [f32; 4], width: u32, he
     let w = x1.saturating_sub(x0);
     let h = y1.saturating_sub(y0);
     if w == 0 || h == 0 {
-        pass.set_scissor_rect(0, 0, 0, 0);
+        (0, 0, 0, 0)
     } else {
-        pass.set_scissor_rect(x0, y0, w, h);
+        (x0, y0, w, h)
     }
+}
+
+fn apply_scissor(pass: &mut wgpu::RenderPass<'_>, clip: [f32; 4], width: u32, height: u32) {
+    let (x, y, w, h) = scissor_rect(clip, width, height);
+    pass.set_scissor_rect(x, y, w, h);
 }
 
 fn write_c_str(out: *mut c_char, out_len: usize, text: &str) {
@@ -1511,7 +1526,7 @@ pub extern "C" fn lgpu_set_transform(surface: *mut c_void, sx: f32, sy: f32, ox:
     0
 }
 
-/// 设置当前裁剪矩形（像素）。w 或 h <= 0 表示不裁剪。
+/// 设置当前裁剪矩形（像素）。w/h 为 0 表示不裁剪；w/h 为负表示空裁剪（不绘制）。
 #[no_mangle]
 pub extern "C" fn lgpu_set_clip(surface: *mut c_void, x: f32, y: f32, w: f32, h: f32) -> i32 {
     if surface.is_null() {
@@ -3766,6 +3781,21 @@ mod tests {
         let k3 = (1u32, 80u32, fxhash64("书架".as_bytes()));
         assert_ne!(k1, k2);
         assert_ne!(k1, k3);
+    }
+
+    #[test]
+    fn scissor_rect_distinguishes_empty_clip_from_unclipped() {
+        // 未裁剪哨兵 [0,0,0,0] → 整屏
+        assert_eq!(scissor_rect([0.0, 0.0, 0.0, 0.0], 200, 100), (0, 0, 200, 100));
+        // 显式空裁剪（负宽高）→ 0x0，不能退化成整屏（滚出视口的卡片盖住侧栏的根因）
+        assert_eq!(scissor_rect([0.0, 0.0, -1.0, -1.0], 200, 100), (0, 0, 0, 0));
+        // 正常裁剪并钳到 surface 高度
+        assert_eq!(scissor_rect([20.0, 40.0, 60.0, 100.0], 200, 120), (20, 40, 60, 80));
+        // 完全在视口左/右侧之外 → 空，而不是整屏
+        assert_eq!(scissor_rect([-80.0, 10.0, 50.0, 30.0], 200, 100), (0, 0, 0, 0));
+        assert_eq!(scissor_rect([300.0, 10.0, 50.0, 30.0], 200, 100), (0, 0, 0, 0));
+        // 部分露出左边界保留可见部分
+        assert_eq!(scissor_rect([-20.0, 0.0, 50.0, 30.0], 200, 100), (0, 0, 30, 30));
     }
 
     #[test]

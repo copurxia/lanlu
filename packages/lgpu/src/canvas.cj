@@ -284,12 +284,14 @@ public class LgpuCanvas <: Canvas {
             surface.setClip(0.0, 0.0, 0.0, 0.0)
             return
         }
-        if (clipStack.isEmpty()) {
-            surface.setClip(0.0, 0.0, 0.0, 0.0)
-        } else {
-            let top = clipStack[clipStack.size - 1]
-            surface.setClip(top.x * scale, top.y * scale, top.w * scale, top.h * scale)
+        let top = clipStack[clipStack.size - 1]
+        if (top.w <= 0.0 || top.h <= 0.0) {
+            // 交集为空：显式空裁剪（负宽高）。不能传 0/0 —— 原生层把 0 宽高当作
+            // "取消裁剪"（整屏 scissor），会让滚出视口的列表项整张画到侧栏/窗口外。
+            surface.setClip(0.0, 0.0, -1.0, -1.0)
+            return
         }
+        surface.setClip(top.x * scale, top.y * scale, top.w * scale, top.h * scale)
     }
 
     // 纹理缓存：lgui.Texture.id → lgpu 纹理（像素经 texturePixelsSink 注册进来）。
