@@ -82,12 +82,13 @@ func appendPgArrayElem(out: ArrayList<UInt8>, e: PGValue): Unit {
 // 字符串元素：含分隔符(逗号/花括号/双引号/反斜杠/空白)或为空串/NULL 文本时加双引号包裹，
 // 内部双引号转 \"、反斜杠转 \\；否则原样追加。
 func appendQuotedPgArrayElem(out: ArrayList<UInt8>, s: String): Unit {
-    let bytes = s.toArray()
-    var needQuote = bytes.size == 0
-    for (b in bytes) {
-        if (b == 44u8 || b == 123u8 || b == 125u8 || b == 34u8 || b == 92u8 || b == 32u8 || b == 9u8) {
-            needQuote = true
-            break
+    var needQuote = s.size == 0
+    if (!needQuote) {
+        for (b in s) {
+            if (b == 44u8 || b == 123u8 || b == 125u8 || b == 34u8 || b == 92u8 || b == 32u8 || b == 9u8) {
+                needQuote = true
+                break
+            }
         }
     }
     if (!needQuote && (s == "NULL" || s == "null")) {
@@ -95,7 +96,7 @@ func appendQuotedPgArrayElem(out: ArrayList<UInt8>, s: String): Unit {
     }
     if (needQuote) {
         out.add(34u8) // '"'
-        for (b in bytes) {
+        for (b in s) {
             if (b == 34u8 || b == 92u8) {
                 out.add(92u8) // '\'
             }
@@ -103,7 +104,7 @@ func appendQuotedPgArrayElem(out: ArrayList<UInt8>, s: String): Unit {
         }
         out.add(34u8) // '"'
     } else {
-        for (b in bytes) {
+        for (b in s) {
             out.add(b)
         }
     }
@@ -112,12 +113,14 @@ func appendQuotedPgArrayElem(out: ArrayList<UInt8>, s: String): Unit {
 // 字节数组 -> 小写十六进制串(无分隔)。
 public func bytesToHex(b: Array<UInt8>): String {
     let digits = "0123456789abcdef".toArray()
-    let out = ArrayList<UInt8>()
+    let out = Array<UInt8>(b.size * 2, { _ => 0u8 })
+    var j = 0
     for (x in b) {
-        out.add(digits[Int64(x >> 4)])
-        out.add(digits[Int64(x & 15u8)])
+        out[j] = digits[Int64(x >> 4)]
+        out[j + 1] = digits[Int64(x & 15u8)]
+        j += 2
     }
-    String.fromUtf8(out.toArray())
+    String.fromUtf8(out)
 }
 
 // 字节转 UInt8。
@@ -132,21 +135,21 @@ public func byteToHex(b: UInt8): String {
 // ===== PG 数组文本解析(读侧)=====
 // 解析 {e1,e2,NULL,...} 为字符串列表(去引号、反转义)。调用方按列类型再做标量解析。
 public func parsePgArrayText(s: String): Array<String> {
-    let bytes = s.toArray()
-    let n = bytes.size
+    let n = s.size
     if (n < 2) {
         return Array<String>()
     }
-    if (bytes[0] != 123u8 || bytes[n - 1] != 125u8) {
+    if (s[0] != 123u8 || s[n - 1] != 125u8) {
         return Array<String>()
     }
-    let inner = bytes[1..n - 1]
+    // 直接在原串索引区间 [1, n-1) 上解析，避免先拷贝出 inner 数组。
+    let innerLen = n - 2
     let tokens = ArrayList<String>()
     var cur = ArrayList<UInt8>()
     var inQ = false
     var i = 0
-    while (i < inner.size) {
-        let b = inner[i]
+    while (i < innerLen) {
+        let b = s[i + 1]
         if (b == 34u8 && !inQ) {
             inQ = true
             i += 1
@@ -154,7 +157,7 @@ public func parsePgArrayText(s: String): Array<String> {
         }
         if (b == 34u8 && inQ) {
             // 检查转义双引号 \"(在数组内双引号以 \" 表示)
-            if (i + 1 < inner.size && inner[i + 1] == 34u8) {
+            if (i + 1 < innerLen && s[i + 2] == 34u8) {
                 cur.add(34u8)
                 i += 2
                 continue
@@ -163,9 +166,9 @@ public func parsePgArrayText(s: String): Array<String> {
             i += 1
             continue
         }
-        if (b == 92u8 && inQ && i + 1 < inner.size) {
+        if (b == 92u8 && inQ && i + 1 < innerLen) {
             // 反斜杠转义：\" -> "，\\ -> \
-            cur.add(inner[i + 1])
+            cur.add(s[i + 2])
             i += 2
             continue
         }
@@ -188,20 +191,21 @@ public func parsePgArrayText(s: String): Array<String> {
  * 非 \x 前缀(传统转义格式)按尽力解析；此实现仅处理 hex 格式(PG 9.0+ 默认)。
  */
 public func parseByteaHex(s: String): Array<UInt8> {
-    let bytes = s.toArray()
-    if (bytes.size >= 2 && bytes[0] == 92u8 && bytes[1] == 120u8) {
-        // \x 前缀
-        let hex = bytes[2..bytes.size]
-        let out = ArrayList<UInt8>()
+    if (s.size >= 2 && s[0] == 92u8 && s[1] == 120u8) {
+        // \x 前缀：按 hex 长度预分配，直接按字节索引，避免额外拷贝
+        let n = (s.size - 2) / 2
+        let out = Array<UInt8>(n, { _ => 0u8 })
         var i = 0
-        while (i + 1 < hex.size) {
-            out.add(hexVal(hex[i]) * 16u8 + hexVal(hex[i + 1]))
-            i += 2
+        while (i < n) {
+            let hi = hexVal(s[2 + i * 2])
+            let lo = hexVal(s[2 + i * 2 + 1])
+            out[i] = hi * 16u8 + lo
+            i += 1
         }
-        return out.toArray()
+        return out
     }
     // 非 hex 格式：返回原始字节(降级)
-    return bytes
+    return s.toArray()
 }
 
 func hexVal(c: UInt8): UInt8 {

@@ -1,7 +1,10 @@
 package qwest
 
+import std.deriving.*
+
 // HTTP 方法。enum 而非字符串：send 路径按模式匹配决定是否携带 body/Content-Length。
-public enum Method <: ToString & Equatable<Method> {
+@Derive[Equatable]
+public enum Method <: ToString {
     | GET
     | POST
     | PUT
@@ -10,6 +13,7 @@ public enum Method <: ToString & Equatable<Method> {
     | PATCH
     | OPTIONS
 
+    // 自定义 HTTP 方法名；Equatable 由 @Derive 生成。
     public func toString(): String {
         match (this) {
             case GET => "GET"
@@ -20,14 +24,6 @@ public enum Method <: ToString & Equatable<Method> {
             case PATCH => "PATCH"
             case OPTIONS => "OPTIONS"
         }
-    }
-
-    public operator func ==(that: Method): Bool {
-        this.toString() == that.toString()
-    }
-
-    public operator func !=(that: Method): Bool {
-        !(this == that)
     }
 
     // POST/PUT/PATCH 语义上带请求体：即使 body 为空也发 Content-Length: 0，

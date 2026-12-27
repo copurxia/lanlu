@@ -1,5 +1,7 @@
 package cui.core
 
+import lbase.*
+
 @Test
 public class ThemeStateTest {
     @TestCase

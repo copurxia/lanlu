@@ -207,16 +207,15 @@ public class PgRowData {
         let i = idxChecked(col)
         if (nulls[i]) { return Array<String>() }
         let toks = parsePgArrayText(values[i])
-        let out = ArrayList<String>()
-        for (t in toks) {
+        // 原地归一化 NULL/空 token，避免再建一个 ArrayList 和数组拷贝
+        for (j in 0..toks.size) {
+            let t = toks[j]
             let trimmed = t.trimAscii()
             if (trimmed == "NULL" || trimmed.isEmpty()) {
-                out.add("")
-            } else {
-                out.add(t)
+                toks[j] = ""
             }
         }
-        out.toArray()
+        toks
     }
 
     public func getTextArray(col: String): Array<String> { getTextArray(idx(col)) }
@@ -283,21 +282,15 @@ func normalizeTextValue(oid: Int32, raw: String): String {
     if (oid != OID_TIMESTAMP && oid != OID_TIMESTAMPTZ) {
         return raw
     }
-    // 若已经是 `T` 分隔（部分 DateStyle 可能如此），原样返回。
-    let bytes = raw.toArray()
-    let spaceByte: UInt8 = 32   // ' '
-    let tByte: UInt8 = 84        // 'T'
-    for (i in 0..bytes.size) {
-        let c = bytes[i]
-        if (c == tByte) {
-            break
-        }
-        if (c == spaceByte) {
-            // 将首个空格替换为 T
-            var out = Array<UInt8>(bytes.size, { j => bytes[j] })
-            out[i] = tByte
-            return String.fromUtf8(out)
-        }
+    // 多数 timestamp 已是 T 分隔：先用不拷贝的 indexOf 判定，避免每格 toArray 拷贝。
+    match (raw.indexOf(" ")) {
+        case None => raw
+        case Some(spacePos) =>
+            // 首个空格前已有 T（部分 DateStyle）时原样返回。
+            match (raw.indexOf("T")) {
+                case Some(tPos) where tPos < spacePos => raw
+                case _ =>
+                    raw[0..spacePos] + "T" + raw[spacePos + 1..raw.size]
+            }
     }
-    raw
 }

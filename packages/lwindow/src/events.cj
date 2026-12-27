@@ -4,10 +4,12 @@ package lwindow
 //
 // 事件来源：ArkTS 的 XComponent 输入 → 原生环形缓冲 → 本包 poll（见 lanlu_poll_input）。
 
+import std.deriving.*
 import std.convert.*
 import std.collection.ArrayList
 
-public enum LWindowEventType <: Equatable<LWindowEventType> {
+@Derive[Equatable]
+public enum LWindowEventType {
     | PointerDown
     | PointerMove
     | PointerUp
@@ -18,7 +20,7 @@ public enum LWindowEventType <: Equatable<LWindowEventType> {
     | DeleteSurrounding // 输入法要求删字（key=前删字符数，x=后删字符数）
     | Unknown
 
-    // 无载荷枚举也需显式实现 Equatable，@Expect 等宏断言才能比较（参照 qwest.Method）
+    // 自定义诊断短名；Equatable 由 @Derive 生成，@Expect 等宏断言可直接比较。
     public func toString(): String {
         match (this) {
             case PointerDown => "pointer_down"
@@ -31,14 +33,6 @@ public enum LWindowEventType <: Equatable<LWindowEventType> {
             case DeleteSurrounding => "delete_surrounding"
             case Unknown => "unknown"
         }
-    }
-
-    public operator func ==(that: LWindowEventType): Bool {
-        this.toString() == that.toString()
-    }
-
-    public operator func !=(that: LWindowEventType): Bool {
-        !(this == that)
     }
 }
 

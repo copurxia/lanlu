@@ -2,6 +2,7 @@ package lcodec
 
 import std.fs.{File, OpenMode, Path}
 import std.fs.exists
+import std.deriving.*
 
 /*
  * 魔数嗅探（诊断口，跨平台纯仓颉）。
@@ -17,10 +18,11 @@ import std.fs.exists
  *                                桌面 libvips 视编译选项（libheif/libavif 载荷）
  *   未知/过短/不可读            → Unknown，随异常抛出便于定位坏缓存
  */
-public enum SniffedImageFormat <: Equatable<SniffedImageFormat> {
+@Derive[Equatable]
+public enum SniffedImageFormat {
     | Png | Jpeg | Webp | Gif | Bmp | Psd | Tga | Pnm | Avif | Heic | Heif | Unknown
 
-    // 诊断短名（异常信息/自检日志用）；也作为 == 的比较键。
+    // 诊断短名（异常信息/自检日志用）；Equatable 由 @Derive 生成。
     public func toString(): String {
         match (this) {
             case Png => "png"
@@ -38,14 +40,7 @@ public enum SniffedImageFormat <: Equatable<SniffedImageFormat> {
         }
     }
 
-    // 无载荷枚举也需显式实现 Equatable（参照 lwindow.LWindowEventType / qwest.Method）。
-    public operator func ==(that: SniffedImageFormat): Bool {
-        this.toString() == that.toString()
-    }
-
-    public operator func !=(that: SniffedImageFormat): Bool {
-        !(this == that)
-    }
+    // Equatable 由 @Derive 生成。
 }
 
 // 读文件头 n 字节；失败（不存在/不可读/过短）返回空数组。

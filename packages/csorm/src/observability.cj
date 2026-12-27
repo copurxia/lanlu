@@ -45,16 +45,27 @@ public type MetricCallback = (MetricInfo) -> Unit
 public class DatabaseMetric {
     static var callback: ?MetricCallback = None
     static let mu = Mutex()
+    // 无锁快速路径：未注册回调时每次 query 都不必获取全局互斥锁。
+    static let enabled = AtomicBool(false)
 
     /** 设置全局 metric 回调(所有 Database 实例共享)。 */
     public static func setMetricCallback(cb: MetricCallback): Unit {
-        synchronized(mu) { callback = Some(cb) }
+        synchronized(mu) {
+            callback = Some(cb)
+            enabled.store(true)
+        }
     }
 
     /** 清除回调。 */
     public static func clearMetricCallback(): Unit {
-        synchronized(mu) { callback = None }
+        synchronized(mu) {
+            callback = None
+            enabled.store(false)
+        }
     }
+
+    /** 是否已注册 metric 回调(内部快速判定)。 */
+    static func isEnabled(): Bool { enabled.load() }
 
     /** 取当前回调(内部用)。 */
     static func getCallback(): ?MetricCallback {
@@ -63,6 +74,7 @@ public class DatabaseMetric {
 
     /** 记录一次度量(若回调存在)。 */
     public static func record(sql: String, params: Array<Value>, elapsed: Duration, failed: Bool, context: String): Unit {
+        if (!enabled.load()) { return }
         match (getCallback()) {
             case Some(cb) => cb(MetricInfo(sql, params, elapsed, failed, context))
             case None => ()
@@ -273,6 +285,7 @@ public class MockDatabase <: DriverConn {
     let execResponses = ArrayList<(String, Int64)>()
     // 记录所有调用(供测试断言)
     let callLog = ArrayList<String>()
+    let cancelCount = AtomicInt64(0)
     let mockDialect: Dialect
 
     public init() {
@@ -354,7 +367,10 @@ public class MockDatabase <: DriverConn {
     public func rollback(name: String): Unit { logCall("ROLLBACK TO " + name) }
     public func release(name: String): Unit { logCall("RELEASE " + name) }
 
-    public func cancel(): Bool { false }
+    public func cancel(): Bool {
+        let _ = cancelCount.fetchAdd(1)
+        false
+    }
     public func close(): Unit { callLog.clear() }
     public func poolSize(): Int64 { 1 }
 
@@ -368,11 +384,17 @@ public class MockDatabase <: DriverConn {
         Int64(callLog.size)
     }
 
+    /** 看门狗取消调用次数（超时测试断言用）。 */
+    public func cancelCalls(): Int64 {
+        cancelCount.load()
+    }
+
     /** 清空预设与调用记录。 */
     public func reset(): Unit {
         queryResponses.clear()
         execResponses.clear()
         callLog.clear()
+        cancelCount.store(0)
     }
 }
 
@@ -399,12 +421,14 @@ public struct ConnectOptions {
     public func toConnectionString(): String {
         let sb = StringBuilder()
         sb.append(connString)
+        var hasQuery = connString.contains("?")
         // 如果原串无 pool.max，追加
         if (!connString.contains("pool.max=")) {
-            let sep = if (connString.contains("?")) { "&" } else { "?" }
+            let sep = if (hasQuery) { "&" } else { "?" }
             sb.append(sep)
             sb.append("pool.max=")
             sb.append(poolSize.toString())
+            hasQuery = true
             if (minPoolSize > 0) {
                 sb.append("&pool.min=")
                 sb.append(minPoolSize.toString())
@@ -416,7 +440,7 @@ public struct ConnectOptions {
         }
         // statement_timeout / connect_timeout 作为 libpq session 参数
         if (statementTimeoutMs > 0 || connectTimeoutMs > 0 || sslMode != "") {
-            var sep = if (connString.contains("?") || sb.toString().contains("?")) { "&" } else { "?" }
+            var sep = if (hasQuery) { "&" } else { "?" }
             if (statementTimeoutMs > 0) {
                 sb.append(sep)
                 sb.append("options=")
@@ -445,45 +469,24 @@ public struct ConnectOptions {
         // 简化：仅识别 pool.max
         let s = connString
         let needle = "pool.max="
-        if (s.contains(needle)) {
-            // 提取数字
-            match (indexOfStr(s, needle)) {
-                case Some(i) =>
-                    let rest = s[i + needle.size..s.size]
-                    var num = ""
-                    for (c in rest.toArray()) {
-                        if (c >= 48u8 && c <= 57u8) {
-                            num += String.fromUtf8(Array<UInt8>(1, { _ => c }))
-                        } else {
-                            break
-                        }
+        match (s.indexOf(needle)) {
+            case Some(i) =>
+                let bytes = s.toArray()
+                let numStart = i + needle.size
+                var numEnd = numStart
+                while (numEnd < bytes.size && bytes[numEnd] >= 48u8 && bytes[numEnd] <= 57u8) {
+                    numEnd += 1
+                }
+                if (numEnd > numStart) {
+                    let parsed = parseInt64Safe(s[numStart..numEnd])
+                    if (parsed > 0) {
+                        opts.poolSize = parsed
                     }
-                    if (!num.isEmpty()) {
-                        let parsed = parseInt64Safe(num)
-                        if (parsed > 0) {
-                            opts.poolSize = parsed
-                        }
-                    }
-                case None => ()
-            }
+                }
+            case None => ()
         }
         opts
     }
-}
-
-/** 在 hay 中查找 needle 的起始索引。 */
-func indexOfStr(hay: String, needle: String): ?Int64 {
-    let h = hay.toArray()
-    let nd = needle.toArray()
-    if (nd.size == 0 || h.size < nd.size) { return None }
-    for (i in 0..h.size - nd.size + 1) {
-        var matched = true
-        for (j in 0..nd.size) {
-            if (h[i + j] != nd[j]) { matched = false; break }
-        }
-        if (matched) { return Some(Int64(i)) }
-    }
-    None
 }
 
 /** 安全解析 Int64(失败返回 0)。 */

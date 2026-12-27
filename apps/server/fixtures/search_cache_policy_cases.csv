@@ -1,0 +1,6 @@
+sortby,aggregateBy,expectedCacheable
+title,,true
+created_at,,true
+RANDOM(),,false
+RANDOM(),category,false
+title,category,false

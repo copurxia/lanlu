@@ -322,27 +322,28 @@ public func renderExpr(e: Expr, params: ArrayList<Value>, ph: Placeholder): Stri
 /** 把 Expr SQL 中的 $n 按出现顺序替换为 ph 的全局 $m，参数压入 params。 */
 func rewriteExprPlaceholders(sql: String, localParams: ArrayList<Value>,
     params: ArrayList<Value>, ph: Placeholder): String {
-    let bytes = sql.toArray()
+    // 热路径：纯列引用/函数表达式（如 UPPER("name")）不含占位符，直接复用原串。
+    if (!sql.contains("$")) { return sql }
+    let n = sql.size
     let out = ArrayList<UInt8>()
     var i = 0
-    while (i < bytes.size) {
-        let b = bytes[i]
-        if (b == 36u8 && i + 1 < bytes.size) { // '$'
-            // 读后面的数字
+    while (i < n) {
+        let b = sql[i]
+        if (b == 36u8 && i + 1 < n) { // '$'
+            // 读后面的数字（逐位累加，避免子串分配 + Int64.parse 异常路径）
             var j = i + 1
             let numStart = j
-            while (j < bytes.size && bytes[j] >= 48u8 && bytes[j] <= 57u8) {
+            var localIdx: Int64 = 0
+            while (j < n && sql[j] >= 48u8 && sql[j] <= 57u8) {
+                localIdx = localIdx * 10 + Int64(sql[j] - 48u8)
                 j += 1
             }
             if (j > numStart) {
-                let numStr = String.fromUtf8(bytes[numStart..j])
-                var localIdx: Int64 = 0
-                try { localIdx = Int64.parse(numStr) } catch (_: Exception) { localIdx = 0 }
                 // 压入对应参数(从 localParams 取第 localIdx-1 个)
-                if (localIdx - 1 >= 0 && localIdx - 1 < localParams.size) {
-                    params.add(localParams[localIdx - 1])
-                    let phStr = ph.next().toArray()
-                    for (c in phStr) { out.add(c) }
+                let paramIdx = localIdx - 1
+                if (paramIdx >= 0 && paramIdx < localParams.size) {
+                    params.add(localParams[paramIdx])
+                    for (c in ph.next()) { out.add(c) }
                 }
                 i = j
                 continue

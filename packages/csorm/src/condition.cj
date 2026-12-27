@@ -94,14 +94,28 @@ public func renderCond(cond: Cond, params: ArrayList<Value>, ph: Placeholder, di
     match (cond) {
         case And(conds) =>
             if (conds.size == 0) { return "1=1" }
-            let parts = ArrayList<String>()
-            for (c in conds) { parts.add(renderCond(c, params, ph, dialect)) }
-            "(" + joinAnd(parts.toArray()) + ")"
+            let sb = StringBuilder()
+            sb.append("(")
+            var first = true
+            for (c in conds) {
+                if (!first) { sb.append(" AND ") }
+                sb.append(renderCond(c, params, ph, dialect))
+                first = false
+            }
+            sb.append(")")
+            sb.toString()
         case Or(conds) =>
             if (conds.size == 0) { return "1=1" }
-            let parts = ArrayList<String>()
-            for (c in conds) { parts.add(renderCond(c, params, ph, dialect)) }
-            "(" + joinOr(parts.toArray()) + ")"
+            let sb = StringBuilder()
+            sb.append("(")
+            var first = true
+            for (c in conds) {
+                if (!first) { sb.append(" OR ") }
+                sb.append(renderCond(c, params, ph, dialect))
+                first = false
+            }
+            sb.append(")")
+            sb.toString()
         case Cmp(col, op, v) =>
             if (match (v) { case VNull => true; case _ => false }) {
                 // NULL 比较：= NULL → IS NULL，<> NULL → IS NOT NULL
@@ -118,20 +132,32 @@ public func renderCond(cond: Cond, params: ArrayList<Value>, ph: Placeholder, di
         case IsNotNull(col) => dialect.quoteIdent(col) + " IS NOT NULL"
         case InVals(col, vals) =>
             if (vals.size == 0) { return "1=0" } // IN () 非法，回落恒假
-            let phs = ArrayList<String>()
+            let sb = StringBuilder()
+            sb.append(dialect.quoteIdent(col))
+            sb.append(" IN (")
+            var first = true
             for (v in vals) {
                 params.add(v)
-                phs.add(ph.next())
+                if (!first) { sb.append(", ") }
+                first = false
+                sb.append(ph.next())
             }
-            dialect.quoteIdent(col) + " IN (" + joinComma(phs.toArray()) + ")"
+            sb.append(")")
+            sb.toString()
         case NotInVals(col, vals) =>
             if (vals.size == 0) { return "1=1" }
-            let phs = ArrayList<String>()
+            let sb = StringBuilder()
+            sb.append(dialect.quoteIdent(col))
+            sb.append(" NOT IN (")
+            var first = true
             for (v in vals) {
                 params.add(v)
-                phs.add(ph.next())
+                if (!first) { sb.append(", ") }
+                first = false
+                sb.append(ph.next())
             }
-            dialect.quoteIdent(col) + " NOT IN (" + joinComma(phs.toArray()) + ")"
+            sb.append(")")
+            sb.toString()
         case Like(col, pattern) =>
             params.add(Value.VText(pattern))
             dialect.quoteIdent(col) + " LIKE " + ph.next()
@@ -164,12 +190,13 @@ public func renderCond(cond: Cond, params: ArrayList<Value>, ph: Placeholder): S
 
 /** 把 SQL 片段中的 ? 占位符按出现顺序替换为 $n(由 ph 续编号)。双引号内的 ? 不替换。 */
 public func rewriteQPlaceholders(sql: String, ph: Placeholder): String {
-    let bytes = sql.toArray()
+    if (!sql.contains("?")) { return sql }
+    let n = sql.size
     let out = ArrayList<UInt8>()
     var inQ = false
     var i = 0
-    while (i < bytes.size) {
-        let b = bytes[i]
+    while (i < n) {
+        let b = sql[i]
         if (b == 34u8) { // '"'
             inQ = !inQ
             out.add(b)
@@ -177,8 +204,7 @@ public func rewriteQPlaceholders(sql: String, ph: Placeholder): String {
             continue
         }
         if (b == 63u8 && !inQ) { // '?'
-            let phStr = ph.next().toArray()
-            for (c in phStr) { out.add(c) }
+            for (c in ph.next()) { out.add(c) }
             i += 1
             continue
         }
@@ -186,26 +212,4 @@ public func rewriteQPlaceholders(sql: String, ph: Placeholder): String {
         i += 1
     }
     String.fromUtf8(out.toArray())
-}
-
-func joinAnd(parts: Array<String>): String {
-    let sb = StringBuilder()
-    var first = true
-    for (p in parts) {
-        if (!first) { sb.append(" AND ") }
-        sb.append(p)
-        first = false
-    }
-    sb.toString()
-}
-
-func joinOr(parts: Array<String>): String {
-    let sb = StringBuilder()
-    var first = true
-    for (p in parts) {
-        if (!first) { sb.append(" OR ") }
-        sb.append(p)
-        first = false
-    }
-    sb.toString()
 }

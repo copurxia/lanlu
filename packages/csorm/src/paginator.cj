@@ -69,8 +69,12 @@ public class Paginator<T> {
         n / pageSize + (if (n % pageSize > 0) { 1 } else { 0 })
     }
 
-    /** 同时取总数与页数。 */
-    public func numItemsAndPages(): (Int64, Int64) { (numItems(), numPages()) }
+    /** 同时取总数与页数(只发一次 COUNT 查询)。 */
+    public func numItemsAndPages(): (Int64, Int64) {
+        let n = numItems()
+        if (n == 0) { return (0, 0) }
+        (n, n / pageSize + (if (n % pageSize > 0) { 1 } else { 0 }))
+    }
 }
 
 /**

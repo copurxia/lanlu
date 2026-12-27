@@ -15,6 +15,7 @@ package csorm
  */
 import std.collection.*
 import std.convert.*
+import std.sort.*
 import std.time.*
 
 /**
@@ -157,7 +158,7 @@ public class Migrator {
     func sortedMigrations(migrations: Array<CsormMigration>): Array<CsormMigration> {
         let arr = ArrayList<CsormMigration>()
         for (m in migrations) { arr.add(m) }
-        arr.sortBy(comparator: { a, b =>
+        sort(arr, by: { a, b =>
             if (a.version() < b.version()) { Ordering.LT }
             else if (a.version() > b.version()) { Ordering.GT }
             else { Ordering.EQ }

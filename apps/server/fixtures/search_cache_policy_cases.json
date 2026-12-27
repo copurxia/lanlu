@@ -1,0 +1,32 @@
+[
+  {
+    "sortby": "title",
+    "aggregateBy": "",
+    "expectedCacheable": true
+  },
+  {
+    "sortby": "created_at",
+    "aggregateBy": "",
+    "expectedCacheable": true
+  },
+  {
+    "sortby": "RANDOM()",
+    "aggregateBy": "",
+    "expectedCacheable": false
+  },
+  {
+    "sortby": " RANDOM() ",
+    "aggregateBy": "",
+    "expectedCacheable": false
+  },
+  {
+    "sortby": "title",
+    "aggregateBy": "category",
+    "expectedCacheable": false
+  },
+  {
+    "sortby": "RANDOM()",
+    "aggregateBy": "category",
+    "expectedCacheable": false
+  }
+]

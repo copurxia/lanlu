@@ -305,24 +305,26 @@ public class Database {
     }
 
     /**
-     * 超时执行：spawn 看门狗线程，ms 到期且未完成时调 cancel() 取消当前查询。
-     * ms <= 0 时不启用看门狗。完成时置 completed 标志让看门狗静默退出。
+     * 超时执行：使用 std.sync.Timer 注册一次性看门狗，ms 到期且未完成时调 cancel() 取消当前查询。
+     * ms <= 0 时不启用看门狗。完成时置 completed 标志并取消 Timer，避免看门狗继续占用调度资源。
      */
     public func withTimeout<T>(ms: Int64, body: () -> T): T {
         if (ms <= 0) { return body() }
         let completed = AtomicBool(false)
-        let watchdog = spawn {
-            sleep(Duration.millisecond * ms)
+        let watchdog = Timer.once(Duration.millisecond * ms, {
+            =>
             if (!completed.load()) {
                 try { let _ = cancel() } catch (_: Exception) {}
             }
-        }
+        })
         try {
             let r = body()
             completed.store(true)
+            watchdog.cancel()
             return r
         } catch (e: Exception) {
             completed.store(true)
+            watchdog.cancel()
             throw e
         }
     }
