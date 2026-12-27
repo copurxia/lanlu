@@ -32,7 +32,8 @@ check ohos-stubs/libfreetype.so.6   "见 docs/ohos-port.md（freetype/fontconfig
 check ohos-stubs/libfontconfig.so.1 "见 docs/ohos-port.md" "fontconfig"
 check ohos-stubs/libharfbuzz.so.0   "见 docs/ohos-port.md" "harfbuzz"
 check ohos-stubs/libfribidi.so.0    "见 docs/ohos-port.md" "fribidi"
-check ohos-stubs/librocksdb.so      "见 docs/ohos-port.md（rocksdb 交叉编译）" "rocksdb"
+check ohos-stubs/librocksdb.so        "bash packages/lplatform-ohos/deps/rocksdb/build-ohos.sh" "RocksDB 8.9.1（真实交叉编译）"
+check ohos-stubs/liblanlu_rocksdb_bridge.so "bash packages/lplatform-ohos/deps/rocksdb/build-ohos.sh" "RocksDB 版本桥（lanlu_rocksdb_bridge）"
 # vips shim 已下线：lcodec 在 OHOS 直连系统 ImageSource；AVIF 系统不支持的分支走随包的
 # libavif + dav1d（构建见 packages/lplatform-ohos/deps/avif/build-ohos.sh）。
 check ohos-stubs/libavif.so.16.1.1   "bash packages/lplatform-ohos/deps/avif/build-ohos.sh" "libavif（AVIF 回退）"

@@ -16,7 +16,7 @@ shell/native/        C/C++ 壳，被 lpack-ohos 生成的 CMake 工程编译成 
 shell/arkts/         ArkTS 薄壳模板，构建时覆盖到生成的工程里
   entryability/EntryAbility.ets
   pages/Index.ets
-deps/                鸿蒙原生依赖 shim 与交叉编译脚本（M0-3 从 packages/*/native-ohos 迁入）
+deps/                鸿蒙原生依赖交叉编译脚本与桥接（M0-3 从 packages/*/native-ohos 迁入；RocksDB 等第三方库为真实交叉编译，无模拟层）
 selftest/            真机自检（M5 从 packages/portcheck 的 ohos_selftest* 迁入）
 ```
 

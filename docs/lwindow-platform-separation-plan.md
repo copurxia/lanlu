@@ -1125,7 +1125,7 @@ vendored 源码的维护方式：`lgpu` 的 wgpu-hal 已经是从 horizon 同步
 | 渲染快照 | `snapshot_harness.cj` 的 `--seed-*` 离线种子 + `--snapshot out.bmp`；CI 在 Xvfb + SDL software 下只检查文件非空 | 不比对像素，只能发现“崩了”；依赖 SDL，M6 后失效 |
 | 性能打点 | `SubtitlePerf` 25 个指标（`boot_to_loop_ms`、`first_rows_ms`、`reader_turn_ms`、`peak_rss_bytes`…），`LANLU_PERF=1` 输出 | 指标有了，但没有基线和阈值，CI 不跑 |
 | 鸿蒙验证 | `verify-cn.sh`（构建→装机→看进程/mock 请求/截图像素差）、`verify-window.sh`、`ohos-manual-test.md` 人工清单、`mock-backend.py` | 写死设备地址与路径；判据是“像素有变化”；输入只能物理操作（`uitest` 注入进不了窗口过滤器） |
-| 原生库 | vips/rocksdb/fontkit 的 `run-host-test.sh`（含 ASAN） | 好用，保留并纳入 CI |
+| 原生库 | fontkit 的 `run-host-test.sh`（含 ASAN）；RocksDB 使用真实交叉编译库，不再保留自写模拟层测试 | 好用，保留并纳入 CI |
 | lgpu | Rust 侧 0 个 `#[test]`；真机 `lgpu_selftest`（离屏读回 + bbox） | 只能真机验证 |
 | 调试手段 | 文件探针 + `hilog`（会丢行）+ 截图颜色直方图 | 每次加探针都要改代码、重新装机；探针格式各写各的 |
 

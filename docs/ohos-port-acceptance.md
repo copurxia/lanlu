@@ -35,7 +35,8 @@ HAP：`entry-default-signed.hap` ≈ **92.4 MB**（原 124.4 MB，经依赖库 S
 | 分层守卫 `tools/check-layering.sh` | 业务/UI/SDL 绑定层禁止平台专有标识 | PASS |
 | 依赖闭包 `check-soname-closure.sh` | 83 个 NEEDED 全部可由 HAP 或 NDK sysroot 解析；全部 AArch64 | PASS |
 | 符号一致性 `check-symbol-consistency.sh` | `cj_app_main`/`InitCJRuntime`/SDL 两个补丁钩子等均由随包库导出 | PASS |
-| ASAN 主机测试 | vips shim（旧版 heap-use-after-free / 新版 clean）、rocksdb 桥（CF/批/迭代/持久） | PASS |
+| ASAN 主机测试 | vips shim（旧版 heap-use-after-free / 新版 clean） | PASS |
+| RocksDB | 真实 RocksDB 8.9.1 交叉编译为 AArch64 `librocksdb.so.8`（已删除自写 C-API 模拟层） | PASS |
 | 构建 | `cjpm` 交叉编译 + ArkTS 编译 + hvigor 打包 + 签名（复用材料） | PASS |
 
 ## 三、本轮修复的关键缺陷（真机暴露）

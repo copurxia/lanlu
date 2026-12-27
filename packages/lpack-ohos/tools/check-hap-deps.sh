@@ -12,7 +12,7 @@ SYSLIBS="$SYSROOT/usr/lib/aarch64-linux-ohos"
 HAP="${1:-$(find_hap || echo "$HAP_OUT/entry-default-signed.hap")}"
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+trap 'cd / && rm -rf "$WORK"' EXIT
 unzip -o -q "$HAP" 'libs/arm64-v8a/*' -d "$WORK"
 LIBS="$WORK/libs/arm64-v8a"
 cd "$LIBS" || exit 1
