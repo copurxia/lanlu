@@ -169,6 +169,20 @@ class CnbCangjieToolchainTests(unittest.TestCase):
         self.assertNotIn("source ./cangjie/envsetup.sh", self.text)
         self.assertNotIn("$PWD/stdx/linux_x86_64_cjnative/static/stdx", self.text)
 
+    def test_build_uses_13_nightly_after_12_lock_guard(self):
+        self.assertIn(
+            "CNB_CANGJIE_TOOLCHAIN: nightly-1.3.0-alpha.", self.text
+        )
+        self.assertIn('cjv install -c stdx "$CNB_CANGJIE_TOOLCHAIN"', self.text)
+        self.assertIn(
+            'eval "$(cjv envsetup +$CNB_CANGJIE_TOOLCHAIN)"', self.text
+        )
+        self.assertLess(
+            self.text.index("git diff --exit-code -- cjpm.lock"),
+            self.text.index('eval "$(cjv envsetup +$CNB_CANGJIE_TOOLCHAIN)"'),
+            "必须先用 1.2 完成 update/lock 守卫，再切 1.3 编译",
+        )
+
 
 class WorkflowDomesticTests(unittest.TestCase):
     def test_npmmirror_used_for_node_and_pnpm(self):
