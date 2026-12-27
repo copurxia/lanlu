@@ -3,10 +3,6 @@ $:
   push:
     - &build_pipeline
       name: build
-      # Import shared environment variables (e.g. CANGJIE_URL, STDX_URL).
-      # CNB will fetch it with built-in credentials (CNB_TOKEN) during pipeline execution.
-      imports:
-        - https://cnb.cool/copurx/cangjie/-/blob/main/envs.yml
       runner:
         tags: cnb:arch:amd64
       docker:
@@ -23,6 +19,8 @@ $:
           # cjpm / general caches
           - main:/root/.cache:copy-on-write
           - main:/root/.cjpm:copy-on-write
+          # cjv toolchain / SDK cache (version pinned by cangjie-sdk.toml)
+          - main:/root/.cjv:copy-on-write
           # cache large downloaded SDK archives across builds
           - main:./build-script-cache:copy-on-write
       services:
@@ -45,26 +43,12 @@ $:
               clang --version | head -n 1
             '
 
-        - name: Download Cangjie SDK + stdx
+        - name: Install Cangjie SDK + stdx (cjv)
           script: |
             bash -lc '
               set -eux
-              : "${CANGJIE_URL:?Missing env CANGJIE_URL (configure in CNB project variables)}"
-              : "${STDX_URL:?Missing env STDX_URL (configure in CNB project variables)}"
-
-              mkdir -p build-script-cache
-
-              # Cangjie SDK
-              if [ ! -d "./cangjie" ]; then
-                wget -O build-script-cache/cangjie.tar.gz "$CANGJIE_URL"
-                tar --no-same-owner --no-same-permissions --touch -xzf build-script-cache/cangjie.tar.gz
-              fi
-
-              # stdx
-              if [ ! -d "./stdx" ]; then
-                wget -O build-script-cache/stdx.zip "$STDX_URL"
-                unzip -q build-script-cache/stdx.zip -d stdx
-              fi
+              # Version is pinned in cangjie-sdk.toml, no external variable import.
+              bash scripts/setup-cangjie-toolchain.sh
             '
 
         - name: Sync WasmEdge source (public)
@@ -85,17 +69,19 @@ $:
             bash -lc '
               set -eux
               export XMAKE_ROOT=y
-              export CANGJIE_STDX_PATH="$PWD/stdx/linux_x86_64_cjnative/static/stdx"
               export WASMEDGE_REPO_DIR="$PWD/build-script-cache/WasmEdge"
               # Some runners may leak git env into child processes.
               unset GIT_DIR GIT_WORK_TREE
-              # ln -s "$PWD/stdx/linux_x86_64_cjnative" "$PWD/stdx/linux_x86_64_llvm"
 
-              # envsetup.sh references LD_LIBRARY_PATH and may fail under `set -u` if it is unset.
+              # Rehydrate the cjv-installed toolchain (stage env does not persist).
+              # cjv envsetup requires LD_LIBRARY_PATH to be set under `set -u`.
+              export CJV_HOME="${CJV_HOME:-$HOME/.cjv}"
+              export PATH="$CJV_HOME/bin:$PATH"
               export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
               set +u
-              source ./cangjie/envsetup.sh
+              eval "$(cjv envsetup)"
               set -u
+              export CANGJIE_STDX_PATH="$CANGJIE_STDX_PATH_STATIC/stdx"
 
               # rocksdb_ffi 的 [ffi.c] 校验发生在 cjpm update 阶段，早于 build.cj 的
               # pre-build 钩子；fresh checkout 下 liblanlu_rocksdb_bridge.a 被 gitignore

@@ -11,6 +11,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GITEA = ROOT / ".gitea" / "workflows"
+CNB = ROOT / ".cnb.yml"
 # client.yml 曾因只 glob *.yaml 长期逃过本守卫（setup-node 等 4 类境外 action
 # 遗留，run 1642 实测卡死 node 下载撞 job 超时）。.yaml 与 .yml 都纳入。
 WORKFLOWS = sorted(list(GITEA.glob("*.yaml")) + list(GITEA.glob("*.yml")))
@@ -146,6 +147,27 @@ class ScriptTests(unittest.TestCase):
         sdk = (ROOT / "cangjie-sdk.toml").read_text(encoding="utf-8")
         self.assertIn('channel = "1.2.0"', sdk)
         self.assertIn('components = ["stdx"]', sdk)
+
+
+class CnbCangjieToolchainTests(unittest.TestCase):
+    """CNB 与 Gitea/GitHub 一样走 cjv + cangjie-sdk.toml，不再 import envs.yml。"""
+
+    def setUp(self):
+        self.text = CNB.read_text(encoding="utf-8")
+
+    def test_uses_cjv_pinned_toolchain_without_envs_import(self):
+        self.assertNotIn("imports:", self.text)
+        self.assertNotIn("envs.yml", self.text)
+        self.assertNotIn("CANGJIE_URL", self.text)
+        self.assertNotIn("STDX_URL", self.text)
+        self.assertIn("bash scripts/setup-cangjie-toolchain.sh", self.text)
+        self.assertIn("cangjie-sdk.toml", self.text)
+
+    def test_build_stage_rehydrates_cjv_environment(self):
+        self.assertIn('eval "$(cjv envsetup)"', self.text)
+        self.assertIn('CANGJIE_STDX_PATH="$CANGJIE_STDX_PATH_STATIC/stdx"', self.text)
+        self.assertNotIn("source ./cangjie/envsetup.sh", self.text)
+        self.assertNotIn("$PWD/stdx/linux_x86_64_cjnative/static/stdx", self.text)
 
 
 class WorkflowDomesticTests(unittest.TestCase):
