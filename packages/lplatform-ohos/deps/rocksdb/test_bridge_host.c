@@ -9,6 +9,8 @@ void* rocksdb_open_column_families(void* o, const char* n, int num, void* names,
 void* rocksdb_create_column_family(void* db, void* o, const char* n, void* err);
 void* rocksdb_writebatch_create(void);
 void rocksdb_writebatch_put_cf(void* p, void* cf, const char* k, unsigned kl, const char* v, unsigned vl);
+void rocksdb_writebatch_delete_range(void* p, const char* s, unsigned sl, const char* e, unsigned el);
+void rocksdb_writebatch_delete_range_cf(void* p, void* cf, const char* s, unsigned sl, const char* e, unsigned el);
 void rocksdb_write(void* db, void* o, void* p, void* err);
 void rocksdb_put_cf(void* db, void* o, void* cf, const char* k, unsigned kl, const char* v, unsigned vl, void* err);
 unsigned char* rocksdb_get_cf(void* db, void* o, void* cf, const char* k, unsigned kl, unsigned* vallen, void* err);
@@ -91,6 +93,27 @@ int main(int argc, char** argv) {
     // 删除
     rocksdb_delete_cf(db, 0, objects, "k1", 2, 0);
     CHECK(get_eq(db, "k1", 0, 1, objects), "delete");
+
+    // 批处理按区间替换（查询快照重写路径）：delete_range 仅删本列族半开区间，
+    // 随后 put 生效，其他列族/区间外 key 保留。
+    rocksdb_put_cf(db, 0, meta, "keep", 4, "1", 1, 0);
+    rocksdb_put_cf(db, 0, objects, "r/a", 3, "old", 3, 0);
+    rocksdb_put_cf(db, 0, objects, "r/b", 3, "old", 3, 0);
+    rocksdb_put_cf(db, 0, objects, "r/z", 3, "keep", 4, 0);
+    void* rb = rocksdb_writebatch_create();
+    rocksdb_writebatch_delete_range_cf(rb, objects, "r/", 2, "r/z", 3);
+    rocksdb_writebatch_put_cf(rb, objects, "r/a", 3, "new", 3);
+    rocksdb_write(db, 0, rb, 0);
+    CHECK(get_eq(db, "r/a", "new", 1, objects), "delete_range then put");
+    CHECK(get_eq(db, "r/b", 0, 1, objects), "delete_range removed b");
+    CHECK(get_eq(db, "r/z", "keep", 1, objects), "delete_range exclusive end");
+    CHECK(get_eq(db, "keep", "1", 1, meta), "delete_range cf isolated");
+    rocksdb_put(db, 0, "dr/x", 4, "old", 3, 0);
+    rocksdb_put(db, 0, "dr/y", 4, "old", 3, 0);
+    rocksdb_writebatch_delete_range(rb, "dr/", 3, "dr/z", 4);
+    rocksdb_write(db, 0, rb, 0);
+    CHECK(get_eq(db, "dr/x", 0, 0, 0), "delete_range default cf removed");
+    CHECK(get_eq(db, "dr/y", 0, 0, 0), "delete_range default cf removed y");
     rocksdb_flush(db, 0, 0);
 
     // 落盘后重新打开（open 会 load 同一文件）
@@ -101,6 +124,9 @@ int main(int argc, char** argv) {
     CHECK(get_eq(db2, "schema", "v3", 1, h2[0]), "persist meta cf");
     CHECK(get_eq(db2, "k2", "b", 1, h2[1]), "persist objects cf");
     CHECK(get_eq(db2, "k1", 0, 1, h2[1]), "persist delete");
+    CHECK(get_eq(db2, "r/a", "new", 1, h2[1]), "persist delete_range put");
+    CHECK(get_eq(db2, "r/b", 0, 1, h2[1]), "persist delete_range removal");
+    CHECK(get_eq(db2, "dr/x", 0, 0, 0), "persist default cf delete_range");
 
     // 两个 DB 实例同时打开（设置库 + 离线缓存预热）：内存表与落盘必须互相隔离
     char pathA[1024], pathB[1024];

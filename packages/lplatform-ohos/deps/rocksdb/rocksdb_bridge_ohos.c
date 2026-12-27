@@ -109,6 +109,31 @@ static void delkv_locked(DB* db,unsigned id,const unsigned char*k,unsigned kl){
     db->n--;
 }
 
+static int cmpk(const unsigned char*a,unsigned al,const unsigned char*b,unsigned bl){
+    unsigned m=al<bl?al:bl;
+    int c=memcmp(a,b,m);
+    if(c) return c;
+    return (int)al-(int)bl;
+}
+
+/* 删除 [start,end) 半开区间内的全部 key（可按列族 id 过滤）。
+ * OHOS 桥接此前是空桩，导致 writebatch_delete_range 不生效：
+ * 查询快照 replace 时旧 rank 成员残留，与新一轮成员叠加出重复条目。 */
+static void delrange_locked(DB* db,unsigned id,const unsigned char*start,unsigned sl,const unsigned char*end,unsigned el){
+    int w=0;
+    for(int i=0;i<db->n;i++){
+        KV* e=&db->kv[i];
+        int inrange=0;
+        if(e->kl>=2 && e->k[0]==(id&0xff) && e->k[1]==((id>>8)&0xff)){
+            unsigned kl=e->kl-2;
+            if(cmpk(e->k+2,kl,start,sl)>=0 && cmpk(e->k+2,kl,end,el)<0) inrange=1;
+        }
+        if(inrange){ free(e->k); free(e->v); }
+        else { if(w!=i) db->kv[w]=*e; w++; }
+    }
+    db->n=w;
+}
+
 static void* copy_val_locked(DB* db,int i,unsigned* vallen){
     unsigned char* r=(unsigned char*)malloc(db->kv[i].vl?db->kv[i].vl:1);
     memcpy(r,db->kv[i].v,db->kv[i].vl);
@@ -201,6 +226,8 @@ void rocksdb_writebatch_put_cf(void* p,void* cf,const char*k,unsigned kl,const c
 void rocksdb_writebatch_merge(void* p,const char*k,unsigned kl,const char*v,unsigned vl){ badd(p,1,0,k,kl,v,vl); }
 void rocksdb_writebatch_delete(void* p,const char*k,unsigned kl){ badd(p,0,0,k,kl,0,0); }
 void rocksdb_writebatch_delete_cf(void* p,void* cf,const char*k,unsigned kl){ badd(p,0,cfid(cf),k,kl,0,0); }
+void rocksdb_writebatch_delete_range(void* p,const char* s,unsigned sl,const char* e,unsigned el){ badd(p,2,0,s,sl,e,el); }
+void rocksdb_writebatch_delete_range_cf(void* p,void* cf,const char* s,unsigned sl,const char* e,unsigned el){ badd(p,2,cfid(cf),s,sl,e,el); }
 void rocksdb_writebatch_clear(void* p){ BATCH* b=(BATCH*)p; if(!b)return; for(int i=0;i<b->n;i++){free(b->a[i].k);free(b->a[i].v);} b->n=0; }
 void rocksdb_write(void* db,void* o,void* p,void* err){
     (void)o; if(err)*(void**)err=0;
@@ -208,7 +235,8 @@ void rocksdb_write(void* db,void* o,void* p,void* err){
     if(!d || !b || b->n<=0) return;
     pthread_mutex_lock(&d->mu);
     for(int i=0;i<b->n;i++){
-        if(b->a[i].op==0) delkv_locked(d,b->a[i].id,b->a[i].k,b->a[i].kl);
+        if(b->a[i].op==2) delrange_locked(d,b->a[i].id,b->a[i].k,b->a[i].kl,b->a[i].v,b->a[i].vl);
+        else if(b->a[i].op==0) delkv_locked(d,b->a[i].id,b->a[i].k,b->a[i].kl);
         else setkv_locked(d,b->a[i].id,b->a[i].k,b->a[i].kl,b->a[i].v,b->a[i].vl);
     }
     save_locked(d);
@@ -392,8 +420,6 @@ void* rocksdb_create_snapshot(){ return (void*)1; }
 void rocksdb_release_snapshot(){}
 long llrocksdb_snapshot_get_sequence_number(){ return 0; }
 void rocksdb_multi_get(){}
-void rocksdb_writebatch_delete_range(){}
-void rocksdb_writebatch_delete_range_cf(){}
 void* rocksdb_flushoptions_create(){ return (void*)1; }
 void rocksdb_flushoptions_destroy(){}
 void rocksdb_flushoptions_set_wait(){}
