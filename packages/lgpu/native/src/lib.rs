@@ -2799,11 +2799,9 @@ pub extern "C" fn lgpu_selftest(surface: *mut c_void) -> i32 {
     let ctx = unsafe { &*(surface as *const SurfaceCtx) };
     let w = 200u32;
     let h = 120u32;
-    let fmt = ctx
-        .config
-        .as_ref()
-        .map(|c| c.format)
-        .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
+    // 离屏自检目标必须与 SDF 管线的 color target 格式（SCREEN_FORMAT）一致；
+    // 此前误用交换链的 sRGB 格式，导致 OHOS 真机上整个 pass 被校验丢弃。
+    let fmt = SCREEN_FORMAT;
 
     let (Some(device), Some(queue), Some(pipeline), Some(bind_group), Some(screen_buffer)) = (
         ctx.device.as_ref(),
@@ -3251,15 +3249,7 @@ pub extern "C" fn lgpu_selftest_text(surface: *mut c_void, font_path: *const u8,
     if font.is_null() {
         return 0;
     }
-    let (w, h, fmt) = {
-        let ctx = unsafe { &*(surface as *const SurfaceCtx) };
-        let fmt = ctx
-            .config
-            .as_ref()
-            .map(|c| c.format)
-            .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
-        (200u32, 120u32, fmt)
-    };
+    let (w, h, fmt) = (200u32, 120u32, SCREEN_FORMAT);
 
     // 清空当前帧的实例列表（短借用）
     {
@@ -3719,6 +3709,10 @@ mod tests {
             CStr::from_ptr(lgpu_last_error()).to_string_lossy()
         });
         assert_eq!(lgpu_pipeline_init(s), 0, "pipeline_init failed");
+        // 自检渲染目标必须与管线 SCREEN_FORMAT 一致（防止 sRGB/Unorm 混用回归）。
+        assert_eq!(lgpu_selftest(s), 0, "lgpu_selftest failed: {}", unsafe {
+            CStr::from_ptr(lgpu_last_error()).to_string_lossy()
+        });
 
         let path = std::env::temp_dir().join(format!(
             "lgpu_offscreen_test_{}.rgba",
