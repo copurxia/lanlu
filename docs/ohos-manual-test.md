@@ -29,6 +29,27 @@ bash packages/lplatform-ohos/deps/fontkit/run-host-test.sh
 - [ ] **文本输入**：点进登录框能输入中文/英文（IME 桥接）；退格、回车、左右方向键、Ctrl+C/V 生效
 - [ ] 手机形态设备：点输入框弹出软键盘
 
+### 2.1 kittest 远程自动化（推荐用于可重复验证）
+
+应用内置远程测试服务（默认关闭，仅绑 `127.0.0.1`），宿主经 `hdc fport` 转发后用 `RemoteHarness`
+驱动真实应用：
+
+```bash
+# 覆盖安装（保留应用数据与 KV：用 -r，不要卸载）
+hdc -t <device> install -r <signed.hap>
+hdc -t <device> shell aa start -a EntryAbility -b com.example.cmakehap --ps lanlu.env.LANLU_KITTEST_PORT 18080
+hdc -t <device> fport tcp:18080 tcp:18080
+# 宿主侧连接：KITTEST_REMOTE=127.0.0.1:18080
+```
+
+- 动作（点击/滚轮/文本/按键/焦点/缩放）走应用内真实 `UiEvent` 路由与 `UiSession`，不依赖 `uinput`
+  （设备上 `uinput -M -s` 注入的轴值可能为 0，见 §2 滚轮探针）。
+- 语义取每帧 `SemanticsRecorder` 快照；`STATE` 读 `remoteStateProvider`（client-next 提供
+  `page/language/loading/recordsTotal/currentPage/searchText/shelfTab/shelfFilter/shelfSearchText/
+  readerIndex/windowWidth`）。
+- 客户端 API、协议字段与 `settle()` 语义见 `packages/cangjie-kittest/README.md`「远程测试」。
+- 安全边界：未设置 `LANLU_KITTEST_PORT` 时不监听任何端口；开启后也只绑设备 loopback，需经 `hdc fport` 访问。
+
 ## 3. 登录与书库（需要后端）
 
 - [ ] 添加服务器 → 保存后能探测在线状态

@@ -120,6 +120,31 @@ private func syncTitleBarDragRegion(window: SdlWindow, model: AppModel): Unit {
     }
 }
 
+// kittest 远程测试的 STATE 快照：按行输出 key=value（值中的换行/回车替换为空格，
+// 避免破坏行协议）。仅当 LANLU_KITTEST_PORT 开启远程服务时在 UI 线程提供。
+func remoteStateField(value: String): String {
+    value.replace("\n", " ").replace("\r", "")
+}
+
+func remoteStateLines(model: AppModel): String {
+    let pageText = match (model.page.value) {
+        case Page.Login => "Login"
+        case Page.Library => "Library"
+        case Page.Shelf => "Shelf"
+        case Page.Detail(id) => "Detail:" + id
+        case Page.Tank(id) => "Tank:" + id
+        case Page.Reader(id, page) => "Reader:" + id + ":" + page.toString()
+        case Page.Settings => "Settings"
+    }
+    "page=" + remoteStateField(pageText) + "\n" + "language=" + remoteStateField(model.language.value) + "\n" +
+        "loading=" + model.loading.value.toString() + "\n" + "recordsTotal=" + model.recordsTotal.value.toString() +
+        "\n" + "currentPage=" + model.currentPage.value.toString() + "\n" + "searchText=" +
+        remoteStateField(model.searchText.value) + "\n" + "shelfTab=" + model.shelfTab.value.toString() + "\n" +
+        "shelfFilter=" + model.shelfFilter.value.toString() + "\n" + "shelfSearchText=" +
+        remoteStateField(model.shelfSearchText.value) + "\n" + "readerIndex=" + model.readerIndex.value.toString() +
+        "\n" + "windowWidth=" + model.windowWidth.value.toString()
+}
+
 public func runApp(): Int64 {
     // 启动计时基准（LANLU_PERF 评估用）：各 [boot] 行尾部为距进程入口的累计毫秒。
     let bootT0 = MonoTime.now()
@@ -396,6 +421,27 @@ public func runApp(): Int64 {
                 systemSansFontPath()
             }), theme: lanluThemeFor(forcedThemeMode() ?? settings.theme),
     )
+    // kittest 远程测试服务：默认关闭，仅当 LANLU_KITTEST_PORT 显式设置且可解析时监听
+    // 127.0.0.1:<port>。OHOS 真机经 `hdc fport tcp:<host> tcp:<port>` 转发后由
+    // RemoteHarness 驱动（动作还原为真实 UiEvent，语义取每帧发布快照，STATE 读模型快照）。
+    match (getVariable("LANLU_KITTEST_PORT")) {
+        case Some(text) =>
+            var port: UInt16 = 0
+            try {
+                port = UInt16.parse(text.trimAscii())
+            } catch (_: Exception) {
+                port = 0
+            }
+            if (port > 0) {
+                app.remoteStateProvider = {=> remoteStateLines(model)}
+                let actualPort = app.enableRemoteTestServer(port: port)
+                probeTraceLine("kittest remote server port=" + actualPort.toString())
+                println("[boot] kittest remote server listening 127.0.0.1:" + actualPort.toString())
+            } else {
+                println("[boot] kittest remote server disabled: invalid LANLU_KITTEST_PORT='" + text + "'")
+            }
+        case None => ()
+    }
     // 空闲唤醒探针（LANLU_PROBE_WAKE=1）：3s 后请求一帧，验证"定时唤醒 -> 渲染"链路。
     // 不依赖系统输入路由，用来确认空闲循环不是死锁。
     if ((getVariable("LANLU_PROBE_WAKE") ?? "0") == "1") {

@@ -3,7 +3,8 @@
 - 日期：2026-12-26
 - 范围：`apps/desktop`（client-next）、`packages/cangjie-gui`（cui）、新增测试包 `packages/cangjie-kittest`
 - 参考：egui 的 [egui_kittest](https://docs.rs/egui_kittest/latest/egui_kittest/)（基于 kittest / AccessKit 的 UI 测试库）
-- 状态：**P1–P3 已实施（2026-12-26）**：CUI 语义树/UiSession、`packages/cangjie-kittest`（15 自测）、client-next `AppHarness` 与 97 条页面级 UI 自动化用例、4 个语义快照与 CI/依赖规则接线均已落地；扩展场景与交互缺陷修复见 `docs/testing-roadmap.md` §10.1.10。
+- 状态：**P1–P3 已实施（2026-12-26）**：CUI 语义树/UiSession、`packages/cangjie-kittest`（17 自测，含远程 loopback）、client-next `AppHarness` 与 97 条页面级 UI 自动化用例、4 个语义快照与 CI/依赖规则接线均已落地；扩展场景与交互缺陷修复见 `docs/testing-roadmap.md` §10.1.10。
+- 远程测试扩展（2026-12-27）：`DesktopApp.enableRemoteTestServer`（`LANLU_KITTEST_PORT` + `hdc fport`）与 `cui_kittest.RemoteHarness`/`RemoteNode` 已落地，可在桌面/OHOS 真机驱动运行中的应用并查询语义与 `remoteStateProvider` 状态；协议与用法见 `packages/cangjie-kittest/README.md`「远程测试」与 `docs/ohos-manual-test.md` §2.1。
 
 ---
 

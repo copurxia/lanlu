@@ -53,6 +53,9 @@ public class DesktopApp {
      *（如主题切换涟漪），保证绘制在最顶层。
      */
     public var postOverlayDraw: ?(UiContext) -> Unit = None
+    /** kittest 远程测试的 STATE 快照提供者：在 UI 线程调用，返回 key=value 行文本。 */
+    public var remoteStateProvider: ?() -> String = None
+    private var remoteTest: ?RemoteTestServer = None
     private let resources = ArrayList<Resource>()
     private let stateStore = StateStore()
     private let snapshotPath: ?String
@@ -216,6 +219,17 @@ public class DesktopApp {
         FileDialogs.openFolder(options: options, window: Some(window))
     }
 
+    /**
+     * 开启 kittest 远程测试服务（仅绑 127.0.0.1 的 TCP 行协议）。必须在 run() 前调用；
+     * 未开启时主循环没有任何额外开销。port=0 由系统分配临时端口，返回实际端口。
+     */
+    public func enableRemoteTestServer(port!: UInt16 = 0u16): UInt16 {
+        let win = this.window
+        let server = RemoteTestServer(port, { => win.pushWakeEvent() })
+        this.remoteTest = Some(server)
+        server.port
+    }
+
     public func run(body: () -> Unit): Unit {
         // The finally block keeps shutdown deterministic even when a widget throws out of
         // the frame loop: managed resources close in reverse order, then the window.
@@ -247,19 +261,36 @@ public class DesktopApp {
             // 空闲循环阻塞在事件等待上：后台线程写 State 时靠这个出口唤醒
             stateWakeSink = { => requestWake() }
             let session = UiSession(ctx, stateStore, body, surfaceDrawErrors: false)
+            let remote = remoteTest
+            if (remote.isSome()) {
+                session.enableSemantics(true)
+            }
             while (!ctx.shouldClose) {
                 let iterationStartMs = window.ticks()
+                var remoteBatch = RemoteActionBatch.none()
+                match (remote) {
+                    case Some(server) =>
+                        remoteBatch = server.drainActions()
+                        if (remoteBatch.quit) {
+                            ctx.requestClose()
+                        }
+                    case None => ()
+                }
                 var timedDue = isDeadlineDue(nextTimedFrameMs, iterationStartMs)
                 // Idle path: nothing animates and no deadline has expired, so block on the event
                 // queue. The wait returns on input, on a requestWake() user event, or when the next
                 // timed deadline expires (idle wait's timeout).
                 var waitedEvent: ?UiEvent = None
-                if (mayIdleWait && !continuousRequested && !timedDue) {
+                if (mayIdleWait && !continuousRequested && !timedDue && !remoteBatch.hadWork) {
                     waitedEvent = window.waitEventTimeout(idleWaitTimeoutMs(nextTimedFrameMs, iterationStartMs))
                     // The deadline may have expired while blocked: recompute against the
                     // post-wait clock, otherwise a due timed frame is only picked up next
                     // iteration and renders systematically one frame period (~16ms) late.
                     timedDue = isDeadlineDue(nextTimedFrameMs, window.ticks())
+                }
+                if (remoteBatch.hasResize) {
+                    window.width = if (remoteBatch.resizeWidth > 0) { remoteBatch.resizeWidth } else { 1 }
+                    window.height = if (remoteBatch.resizeHeight > 0) { remoteBatch.resizeHeight } else { 1 }
                 }
                 let frame = nextFrame(previousTick)
                 previousTick = frame.elapsedMs
@@ -270,11 +301,23 @@ public class DesktopApp {
                 ctx.viewportHeight = Float32(viewportH)
 
                 onTick()
-                let events = coalesceMoves(collectPendingEvents(waitedEvent))
+                match (remote) {
+                    case Some(server) =>
+                        match (remoteStateProvider) {
+                            case Some(provider) => server.publishState(provider())
+                            case None => server.publishState("")
+                        }
+                    case None => ()
+                }
+                let pendingInput = collectPendingEvents(waitedEvent)
+                for (event in remoteBatch.events) {
+                    pendingInput.add(event)
+                }
+                let events = coalesceMoves(pendingInput)
                 let stateGen = currentStateGeneration()
                 let mustRender = continuousRequested || timedDue || !events.isEmpty() || stateGen != lastRenderedGen ||
                     viewportW != renderedWidth || viewportH != renderedHeight || snapshotPath.isSome() ||
-                    profiler.isSome()
+                    profiler.isSome() || remoteBatch.hadWork
                 // 空闲功耗诊断（LANLU_PROBE_IDLE=1）：每秒打一次"为什么还要画"的各位标志，
                 // 用来定位"空闲仍 60fps"（附录 C 基线是 0）到底是谁在请求帧。
                 if (mustRender && frames % 120 == 0) {
@@ -296,39 +339,76 @@ public class DesktopApp {
 
                 var rendered = false
                 if (mustRender) {
-                    session.prepareFrame(events.toArray())
-                    match (session.widgetSnapshot()) {
-                        case Some(widget) =>
-                            lastWidget = Some(widget)
-                            frames += 1
-                            lastCpuNs = session.lastBuildNs + session.lastLayoutNs + session.lastEventNs
-                            let (beginNs, treeNs, resolveNs, presentNs) = draw(widget)
-                            fpsMeter.record(FrameProfiler.now(), lastCpuNs + beginNs + treeNs + resolveNs, presentNs)
-                            lastRenderedGen = stateGen
-                            let outcome = session.completeFrame()
-                            continuousRequested = outcome.continuousRequested
-                            // Widgets re-register their deadlines during this frame's draw, replacing the
-                            // (possibly just expired) previous one.
-                            nextTimedFrameMs = outcome.timedDeadlineMs
-                            renderedWidth = viewportW
-                            renderedHeight = viewportH
-                            rendered = true
-                            match (profiler) {
-                                case Some(p) => p.record(session.lastBuildNs, session.lastLayoutNs, session.lastEventNs,
-                                    beginNs, treeNs, resolveNs, presentNs)
-                                case None => ()
-                            }
+                    match (remoteBatch.focus) {
+                        case Some(id) => session.focus(id)
                         case None => ()
+                    }
+                    var modsApplied = false
+                    match (remoteBatch.mods) {
+                        case Some(m) =>
+                            Keyboard.overrideModifiers(shift: m.shift, ctrl: m.ctrl, alt: m.alt, gui: m.gui)
+                            modsApplied = true
+                        case None => ()
+                    }
+                    try {
+                        session.prepareFrame(events.toArray())
+                        match (session.widgetSnapshot()) {
+                            case Some(widget) =>
+                                lastWidget = Some(widget)
+                                frames += 1
+                                lastCpuNs = session.lastBuildNs + session.lastLayoutNs + session.lastEventNs
+                                let (beginNs, treeNs, resolveNs, presentNs) = draw(widget)
+                                fpsMeter.record(FrameProfiler.now(), lastCpuNs + beginNs + treeNs + resolveNs, presentNs)
+                                lastRenderedGen = stateGen
+                                let outcome = session.completeFrame()
+                                continuousRequested = outcome.continuousRequested
+                                // Widgets re-register their deadlines during this frame's draw, replacing the
+                                // (possibly just expired) previous one.
+                                nextTimedFrameMs = outcome.timedDeadlineMs
+                                renderedWidth = viewportW
+                                renderedHeight = viewportH
+                                rendered = true
+                                match (remote) {
+                                    case Some(server) =>
+                                        let needsMore = outcome.continuousRequested || outcome.stateChanged ||
+                                            (match (outcome.timedDeadlineMs) {
+                                                case Some(deadline) => deadline <= outcome.elapsedMs
+                                                case None => false
+                                            })
+                                        server.publishFrame(outcome.semantics, Float32(viewportW),
+                                            Float32(viewportH), session.focusId, frames, remoteBatch.gen, needsMore)
+                                    case None => ()
+                                }
+                                match (profiler) {
+                                    case Some(p) => p.record(session.lastBuildNs, session.lastLayoutNs,
+                                        session.lastEventNs, beginNs, treeNs, resolveNs, presentNs)
+                                    case None => ()
+                                }
+                            case None => ()
+                        }
+                    } finally {
+                        if (modsApplied) {
+                            Keyboard.clearModifiersOverride()
+                        }
                     }
                 } else {
                     continuousRequested = ctx.takeFrameRequest()
                     // No draw this iteration, but onTick (application timers) may have registered
                     // a deadline; keep the earliest pending one.
                     nextTimedFrameMs = earliestDeadline(nextTimedFrameMs, ctx.takeTimedFrameRequest())
+                    match (remote) {
+                        case Some(server) => server.publishIdle(remoteBatch.gen, Float32(viewportW),
+                            Float32(viewportH), session.focusId, frames)
+                        case None => ()
+                    }
                 }
                 paceFrame(iterationStartMs, rendered)
             }
         } finally {
+            match (remoteTest) {
+                case Some(server) => server.close()
+                case None => ()
+            }
             closeManagedResources()
             window.close()
         }

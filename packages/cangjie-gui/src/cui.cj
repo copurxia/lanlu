@@ -141,6 +141,9 @@ public import cui.controls.WordCloud
 public import cui.controls.WordCloudItem
 public import cui.desktop.DesktopApp
 public import cui.desktop.FrameOutcome
+public import cui.desktop.RemoteActionBatch
+public import cui.desktop.RemoteKeyModifiers
+public import cui.desktop.RemoteTestServer
 public import cui.desktop.UiSession
 public import cui.media.CanvasWidget
 public import cui.media.GradientDirection
