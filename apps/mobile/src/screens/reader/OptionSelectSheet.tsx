@@ -114,6 +114,8 @@ export function OptionSelectSheet({
             return (
               <TouchableOpacity
                 key={`option-${option.value}`}
+                accessibilityRole="button"
+                accessibilityState={{selected: isSelected}}
                 onPress={() => onSelect(option.value)}
                 style={[styles.optionRow, isSelected && styles.optionRowActive]}>
                 <View style={styles.checkbox}>

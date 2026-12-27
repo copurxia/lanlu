@@ -160,6 +160,7 @@ export function CronSettingsScreen() {
           </TouchableOpacity>
           <FluentTitle style={{flex: 1}}>{t('settings.cron')}</FluentTitle>
           <TouchableOpacity
+            accessibilityLabel={t('common.createTask')}
             accessibilityRole="button"
             onPress={openCreate}
             style={styles.addButton}>

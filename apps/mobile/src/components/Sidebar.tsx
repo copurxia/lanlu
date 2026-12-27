@@ -197,12 +197,20 @@ export function Sidebar({
             {serverName ? <Text style={styles.serverText}>{serverName}</Text> : null}
           </View>
           {onSwitchServer ? (
-            <TouchableOpacity style={styles.headerAction} onPress={() => { onSwitchServer(); onClose(); }}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('auth.switchServer')}
+              style={styles.headerAction}
+              onPress={() => { onSwitchServer(); onClose(); }}>
               <Repeat color={colors.textMuted} size={20} />
             </TouchableOpacity>
           ) : null}
           {onSignOut ? (
-            <TouchableOpacity style={styles.headerAction} onPress={() => { onSignOut(); onClose(); }}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('auth.logout')}
+              style={styles.headerAction}
+              onPress={() => { onSignOut(); onClose(); }}>
               <LogOut color={colors.danger} size={20} />
             </TouchableOpacity>
           ) : null}

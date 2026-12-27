@@ -351,6 +351,7 @@ export function PluginSettingsScreen() {
               <FluentButton label={t("common.update")} variant="ghost" onPress={() => handleUpdate(plugin)} />
               <FluentButton label={t("common.configure")} variant="ghost" onPress={() => handleConfigure(plugin)} />
               <TouchableOpacity
+                accessibilityLabel={t('common.delete')}
                 accessibilityRole="button"
                 onPress={() => confirmDelete(plugin)}
                 style={styles.actionButton}>

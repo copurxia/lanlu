@@ -233,12 +233,14 @@ export function CategorySettingsScreen() {
           </TouchableOpacity>
           <FluentTitle style={styles.headerTitle}>{t('settings.categories')}</FluentTitle>
           <TouchableOpacity
+            accessibilityLabel={t('common.scanAll')}
             accessibilityRole="button"
             onPress={handleScanAll}
             style={styles.headerAction}>
             <RefreshCw color={colors.primary} size={20} />
           </TouchableOpacity>
           <TouchableOpacity
+            accessibilityLabel={t('common.add')}
             accessibilityRole="button"
             onPress={openCreateModal}
             style={styles.headerAction}>
@@ -315,18 +317,21 @@ export function CategorySettingsScreen() {
             </TouchableOpacity>
             <View style={styles.cardActions}>
               <TouchableOpacity
+                accessibilityLabel={t('common.edit')}
                 accessibilityRole="button"
                 onPress={() => openEditModal(cat)}
                 style={styles.actionButton}>
                 <Edit3 color={colors.textMuted} size={18} />
               </TouchableOpacity>
               <TouchableOpacity
+                accessibilityLabel={t('common.scan')}
                 accessibilityRole="button"
                 onPress={() => handleScan(cat)}
                 style={styles.actionButton}>
                 <Scan color={colors.textMuted} size={18} />
               </TouchableOpacity>
               <TouchableOpacity
+                accessibilityLabel={t('common.delete')}
                 accessibilityRole="button"
                 onPress={() => handleDelete(cat)}
                 style={styles.actionButton}>

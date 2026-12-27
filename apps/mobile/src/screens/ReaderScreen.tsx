@@ -3138,6 +3138,17 @@ export function ReaderScreen({route, navigation}: Props) {
     });
   }, [activeMediaPages, archiveId, currentPage]);
 
+  // Defined before any early return so the hook count stays stable between
+  // loading/error and loaded renders.
+  const stableWebtoonRenderer = useCallback(
+    (info: ListRenderItemInfo<ReaderWebtoonItem>) => renderWebtoonItemRef.current?.(info) ?? null,
+    [],
+  );
+  const stablePagedRenderer = useCallback(
+    (info: ListRenderItemInfo<ReaderItem>) => renderPagedItemRef.current?.(info) ?? null,
+    [],
+  );
+
   const sizeVersion = useReaderPageSizeVersion();
   const webtoonExtraData = useMemo(() => ({
     failedPages,
@@ -4655,15 +4666,6 @@ export function ReaderScreen({route, navigation}: Props) {
   // CellRenderer is a PureComponent, so a fresh closure passed as renderItem
   // would invalidate every mounted cell on each screen render even when
   // nothing visible changed.
-  const stableWebtoonRenderer = useCallback(
-    (info: ListRenderItemInfo<ReaderWebtoonItem>) => renderWebtoonItemRef.current?.(info) ?? null,
-    [],
-  );
-  const stablePagedRenderer = useCallback(
-    (info: ListRenderItemInfo<ReaderItem>) => renderPagedItemRef.current?.(info) ?? null,
-    [],
-  );
-
   const renderWebtoonItem = ({item}: ListRenderItemInfo<ReaderWebtoonItem>) => {
     if ('kind' in item && item.kind === 'collection-end') {
       const colPageNum = pages.length + 1;
@@ -4852,10 +4854,18 @@ export function ReaderScreen({route, navigation}: Props) {
         pointerEvents={chromeVisible ? 'auto' : 'none'}
         style={[styles.topBar, {paddingTop: stableInsets.top + 8}, topBarAnimatedStyle]}>
           <View style={styles.topBarGroup}>
-            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.iconButton}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('reader.back')}
+              onPress={() => navigation.goBack()}
+              style={styles.iconButton}>
               <ChevronLeft color={colors.white} size={24} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => setSidebarOpen(true)} style={styles.iconButton}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('reader.sidebar')}
+              onPress={() => setSidebarOpen(true)}
+              style={styles.iconButton}>
               <List color={colors.white} size={21} />
             </TouchableOpacity>
           </View>
@@ -4864,7 +4874,11 @@ export function ReaderScreen({route, navigation}: Props) {
               <Text style={styles.progress}>{displayCurrentPage} / {pages.length}</Text>
             </TouchableOpacity>
           <View style={styles.topBarGroup}>
-            <TouchableOpacity onPress={handleToggleFavorite} style={styles.iconButton}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={isFavorited ? t('common.favorited') : t('common.favorite')}
+              onPress={handleToggleFavorite}
+              style={styles.iconButton}>
               <Heart
                 color={colors.white}
                 fill={isFavorited ? colors.white : 'transparent'}
@@ -4872,6 +4886,8 @@ export function ReaderScreen({route, navigation}: Props) {
               />
             </TouchableOpacity>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('reader.settings')}
               onPress={() => {
                 reportDebug('reader.settings.open', {archiveId});
                 setSettingsOpen(true);
@@ -4912,6 +4928,7 @@ export function ReaderScreen({route, navigation}: Props) {
                           <View style={styles.bookLaneRow}>
                             <TouchableOpacity
                               accessibilityRole="button"
+                              accessibilityLabel={t('common.previous')}
                               disabled={progressSeekLocked || currentPage <= 1}
                               onPress={() => goToPage(currentPage - 1)}
                               style={[styles.mediaIconButton, (progressSeekLocked || currentPage <= 1) && styles.laneContentDisabled]}>
@@ -4943,6 +4960,7 @@ export function ReaderScreen({route, navigation}: Props) {
                             </TouchableOpacity>
                             <TouchableOpacity
                               accessibilityRole="button"
+                              accessibilityLabel={t('common.next')}
                               disabled={progressSeekLocked}
                               onPress={goToNextPage}
                               style={[styles.mediaIconButton, progressSeekLocked && styles.laneContentDisabled]}>

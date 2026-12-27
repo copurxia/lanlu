@@ -221,6 +221,7 @@ export function TagSettingsScreen() {
           </TouchableOpacity>
           <FluentTitle style={styles.headerTitle}>{t('settings.tags')}</FluentTitle>
           <TouchableOpacity
+            accessibilityLabel={t('common.add')}
             accessibilityRole="button"
             onPress={openCreateModal}
             style={styles.headerAction}>
@@ -289,12 +290,14 @@ export function TagSettingsScreen() {
             </TouchableOpacity>
             <View style={styles.cardActions}>
               <TouchableOpacity
+                accessibilityLabel={t('common.edit')}
                 accessibilityRole="button"
                 onPress={() => openEditModal(tag)}
                 style={styles.actionButton}>
                 <Edit3 color={colors.primary} size={18} />
               </TouchableOpacity>
               <TouchableOpacity
+                accessibilityLabel={t('common.delete')}
                 accessibilityRole="button"
                 onPress={() => handleDelete(tag)}
                 style={styles.actionButton}>
@@ -374,6 +377,8 @@ export function TagSettingsScreen() {
               <>
                 <FluentTextField
                   label={t('common.displayName') + ' (中文)'}
+                  onChangeText={setFormZhText}
+                  value={formZhText}
                   multiline
                 />
                 <FluentTextField
@@ -389,6 +394,8 @@ export function TagSettingsScreen() {
               <>
                 <FluentTextField
                   label={t('common.displayName') + ' (English)'}
+                  onChangeText={setFormEnText}
+                  value={formEnText}
                   multiline
                 />
                 <FluentTextField

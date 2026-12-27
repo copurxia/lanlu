@@ -255,6 +255,7 @@ export function SmartFilterSettingsScreen() {
           </TouchableOpacity>
           <FluentTitle style={styles.headerTitle}>{t('settings.smartFilters')}</FluentTitle>
           <TouchableOpacity
+            accessibilityLabel={t('common.add')}
             accessibilityRole="button"
             onPress={openCreateModal}
             style={styles.headerAction}>
@@ -322,6 +323,7 @@ export function SmartFilterSettingsScreen() {
               </View>
               <View style={styles.cardActions}>
                 <TouchableOpacity
+                  accessibilityLabel={t('common.edit')}
                   accessibilityRole="button"
                   onPress={() => openEditModal(filter)}
                   style={styles.actionButton}>
@@ -332,6 +334,7 @@ export function SmartFilterSettingsScreen() {
                   value={filter.enabled !== false}
                 />
                 <TouchableOpacity
+                  accessibilityLabel={t('common.delete')}
                   accessibilityRole="button"
                   onPress={() => handleDelete(filter)}
                   style={styles.actionButton}>

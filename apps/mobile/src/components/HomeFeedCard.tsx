@@ -545,6 +545,7 @@ function FeedActions({
   onToggleFavorite: () => void;
 }) {
   const {colors} = useTheme();
+  const {t} = useI18n();
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -569,12 +570,17 @@ function FeedActions({
   return (
     <View style={styles.actions}>
       {onDetailPress ? (
-        <TouchableOpacity accessibilityRole="button" onPress={onDetailPress} style={styles.iconButton}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t('archive.viewDetail')}
+          onPress={onDetailPress}
+          style={styles.iconButton}>
           <Eye color={colors.textMuted} size={17} />
         </TouchableOpacity>
       ) : null}
       <TouchableOpacity
         accessibilityRole="button"
+        accessibilityLabel={favorite ? t('common.favorited') : t('common.favorite')}
         disabled={favoriteDisabled}
         onPress={onToggleFavorite}
         style={[styles.iconButton, favoriteDisabled && styles.iconButtonDisabled]}>

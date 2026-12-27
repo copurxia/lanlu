@@ -92,6 +92,8 @@ export function BatchActionBar({visible, selectedCount, actions, onExit, t}: Pro
           {resolvedActions.map(action => (
             <TouchableOpacity
               key={action.id}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
               style={[styles.actionButton, action.destructive && styles.destructiveButton]}
               onPress={action.onPress}
               disabled={action.disabled || action.loading}>
@@ -107,7 +109,11 @@ export function BatchActionBar({visible, selectedCount, actions, onExit, t}: Pro
         <View style={[styles.exitButton, {borderColor: colors.border}]}>
           <BlurView blurType={blurType} blurAmount={20} style={StyleSheet.absoluteFill} />
           <View style={[StyleSheet.absoluteFill, {backgroundColor: tintColor}]} />
-          <TouchableOpacity style={styles.exitButtonInner} onPress={onExit}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t('common.close')}
+            style={styles.exitButtonInner}
+            onPress={onExit}>
             <X color={colors.text} size={18} />
           </TouchableOpacity>
         </View>

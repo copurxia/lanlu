@@ -174,6 +174,7 @@ export function UserSettingsScreen() {
           </TouchableOpacity>
           <FluentTitle style={{flex: 1}}>{t('settings.users')}</FluentTitle>
           <TouchableOpacity
+            accessibilityLabel={t('common.add')}
             accessibilityRole="button"
             onPress={() => setCreateOpen(true)}
             style={styles.addButton}>

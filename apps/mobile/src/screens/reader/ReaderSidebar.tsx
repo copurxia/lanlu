@@ -544,6 +544,8 @@ export function ReaderSidebar({
       const videoPreviewUri = item.effectiveType === 'video' ? item.vlcUri || item.uri || '' : '';
       return (
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t('reader.pageNum', {page: pageIdx + 1})}
           activeOpacity={0.7}
           onPress={() => handleSelect(pageIdx)}
           style={[styles.thumbItem, {width: thumbWidth}]}>
@@ -611,6 +613,8 @@ export function ReaderSidebar({
       const thumbSource = item.thumbnailSource;
       return (
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t('reader.pageNum', {page: pageIdx + 1})}
           activeOpacity={0.7}
           onPress={() => handleSelect(pageIdx)}
           style={[styles.listRow, isCurrent && styles.listRowActive]}>

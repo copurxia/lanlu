@@ -159,6 +159,7 @@ export function TaskSettingsScreen() {
           </TouchableOpacity>
           <FluentTitle style={{flex: 1}}>{t('settings.tasks')}</FluentTitle>
           <TouchableOpacity
+            accessibilityLabel={t('common.refresh')}
             accessibilityRole="button"
             onPress={onRefresh}
             style={styles.addButton}>

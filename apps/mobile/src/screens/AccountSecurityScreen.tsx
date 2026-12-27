@@ -883,6 +883,7 @@ export function AccountSecurityScreen() {
             </View>
             <TouchableOpacity
               accessibilityRole="button"
+              accessibilityLabel={t('common.refresh')}
               onPress={loadTotpStatus}
               disabled={totpLoading}
               style={styles.smallIconBtn}
@@ -999,6 +1000,7 @@ export function AccountSecurityScreen() {
                 <View style={styles.buttonRow}>
                   <TouchableOpacity
                     accessibilityRole="button"
+                    accessibilityLabel={t('auth.copyRecoveryCodes')}
                     onPress={copyRecoveryCodes}
                     style={styles.smallIconBtn}
                   >
@@ -1006,6 +1008,7 @@ export function AccountSecurityScreen() {
                   </TouchableOpacity>
                   <TouchableOpacity
                     accessibilityRole="button"
+                    accessibilityLabel={t('auth.downloadRecoveryCodes')}
                     onPress={downloadRecoveryCodes}
                     style={styles.smallIconBtn}
                   >
@@ -1048,6 +1051,7 @@ export function AccountSecurityScreen() {
                 <Text style={styles.hintMuted}>{t('auth.passkeys')}</Text>
                 <TouchableOpacity
                   accessibilityRole="button"
+                  accessibilityLabel={t('common.refresh')}
                   onPress={loadPasskeys}
                   disabled={passkeysLoading}
                   style={styles.smallIconBtn}
@@ -1082,6 +1086,7 @@ export function AccountSecurityScreen() {
                     </View>
                     <TouchableOpacity
                       accessibilityRole="button"
+                      accessibilityLabel={`${t('common.delete')} ${pk.name || t('auth.unnamedPasskey')}`}
                       onPress={() => revokePasskey(pk.id)}
                       disabled={loading}
                       style={styles.dangerIconBtn}
@@ -1112,6 +1117,7 @@ export function AccountSecurityScreen() {
               />
               <TouchableOpacity
                 accessibilityRole="button"
+                accessibilityLabel={t('common.refresh')}
                 onPress={loadSessions}
                 disabled={sessionsLoading}
                 style={styles.smallIconBtn}
@@ -1153,6 +1159,7 @@ export function AccountSecurityScreen() {
                 </View>
                 <TouchableOpacity
                   accessibilityRole="button"
+                  accessibilityLabel={`${session.current ? t('auth.logout') : t('auth.revokeSession')} ${session.name || t('auth.unnamedSession')}`}
                   onPress={() => revokeSession(session)}
                   disabled={loading}
                   style={styles.dangerIconBtn}
@@ -1199,6 +1206,7 @@ export function AccountSecurityScreen() {
             <Text style={styles.hintMuted}>{t('auth.tokens')}</Text>
             <TouchableOpacity
               accessibilityRole="button"
+              accessibilityLabel={t('common.refresh')}
               onPress={loadTokens}
               disabled={tokensLoading}
               style={styles.smallIconBtn}
@@ -1223,6 +1231,7 @@ export function AccountSecurityScreen() {
                 </View>
                 <TouchableOpacity
                   accessibilityRole="button"
+                  accessibilityLabel={`${t('auth.revokeToken')} ${tk.name || t('auth.unnamedToken')}`}
                   onPress={() => revokeToken(tk)}
                   disabled={loading}
                   style={styles.dangerIconBtn}
@@ -1249,6 +1258,7 @@ export function AccountSecurityScreen() {
               <Text style={styles.avatarEditorTitle}>{t('auth.editAvatar')}</Text>
               <TouchableOpacity
                 accessibilityRole="button"
+                accessibilityLabel={t('common.close')}
                 onPress={() => setAvatarDialogOpen(false)}
                 style={styles.closeBtn}
               >
@@ -1380,6 +1390,7 @@ export function AccountSecurityScreen() {
               <Text style={styles.stepUpTitle}>{t('auth.stepUpTitle')}</Text>
               <TouchableOpacity
                 accessibilityRole="button"
+                accessibilityLabel={t('common.close')}
                 onPress={() => closeStepUp(false)}
                 style={styles.closeBtn}
               >

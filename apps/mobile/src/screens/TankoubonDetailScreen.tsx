@@ -650,6 +650,8 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
 
             <View style={styles.archiveControls}>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={viewMode === 'grid' ? t('home.list') : t('home.grid')}
                 style={styles.viewModeButton}
                 onPress={() => {
                   const next = viewMode === 'grid' ? 'list' : 'grid';

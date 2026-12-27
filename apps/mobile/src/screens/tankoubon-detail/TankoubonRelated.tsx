@@ -15,8 +15,6 @@ type Props = {
 
 export function TankoubonRelated({related, loading, t, onPress}: Props) {
   const {colors} = useTheme();
-  if (!loading && related.length === 0) return null;
-
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -43,6 +41,8 @@ export function TankoubonRelated({related, loading, t, onPress}: Props) {
       }),
     [colors],
   );
+
+  if (!loading && related.length === 0) return null;
 
   return (
     <View style={styles.section}>
