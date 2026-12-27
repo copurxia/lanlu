@@ -152,7 +152,6 @@ static bool component_axis_active(void) {
 
 extern "C" {
 // Called by sdl_main.c after SDL_Init so pushes land in a live queue.
-void lanlu_input_ready(void);
 void lanlu_seed_origin(double x, double y);
 }
 
@@ -224,14 +223,6 @@ static void lanlu_push_button(uint64_t ts, uint32_t ohos_button, bool down) {
 static std::atomic<int64_t> g_last_filter_ms{0};
 static std::atomic<double> g_last_filter_disp_x{0.0};
 static std::atomic<double> g_last_filter_disp_y{0.0};
-
-static void lanlu_self_calibrate(void) {
-    // P5：SDL 通道已移除，原点校准只依赖 startFilter 传入的窗口矩形。
-}
-
-void lanlu_input_ready(void) {
-    // no-op placeholder kept for ABI; calibration runs inline in the filter
-}
 
 
 static bool LanluMouseFilter(Input_MouseEvent* event) {

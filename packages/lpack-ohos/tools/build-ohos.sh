@@ -180,8 +180,12 @@ true
 # 不动 .hvigor（守护进程持有 FUSE 句柄），只清生成物
 find "$BUILD/target/ohos/hap" -mindepth 1 -maxdepth 1 ! -name '.hvigor' -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$BUILD/target/ohos/hap/entry/.cxx" 2>/dev/null || true
-# 4.4) vips shim 残留清理：lcodec 已直连系统 ImageSource，HAP 不再带 libvips.so。
-rm -f "$RES/ohos-stubs/libvips.so" 2>/dev/null || true
+# 4.4) vips shim 残留清理：lcodec 已直连系统 ImageSource，HAP 不再带 libvips.so；
+# 同时清掉当年给 vips 垫依赖的空桩 libglib/libgobject/libgio（只有 __noop，无人 NEEDED）。
+rm -f "$RES/ohos-stubs/libvips.so" \
+  "$RES/ohos-stubs/libglib-2.0.so" \
+  "$RES/ohos-stubs/libgobject-2.0.so" \
+  "$RES/ohos-stubs/libgio-2.0.so" 2>/dev/null || true
 # 4.5) 瘦身：strip 源库调试信息（hapgen 复制时带入 HAP）
 for d in "$ST" "$ST/ffmpeg" "$PFX" "$PK/webview/native/target/release" "$PK/fontkit_ffi/native/target/release" "$ENG"; do
   find "$d" -maxdepth 1 -name '*.so*' -type f -exec "$NATIVE/llvm/bin/llvm-strip" --strip-debug {} \; 2>/dev/null || true

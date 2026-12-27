@@ -1,8 +1,9 @@
-// lanlu ohos: libvlc-compatible shim backed by ffmpeg (avformat/avcodec/swscale).
+// lanlu ohos: libvlc-compatible shim backed by ffmpeg (avformat/avcodec/swresample) + OH_AudioRenderer.
 // Implements the subset of the libvlc C API that libvlc_ffi uses: media open,
 // player play/pause/stop/seek/time/length, video callbacks protocol
-// (format setup + lock/unlock/display) delivering RGBA (RV32) frames, and
-// subtitle-track stubs. Audio is accepted but silent (no OHOS audio yet).
+// (format setup + lock/unlock/display) delivering RGBA frames, and real audio
+// decoding/resampling into the OHOS audio renderer. SPU track query/set are
+// intentionally empty: subtitles use the app's libavformat + libass pipeline.
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>

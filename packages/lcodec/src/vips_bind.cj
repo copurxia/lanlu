@@ -10,8 +10,9 @@ import std.sync.Mutex
  *   - 业务层（client-next）不应为解码器声明链接参数；cjpm 的静态依赖 link-option
  *     不向上传递（见 tools/…/lwindow 注释与实测），若 lcodec 直接 link vips，
  *     client-next 仍得自己写 -lvips —— 解码依赖就漏回业务层。
- *   - 改为运行时 dlopen：桌面加载系统 libvips；OHOS 加载随 HAP 打包的同名 shim。
- *     引擎二进制不再有 libvips 的 NEEDED，缺库时给明确错误而不是链接失败。
+ *   - 改为运行时 dlopen：桌面加载系统 libvips；OHOS 已删除 vips shim（主链路直连系统
+ *     ImageSource），只有桌面/回退路径会尝试加载 libvips。引擎二进制不再有 libvips
+ *     的 NEEDED，缺库时给明确错误而不是链接失败。
  *
  * varargs 处理：libvips 的可选参数以 NULL 结尾。CFunc 类型不能声明变长参数，
  * 这里给每个 varargs 函数多声明一个尾随 CPointer<Unit> 形参并固定传 NULL——
@@ -104,7 +105,7 @@ private type FnWriteMem = CFunc<(CPointer<Unit>, CPointer<UIntNative>) -> CPoint
 private type FnFree = CFunc<(CPointer<Unit>) -> Unit>
 
 // 候选库名：桌面发行版 soname 不一（Debian 12 是 .so.42，部分发行版 .so.43/.so.44）；
-// OHOS 随 HAP 的 shim 固定 libvips.so。
+// OHOS HAP 已不再携带 libvips.so；仅桌面系统库需要按命名候选探测。
 private let LIB_NAMES = ["libvips.so", "libvips.so.42", "libvips.so.43", "libvips.so.44",
     "libvips.dylib", "libvips-42.dll", "libvips.dll"]
 
@@ -341,7 +342,7 @@ public class VipsApi {
     }
 
     /// 后端是否支持"内存字节 → 图像"（vips_image_new_from_buffer）。
-    /// OHOS 上通常由系统解码器承担字节解码，本能力只在桌面/老 shim 回退时用到。
+    /// OHOS 上由系统解码器/临时文件入口承担字节解码，本能力只在桌面回退时用到。
     public static func supportsBufferDecode(): Bool {
         if (!ensureBackend()) {
             return false

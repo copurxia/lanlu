@@ -13,7 +13,7 @@ import std.deriving.*
  * 文件头若干字节，按魔数判定容器格式，供解码异常信息与自检输出使用。
  *
  * 判定表（与后端能力对照）：
- *   png/jpeg/webp/gif/bmp/psd  → shim 的 stb_image 可解（桌面 libvips 同样可解）
+ *   png/jpeg/webp/gif/bmp/psd  → 桌面 libvips / OHOS 系统 ImageSource 通常可解（依赖设备能力）
  *   avif/heic/heif             → OHOS 走系统 ImageSource（API 26+，能力依赖设备）；
  *                                桌面 libvips 视编译选项（libheif/libavif 载荷）
  *   未知/过短/不可读            → Unknown，随异常抛出便于定位坏缓存

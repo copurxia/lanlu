@@ -30,9 +30,9 @@ lgui         ─┘                            └─ 设备：系统 ImageSourc
 | `roundCoverAlphaNative(img)` | 封面圆角（alpha 直写） |
 | `sniffImageFormat(path)` / `sniffImageFormatBytes(bytes)` | 魔数嗅探（诊断：报告实际容器格式而非"解码失败"） |
 
-`sniffImageFormat` 是这次统合新增的诊断口：OHOS 真机上 vips shim 对不支持的格式
-（如 AVIF）只报空错误串（`vips_error_buffer()` 恒空），以前 UI 只能看到"error"占位；
-现在异常信息会带 `format=avif` 与文件大小，直接指出该格式落在哪条后端链路。
+`sniffImageFormat` 是这次统合新增的诊断口：系统 ImageSource 对不支持的格式（如 AVIF 4:4:4）
+只返回错误码，异常信息会带 `format=avif` 与文件大小，直接指出该格式落在哪条后端链路
+（OHOS 不可解的分支会再尝试随包的 libavif）。
 
 ## 宿主单测
 

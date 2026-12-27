@@ -1383,12 +1383,6 @@ extern "C" __attribute__((visibility("default"))) int lanlu_clipboard_write(cons
     return rc;
 }
 
-/* M6 第 2 步：剪贴板只走协议（lw_clipboard.set/get），本函数保留为空实现，
- * 供旧调用点（input_filter 的窗口回调）继续链接；下一轮连同调用点一起删。 */
-extern "C" __attribute__((visibility("default"))) int lanlu_clip_flush_pending(void) {
-    return 0;
-}
-
 // 读取系统剪贴板并写入文件（供引擎粘贴时使用）。
 // 重要：必须从**窗口关联的输入回调**里调用——系统只对"窗口 + Ctrl+V 粘贴路径"放行，
 // 普通线程读取会被 pasteboard_service 以 no permission 拒绝（windowPid=0）。

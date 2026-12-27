@@ -481,7 +481,7 @@ public func decodeBackdrop(path: String, targetWidth: Int32, blurSigma!: Float64
         let inC = unsafe { LibC.mallocCString(path) }
         inImg = VipsApi.imageNewFromFile(inC)
         unsafe { LibC.free(inC) }
-        // OHOS vips shim 错误缓冲区恒空：失败时带上魔数嗅探结果，
+        // 系统解码器/桌面 libvips 的错误信息有限：失败时带上魔数嗅探结果，
         // UI/日志能直接看出是哪类格式落在不支持的后端（如 avif）。
         if (inImg.isNull()) {
             throw Exception("vips 解码失败(format=${sniffedImageFormatName(sniffImageFormat(path))}): ${VipsApi.takeErrorString()}")

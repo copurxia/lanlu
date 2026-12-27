@@ -25,7 +25,7 @@ import std.sync.Mutex
 // ---------- 符号签名 ----------
 private type FnCreateFromUri = CFunc<(CString, UIntNative, CPointer<CPointer<Unit>>) -> Int32>
 // OH_ImageSourceNative_CreateFromData(void *data, size_t dataSize, OH_ImageSourceNative **res)
-// API 12+；老系统缺该符号时字节解码回退到 vips shim（stb_image）。
+// API 12+；老系统缺该符号时字节解码走临时文件入口（decodeFileToRgba）。
 private type FnCreateFromData = CFunc<(CPointer<Unit>, UIntNative, CPointer<CPointer<Unit>>) -> Int32>
 private type FnCreatePixelmap = CFunc<(CPointer<Unit>, CPointer<Unit>, CPointer<CPointer<Unit>>) -> Int32>
 private type FnRelease1 = CFunc<(CPointer<Unit>) -> Unit>
@@ -247,7 +247,7 @@ public class SystemImageDecoder {
 
     /// 从**内存字节**解码（内嵌资源、网络直收的字节）。入口是
     /// `OH_ImageSourceNative_CreateFromData`（API 12+）；缺该符号时返回 None，
-    /// 调用方（decodeBytesToRgba）回退到 vips shim 的 stb_image 路径。
+    /// 调用方（decodeBytesToRgba）回退到临时文件入口（decodeFileToRgba）。
     ///
     /// 缓冲区在整个 `ImageSource` 生命周期内保持钉住（pin）：系统可能在
     /// `CreatePixelmap` 时才真正读取，提前放手就是 use-after-free。

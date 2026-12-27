@@ -69,5 +69,21 @@ for f in "$LIBS"/*.so*; do
 done
 echo "checked $undef_count lanlu_/lwp_ undefined refs; unresolved=$undef_missing"
 
-[ "$missing" -eq 0 ] && [ "$undef_missing" -eq 0 ] && echo "[PASS] 符号一致" || echo "[FAIL] 符号缺失"
-exit $((missing>0 || undef_missing>0))
+# 空桩库门禁：随包库必须导出真实符号，拒绝只有 __noop/_init/_fini 的空壳冒充依赖
+# （历史遗留：旧 vips shim 曾把 libglib/libgobject/libgio 空桩带进 HAP）。
+stub_bad=0
+lib_count=0
+for f in "$LIBS"/*.so*; do
+  [ -f "$f" ] || continue
+  lib_count=$((lib_count+1))
+  real=$(nm -D --defined-only "$f" 2>/dev/null \
+    | awk 'NF>=3 && $2 ~ /^[TDBR]$/ { n=$3; sub(/@.*/,"",n); if (n !~ /^(_init|_fini|__bss_start|_edata|_end|__noop)$/ && !found) { print n; found=1 } }')
+  if [ -z "$real" ]; then
+    echo "  [STUB] $(basename "$f") 未导出任何真实符号（仅 __noop/初始化）"
+    stub_bad=$((stub_bad+1))
+  fi
+done
+echo "checked $lib_count bundled libs for empty stubs; empty=$stub_bad"
+
+[ "$missing" -eq 0 ] && [ "$undef_missing" -eq 0 ] && [ "$stub_bad" -eq 0 ] && echo "[PASS] 符号一致" || echo "[FAIL] 符号缺失/空桩库"
+exit $((missing>0 || undef_missing>0 || stub_bad>0))
