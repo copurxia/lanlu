@@ -69,6 +69,19 @@ typedef struct {
     atomic_long duration_ms;
     long last_tick_ms;       // pacing clock
     double next_pts_ms;      // next frame pts to render
+    // 播放时间线：position = base_pos_ms + (now - base_wall_ms)
+    atomic_int eof;
+    atomic_int finished;
+    double base_pos_ms;
+    long base_wall_ms;
+    // 视频节拍：待显示帧（到 PTS 才 push_frame）
+    AVFrame* pending;
+    int has_pending;
+    double pending_pts_ms;
+    // 音频背压：环形缓冲达到预读上限时暂存当前音频包
+    AVPacket* held;
+    int has_held;
+    int eof_drained;
 
     int out_w, out_h;
     int format_done;         // setup callback invoked
@@ -86,6 +99,7 @@ typedef struct {
     pthread_t athread;
     int athread_started;
     atomic_int muted;
+    atomic_int volume;
     volatile int astop;
     pthread_mutex_t amu;
     pthread_cond_t  acv;
@@ -127,7 +141,10 @@ PlayerPtr libvlc_media_player_new_from_media(MediaPtr mp) {
     p->pkt = av_packet_alloc();
     p->frm = av_frame_alloc();
     p->fctx_tmp = av_frame_alloc();
+    p->pending = av_frame_alloc();
+    p->held = av_packet_alloc();
     p->astream = -1;
+    atomic_store(&p->volume, 100);
     // 音频环形缓冲的锁/条件变量在整个播放器生命周期内只初始化一次：
     // audio_start 可能被多次调用（重开/重播），在那里重复 init 而回调正在使用 → UB（真机 SIGSEGV）。
     pthread_mutex_init(&p->amu, NULL);
@@ -144,6 +161,10 @@ void libvlc_media_player_release(PlayerPtr pp) {
     if (p->fmt) avformat_close_input(&p->fmt);
     if (p->pkt) av_packet_free(&p->pkt);
     if (p->frm) av_frame_free(&p->frm);
+    if (p->fctx_tmp) av_frame_free(&p->fctx_tmp);
+    if (p->pending) av_frame_free(&p->pending);
+    if (p->held) av_packet_free(&p->held);
+    if (p->aswr) swr_free(&p->aswr);
     free(p);
 }
 
@@ -151,31 +172,48 @@ void libvlc_media_player_release(PlayerPtr pp) {
 static int open_pipeline(VlcPlayer* p) {
     if (avformat_open_input(&p->fmt, p->path, NULL, NULL) != 0) return -1;
     if (avformat_find_stream_info(p->fmt, NULL) < 0) return -1;
-    int idx = av_find_best_stream(p->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-    if (idx < 0) return -1;
-    p->stream = idx;
-    AVStream* st = p->fmt->streams[idx];
-    const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
-    if (!dec) return -1;
-    p->codec = avcodec_alloc_context3(dec);
-    if (!p->codec) return -1;
-    if (avcodec_parameters_to_context(p->codec, st->codecpar) < 0) return -1;
-    if (avcodec_open2(p->codec, dec, NULL) < 0) return -1;
     if (p->fmt->duration > 0) atomic_store(&p->duration_ms, p->fmt->duration / (AV_TIME_BASE / 1000));
-    // 音频：同一 demuxer 内找音频流并打开解码器（不再单开第二条 HTTP 连接）
-    p->astream = av_find_best_stream(p->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
-    if (p->astream >= 0) {
-        const AVCodec* adec = avcodec_find_decoder(p->fmt->streams[p->astream]->codecpar->codec_id);
-        if (adec) {
-            p->acodec = avcodec_alloc_context3(adec);
-            if (p->acodec && avcodec_parameters_to_context(p->acodec, p->fmt->streams[p->astream]->codecpar) >= 0) {
-                if (avcodec_open2(p->acodec, adec, NULL) != 0) { avcodec_free_context(&p->acodec); p->astream = -1; }
-            } else { p->astream = -1; }
-        } else { p->astream = -1; }
+    int vidx = av_find_best_stream(p->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+    int aidx = av_find_best_stream(p->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+    if (vidx < 0 && aidx < 0) return -1;
+    p->stream = -1;
+    if (vidx >= 0) {
+        AVStream* st = p->fmt->streams[vidx];
+        const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
+        if (dec) {
+            AVCodecContext* vc = avcodec_alloc_context3(dec);
+            if (vc && avcodec_parameters_to_context(vc, st->codecpar) >= 0 && avcodec_open2(vc, dec, NULL) == 0) {
+                p->codec = vc;
+                p->stream = vidx;
+                p->out_w = p->codec->width ? p->codec->width : 1280;
+                p->out_h = p->codec->height ? p->codec->height : 720;
+            } else if (vc) {
+                avcodec_free_context(&vc);
+            }
+        }
     }
-    if (stats_enabled()) VLOG("pipeline: video_stream=%d audio_stream=%d", p->stream, p->astream);
-    p->out_w = p->codec->width ? p->codec->width : 1280;
-    p->out_h = p->codec->height ? p->codec->height : 720;
+    // 音频：同一 demuxer 内找音频流并打开解码器（不再单开第二条 HTTP 连接）。
+    // 纯音频文件（WAV/MP3 等）没有视频流，也必须能成功打开。
+    p->astream = -1;
+    if (aidx >= 0) {
+        const AVCodec* adec = avcodec_find_decoder(p->fmt->streams[aidx]->codecpar->codec_id);
+        if (adec) {
+            AVCodecContext* ac = avcodec_alloc_context3(adec);
+            if (ac && avcodec_parameters_to_context(ac, p->fmt->streams[aidx]->codecpar) >= 0) {
+                if (avcodec_open2(ac, adec, NULL) == 0) {
+                    p->acodec = ac;
+                    p->astream = aidx;
+                } else {
+                    avcodec_free_context(&ac);
+                }
+            } else if (ac) {
+                avcodec_free_context(&ac);
+            }
+        }
+    }
+    if (p->stream < 0 && p->astream < 0) return -1;
+    if (stats_enabled()) VLOG("pipeline: video_stream=%d audio_stream=%d duration=%ld", p->stream, p->astream,
+        (long)atomic_load(&p->duration_ms));
     return 0;
 }
 
@@ -219,11 +257,6 @@ static void push_frame(VlcPlayer* p, AVFrame* f) {
     }
     if (p->unlock) p->unlock(p->opaque, pic, planes);
     if (p->display) p->display(p->opaque, pic);
-    if (f->pts != AV_NOPTS_VALUE) {
-        AVStream* st = p->fmt->streams[p->stream];
-        long ms = (long)(f->pts * 1000.0 * av_q2d(st->time_base));
-        atomic_store(&p->position_ms, ms);
-    }
 }
 
 // ---- pull model: decode advanced on the caller (Cangjie) thread ----
@@ -288,16 +321,7 @@ static int audio_convert_frame(VlcPlayer* p, AudioConvState* st, const AVFrame* 
     if (st->pos < 0.0) st->pos = 0.0;
 
     size_t bytes = o * 2 * sizeof(int16_t);
-    if (bytes > 0) {
-        for (;;) {
-            pthread_mutex_lock(&p->amu);
-            int full = (p->rcap == 0) || (p->rsize + bytes) > p->rcap;
-            pthread_mutex_unlock(&p->amu);
-            if (full == 0 || p->astop) break;
-            usleep(2000);
-        }
-        if (!p->astop) ring_write(p, (const unsigned char*)out, bytes);
-    }
+    if (bytes > 0 && !p->astop) ring_write(p, (const unsigned char*)out, bytes);
     free(out);
     return (int)o;
 }
@@ -365,56 +389,161 @@ static int seek_test_next(long now) {
     return t;
 }
 
+static int audio_ring_bytes(VlcPlayer* p) {
+    int n;
+    pthread_mutex_lock(&p->amu);
+    n = (int)p->rsize;
+    pthread_mutex_unlock(&p->amu);
+    return n;
+}
+
+static void audio_flush_decoder(VlcPlayer* p) {
+    if (!p->acodec || !p->fctx_tmp) return;
+    avcodec_send_packet(p->acodec, NULL);
+    while (avcodec_receive_frame(p->acodec, p->fctx_tmp) == 0) {
+        AudioConvState st; st.pos = p->apos; st.primed = p->aprimed;
+        audio_convert_frame(p, &st, p->fctx_tmp);
+        p->apos = st.pos; p->aprimed = st.primed;
+        av_frame_unref(p->fctx_tmp);
+    }
+}
+
 static void pump(VlcPlayer* p) {
-    if (!p->fmt || atomic_load(&p->paused)) { p->last_tick_ms = now_ms(); return; }
+    if (!p->fmt) return;
     int sk = atomic_exchange(&p->seek_ms, -1);
     if (sk < 0) {
         int t = seek_test_next(now_ms());
         if (t >= 0) { sk = t; VLOG("seek-test -> %d ms", t); }
     }
+    long dur = (long)atomic_load(&p->duration_ms);
     if (sk >= 0) {
-        AVRational tb = av_make_q(1, 1000);
-        avformat_seek_file(p->fmt, p->stream, INT64_MIN,
-            av_rescale_q(sk, tb, p->fmt->streams[p->stream]->time_base), INT64_MAX, 0);
-        avcodec_flush_buffers(p->codec);
+        if (dur > 0 && sk > dur) sk = (int)dur;
+        avformat_seek_file(p->fmt, -1, INT64_MIN, (int64_t)sk * 1000, INT64_MAX, AVSEEK_FLAG_BACKWARD);
+        if (p->codec) avcodec_flush_buffers(p->codec);
         if (p->acodec) avcodec_flush_buffers(p->acodec);
-        if (p->aswr) swr_convert(p->aswr, NULL, 0, NULL, 0);   // 丢弃重采样残留
+        if (p->aswr) swr_convert(p->aswr, NULL, 0, NULL, 0);
         pthread_mutex_lock(&p->amu); p->rhead = p->rtail = p->rsize = 0; pthread_mutex_unlock(&p->amu);
-        p->next_pts_ms = (double)sk;
-        p->last_tick_ms = now_ms();
+        if (p->has_pending) { av_frame_unref(p->pending); p->has_pending = 0; }
+        if (p->has_held) { av_packet_unref(p->held); p->has_held = 0; }
+        p->apos = 0.0; p->aprimed = 0;
+        p->eof_drained = 0;
+        p->base_pos_ms = (double)sk;
+        p->base_wall_ms = now_ms();
+        atomic_store(&p->eof, 0);
+        atomic_store(&p->finished, 0);
+        atomic_store(&p->position_ms, (long)sk);
+        VLOG("seek -> %d ms", sk);
     }
     long now = now_ms();
-    if (p->last_tick_ms == 0) p->last_tick_ms = now;
-    double elapsed = (double)(now - p->last_tick_ms);
-    // decode at most ~3 frames of catch-up per tick
-    int budget = 3;
-    while (budget-- > 0) {
-        if (av_read_frame(p->fmt, p->pkt) < 0) { atomic_store(&p->running, 0); break; }
+    if (atomic_load(&p->paused)) {
+        p->last_tick_ms = now;
+        return;
+    }
+    if (!atomic_load(&p->running)) return;
+    if (p->base_wall_ms == 0) p->base_wall_ms = now;
+    double pos = p->base_pos_ms + (double)(now - p->base_wall_ms);
+    if (pos < 0.0) pos = 0.0;
+    if (dur > 0 && pos > (double)dur) pos = (double)dur;
+    atomic_store(&p->position_ms, (long)pos);
+
+    int packet_budget = 64;
+    int frame_budget = 8;
+    for (;;) {
+        if (atomic_load(&p->seek_ms) >= 0 || atomic_load(&p->paused)) break;
+        if (p->has_pending) {
+            if (p->pending_pts_ms > pos + 5.0) break;   // 等墙钟走到该帧 PTS
+            if (frame_budget <= 0) break;
+            push_frame(p, p->pending);
+            av_frame_unref(p->pending);
+            p->has_pending = 0;
+            frame_budget--;
+            now = now_ms();
+            pos = p->base_pos_ms + (double)(now - p->base_wall_ms);
+            if (pos < 0.0) pos = 0.0;
+            if (dur > 0 && pos > (double)dur) pos = (double)dur;
+            atomic_store(&p->position_ms, (long)pos);
+            continue;
+        }
+        if (atomic_load(&p->eof)) break;
+        if (packet_budget <= 0) break;
+        if (p->has_held) {
+            if (audio_ring_bytes(p) >= 256 * 1024) break;   // 音频背压：稍后再解码
+            AVPacket* hp = p->held;
+            if (hp->stream_index == p->astream && p->acodec) {
+                audio_decode_packet(p, hp);
+            }
+            av_packet_unref(hp);
+            p->has_held = 0;
+            continue;
+        }
+        int rr = av_read_frame(p->fmt, p->pkt);
+        if (rr < 0) {
+            atomic_store(&p->eof, 1);
+            if (!p->eof_drained) {
+                p->eof_drained = 1;
+                if (p->acodec) audio_flush_decoder(p);
+                if (p->codec) {
+                    avcodec_send_packet(p->codec, NULL);
+                    while (avcodec_receive_frame(p->codec, p->pending) == 0) {
+                        double ms = p->pending->pts != AV_NOPTS_VALUE
+                            ? p->pending->pts * 1000.0 * av_q2d(p->fmt->streams[p->stream]->time_base)
+                            : pos + 1.0;
+                        if (p->has_pending) {
+                            push_frame(p, p->pending);
+                            av_frame_unref(p->pending);
+                        }
+                        p->pending_pts_ms = ms;
+                        p->has_pending = 1;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        packet_budget--;
         if (p->pkt->stream_index == p->astream && p->acodec) {
+            if (audio_ring_bytes(p) >= 256 * 1024) {
+                av_packet_move_ref(p->held, p->pkt);
+                p->has_held = 1;
+                continue;
+            }
             audio_decode_packet(p, p->pkt);
             av_packet_unref(p->pkt);
-            continue;                     // 音频包不打断视频预算，继续读下一个
+            continue;
         }
-        if (p->pkt->stream_index != p->stream) { av_packet_unref(p->pkt); continue; }
-        int got = 0;
+        if (p->pkt->stream_index != p->stream || !p->codec) {
+            av_packet_unref(p->pkt);
+            continue;
+        }
         if (avcodec_send_packet(p->codec, p->pkt) == 0) {
-            while (avcodec_receive_frame(p->codec, p->frm) == 0) {
-                if (p->frm->pts != AV_NOPTS_VALUE) {
-                    double ms = p->frm->pts * 1000.0 * av_q2d(p->fmt->streams[p->stream]->time_base);
-                    p->next_pts_ms = ms;
-                    atomic_store(&p->position_ms, (long)ms);
-                }
-                push_frame(p, p->frm);
-                av_frame_unref(p->frm);
-                got = 1;
-                break;  // one frame per packet; pace across ticks
+            while (avcodec_receive_frame(p->codec, p->pending) == 0) {
+                double ms = p->pending->pts != AV_NOPTS_VALUE
+                    ? p->pending->pts * 1000.0 * av_q2d(p->fmt->streams[p->stream]->time_base)
+                    : pos;
+                p->pending_pts_ms = ms;
+                p->has_pending = 1;
+                break;
             }
         }
         av_packet_unref(p->pkt);
-        if (got) break;
+    }
+
+    // 结束判定：EOF 已到、无待显示帧、音频缓冲已播空且墙钟到达时长
+    if (atomic_load(&p->eof) && !p->has_pending && audio_ring_bytes(p) == 0) {
+        if (dur <= 0 || pos >= (double)dur - 1.0) {
+            if (!atomic_load(&p->finished)) {
+                long end_ms = dur > 0 ? dur : (long)pos;
+                atomic_store(&p->finished, 1);
+                atomic_store(&p->paused, 1);
+                p->base_pos_ms = (double)end_ms;
+                p->base_wall_ms = now_ms();
+                atomic_store(&p->position_ms, end_ms);
+                if (p->renderer) OH_AudioRenderer_Pause(p->renderer);
+                VLOG("playback finished at %ld ms", end_ms);
+            }
+        }
     }
     p->last_tick_ms = now;
-    (void)elapsed;
 }
 
 
@@ -598,10 +727,12 @@ static void audio_interrupt_cb(OH_AudioRenderer* r, void* user, OH_AudioInterrup
 static void audio_start(VlcPlayer* p) {
     // 调试开关：完全跳过音频线程（用于二分定位音视频问题）
     if (getenv("LANLU_VLC_NO_AUDIO")) { VLOG("audio disabled by LANLU_VLC_NO_AUDIO"); return; }
-    if (p->athread_started) return;
-    p->astop = 0; atomic_store(&p->muted, 0);
+    if (p->renderer) { OH_AudioRenderer_Start(p->renderer); return; }
+    p->astop = 0;
+    atomic_store(&p->muted, 0);
     { size_t cap = 1024 * 1024; unsigned char* buf = malloc(cap);
       pthread_mutex_lock(&p->amu);
+      if (p->ring) free(p->ring);
       p->ring = buf; p->rcap = cap; p->rhead = p->rtail = p->rsize = 0;
       pthread_mutex_unlock(&p->amu); }
     OH_AudioStreamBuilder* b = NULL;
@@ -630,7 +761,10 @@ static void audio_start(VlcPlayer* p) {
     }
     VLOG("audio session mgr=%p scene_rc=%d activate_rc=%d", (void*)sess_mgr, scene_rc, act_rc);
     int start_rc = -1;
-    if (p->renderer) start_rc = (int)OH_AudioRenderer_Start(p->renderer);
+    if (p->renderer) {
+        OH_AudioRenderer_SetVolume(p->renderer, (float)atomic_load(&p->volume) / 100.0f);
+        start_rc = (int)OH_AudioRenderer_Start(p->renderer);
+    }
     // 音频解码已并入 pump（单 demuxer），这里只负责渲染器与环形缓冲。
     VLOG("audio started renderer=%p start_rc=%d (decode in pump)", (void*)p->renderer, start_rc);
 }
@@ -646,20 +780,100 @@ static void audio_stop(VlcPlayer* p) {
 int32_t libvlc_media_player_play(PlayerPtr pp) {
     VlcPlayer* p = (VlcPlayer*)pp;
     if (!p) return -1;
-    if (!p->fmt) { if (open_pipeline(p) != 0) return -1; }
+    if (!p->fmt) {
+        if (open_pipeline(p) != 0) return -1;
+    } else {
+        // 已打开过：重新从头播放
+        avformat_seek_file(p->fmt, -1, INT64_MIN, 0, INT64_MAX, AVSEEK_FLAG_BACKWARD);
+        if (p->codec) avcodec_flush_buffers(p->codec);
+        if (p->acodec) avcodec_flush_buffers(p->acodec);
+    }
+    if (p->has_pending) { av_frame_unref(p->pending); p->has_pending = 0; }
+    if (p->has_held) { av_packet_unref(p->held); p->has_held = 0; }
+    pthread_mutex_lock(&p->amu); p->rhead = p->rtail = p->rsize = 0; pthread_mutex_unlock(&p->amu);
+    p->apos = 0.0; p->aprimed = 0;
+    p->eof_drained = 0;
     atomic_store(&p->running, 1);
     atomic_store(&p->paused, 0);
-    p->last_tick_ms = 0;
+    atomic_store(&p->eof, 0);
+    atomic_store(&p->finished, 0);
+    long now = now_ms();
+    p->base_pos_ms = 0.0;
+    p->base_wall_ms = now;
+    p->last_tick_ms = now;
+    atomic_store(&p->position_ms, 0);
     audio_start(p);
     return 0;
 }
-void libvlc_media_player_set_pause(PlayerPtr pp, int paused) { VlcPlayer* p=(VlcPlayer*)pp; if(p) atomic_store(&p->paused, paused?1:0); }
-void libvlc_media_player_stop(PlayerPtr pp) { VlcPlayer* p=(VlcPlayer*)pp; if(p){ atomic_store(&p->running,0); audio_stop(p); } }
-int32_t libvlc_media_player_set_time(PlayerPtr pp, int64_t ms) { VlcPlayer* p=(VlcPlayer*)pp; if(!p) return -1; atomic_store(&p->seek_ms,(int)ms); atomic_store(&p->audio_seek_ms,(int)ms); return 0; }
-int64_t libvlc_media_player_get_time(PlayerPtr pp) { VlcPlayer* p=(VlcPlayer*)pp; if(!p) return 0; if(atomic_load(&p->running)) pump(p); return atomic_load(&p->position_ms); }
-int64_t libvlc_media_player_get_length(PlayerPtr pp) { VlcPlayer* p=(VlcPlayer*)pp; return p? atomic_load(&p->duration_ms):0; }
+void libvlc_media_player_set_pause(PlayerPtr pp, int paused) {
+    VlcPlayer* p = (VlcPlayer*)pp;
+    if (!p) return;
+    if (paused) {
+        if (!atomic_load(&p->paused)) {
+            long now = now_ms();
+            double pos = p->base_pos_ms + (double)(now - p->base_wall_ms);
+            long dur = (long)atomic_load(&p->duration_ms);
+            if (dur > 0 && pos > (double)dur) pos = (double)dur;
+            if (pos < 0.0) pos = 0.0;
+            p->base_pos_ms = pos;
+            p->base_wall_ms = now;
+            atomic_store(&p->position_ms, (long)pos);
+        }
+        atomic_store(&p->paused, 1);
+        if (p->renderer) OH_AudioRenderer_Pause(p->renderer);
+    } else {
+        long now = now_ms();
+        if (atomic_load(&p->finished)) {
+            atomic_store(&p->eof, 0);
+            atomic_store(&p->finished, 0);
+        }
+        p->base_wall_ms = now;
+        p->last_tick_ms = now;
+        atomic_store(&p->paused, 0);
+        atomic_store(&p->running, 1);
+        if (p->renderer) OH_AudioRenderer_Start(p->renderer);
+    }
+}
+void libvlc_media_player_stop(PlayerPtr pp) {
+    VlcPlayer* p = (VlcPlayer*)pp;
+    if (!p) return;
+    atomic_store(&p->running, 0);
+    audio_stop(p);
+}
+int32_t libvlc_media_player_set_time(PlayerPtr pp, int64_t ms) {
+    VlcPlayer* p = (VlcPlayer*)pp;
+    if (!p) return -1;
+    long dur = (long)atomic_load(&p->duration_ms);
+    long target = (long)ms;
+    if (target < 0) target = 0;
+    if (dur > 0 && target > dur) target = dur;
+    long now = now_ms();
+    p->base_pos_ms = (double)target;
+    p->base_wall_ms = now;
+    atomic_store(&p->position_ms, target);
+    atomic_store(&p->eof, 0);
+    atomic_store(&p->finished, 0);
+    atomic_store(&p->seek_ms, (int)target);
+    atomic_store(&p->audio_seek_ms, (int)target);
+    return 0;
+}
+int64_t libvlc_media_player_get_time(PlayerPtr pp) {
+    VlcPlayer* p = (VlcPlayer*)pp;
+    if (!p) return 0;
+    if (atomic_load(&p->running)) pump(p);
+    return atomic_load(&p->position_ms);
+}
+int64_t libvlc_media_player_get_length(PlayerPtr pp) { VlcPlayer* p = (VlcPlayer*)pp; return p? atomic_load(&p->duration_ms):0; }
 int32_t libvlc_audio_set_mute(PlayerPtr pp, int m) { VlcPlayer* p=(VlcPlayer*)pp; if(p) atomic_store(&p->muted, m?1:0); return 0; }
-int32_t libvlc_audio_set_volume(PlayerPtr pp, int v) { VlcPlayer* p=(VlcPlayer*)pp; if(p&&p->renderer) OH_AudioRenderer_SetVolume(p->renderer, (float)v/100.0f); return 0; }
+int32_t libvlc_audio_set_volume(PlayerPtr pp, int v) {
+    VlcPlayer* p = (VlcPlayer*)pp;
+    if (!p) return 0;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    atomic_store(&p->volume, v);
+    if (p->renderer) OH_AudioRenderer_SetVolume(p->renderer, (float)v / 100.0f);
+    return 0;
+}
 int32_t libvlc_video_get_spu(PlayerPtr pp) { (void)pp; return -1; }
 void* libvlc_video_get_spu_description(PlayerPtr pp) { (void)pp; return 0; }
 int32_t libvlc_video_set_spu(PlayerPtr pp, int id) { (void)pp; (void)id; return -1; }

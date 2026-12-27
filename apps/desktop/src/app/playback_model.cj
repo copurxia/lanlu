@@ -46,6 +46,7 @@ public class PlaybackModel {
     public var mediaKey: String = "" // "arcid:pageIndex"，空串=无媒体
     public var durationSec: Float64 = 0.0 // 0=未知，开播后由 libVLC 轮询回填；>0 时 position 钳制到它
     public var playing: Bool = false
+    public var ended: Bool = false // 播放到终点：下次播放从头开始
     public var loaded: Bool = false // 媒体已就绪、可播放
     public var loading: Bool = false // 音频下载在途
     public var error: String = "" // ""=无错
@@ -139,6 +140,7 @@ public class PlaybackModel {
         mediaKey = key
         isVideo = video
         durationSec = 0.0 // 旧媒体时长不得带入新媒体；开播后由 libVLC 轮询回填
+        ended = false
         loading = true
         error = ""
         match (onDownload) {
@@ -163,6 +165,8 @@ public class PlaybackModel {
             key
         }
         isVideo = video
+        durationSec = 0.0 // 旧媒体时长不得带入新媒体；开播后由 libVLC 轮询回填
+        ended = false
         loaded = true
         loading = false
         error = ""
@@ -212,7 +216,26 @@ public class PlaybackModel {
                 if (duration > 0.0) {
                     durationSec = duration
                 }
+                if (playing) {
+                    let t = r.timeSec()
+                    if (durationSec > 0.0 && t >= durationSec - 0.05) {
+                        playing = false
+                        ended = true
+                        pausedOffsetSec = durationSec
+                        startOffsetSec = durationSec
+                    }
+                }
             case None => ()
+        }
+    }
+
+    private func vlcStartFailed(): Bool {
+        if (processRunner.isSome()) {
+            return false
+        }
+        match (vlcRunner) {
+            case Some(r) => r.failed()
+            case None => false
         }
     }
 
@@ -247,10 +270,33 @@ public class PlaybackModel {
         if (!loaded || error.size > 0) {
             return
         }
+        if (ended) {
+            ended = false
+            startOffsetSec = 0.0
+            pausedOffsetSec = 0.0
+            startClockMs = clock()
+            runner().start(localPath, 0.0, muted)
+            applyVolume()
+            if (vlcStartFailed()) {
+                started = false
+                playing = false
+                error = "playback failed"
+                return
+            }
+            started = true
+            playing = true
+            return
+        }
         startOffsetSec = positionSec
         startClockMs = clock()
         runner().start(localPath, startOffsetSec, muted)
         applyVolume()
+        if (vlcStartFailed()) {
+            started = false
+            playing = false
+            error = "playback failed"
+            return
+        }
         started = true
         playing = true
     }
@@ -268,7 +314,7 @@ public class PlaybackModel {
         if (playing || !loaded) {
             return
         }
-        if (!started) {
+        if (ended || !started) {
             play()
             return
         }
@@ -289,6 +335,9 @@ public class PlaybackModel {
     // libVLC 生产路径使用原生 seek；测试注入的通用 runner 保留重启回退语义。
     public func seekTo(sec: Float64): Unit {
         let target = clampPos(sec)
+        if (ended) {
+            ended = false
+        }
         if (started && processRunner.isNone()) {
             match (vlcRunner) {
                 case Some(r) =>
@@ -370,12 +419,9 @@ public class PlaybackModel {
         if (!isVideo) {
             return None
         }
+        refreshVlcState()
         match (vlcRunner) {
             case Some(r) =>
-                let duration = r.durationSec()
-                if (duration > 0.0) {
-                    durationSec = duration
-                }
                 disableVlcSubtitlesThrottled(r)
                 let frame = r.takeFrame()
                 if (frame.isSome()) {
@@ -392,12 +438,9 @@ public class PlaybackModel {
         if (!isVideo) {
             return None
         }
+        refreshVlcState()
         match (vlcRunner) {
             case Some(r) =>
-                let duration = r.durationSec()
-                if (duration > 0.0) {
-                    durationSec = duration
-                }
                 disableVlcSubtitlesThrottled(r)
                 let frame = r.takeNativeFrame()
                 if (frame.isSome()) {
@@ -433,6 +476,7 @@ public class PlaybackModel {
         }
         started = false
         playing = false
+        ended = false
         loaded = false
         loading = false
         localPath = ""
@@ -956,17 +1000,24 @@ public func parseTimedLyrics(raw: String): ArrayList<LyricLine> {
 public class LibVlcRunner <: ProcessRunner {
     private let player = VlcPlayer()
     private var authToken: String = ""
+    private var startFailed: Bool = false
 
     public func setAuthToken(token: String): LibVlcRunner {
         authToken = token
         this
     }
 
+    public func failed(): Bool {
+        startFailed
+    }
+
     public func start(path: String, offsetSec: Float64, muted: Bool): Unit {
+        startFailed = false
         try {
             player.open(path, offsetSec: offsetSec, muted: muted, authToken: authToken)
             let _ = player.setSubtitleTrack(-1)
         } catch (_: Exception) {
+            startFailed = true
             player.stop()
         }
     }

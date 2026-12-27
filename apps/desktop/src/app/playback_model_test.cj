@@ -292,6 +292,53 @@ func playbackLoadResetsDuration(): Unit {
     @Expect(f.model.durationSec, 0.0)
 }
 
+@Test
+func playbackLoadRemoteResetsDurationAndEnded(): Unit {
+    // 视频切纯音频页（loadRemote）同样不得沿用旧时长/结束态。
+    let f = PbFixture()
+    f.model.loadRemote("arc1", 4, "http://server/a.mkv", "token")
+    f.model.durationSec = 99.0
+    f.model.ended = true
+    f.model.loadRemote("arc1", 5, "http://server/b.wav", "token", video: false)
+    @Expect(f.model.durationSec, 0.0)
+    @Expect(f.model.ended, false)
+    @Expect(f.model.isVideo, false)
+}
+
+@Test
+func playbackEndedReplaysFromZero(): Unit {
+    // 播完后再次播放：从头 0 秒起播，而不是停在结束位置。
+    let f = PbFixture()
+    f.model.load("arc1", 4, "p4")
+    f.model.onDownloaded("arc1:4", "/cache/p4")
+    f.model.play()
+    f.advance(2000)
+    f.model.pause()
+    @Expect(f.model.positionSec, 2.0)
+    f.model.ended = true
+    f.model.play()
+    @Expect(f.model.ended, false)
+    @Expect(f.model.playing, true)
+    @Expect(f.runner.lastOffset, 0.0)
+    @Expect(f.model.positionSec, 0.0)
+}
+
+@Test
+func playbackEndedResumeReplaysFromZero(): Unit {
+    // ended 走 togglePlay/resume 也必须重播：不把结束位置当作暂停位置恢复。
+    let f = PbFixture()
+    f.model.load("arc1", 4, "p4")
+    f.model.onDownloaded("arc1:4", "/cache/p4")
+    f.model.play()
+    f.advance(1500)
+    f.model.pause()
+    f.model.ended = true
+    f.model.resume()
+    @Expect(f.model.ended, false)
+    @Expect(f.model.playing, true)
+    @Expect(f.runner.lastOffset, 0.0)
+}
+
 // ---- 歌词当前行：二分 + 单调前进缓存 ----
 
 @Test

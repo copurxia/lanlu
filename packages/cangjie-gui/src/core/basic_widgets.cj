@@ -264,7 +264,10 @@ public class Label <: Widget {
         if (lineLimit == 1) {
             // Reuse the cached full-text width for the fit test: ellipsize (a binary search) runs
             // only when the text overflows, so a fitting single-line label re-measures nothing.
-            let fitted = if (singleLineWidth(ctx, ps) <= frame.w) {
+            // 亚像素容差：padding/inset 加减宽度的 Float32 舍入可能让恰好贴合文本的 frame.w
+            // 比自然宽度小 1~2 ulp（真机页码胶囊 "1 / 3" 被误截成 "1…"）；这种误差不应触发
+            // 整字符省略，只有实际溢出超过 0.01 逻辑像素才截断。
+            let fitted = if (singleLineWidth(ctx, ps) <= frame.w + 0.01) {
                 text
             } else {
                 ellipsize(ctx, text, frame.w, ps)

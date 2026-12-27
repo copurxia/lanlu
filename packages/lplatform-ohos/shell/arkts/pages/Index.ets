@@ -290,8 +290,23 @@ struct Index {
     }
   }
 
-  private async handleSaveDialog(): Promise<void> {
-    const name = 'lanlu-export-' + Date.now();
+  private handleSaveDialog(): Promise<void> {
+    // 建议文件名来自引擎（FileDialogs.saveFile 的 defaultLocation，例如档案原文件名）。
+    // 只取基名并回退旧默认名，避免把路径分隔符带进系统保存对话框。
+    let name = '';
+    try {
+      const suggested = String(shell.lwpDialogSuggested() || '').trim();
+      const base = suggested.replace(/\\/g, '/');
+      const cut = base.lastIndexOf('/');
+      name = (cut >= 0 ? base.substring(cut + 1) : base).trim();
+    } catch (eN) {}
+    if (name.length === 0) {
+      name = 'lanlu-export-' + Date.now();
+    }
+    return this.showSaveDialog(name);
+  }
+
+  private async showSaveDialog(name: string): Promise<void> {
     try {
       const uris = await this.withPickerTimeout(
         new picker.DocumentViewPicker(this.host!).save({ newFileNames: [name] }),

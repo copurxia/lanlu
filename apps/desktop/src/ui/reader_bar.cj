@@ -159,10 +159,17 @@ private class ReaderModeButton <: Widget {
 
     // 标签文案与原型 modes 表一致。
     private func label(): String {
+        var spread = false
+        if (model.reader.doublePage) {
+            spread = match (model.reader.mode) {
+                case ReadingMode.Webtoon => false
+                case _ => true
+            }
+        }
         match (model.reader.mode) {
-            case ReadingMode.SingleLtr => model.t("reader.modeLtr")
-            case ReadingMode.SingleRtl => model.t("reader.modeRtl")
-            case ReadingMode.SingleTtb => model.t("reader.modeTtb")
+            case ReadingMode.SingleLtr => model.t(if (spread) { "reader.modeDoubleLtr" } else { "reader.modeLtr" })
+            case ReadingMode.SingleRtl => model.t(if (spread) { "reader.modeDoubleRtl" } else { "reader.modeRtl" })
+            case ReadingMode.SingleTtb => model.t(if (spread) { "reader.modeDoubleTtb" } else { "reader.modeTtb" })
             case ReadingMode.Webtoon => model.t("reader.modeWebtoon")
         }
     }

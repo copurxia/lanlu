@@ -388,7 +388,11 @@ public class SystemImageDecoder {
             unsafe { pr(pixelmap) }
             return None
         }
-        let rowBytes = Int64(if (stride > 0) { stride } else { w * 4 })
+        // 读取缓冲需要同时满足 ReadPixels 的 GetByteCount() 校验与最大行跨度：
+        // GetRowStride 可能因 256B 对齐/DMA 分配而大于 width*4。
+        let tightRow = Int64(iw) * 4
+        let strideRow = Int64(if (stride > 0) { stride } else { w * 4 })
+        let rowBytes = if (strideRow > tightRow) { strideRow } else { tightRow }
         let bufSize = rowBytes * Int64(ih)
         let raw = unsafe { LibC.malloc<UInt8>(count: bufSize) }
         if (raw.isNull()) {
@@ -412,7 +416,12 @@ public class SystemImageDecoder {
             return None
         }
 
-        // 规整成紧凑 RGBA：去 stride 填充；BGRA 交换 R/B。
+        // 规整成紧凑 RGBA：BGRA 交换 R/B。
+        // 关键：OHOS PixelMap::ReadPixels 按 rowDataSize_（紧凑 width*4）逐行写出，
+        // 不会复制行尾 padding；GetRowStride 返回的只是底层分配跨度（例如
+        // 1067x1600 JPEG 的 stride=4352、紧凑行=4268）。若按 stride 跳行，
+        // 每行会向右偏移 (stride-tightRow)/4 字节，整图呈斜切/噪声条纹。
+        // 因此这里必须按 tightRow 读取 raw。
         let tight = Int64(iw) * Int64(ih) * 4
         let out = unsafe { LibC.malloc<UInt8>(count: tight) }
         if (out.isNull()) {
@@ -421,9 +430,10 @@ public class SystemImageDecoder {
             return None
         }
         let swapRb = fmtOut == PIXEL_FMT_BGRA || (fmtOut <= 0 && usedFmt == BGRA_8888)
+        let srcRow = tightRow
         unsafe {
             for (y in 0..Int64(ih)) {
-                let s = raw + y * rowBytes
+                let s = raw + y * srcRow
                 let d = out + y * Int64(iw) * 4
                 if (swapRb) {
                     for (x in 0..Int64(iw)) {

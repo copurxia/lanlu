@@ -5550,8 +5550,10 @@ public class AppModel {
         } else if (name.startsWith("archive-download:")) {
             match (r.payload) {
                 case Some(p) =>
-                    let (ok, total, path) = (p as (Int64, Int64, String)).getOrThrow()
-                    toaster.show("已下载 ${ok}/${total} 到 ${path}", kind: ToastKind.Success)
+                    let (ok, total, _) = (p as (Int64, Int64, String)).getOrThrow()
+                    // 载荷 path 是壳返回的沙盒中间路径（系统保存/文件夹选择器完成后再由壳搬到
+                    // 用户选择的位置），不是用户可见路径；只展示结果数量与"所选位置"。
+                    toaster.show("已下载 ${ok}/${total} 到所选位置", kind: ToastKind.Success)
                 case None => ()
             }
         } else if (name.startsWith("source-download:")) {
