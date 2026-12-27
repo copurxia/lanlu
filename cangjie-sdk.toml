@@ -3,10 +3,10 @@
 # CI 与本地开发共用：在仓库根执行 `cjv install -c stdx` 即安装下述工具链与
 # stdx 组件；`cjv` 代理命令（cjc/cjpm）会按当前目录向上查找本文件自动选版。
 #
-# channel 使用精确版本（cjv 的版本选择器 `1.2` 会解析到最新的 1.2.x，例如
-# 1.2.1，与 lint baseline / toolchain/versions.toml 的 1.2.0 漂移，因此固定
-# 完整版本号）。版本须与 toolchain/versions.toml 的 server/desktop 及各
-# cjpm.toml 的 cjc-version 保持一致；升级 SDK 时同步修改并提交。
+# 当前主线使用 Cangjie 1.3 nightly。nightly 通道同样固定完整版本号
+# （nightly-<version>），避免每日漂移；目标版本 1.3.0 与
+# toolchain/versions.toml 的 server/desktop 对齐。升级 SDK 时同步修改
+# cangjie-sdk.toml、toolchain/versions.toml、workflow 的 nightly version 与 lock。
 [toolchain]
-channel = "1.2.0"
+channel = "nightly-1.3.0-alpha.20261226001009"
 components = ["stdx"]

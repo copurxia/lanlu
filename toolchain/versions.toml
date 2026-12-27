@@ -1,7 +1,7 @@
 [cangjie]
-server = "1.2.0"
-# 验证中（Gitea 桌面 job 待确认），失败则回退 1.1.3
-desktop = "1.2.0"
+server = "1.3.0"
+# 与 server 使用同一 1.3 nightly 工具链（完整版本固定见 cangjie-sdk.toml）。
+desktop = "1.3.0"
 
 [node]
 min = "22.11.0"

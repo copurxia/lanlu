@@ -12,6 +12,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GITEA = ROOT / ".gitea" / "workflows"
 CNB = ROOT / ".cnb.yml"
+CANGJIE_NIGHTLY = "nightly-1.3.0-alpha.20261226001009"
+CANGJIE_NIGHTLY_VERSION = "1.3.0-alpha.20261226001009"
 # client.yml 曾因只 glob *.yaml 长期逃过本守卫（setup-node 等 4 类境外 action
 # 遗留，run 1642 实测卡死 node 下载撞 job 超时）。.yaml 与 .yml 都纳入。
 WORKFLOWS = sorted(list(GITEA.glob("*.yaml")) + list(GITEA.glob("*.yml")))
@@ -145,7 +147,7 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("GITHUB_PATH", text)
         self.assertNotIn("$CANGJIE_URL", text, "不应再引用 vars.CANGJIE_URL")
         sdk = (ROOT / "cangjie-sdk.toml").read_text(encoding="utf-8")
-        self.assertIn('channel = "1.2.0"', sdk)
+        self.assertIn(f'channel = "{CANGJIE_NIGHTLY}"', sdk)
         self.assertIn('components = ["stdx"]', sdk)
 
 
@@ -169,19 +171,54 @@ class CnbCangjieToolchainTests(unittest.TestCase):
         self.assertNotIn("source ./cangjie/envsetup.sh", self.text)
         self.assertNotIn("$PWD/stdx/linux_x86_64_cjnative/static/stdx", self.text)
 
-    def test_build_uses_13_nightly_after_12_lock_guard(self):
-        self.assertIn(
-            "CNB_CANGJIE_TOOLCHAIN: nightly-1.3.0-alpha.", self.text
-        )
-        self.assertIn('cjv install -c stdx "$CNB_CANGJIE_TOOLCHAIN"', self.text)
-        self.assertIn(
-            'eval "$(cjv envsetup +$CNB_CANGJIE_TOOLCHAIN)"', self.text
+    def test_update_and_build_share_single_13_toolchain(self):
+        self.assertNotIn("CNB_CANGJIE_TOOLCHAIN", self.text)
+        self.assertNotIn("cjv envsetup +", self.text)
+        self.assertIn('eval "$(cjv envsetup)"', self.text)
+        self.assertLess(
+            self.text.index('eval "$(cjv envsetup)"'),
+            self.text.index("cjpm update"),
+            "应先加载固定 1.3 环境再执行 update",
         )
         self.assertLess(
-            self.text.index("git diff --exit-code -- cjpm.lock"),
-            self.text.index('eval "$(cjv envsetup +$CNB_CANGJIE_TOOLCHAIN)"'),
-            "必须先用 1.2 完成 update/lock 守卫，再切 1.3 编译",
+            self.text.index("cjpm update"),
+            self.text.index("cjpm build -V"),
         )
+
+
+class Cangjie13WorkflowTests(unittest.TestCase):
+    def test_all_ci_use_pinned_13_nightly(self):
+        sdk = (ROOT / "cangjie-sdk.toml").read_text(encoding="utf-8")
+        self.assertIn(f'channel = "{CANGJIE_NIGHTLY}"', sdk)
+        versions = (ROOT / "toolchain" / "versions.toml").read_text(encoding="utf-8")
+        self.assertIn('server = "1.3.0"', versions)
+        self.assertIn('desktop = "1.3.0"', versions)
+        for rel in (
+            ".github/workflows/build.yml",
+            ".github/workflows/client-next.yml",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            with self.subTest(workflow=rel):
+                self.assertIn("channel: nightly", text)
+                self.assertIn(f"version: {CANGJIE_NIGHTLY_VERSION}", text.replace('"', ""))
+                self.assertNotIn("channel: sts", text)
+                self.assertNotIn("version: 1.2.0", text)
+        gitea = (ROOT / ".gitea" / "workflows" / "build.yaml").read_text(encoding="utf-8")
+        self.assertIn("bash scripts/setup-cangjie-toolchain.sh", gitea)
+
+    def test_all_cjpm_locks_are_v1(self):
+        proc = subprocess.run(
+            ["git", "ls-files", "**/cjpm.lock"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        locks = [line for line in proc.stdout.splitlines() if line]
+        self.assertTrue(locks)
+        for rel in locks:
+            first = (ROOT / rel).read_text(encoding="utf-8").splitlines()[0]
+            self.assertEqual(first, "version = 1", rel)
 
 
 class WorkflowDomesticTests(unittest.TestCase):

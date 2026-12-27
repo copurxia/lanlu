@@ -1,15 +1,61 @@
-version = 0
+version = 1
 
-[requires]
-  jinguissl = {git = "https://atomgit.com/cinyu/jinguiSSL", commitId = "4d7875db5cd2ee1030aa973bf62a10bf8de5d05b", branch = "jg062"}
-  lisi = {git = "https://gitcode.com/copur/lisi.git", commitId = "421bf86379ab5b80511d53a703dcf89cb4138eb5"}
-  cjdotenv = {git = "https://gitcode.com/copur/cjdotenv.git", commitId = "cc1619b3d6677aa6a2d6ad359666d107f3b7ae26", branch = "master"}
-  ahash = {git = "https://gitcode.com/copur/ahash.git", commitId = "9dceb7d65f2bbe78de7c8c28d0e43774f2ecfd11", branch = "master"}
-  constrandom = {git = "https://gitcode.com/copur/constrandom.git", commitId = "f28ad655c3c2fb92dfd941b4fc3f42a87424bc2c", branch = "master"}
-  getrandom = {git = "https://gitcode.com/copur/getrandom.git", commitId = "3bf9b1024ee8bce6b6f96c4669637678aaaa692c", branch = "master"}
-  i128 = {git = "https://gitcode.com/OpenCangjieCommunity/i128", commitId = "74e2557d1cd09e33a37d9e286f27693dc9ec1f12", branch = "master"}
-  hash2 = {git = "https://gitcode.com/OpenCangjieCommunity/hash2", commitId = "9076cb7d439b2e0edc060fa12094726cae67fdad", branch = "master"}
-  cjpminfo = {git = "https://github.com/ystyle/cjpminfo.git", commitId = "61ce32d4cf18641b054b9a8a02ef5d8c82c8a9ef", branch = "master"}
-  wasmedge_ffi = {git = "https://gitcode.com/copur/wasmedge_ffi.git", commitId = "7c23c33910c87f19d9ff0a87a0cbde7c6bf5f906", branch = "main"}
-  totp_cj = {git = "https://gitcode.com/copur/totp-cj.git", commitId = "2fa0a8fac5632115add414c653dfe0718906ff8b", branch = "main"}
-  webauthn_cj = {git = "https://gitcode.com/copur/webauthn.git", commitId = "ce99c8954833cf54ea9bf345f47ad74d39d6e483", branch = "main"}
+[requires."ahash"]
+version = "0.1.0"
+source = "git+https://gitcode.com/copur/ahash.git?branch=master#9dceb7d65f2bbe78de7c8c28d0e43774f2ecfd11"
+dependencies = ["constrandom", "hash2", "i128"]
+
+[requires."cjdotenv"]
+version = "0.4.1"
+source = "git+https://gitcode.com/copur/cjdotenv.git?branch=master#cc1619b3d6677aa6a2d6ad359666d107f3b7ae26"
+dependencies = []
+
+[requires."cjpminfo"]
+version = "1.2.1"
+source = "git+https://github.com/ystyle/cjpminfo.git?branch=master#61ce32d4cf18641b054b9a8a02ef5d8c82c8a9ef"
+dependencies = []
+
+[requires."constrandom"]
+version = "0.1.0"
+source = "git+https://gitcode.com/copur/constrandom.git?branch=master#f28ad655c3c2fb92dfd941b4fc3f42a87424bc2c"
+dependencies = ["getrandom"]
+
+[requires."getrandom"]
+version = "0.1.0"
+source = "git+https://gitcode.com/copur/getrandom.git?branch=master#3bf9b1024ee8bce6b6f96c4669637678aaaa692c"
+dependencies = []
+
+[requires."hash2"]
+version = "0.1.1"
+source = "git+https://gitcode.com/OpenCangjieCommunity/hash2?branch=master#9076cb7d439b2e0edc060fa12094726cae67fdad"
+dependencies = []
+
+[requires."i128"]
+version = "1.0.0"
+source = "git+https://gitcode.com/OpenCangjieCommunity/i128?branch=master#74e2557d1cd09e33a37d9e286f27693dc9ec1f12"
+dependencies = []
+
+[requires."jinguissl"]
+version = "0.6.21"
+source = "git+https://atomgit.com/cinyu/jinguiSSL?branch=jg062#4d7875db5cd2ee1030aa973bf62a10bf8de5d05b"
+dependencies = []
+
+[requires."lisi"]
+version = "0.1.12"
+source = "git+https://gitcode.com/copur/lisi.git#421bf86379ab5b80511d53a703dcf89cb4138eb5"
+dependencies = []
+
+[requires."totp_cj"]
+version = "0.1.0"
+source = "git+https://gitcode.com/copur/totp-cj.git?branch=main#2fa0a8fac5632115add414c653dfe0718906ff8b"
+dependencies = []
+
+[requires."wasmedge_ffi"]
+version = "0.1.0"
+source = "git+https://gitcode.com/copur/wasmedge_ffi.git?branch=main#7c23c33910c87f19d9ff0a87a0cbde7c6bf5f906"
+dependencies = []
+
+[requires."webauthn_cj"]
+version = "0.1.0"
+source = "git+https://gitcode.com/copur/webauthn.git?branch=main#ce99c8954833cf54ea9bf345f47ad74d39d6e483"
+dependencies = []

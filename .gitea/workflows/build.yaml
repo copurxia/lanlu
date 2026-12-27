@@ -373,7 +373,7 @@ jobs:
       PG_DSN: postgres://pgtest@127.0.0.1:5432/lanlutest?sslmode=disable
       XMAKE_ROOT: "y"
       WASMEDGE_REPO_DIR: ${{ github.workspace }}/build-script-cache/WasmEdge
-      # cjpm test 的 pre-build 会全量编译 wasmedge_ffi（cjc 1.2.0 使 build-script
+      # cjpm test 的 pre-build 会全量编译 wasmedge_ffi（cjc 版本变化使 build-script
       # 缓存失效）；build_native.sh 默认 -j$(nproc) 会 OOM（run 1849 server-test
       # 实测），与 build job 同款限并行。
       WASMEDGE_BUILD_JOBS: "2"
@@ -1307,8 +1307,8 @@ jobs:
       # 未配置时保持原 digest 引用。
       image: ${{ vars.CI_BUILD_CONTAINER_IMAGE || 'ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c' }}
     env:
-      # 桌面端工具链统一到 1.2.0（toolchain/versions.toml 的 desktop）：
-      # 9 个直接依赖声明 cjc-version = "1.2.0"，且 1.1.3 对 --show-all-output 的支持未验证。
+      # 桌面端工具链统一到 1.3.0（toolchain/versions.toml 的 desktop）：
+      # 完整版本由仓库根 cangjie-sdk.toml 固定，manifest 的 cjc-version 是最低版本。
       LGUI_SDL_LIB_DIR: /usr/lib/x86_64-linux-gnu
       LWP_LIB_DIR: ${{ github.workspace }}/packages/lwp/lib
       LD_LIBRARY_PATH: /usr/lib/x86_64-linux-gnu:${{ github.workspace }}/packages/lwp/lib
@@ -1429,7 +1429,7 @@ jobs:
         run: echo "CANGJIE_STDX_PATH=${CANGJIE_STDX_PATH_STATIC}/stdx" >> "${GITHUB_ENV}"
 
       - name: Lint report and baseline gate (issue #31)
-        # 复用本 job 已有的 1.2.0 SDK：guards 没有仓颉工具链且只有 10 分钟预算，
+        # 复用本 job 已有的 1.3.0 SDK：guards 没有仓颉工具链且只有 10 分钟预算，
         # 国内 SDK 下载会把 always 运行的 L0 门禁拖红（issue #31 依赖项允许挪到
         # 已有 SDK 的 job）。命令与 .github/workflows/client-next.yml 桌面 quality
         # job 对齐：cjfmt -d <staging> -c apps/desktop/cangjie-format.toml；

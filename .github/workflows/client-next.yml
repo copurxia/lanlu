@@ -197,13 +197,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends jq
 
-      - name: Set up Cangjie 1.2.0
+      - name: Set up Cangjie 1.3.0
         # 与 build-test / windows-build 及 toolchain/versions.toml 的 desktop 版本统一；
         # 本 job 只跑 advisory 的 cjfmt/cjlint，升级不改变门禁强度。
         uses: Zxilly/setup-cangjie@v3
         with:
-          channel: sts
-          version: 1.2.0
+          channel: nightly
+          version: 1.3.0-alpha.20261226001009
 
       - name: Show tool versions
         run: |
@@ -350,12 +350,12 @@ jobs:
                 /usr/lib/x86_64-linux-gnu/libSDL3_ttf.so.0.2.2
           pkg-config --modversion libavformat libavcodec libavutil libass
 
-      - name: Set up Cangjie 1.2.0
+      - name: Set up Cangjie 1.3.0
         # 按 Gitea 的 step 顺序放在依赖安装之后：setup-cangjie 解包需要 tar/xz-utils/unzip。
         uses: Zxilly/setup-cangjie@v3
         with:
-          channel: sts
-          version: 1.2.0
+          channel: nightly
+          version: 1.3.0-alpha.20261226001009
           components: stdx
 
       - name: Export CANGJIE_STDX_PATH
@@ -372,7 +372,7 @@ jobs:
             ~/.cargo/registry
             packages/fontkit_ffi/native/target
             packages/webview/native/target
-          key: client-next-${{ runner.os }}-cangjie-1.2.0-native-${{ hashFiles('apps/desktop/cjpm.lock', 'packages/fontkit_ffi/native/Cargo.lock', 'packages/webview/native/Cargo.lock') }}
+          key: client-next-${{ runner.os }}-cangjie-1.3.0-alpha.20261226001009-native-${{ hashFiles('apps/desktop/cjpm.lock', 'packages/fontkit_ffi/native/Cargo.lock', 'packages/webview/native/Cargo.lock') }}
 
       - name: Show compiler version
         run: cjc -v
@@ -588,12 +588,12 @@ jobs:
             }
           }
 
-      - name: Set up Cangjie 1.2.0
-        # 与 Linux 桌面 job 同一版本：fontkit_ffi 等直接依赖声明 cjc-version = "1.2.0"。
+      - name: Set up Cangjie 1.3.0
+        # 与 Linux 桌面 job 同一版本：主线固定 1.3 nightly（见 cangjie-sdk.toml）。
         uses: Zxilly/setup-cangjie@v3
         with:
-          channel: sts
-          version: 1.2.0
+          channel: nightly
+          version: 1.3.0-alpha.20261226001009
           components: stdx
 
       - name: Export CANGJIE_STDX_PATH
@@ -642,7 +642,7 @@ jobs:
             ~/.cargo/registry
             packages/fontkit_ffi/native/target
             packages/webview/native/target
-          key: client-next-${{ runner.os }}-cangjie-1.2.0-native-${{ hashFiles('apps/desktop/cjpm.lock', 'packages/fontkit_ffi/native/Cargo.lock', 'packages/webview/native/Cargo.lock') }}
+          key: client-next-${{ runner.os }}-cangjie-1.3.0-alpha.20261226001009-native-${{ hashFiles('apps/desktop/cjpm.lock', 'packages/fontkit_ffi/native/Cargo.lock', 'packages/webview/native/Cargo.lock') }}
 
       - name: Configure Windows native paths
         env:

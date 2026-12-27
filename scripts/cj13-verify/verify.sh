@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 验证 Cangjie 1.3 nightly 特性：local mode / std.concurrent / stdx.contract / cjcompat。
-# 该目录刻意不提交 cjpm.toml，避免被 1.2.0 的 xtask 包图发现并尝试用 1.2 构建。
+# 该目录刻意不提交 cjpm.toml，避免被主线 xtask 包图发现并尝试用固定工具链构建。
 # 用法（任意已安装 cjv 的 shell）：
 #   bash scripts/cj13-verify/verify.sh
 set -euo pipefail

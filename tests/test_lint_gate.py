@@ -447,11 +447,13 @@ class AlignmentTests(unittest.TestCase):
 
     def test_toolchain_version_aligned_everywhere(self):
         github = GITHUB_CLIENT.read_text(encoding="utf-8")
-        self.assertIn("version: 1.2.0", github, "GitHub 桌面 quality job 版本")
+        self.assertIn(
+            "version: 1.3.0-alpha.20261226001009", github, "GitHub 桌面 quality job 版本"
+        )
         versions = tomllib.loads(VERSIONS.read_text(encoding="utf-8"))
         desktop = versions["cangjie"]["desktop"]
         baseline = tomllib.loads(BASELINE.read_text(encoding="utf-8"))
-        self.assertEqual(desktop, "1.2.0")
+        self.assertEqual(desktop, "1.3.0")
         self.assertEqual(baseline["toolchain"], desktop)
 
     def test_baseline_is_committed_and_package_scoped(self):

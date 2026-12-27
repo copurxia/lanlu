@@ -2,9 +2,9 @@
 # 安装仓颉 SDK 与 stdx（cjv 版本管理器，https://github.com/Zxilly/cjv）。
 #
 # 替代 Zxilly/setup-cangjie@v3 与 vars.CANGJIE_URL/vars.STDX_URL 直链下载：
-# 版本固定进仓库根的 cangjie-sdk.toml（channel = "1.2.0" + components = ["stdx"]），
-# 与 toolchain/versions.toml 的 server/desktop = 1.2.0 及各 cjpm.toml 的
-# cjc-version 对齐。升级 SDK 时改 cangjie-sdk.toml 并提交，不再依赖仓库变量
+# 版本固定进仓库根的 cangjie-sdk.toml（channel = "nightly-1.3.0-alpha.20261226001009" +
+# components = ["stdx"]），与 toolchain/versions.toml 的 server/desktop = 1.3.0
+# 对齐。升级 SDK 时改 cangjie-sdk.toml 并提交，不再依赖仓库变量
 # （仓库变量只有 owner 能改，且历史上漂移到 1.1.0-beta.24 导致 lint 门禁必红）。
 #
 # 对调用方的契约保持不变：

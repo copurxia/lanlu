@@ -30,9 +30,6 @@ $:
         TZ: Asia/Shanghai
         # Avoid Next.js analytics/telemetry in CI.
         NEXT_TELEMETRY_DISABLED: "1"
-        # CNB builds with the 1.3 nightly toolchain; cangjie-sdk.toml stays on
-        # 1.2.0 for cjpm update/lock guard compatibility with Gitea/GitHub CI.
-        CNB_CANGJIE_TOOLCHAIN: nightly-1.3.0-alpha.20261226001009
       stages:
         - name: Show build environment versions
           script: |
@@ -52,14 +49,6 @@ $:
               set -eux
               # Version is pinned in cangjie-sdk.toml, no external variable import.
               bash scripts/setup-cangjie-toolchain.sh
-              # Also install the pinned 1.3 nightly used for the actual build.
-              export CJV_HOME="${CJV_HOME:-$HOME/.cjv}"
-              export PATH="$CJV_HOME/bin:$PATH"
-              if ! cjv install -c stdx "$CNB_CANGJIE_TOOLCHAIN"; then
-                echo "::warning::GitCode 清单不可用，回退 GitHub 清单源"
-                export CJV_DIST_SERVER="https://raw.githubusercontent.com/Zxilly/cangjie-version-manifest/refs/heads/master"
-                cjv install -c stdx "$CNB_CANGJIE_TOOLCHAIN"
-              fi
             '
 
         - name: Sync WasmEdge source (public)
@@ -129,11 +118,6 @@ $:
                 echo "::error::cjpm.lock changed during dependency resolution; migrate and commit the lock before building"
                 exit 1
               fi
-
-              # Build with the pinned 1.3 nightly. 1.3 rewrites cjpm.lock to
-              # version=1, so update/guard above intentionally stay on 1.2.
-              eval "$(cjv envsetup +$CNB_CANGJIE_TOOLCHAIN)"
-              export CANGJIE_STDX_PATH="$CANGJIE_STDX_PATH_STATIC/stdx"
 
               # cjpm may execute git-dependency build scripts with GIT_* set.
               # Patch wasmedge_ffi native build script to clear git env before nested git/cmake steps.

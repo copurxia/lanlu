@@ -2,7 +2,7 @@
 # Phase 2：新增文件必须干净；存量按包计数冻结，计数只报告（Phase 3 ratchet 未启用）。
 # 由 `python3 tools/check-lint.py --write-baseline` 生成，人工提交。
 # scope: cjfmt=apps/desktop/src + apps/desktop/build.cj; cjlint=apps/desktop/src
-toolchain = "1.2.0"
+toolchain = "1.3.0"
 
 [packages."apps/desktop"]
 format = 1
