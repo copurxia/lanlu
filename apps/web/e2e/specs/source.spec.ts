@@ -111,6 +111,12 @@ test('在线源搜索、筛选与刷新交互会同步 URL 并绕过缓存', asy
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect.poll(() => searchRequests.length).toBeGreaterThan(searchCountBeforeRefresh);
   await expect(page.getByText('猫咪咖啡馆 · 在线精选').first()).toBeVisible();
+
+  // 清空关键词后点击搜索应回到首页列表，而不是停留在旧搜索结果。
+  await sourceInput.fill('');
+  await page.getByRole('button', { name: '搜索', exact: true }).last().click();
+  await expect(page.getByText('星海航路 · 在线精选').first()).toBeVisible();
+  await expect(page).not.toHaveURL(/q=/);
 });
 
 test('在线源支持切换插件并重置搜索与筛选状态', async ({ page }) => {
@@ -265,6 +271,37 @@ test('在线源单条条目可加入分类', async ({ page }) => {
     await expect.poll(async () => (await fetchSourceLibraryItem(page, baseURL, sourceId))?.category_id).toBe(Number(category.id));
   } finally {
     await removeSourceLibraryItem(page, baseURL, sourceId);
+  }
+});
+
+test('在线源加载失败时展示错误态并可重试恢复', async ({ page }) => {
+  const { baseURL } = readState();
+  const setEnabled = async (enabled: boolean) => {
+    const response = await page.request.put(
+      baseURL + '/api/admin/plugins/' + SOURCE_PLUGIN + '/enabled',
+      { data: { enabled } },
+    );
+    expect(response.ok()).toBeTruthy();
+  };
+
+  await setEnabled(true);
+  await page.goto('/source?plugin=' + SOURCE_PLUGIN);
+  await expect(page.getByText('星海航路 · 在线精选').first()).toBeVisible();
+
+  try {
+    await setEnabled(false);
+    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    await expect(page.getByText('加载在线源内容失败，请稍后重试').first()).toBeVisible();
+    await expect(page.getByText('星海航路 · 在线精选')).toHaveCount(0);
+
+    const retry = page.getByRole('button', { name: '重试', exact: true });
+    await expect(retry).toBeVisible();
+    await setEnabled(true);
+    await retry.click();
+    await expect(page.getByText('星海航路 · 在线精选').first()).toBeVisible();
+    await expect(page.getByText('加载在线源内容失败，请稍后重试')).toHaveCount(0);
+  } finally {
+    await setEnabled(true);
   }
 });
 

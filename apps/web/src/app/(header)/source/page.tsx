@@ -126,6 +126,8 @@ function SkeletonGrid() {
 function SourceHomeGrid(props: {
   items: SourceItem[];
   loading: boolean;
+  error?: string;
+  onRetry?: () => void;
   onAddToCategory?: (item: SourceItem) => void;
   onToggleSelect?: (item: SourceItem, selected: boolean) => void;
   onRequestEnterSelection?: () => void;
@@ -140,7 +142,13 @@ function SourceHomeGrid(props: {
         fallback={
           <div class="flex flex-col items-center justify-center py-20 text-center text-muted-foreground">
             <Globe class="h-12 w-12 mb-4 opacity-40" />
-            <p class="text-sm">{props.hasSearched ? '没有找到结果' : '请选择在线源插件并搜索'}</p>
+            <p class="text-sm">{props.error || (props.hasSearched ? '没有找到结果' : '请选择在线源插件并搜索')}</p>
+            <Show when={props.error && props.onRetry}>
+              <Button variant="outline" size="sm" class="mt-4" onClick={() => props.onRetry?.()}>
+                <RefreshCw class="h-4 w-4 mr-1" />
+                重试
+              </Button>
+            </Show>
           </div>
         }
       >
@@ -207,6 +215,7 @@ export default function SourcePage() {
   const [items, setItems] = createSignal<SourceItem[]>([]);
   const [loadingItems, setLoadingItems] = createSignal(false);
   const [hasSearched, setHasSearched] = createSignal(false);
+  const [browseError, setBrowseError] = createSignal('');
   const [searchQuery, setSearchQuery] = createSignal(initialUrlState.query);
   const [currentPage, setCurrentPage] = createSignal(initialUrlState.page);
   const [hasNextPage, setHasNextPage] = createSignal(false);
@@ -333,10 +342,12 @@ export default function SourcePage() {
     if (result.success && result.data?.items) {
       setItems(result.data.items);
       setHasNextPage(result.data.next_page != null);
+      setBrowseError('');
       saveSourceSnapshots(result.data.items);
     } else {
       setItems([]);
       setHasNextPage(false);
+      setBrowseError('加载在线源内容失败，请稍后重试');
       if (result.error) {
         toastError(result.error);
       }
@@ -377,6 +388,7 @@ export default function SourcePage() {
     browseAbortController = controller;
     setLoadingItems(true);
     setHasSearched(true);
+    setBrowseError('');
     const requestOptions = { bypassCache: options?.bypassCache, signal: controller.signal };
     const trimmedQuery = query.trim();
     const result = trimmedQuery
@@ -400,9 +412,17 @@ export default function SourcePage() {
 
   const handleSearch = async (page: number = 1, options?: { bypassCache?: boolean }) => {
     const plugin = selectedPlugin();
+    if (!plugin) return;
     const query = searchQuery().trim();
-    if (!plugin || !query) return;
     await performBrowse(plugin, query, page, options);
+  };
+
+  const retryCurrentBrowse = () => {
+    if (searchQuery().trim()) {
+      void handleSearch(currentPage(), { bypassCache: true });
+    } else {
+      void loadHome(currentPage(), { bypassCache: true });
+    }
   };
 
   const handleNextPage = () => {
@@ -850,6 +870,8 @@ export default function SourcePage() {
       <SourceHomeGrid
         items={items()}
         loading={loadingItems()}
+        error={browseError()}
+        onRetry={retryCurrentBrowse}
         onAddToCategory={handleQuickAdd}
         onToggleSelect={handleToggleSelect}
         onRequestEnterSelection={enterSelectionMode}
