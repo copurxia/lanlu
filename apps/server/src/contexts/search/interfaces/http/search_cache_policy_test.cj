@@ -1,5 +1,8 @@
 package lanlu.contexts.search.interfaces.http
 
+import stdx.serialization.serialization.*
+import stdx.unittest.data.*
+
 /**
  * 搜索结果缓存策略回归测试（无需 DB）。
  * 覆盖 P0-3 引入的回归：随机排序绝不能缓存，否则客户端「换一批」
@@ -74,4 +77,90 @@ func searchCacheKeyTracksDynamicVersionsTest() {
     @Assert(base != favoriteChanged)
     @Assert(base != translationChanged)
     @Assert(base != contentChanged)
+}
+
+// ===== Cangjie 1.2.0 unittest 新特性：参数化 / property-based / 数据驱动 =====
+
+@Test[sortby in ["RANDOM()", " RANDOM() ", "   RANDOM()  "]]
+func randomSortVariantsMustNotBeCachedTest(sortby: String) {
+    @Assert(!SearchController.isSearchResultCacheable(sortby, ""))
+    @Assert(!SearchController.isSearchResultCacheable(sortby, "category"))
+}
+
+@Test[sortby in ["title", "created_at", "id", "updated_at"]]
+func normalSortVariantsAreCacheableTest(sortby: String) {
+    @Assert(SearchController.isSearchResultCacheable(sortby, ""))
+}
+
+// 任意输入经过缓存键片段转义后都可无歧义还原，且不会残留字段边界字符。
+@Test[raw in random<String>()]
+@Configure[randomSeed: 42, generationSteps: 64, reductionSteps: 32]
+func searchCacheKeyPartRoundTripsArbitraryInputTest(raw: String) {
+    let encoded = SearchController.encodeSearchCacheKeyPart(raw)
+    let decoded = encoded
+        .replace("%5D", "]")
+        .replace("%5B", "[")
+        .replace("%25", "%")
+    @Expect(decoded, raw)
+    @Assert(!encoded.contains("["))
+    @Assert(!encoded.contains("]"))
+}
+
+@Test[policy in json<SearchCachePolicyCase>("fixtures/search_cache_policy_cases.json")]
+func searchCachePolicyJsonCasesTest(policy: SearchCachePolicyCase) {
+    @Expect(
+        SearchController.isSearchResultCacheable(policy.sortby, policy.aggregateBy),
+        policy.expectedCacheable
+    )
+}
+
+@Test[policy in csv<SearchCachePolicyCase>("fixtures/search_cache_policy_cases.csv")]
+func searchCachePolicyCsvCasesTest(policy: SearchCachePolicyCase) {
+    @Expect(
+        SearchController.isSearchResultCacheable(policy.sortby, policy.aggregateBy),
+        policy.expectedCacheable
+    )
+}
+
+class SearchCachePolicyCase <: Serializable<SearchCachePolicyCase> {
+    var sortby: String = ""
+    var aggregateBy: String = ""
+    var expectedCacheable: Bool = true
+
+    public func serialize(): DataModel {
+        DataModelStruct()
+            .add(field<String>("sortby", sortby))
+            .add(field<String>("aggregateBy", aggregateBy))
+            .add(field<Bool>("expectedCacheable", expectedCacheable))
+    }
+
+    public static func deserialize(dm: DataModel): SearchCachePolicyCase {
+        let dms = match (dm) {
+            case s: DataModelStruct => s
+            case _ => throw Exception("SearchCachePolicyCase: not a DataModelStruct")
+        }
+        let r = SearchCachePolicyCase()
+        r.sortby = readStringField(dms, "sortby")
+        r.aggregateBy = readStringField(dms, "aggregateBy")
+        r.expectedCacheable = readBoolField(dms, "expectedCacheable")
+        return r
+    }
+}
+
+private func readStringField(dms: DataModelStruct, name: String): String {
+    match (dms.get(name)) {
+        case x: DataModelString => x.getValue()
+        case _ => throw Exception("SearchCachePolicyCase: missing string field " + name)
+    }
+}
+
+private func readBoolField(dms: DataModelStruct, name: String): Bool {
+    match (dms.get(name)) {
+        // JSON provider 给出有类型的 DataModelBool；CSV provider 把单元格统一给出为 DataModelString。
+        case x: DataModelBool => x.getValue()
+        case x: DataModelString =>
+            let v = x.getValue().trimAscii().toAsciiLower()
+            v == "true" || v == "1"
+        case _ => throw Exception("SearchCachePolicyCase: missing bool field " + name)
+    }
 }

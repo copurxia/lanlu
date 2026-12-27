@@ -1,11 +1,13 @@
 package lbase
 
+import std.deriving.*
 import std.math.clamp
 
 private let MIN_CHANNEL: Int64 = 0
 private let MAX_CHANNEL: Int64 = 255
 
-public struct Color <: Equatable<Color> {
+@Derive[Equatable]
+public struct Color {
     public let r: UInt8
     public let g: UInt8
     public let b: UInt8
@@ -35,14 +37,6 @@ public struct Color <: Equatable<Color> {
 
     public func withAlpha(alpha: Int64): Color {
         Color(r, g, b, toByte(alpha))
-    }
-
-    public operator func ==(rhs: Color): Bool {
-        r == rhs.r && g == rhs.g && b == rhs.b && a == rhs.a
-    }
-
-    public operator func !=(rhs: Color): Bool {
-        !(this == rhs)
     }
 
     /** Linearly interpolates toward `other`; `t` is clamped to `[0, 1]`. */

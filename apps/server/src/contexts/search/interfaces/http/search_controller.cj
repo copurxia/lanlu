@@ -16,6 +16,12 @@ import std.convert.*
 import std.collection.*
 import std.io.{ByteBuffer, readToEnd}
 import stdx.encoding.json.stream.*
+@When[cjc_version >= "1.3.0"]
+import std.concurrent.*
+@When[cjc_version >= "1.3.0"]
+import stdx.contract.macros.*
+@When[cjc_version >= "1.3.0"]
+import stdx.contract.runtime.*
 
 /**
  * 搜索控制器
@@ -82,6 +88,103 @@ public class SearchController {
             joined += categoryIds[i]
         }
         return joined
+    }
+
+    /**
+     * 加载搜索页关联数据。5 个批量查询互不依赖：
+     * Cangjie 1.3+ 用 std.concurrent.threadScope 并发执行，1.2 保持顺序回退。
+     */
+    @When[cjc_version >= "1.3.0"]
+    private static func loadSearchPageRelatedData(
+        archiveIds: Array<String>,
+        tankoubonIds: Array<String>,
+        userId: Int64
+    ): SearchPageRelatedData {
+        let data = SearchPageRelatedData()
+        threadScope<Unit, Unit> {
+            group =>
+            group.launch {
+                data.archiveAssetsMap = ArchiveDao.getBatchArchiveAssetsRaw(archiveIds)
+                ()
+            }
+            group.launch {
+                data.tankoubonDataCache = TankoubonDao.getBatchAggregatedMetadata(tankoubonIds, userId)
+                ()
+            }
+            group.launch {
+                data.tankFavoriteMap = UserTankoubonFavoriteDao.getBatchFavoriteStatus(userId, tankoubonIds)
+                ()
+            }
+            group.launch {
+                data.tankFavoriteTimeMap = UserTankoubonFavoriteDao.getBatchFavoriteTime(userId, tankoubonIds)
+                ()
+            }
+            group.launch {
+                data.tankoubonArchivesCache = TankoubonDao.getBatchArchivesInTankoubon(tankoubonIds)
+                ()
+            }
+            for (_ in group) {}
+        }
+        return data
+    }
+
+    @When[cjc_version < "1.3.0"]
+    private static func loadSearchPageRelatedData(
+        archiveIds: Array<String>,
+        tankoubonIds: Array<String>,
+        userId: Int64
+    ): SearchPageRelatedData {
+        let data = SearchPageRelatedData()
+        data.archiveAssetsMap = ArchiveDao.getBatchArchiveAssetsRaw(archiveIds)
+        data.tankoubonDataCache = TankoubonDao.getBatchAggregatedMetadata(tankoubonIds, userId)
+        data.tankFavoriteMap = UserTankoubonFavoriteDao.getBatchFavoriteStatus(userId, tankoubonIds)
+        data.tankFavoriteTimeMap = UserTankoubonFavoriteDao.getBatchFavoriteTime(userId, tankoubonIds)
+        data.tankoubonArchivesCache = TankoubonDao.getBatchArchivesInTankoubon(tankoubonIds)
+        return data
+    }
+
+    /**
+     * 加载用户维度搜索关联数据。4 个批量查询互不依赖：
+     * Cangjie 1.3+ 用 std.concurrent.threadScope 并发执行，1.2 保持顺序回退。
+     */
+    @When[cjc_version >= "1.3.0"]
+    private static func loadUserSearchRelatedData(userId: Int64, archiveIds: Array<Int64>): UserSearchRelatedData {
+        let data = UserSearchRelatedData()
+        threadScope<Unit, Unit> {
+            group =>
+            group.launch {
+                data.isNewMap = UserArchiveStatusDao.getBatchStatus(userId, archiveIds)
+                ()
+            }
+            group.launch {
+                data.isFavoriteMap = UserFavoriteDao.getBatchFavoriteStatus(userId, archiveIds)
+                ()
+            }
+            group.launch {
+                data.favoriteTimeMap = UserFavoriteDao.getBatchFavoriteTime(userId, archiveIds)
+                ()
+            }
+            group.launch {
+                let (progressMap, lastReadTimeMap) = UserArchiveStatusDao.getBatchProgressAndTime(userId, archiveIds)
+                data.progressMap = progressMap
+                data.lastReadTimeMap = lastReadTimeMap
+                ()
+            }
+            for (_ in group) {}
+        }
+        return data
+    }
+
+    @When[cjc_version < "1.3.0"]
+    private static func loadUserSearchRelatedData(userId: Int64, archiveIds: Array<Int64>): UserSearchRelatedData {
+        let data = UserSearchRelatedData()
+        data.isNewMap = UserArchiveStatusDao.getBatchStatus(userId, archiveIds)
+        data.isFavoriteMap = UserFavoriteDao.getBatchFavoriteStatus(userId, archiveIds)
+        data.favoriteTimeMap = UserFavoriteDao.getBatchFavoriteTime(userId, archiveIds)
+        let (progressMap, lastReadTimeMap) = UserArchiveStatusDao.getBatchProgressAndTime(userId, archiveIds)
+        data.progressMap = progressMap
+        data.lastReadTimeMap = lastReadTimeMap
+        return data
     }
 
     private static func loadSearchPageBundle(
@@ -189,12 +292,12 @@ public class SearchController {
                 archiveIdsForAssets.add(archive.id)
             }
         }
-        let archiveAssetsMap = ArchiveDao.getBatchArchiveAssetsRaw(archiveIdsForAssets.toArray())
-
-        let tankoubonDataCache = TankoubonDao.getBatchAggregatedMetadata(bundle.tankoubonIdsList.toArray(), userId)
-        let tankFavoriteMap = UserTankoubonFavoriteDao.getBatchFavoriteStatus(userId, bundle.tankoubonIdsList.toArray())
-        let tankFavoriteTimeMap = UserTankoubonFavoriteDao.getBatchFavoriteTime(userId, bundle.tankoubonIdsList.toArray())
-        let tankoubonArchivesCache = TankoubonDao.getBatchArchivesInTankoubon(bundle.tankoubonIdsList.toArray())
+        let related = loadSearchPageRelatedData(archiveIdsForAssets.toArray(), bundle.tankoubonIdsList.toArray(), userId)
+        let archiveAssetsMap = related.archiveAssetsMap
+        let tankoubonDataCache = related.tankoubonDataCache
+        let tankFavoriteMap = related.tankFavoriteMap
+        let tankFavoriteTimeMap = related.tankFavoriteTimeMap
+        let tankoubonArchivesCache = related.tankoubonArchivesCache
 
         var isNewMap = HashMap<Int64, Bool>()
         var isFavoriteMap = HashMap<Int64, Bool>()
@@ -209,12 +312,12 @@ public class SearchController {
                 }
             }
             if (archiveIds.size > 0) {
-                isNewMap = UserArchiveStatusDao.getBatchStatus(userId, archiveIds.toArray())
-                isFavoriteMap = UserFavoriteDao.getBatchFavoriteStatus(userId, archiveIds.toArray())
-                favoriteTimeMap = UserFavoriteDao.getBatchFavoriteTime(userId, archiveIds.toArray())
-                let (progressMapResult, lastReadTimeMapResult) = UserArchiveStatusDao.getBatchProgressAndTime(userId, archiveIds.toArray())
-                progressMap = progressMapResult
-                lastReadTimeMap = lastReadTimeMapResult
+                let userRelated = loadUserSearchRelatedData(userId, archiveIds.toArray())
+                isNewMap = userRelated.isNewMap
+                isFavoriteMap = userRelated.isFavoriteMap
+                favoriteTimeMap = userRelated.favoriteTimeMap
+                progressMap = userRelated.progressMap
+                lastReadTimeMap = userRelated.lastReadTimeMap
             }
         }
 
@@ -685,11 +788,24 @@ public class SearchController {
      * 转义缓存键中的参数片段：括号与百分号转义后，任意参数值都不可能伪造
      * 后续字段边界（防止如 lang="zh]:cur[Q" 与 cursor="Q]:cur[" 碰撞同一键）。
      */
-    public static func encodeSearchCacheKeyPart(raw: String): String {
+    private static func encodeSearchCacheKeyPartCore(raw: String): String {
         return raw
             .replace("%", "%25")
             .replace("[", "%5B")
             .replace("]", "%5D")
+    }
+
+    @When[cjc_version >= "1.3.0"]
+    @Contract[
+        ensures r: r.size >= raw.size && !r.contains("[") && !r.contains("]")
+    ]
+    public static func encodeSearchCacheKeyPart(raw: String): String {
+        return encodeSearchCacheKeyPartCore(raw)
+    }
+
+    @When[cjc_version < "1.3.0"]
+    public static func encodeSearchCacheKeyPart(raw: String): String {
+        return encodeSearchCacheKeyPartCore(raw)
     }
 
     public static func buildSearchResultCacheKey(
@@ -750,4 +866,20 @@ private class SearchPageBundle {
     public var responseItemIds: ArrayList<String> = ArrayList<String>()
     public var archiveMap: HashMap<String, Archive> = HashMap<String, Archive>()
     public var tankoubonIdsList: ArrayList<String> = ArrayList<String>()
+}
+
+private class SearchPageRelatedData {
+    public var archiveAssetsMap: HashMap<String, String> = HashMap<String, String>()
+    public var tankoubonDataCache: HashMap<String, TankoubonAggregatedData> = HashMap<String, TankoubonAggregatedData>()
+    public var tankFavoriteMap: HashMap<String, Bool> = HashMap<String, Bool>()
+    public var tankFavoriteTimeMap: HashMap<String, Int64> = HashMap<String, Int64>()
+    public var tankoubonArchivesCache: HashMap<String, Array<String>> = HashMap<String, Array<String>>()
+}
+
+private class UserSearchRelatedData {
+    public var isNewMap: HashMap<Int64, Bool> = HashMap<Int64, Bool>()
+    public var isFavoriteMap: HashMap<Int64, Bool> = HashMap<Int64, Bool>()
+    public var favoriteTimeMap: HashMap<Int64, Int64> = HashMap<Int64, Int64>()
+    public var progressMap: HashMap<Int64, Int32> = HashMap<Int64, Int32>()
+    public var lastReadTimeMap: HashMap<Int64, Int64> = HashMap<Int64, Int64>()
 }

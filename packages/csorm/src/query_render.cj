@@ -10,10 +10,13 @@ import std.convert.*
 
 /** 给标识符(表名/列名)加双引号，内部双引号转义为 ""，防注入。 */
 func doQuoteIdent(s: String): String {
-    let bytes = s.toArray()
+    // 热路径：绝大多数标识符不含双引号，避免 toArray/ArrayList/fromUtf8 的逐字节拷贝。
+    if (!s.contains("\"")) {
+        return "\"" + s + "\""
+    }
     let out = ArrayList<UInt8>()
     out.add(34u8) // '"'
-    for (b in bytes) {
+    for (b in s) {
         if (b == 34u8) {
             out.add(34u8) // 双引号转义
         }

@@ -46,6 +46,7 @@ public class TaskPoolCoordinator {
     private var heartbeatFuture: Option<Future<Unit>>
     private var heartbeatStopRequested: Bool
     private var wakeupScheduled: Bool
+    private var wakeupTimer: Option<Timer>
 
     private var maxWorkers: Int32
     private var currentWorkers: Int32
@@ -72,6 +73,7 @@ public class TaskPoolCoordinator {
         heartbeatFuture = Option<Future<Unit>>.None
         heartbeatStopRequested = false
         wakeupScheduled = false
+        wakeupTimer = Option<Timer>.None
 
         maxWorkers = 2
         currentWorkers = 0
@@ -148,6 +150,15 @@ public class TaskPoolCoordinator {
         }
         if (!shouldStop) {
             return
+        }
+        synchronized(lifecycleMutex) {
+            match (wakeupTimer) {
+                case Some(timer) =>
+                    timer.cancel()
+                    wakeupTimer = Option<Timer>.None
+                case None => ()
+            }
+            wakeupScheduled = false
         }
         enqueue(TaskPoolEvent.Shutdown)
     }
@@ -394,12 +405,13 @@ public class TaskPoolCoordinator {
 
     /**
      * 延迟唤醒：退避窗口结束后重新驱动一次派发。
-     * 同一时刻只允许一个唤醒线程在排队，避免退避期间堆积大量 sleep 线程。
+     * 同一时刻只允许一个唤醒定时器在排队；使用 std.sync.Timer 避免每次退避都 spawn 一个
+     * sleep 满时长的 cjthread，并在停止时取消未触发的 Timer。
      */
     private func scheduleWakeup(delayMs: Int64): Unit {
         let waitMs = if (delayMs < 10) { 10 } else { delayMs }
         let shouldSchedule = synchronized(lifecycleMutex) {
-            if (wakeupScheduled) {
+            if (!isRunning || wakeupScheduled) {
                 false
             } else {
                 wakeupScheduled = true
@@ -409,12 +421,21 @@ public class TaskPoolCoordinator {
         if (!shouldSchedule) {
             return
         }
-        spawn {
-            sleep(Duration.millisecond * waitMs)
+        let timer = Timer.once(Duration.millisecond * waitMs, {
+            =>
             synchronized(lifecycleMutex) {
                 wakeupScheduled = false
+                wakeupTimer = Option<Timer>.None
             }
             this.enqueue(TaskPoolEvent.TaskAvailable)
+        })
+        synchronized(lifecycleMutex) {
+            if (wakeupScheduled) {
+                wakeupTimer = Some(timer)
+            } else {
+                // Timer 在登记前已触发（极小概率），无需再保留句柄。
+                timer.cancel()
+            }
         }
     }
 

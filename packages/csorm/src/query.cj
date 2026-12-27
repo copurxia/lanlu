@@ -66,22 +66,23 @@ public struct LateralJoin {
  * （CTE/派生表从子查询续编主查询占位符链）。返回 (新SQL, 局部占位符个数)。
  */
 public func rewriteDollarSeq(sql: String, offset: Int64): (String, Int64) {
-    let bytes = sql.toArray()
+    if (!sql.contains("$")) { return (sql, 0) }
+    let n = sql.size
     let out = ArrayList<UInt8>()
     var seq: Int64 = 0
     var i = 0
-    while (i < bytes.size) {
-        let b = bytes[i]
-        if (b == 36u8 && i + 1 < bytes.size) { // '$'
+    while (i < n) {
+        let b = sql[i]
+        if (b == 36u8 && i + 1 < n) { // '$'
             var j = i + 1
             let numStart = j
-            while (j < bytes.size && bytes[j] >= 48u8 && bytes[j] <= 57u8) {
+            while (j < n && sql[j] >= 48u8 && sql[j] <= 57u8) {
                 j += 1
             }
             if (j > numStart) {
                 seq += 1
                 let newNum = "$" + (offset + seq).toString()
-                for (c in newNum.toArray()) { out.add(c) }
+                for (c in newNum) { out.add(c) }
                 i = j
                 continue
             }
@@ -386,29 +387,33 @@ public class SelectQuery {
     public func build(dialect: Dialect): (String, Array<Value>) {
         let allParams = ArrayList<Value>()
         let ph = Placeholder(dialect.placeholderStyle())
+        let sql = StringBuilder()
 
-        var sql = ""
         // 前置原始片段(CTE 等)的参数先编号
         // ===== CTE（WITH 子句，必须在最前）=====
         if (ctes.size > 0) {
-            var withSql = ""
+            let withSql = StringBuilder()
             // RECURSIVE 是列表级标志：任一 CTE 标记 recursive 即输出单个 WITH RECURSIVE
             var anyRecursive = false
             for (cte in ctes) {
                 if (cte.recursive) { anyRecursive = true }
             }
-            withSql += if (anyRecursive) { "WITH RECURSIVE " } else { "WITH " }
+            if (anyRecursive) { withSql.append("WITH RECURSIVE ") } else { withSql.append("WITH ") }
             var first = true
             for (cte in ctes) {
-                if (!first) { withSql += ", " }
+                if (!first) { withSql.append(", ") }
                 first = false
                 // 列名（可选）
-                withSql += dialect.quoteIdent(cte.name)
+                withSql.append(dialect.quoteIdent(cte.name))
                 if (cte.columnList.size > 0) {
-                    let q = Array<String>(cte.columnList.size, { i => dialect.quoteIdent(cte.columnList[i]) })
-                    withSql += "(" + joinComma(q) + ")"
+                    withSql.append("(")
+                    for (i in 0..cte.columnList.size) {
+                        if (i > 0) { withSql.append(", ") }
+                        withSql.append(dialect.quoteIdent(cte.columnList[i]))
+                    }
+                    withSql.append(")")
                 }
-                withSql += " AS ("
+                withSql.append(" AS (")
                 // subQuery 占位符结构性续编：sub 局部 $1..$k 重写为 $(offset+1)..$(offset+k)，
                 // 参数按序压入 allParams 并推进 ph（ph.current 即 offset）。
                 let (subSql, subParams) = cte.subQuery.build(dialect)
@@ -418,19 +423,17 @@ public class SelectQuery {
                     allParams.add(p)
                     ph.next()
                 }
-                withSql += rewritten
-                withSql += ")"
+                withSql.append(rewritten)
+                withSql.append(")")
             }
-            sql = withSql + " "
+            sql.append(withSql.toString())
+            sql.append(" ")
         }
         if (!rawPrefix.isEmpty()) {
             // rawPrefix 中的占位符假设已是续接编号（调用方手写）；CTE 已占用 $1..$k 时
             // rawPrefix 编号由调用方衔接（兼容保留，新代码建议用 with()）。
-            if (!sql.isEmpty()) {
-                sql += rawPrefix + " "
-            } else {
-                sql = rawPrefix + " "
-            }
+            sql.append(rawPrefix)
+            sql.append(" ")
             for (_ in rawPrefixParams) { ph.next() }
             for (p in rawPrefixParams) { allParams.add(p) }
         }
@@ -440,7 +443,8 @@ public class SelectQuery {
         // 但若 rawPrefix 已占用 $1..$k，派生表参数应从 $k+1 起——此处先压入参数并推进编号，
         // 实际 SQL 文本中派生表占位符由调用方写为续接编号。
         // SELECT
-        var sel = "SELECT "
+        let sel = StringBuilder()
+        sel.append("SELECT ")
         if (distinctOnCols.size > 0) {
             // PG 硬约束 1：与普通 distinct() 互斥
             if (distinctFlag) {
@@ -457,35 +461,40 @@ public class SelectQuery {
                     throw CsormError("SelectQuery.build: DISTINCT ON columns must be a leftmost prefix of ORDER BY; mismatch at index " + i.toString() + ": DISTINCT ON '" + distinctOnCols[i] + "' vs ORDER BY '" + expr + "'")
                 }
             }
-            sel += dialect.renderDistinctOn(distinctOnCols) + " "
+            sel.append(dialect.renderDistinctOn(distinctOnCols))
+            sel.append(" ")
         } else if (distinctFlag) {
-            sel += "DISTINCT "
+            sel.append("DISTINCT ")
         }
-        let selParts = ArrayList<String>()
         if (cols.size == 0 && rawCols.size == 0 && exprCols.size == 0) {
-            selParts.add("*")
+            sel.append("*")
         } else {
-            if (cols.size > 0) {
-                for (c in cols) { selParts.add(dialect.quoteIdent(c)) }
+            var firstCol = true
+            for (c in cols) {
+                if (!firstCol) { sel.append(", ") }
+                sel.append(dialect.quoteIdent(c))
+                firstCol = false
             }
             for ((expr, alias) in rawCols) {
-                if (alias.isEmpty()) {
-                    selParts.add(expr)
-                } else {
-                    selParts.add(expr + " AS " + dialect.quoteIdent(alias))
+                if (!firstCol) { sel.append(", ") }
+                sel.append(expr)
+                if (!alias.isEmpty()) {
+                    sel.append(" AS ")
+                    sel.append(dialect.quoteIdent(alias))
                 }
+                firstCol = false
             }
             // 类型化 Expr 列：渲染并续编号压入参数
             for ((e, alias) in exprCols) {
-                let rendered = renderExpr(e, allParams, ph)
-                if (alias.isEmpty()) {
-                    selParts.add(rendered)
-                } else {
-                    selParts.add(rendered + " AS " + dialect.quoteIdent(alias))
+                if (!firstCol) { sel.append(", ") }
+                sel.append(renderExpr(e, allParams, ph))
+                if (!alias.isEmpty()) {
+                    sel.append(" AS ")
+                    sel.append(dialect.quoteIdent(alias))
                 }
+                firstCol = false
             }
         }
-        sel += joinComma(selParts.toArray())
         // FROM
         if (!fromSubSql.isEmpty()) {
             // 派生表参数压入(在 FROM 子句的占位符处)
@@ -493,13 +502,22 @@ public class SelectQuery {
                 allParams.add(p)
                 ph.next()
             }
-            sel += " FROM (" + fromSubSql + ") AS " + dialect.quoteIdent(fromSubAlias)
+            sel.append(" FROM (")
+            sel.append(fromSubSql)
+            sel.append(") AS ")
+            sel.append(dialect.quoteIdent(fromSubAlias))
         } else {
-            sel += " FROM " + dialect.quoteTable(schema, table)
+            sel.append(" FROM ")
+            sel.append(dialect.quoteTable(schema, table))
         }
         // JOIN(ON 子句参数压入并续编号)
         for ((k, t, on) in joins) {
-            sel += " " + joinKeyword(k) + " " + dialect.quoteIdent(t) + " ON " + on
+            sel.append(" ")
+            sel.append(joinKeyword(k))
+            sel.append(" ")
+            sel.append(dialect.quoteIdent(t))
+            sel.append(" ON ")
+            sel.append(on)
         }
         // LATERAL JOIN（sub 占位符结构性续编，参数在 ON/WHERE 之前压入）
         for (lj in lateralJoins) {
@@ -511,10 +529,19 @@ public class SelectQuery {
                 ph.next()
             }
             if (lj.onSql.isEmpty()) {
-                sel += " CROSS JOIN LATERAL (" + rewritten + ") AS " + dialect.quoteIdent(lj.alias)
+                sel.append(" CROSS JOIN LATERAL (")
+                sel.append(rewritten)
+                sel.append(") AS ")
+                sel.append(dialect.quoteIdent(lj.alias))
             } else {
-                sel += " " + joinKeyword(lj.kind) + " LATERAL (" + rewritten + ") AS " +
-                    dialect.quoteIdent(lj.alias) + " ON " + lj.onSql
+                sel.append(" ")
+                sel.append(joinKeyword(lj.kind))
+                sel.append(" LATERAL (")
+                sel.append(rewritten)
+                sel.append(") AS ")
+                sel.append(dialect.quoteIdent(lj.alias))
+                sel.append(" ON ")
+                sel.append(lj.onSql)
             }
         }
         // joinOnParams 按 join 顺序累积；假设 ON 子句中的占位符已由调用方按续接编号写好
@@ -522,67 +549,79 @@ public class SelectQuery {
             allParams.add(p)
             ph.next()
         }
-        sql += sel
+        sql.append(sel.toString())
         // WHERE
         match (whereCond) {
             case Some(c) =>
-                let w = renderCond(c, allParams, ph, dialect)
-                sql += " WHERE " + w
+                sql.append(" WHERE ")
+                sql.append(renderCond(c, allParams, ph, dialect))
             case None => ()
         }
         // GROUP BY
         if (!groupByRaw.isEmpty()) {
-            sql += " GROUP BY " + groupByRaw
+            sql.append(" GROUP BY ")
+            sql.append(groupByRaw)
         } else if (groupByCols.size > 0) {
-            let quoted = Array<String>(groupByCols.size, { i => dialect.quoteIdent(groupByCols[i]) })
-            sql += " GROUP BY " + joinComma(quoted)
+            sql.append(" GROUP BY ")
+            for (i in 0..groupByCols.size) {
+                if (i > 0) { sql.append(", ") }
+                sql.append(dialect.quoteIdent(groupByCols[i]))
+            }
         }
         // HAVING
         match (havingCond) {
             case Some(c) =>
-                let h = renderCond(c, allParams, ph, dialect)
-                sql += " HAVING " + h
+                sql.append(" HAVING ")
+                sql.append(renderCond(c, allParams, ph, dialect))
             case None => ()
         }
         // ORDER BY(四元组：expr/order/nulls/isRaw；isRaw=false 时由 dialect 引号列名，isRaw=true 时原样)
         if (orderBys.size > 0) {
-            let parts = ArrayList<String>()
+            sql.append(" ORDER BY ")
+            var firstOrder = true
             for ((expr, o, nulls, isRaw) in orderBys) {
-                let qExpr = if (isRaw) { expr } else { dialect.quoteIdent(expr) }
-                var p = qExpr + " " + orderKeyword(o)
-                if (!nulls.isEmpty()) { p += " " + nulls }
-                parts.add(p)
+                if (!firstOrder) { sql.append(", ") }
+                firstOrder = false
+                if (isRaw) { sql.append(expr) } else { sql.append(dialect.quoteIdent(expr)) }
+                sql.append(" ")
+                sql.append(orderKeyword(o))
+                if (!nulls.isEmpty()) {
+                    sql.append(" ")
+                    sql.append(nulls)
+                }
             }
-            sql += " ORDER BY " + joinComma(parts.toArray())
         }
         // LIMIT / OFFSET
         match (limitVal) {
             case Some(n) =>
                 allParams.add(Value.VInt(n))
-                sql += " LIMIT " + ph.next()
+                sql.append(" LIMIT ")
+                sql.append(ph.next())
             case None => ()
         }
         match (offsetVal) {
             case Some(n) =>
                 allParams.add(Value.VInt(n))
-                sql += " OFFSET " + ph.next()
+                sql.append(" OFFSET ")
+                sql.append(ph.next())
             case None => ()
         }
         // LOCK
         if (!lockClause.isEmpty()) {
-            sql += " " + lockClause
+            sql.append(" ")
+            sql.append(lockClause)
         }
         // UNION / UNION ALL
         for ((uSql, uParams, isAll) in unions) {
-            sql += if (isAll) { " UNION ALL " } else { " UNION " } + uSql
+            if (isAll) { sql.append(" UNION ALL ") } else { sql.append(" UNION ") }
+            sql.append(uSql)
             for (p in uParams) {
                 allParams.add(p)
                 ph.next()
             }
         }
-        (sql, allParams.toArray())
+        (sql.toString(), allParams.toArray())
     }
-
     /** 构建为 SQL + 参数(默认 PG 方言)。 */
     public func build(): (String, Array<Value>) { build(defaultDialect) }
 
@@ -592,23 +631,20 @@ public class SelectQuery {
         q.schema = schema
         q.table = table
         // 深拷贝 cols(Array)
-        let colsCopy = ArrayList<String>()
-        for (c in cols) { colsCopy.add(c) }
-        q.cols = colsCopy.toArray()
+        q.cols = Array<String>(cols.size, { i => cols[i] })
         // 深拷贝 rawCols
         for (rc in rawCols) { q.rawCols.add(rc) }
         // 深拷贝 exprCols(Expr 引用语义，直接复用)
         for (ec in exprCols) { q.exprCols.add(ec) }
         q.distinctFlag = distinctFlag
+        q.distinctOnCols = Array<String>(distinctOnCols.size, { i => distinctOnCols[i] })
         // 深拷贝 joins
         for (j in joins) { q.joins.add(j) }
         for (p in joinParams) { q.joinParams.add(p) }
         for (p in joinOnParams) { q.joinOnParams.add(p) }
         q.whereCond = whereCond
         // 深拷贝 groupByCols
-        let gbcCopy = ArrayList<String>()
-        for (c in groupByCols) { gbcCopy.add(c) }
-        q.groupByCols = gbcCopy.toArray()
+        q.groupByCols = Array<String>(groupByCols.size, { i => groupByCols[i] })
         q.groupByRaw = groupByRaw
         q.havingCond = havingCond
         // 深拷贝 orderBys
@@ -622,6 +658,9 @@ public class SelectQuery {
         q.fromSubAlias = fromSubAlias
         for (p in fromSubParams) { q.fromSubParams.add(p) }
         for (u in unions) { q.unions.add(u) }
+        // 结构化 CTE / LATERAL JOIN 也属于查询语义，克隆时必须保留
+        for (cte in ctes) { q.ctes.add(cte) }
+        for (lj in lateralJoins) { q.lateralJoins.add(lj) }
         q
     }
 }
@@ -685,43 +724,55 @@ public class InsertQuery {
         }
         let allParams = ArrayList<Value>()
         let ph = Placeholder(dialect.placeholderStyle())
-        var sql = "INSERT INTO " + dialect.quoteTable(schema, table)
+        let sql = StringBuilder()
+        sql.append("INSERT INTO ")
+        sql.append(dialect.quoteTable(schema, table))
         // 列名
-        let quotedCols = Array<String>(cols.size, { i => dialect.quoteIdent(cols[i]) })
-        sql += " (" + joinComma(quotedCols) + ")"
-        // VALUES
-        let rowSqls = ArrayList<String>()
+        sql.append(" (")
+        for (i in 0..cols.size) {
+            if (i > 0) { sql.append(", ") }
+            sql.append(dialect.quoteIdent(cols[i]))
+        }
+        sql.append(") VALUES ")
+        // VALUES 多行，占位符连续编号
+        var firstRow = true
         for (row in rows) {
-            let phs = ArrayList<String>()
+            if (!firstRow) { sql.append(", ") }
+            firstRow = false
+            sql.append("(")
+            var firstVal = true
             for (v in row) {
                 allParams.add(v)
-                phs.add(ph.next())
+                if (!firstVal) { sql.append(", ") }
+                firstVal = false
+                sql.append(ph.next())
             }
-            rowSqls.add("(" + joinComma(phs.toArray()) + ")")
+            sql.append(")")
         }
-        sql += " VALUES " + joinComma(rowSqls.toArray())
         // ON CONFLICT(经 Dialect 渲染，支持各后端 upsert 语法)
         match (conflict) {
             case Some(DoNothing(target)) =>
-                sql += dialect.renderOnConflictDoNothing(target)
+                sql.append(dialect.renderOnConflictDoNothing(target))
             case Some(DoUpdate(target, setExprs)) =>
-                sql += dialect.renderOnConflictDoUpdate(target, setExprs)
+                sql.append(dialect.renderOnConflictDoUpdate(target, setExprs))
             case None => ()
         }
         // RETURNING
         if (returningCols.size > 0) {
             if (dialect.supportReturning()) {
                 if (returningCols.size == 1 && returningCols[0] == "*") {
-                    sql += " RETURNING *"
+                    sql.append(" RETURNING *")
                 } else {
-                    let q = Array<String>(returningCols.size, { i => dialect.quoteIdent(returningCols[i]) })
-                    sql += " RETURNING " + joinComma(q)
+                    sql.append(" RETURNING ")
+                    for (i in 0..returningCols.size) {
+                        if (i > 0) { sql.append(", ") }
+                        sql.append(dialect.quoteIdent(returningCols[i]))
+                    }
                 }
             }
         }
-        (sql, allParams.toArray())
+        (sql.toString(), allParams.toArray())
     }
-
     public func build(): (String, Array<Value>) { build(defaultDialect) }
 }
 

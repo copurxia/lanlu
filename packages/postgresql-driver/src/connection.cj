@@ -433,7 +433,7 @@ public class PGDatabase {
         // 双插、SERIAL 序列跳号、行数翻倍——2026-11 真库全量测试捕获）。
         // 【修改二进制白名单或重发逻辑时必须保留此判定】。写语句的 RETURNING 结果
         // 语义由文本协议承载即可（物化层无差别处理两种格式）。
-        if (sqlIsWriteStatement(sql)) {
+        if (st.isWriteStatement(sql)) {
             return runPreparedOrParams(c, sql, params, st, 0)
         }
         // 执行（带语句缓存，二进制格式；execCached 会先 describe，列类型不全在白名单时直接文本执行）
@@ -477,16 +477,16 @@ public class PGDatabase {
      * 把写语句误判为只读则会重复执行副作用，因此这里宁可多判。
      */
     static func sqlIsWriteStatement(sql: String): Bool {
-        let bytes = sql.toArray()
-        let n = bytes.size
+        let n = sql.size
         var inSingle = false
         var inDouble = false
         var inLineComment = false
         var blockDepth = 0
-        var word = ArrayList<UInt8>()
+        // 记录当前标识符起止下标，直接在原串上比较，避免逐词 ArrayList/String 分配。
+        var wordStart: Int64 = -1
         var i = 0
         while (i < n) {
-            let b = bytes[i]
+            let b = sql[i]
             if (inLineComment) {
                 if (b == 10u8) {
                     inLineComment = false
@@ -495,12 +495,12 @@ public class PGDatabase {
                 continue
             }
             if (blockDepth > 0) {
-                if (b == 42u8 && i + 1 < n && bytes[i + 1] == 47u8) {
+                if (b == 42u8 && i + 1 < n && sql[i + 1] == 47u8) {
                     blockDepth -= 1
                     i += 2
                     continue
                 }
-                if (b == 47u8 && i + 1 < n && bytes[i + 1] == 42u8) {
+                if (b == 47u8 && i + 1 < n && sql[i + 1] == 42u8) {
                     blockDepth += 1
                     i += 2
                     continue
@@ -510,7 +510,7 @@ public class PGDatabase {
             }
             if (inSingle) {
                 if (b == 39u8) {
-                    if (i + 1 < n && bytes[i + 1] == 39u8) {
+                    if (i + 1 < n && sql[i + 1] == 39u8) {
                         i += 2
                         continue
                     }
@@ -528,25 +528,25 @@ public class PGDatabase {
             }
             if (b == 39u8) {
                 inSingle = true
-                word.clear()
+                wordStart = -1
                 i += 1
                 continue
             }
             if (b == 34u8) {
                 inDouble = true
-                word.clear()
+                wordStart = -1
                 i += 1
                 continue
             }
-            if (b == 45u8 && i + 1 < n && bytes[i + 1] == 45u8) {
+            if (b == 45u8 && i + 1 < n && sql[i + 1] == 45u8) {
                 inLineComment = true
-                word.clear()
+                wordStart = -1
                 i += 2
                 continue
             }
-            if (b == 47u8 && i + 1 < n && bytes[i + 1] == 42u8) {
+            if (b == 47u8 && i + 1 < n && sql[i + 1] == 42u8) {
                 blockDepth += 1
-                word.clear()
+                wordStart = -1
                 i += 2
                 continue
             }
@@ -554,31 +554,55 @@ public class PGDatabase {
             let isWordByte = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) ||
                 (b >= 48u8 && b <= 57u8) || b == 95u8
             if (isWordByte) {
-                // 标识符整体比较：updated_at / xupdate 不会被误判成 UPDATE
-                word.add(if (b >= 97u8 && b <= 122u8) { b - 32u8 } else { b })
+                if (wordStart < 0) { wordStart = i }
             } else {
-                if (word.size > 0 && isWriteKeyword(word.toArray())) {
-                    return true
+                if (wordStart >= 0) {
+                    if (isWriteWord(sql, wordStart, i - wordStart)) {
+                        return true
+                    }
+                    wordStart = -1
                 }
-                word.clear()
             }
             i += 1
         }
-        if (word.size > 0 && isWriteKeyword(word.toArray())) {
+        if (wordStart >= 0 && isWriteWord(sql, wordStart, n - wordStart)) {
             return true
         }
         return false
     }
 
-    static func isWriteKeyword(word: Array<UInt8>): Bool {
-        let s = String.fromUtf8(word)
-        return s == "INSERT" || s == "UPDATE" || s == "DELETE" || s == "MERGE" || s == "REPLACE"
+    /** 标识符整体匹配写关键字（ASCII 大小写不敏感；updated_at/xupdate 不会误判成 UPDATE）。 */
+    static func isWriteWord(s: String, start: Int64, len: Int64): Bool {
+        if (len == 6) {
+            let b0 = asciiUpperByte(s[start])
+            if (b0 == 73u8) { return matchesUpperWord(s, start, "INSERT") }   // I
+            if (b0 == 85u8) { return matchesUpperWord(s, start, "UPDATE") }   // U
+            if (b0 == 68u8) { return matchesUpperWord(s, start, "DELETE") }   // D
+            return false
+        }
+        if (len == 5) {
+            return asciiUpperByte(s[start]) == 77u8 && matchesUpperWord(s, start, "MERGE")     // M
+        }
+        if (len == 7) {
+            return asciiUpperByte(s[start]) == 82u8 && matchesUpperWord(s, start, "REPLACE")   // R
+        }
+        false
     }
 
+    static func matchesUpperWord(s: String, start: Int64, upper: String): Bool {
+        for (i in 0..upper.size) {
+            if (asciiUpperByte(s[start + i]) != upper[i]) { return false }
+        }
+        true
+    }
+
+    static func asciiUpperByte(b: UInt8): UInt8 {
+        if (b >= 97u8 && b <= 122u8) { b - 32u8 } else { b }
+    }
     /** 按格式执行（prepared 优先，失败回退 PQexecParams），不检查白名单。 */
     static func runPreparedOrParams(c: CPointer<Unit>, sql: String, params: Array<PGValue>, st: PGConnState,
         resultFormat: Int32): PGResult {
-        if (st.stmtCache.enabled() && sqlIsCacheable(sql)) {
+        if (st.stmtCache.enabled() && st.isCacheableSql(sql)) {
             return execCached(c, sql, params, st, resultFormat)
         }
         return execParamsFmt(c, sql, params, st, resultFormat)
@@ -663,12 +687,15 @@ public class PGDatabase {
             return false
         }
         // LISTEN/NOTIFY/COPY/DECLARE/CLOSE/FETCH/DEALLOCATE 等会话态语句不缓存
-        let head = asciiUpper(body)
-        if (head.startsWith("LISTEN") || head.startsWith("NOTIFY") || head.startsWith("UNLISTEN") ||
-            head.startsWith("COPY") || head.startsWith("DECLARE") || head.startsWith("CLOSE") ||
-            head.startsWith("FETCH") || head.startsWith("DEALLOCATE") || head.startsWith("PREPARE") ||
-            head.startsWith("EXECUTE") || head.startsWith("SET ") || head.startsWith("BEGIN") ||
-            head.startsWith("COMMIT") || head.startsWith("ROLLBACK") || head.startsWith("SAVEPOINT")) {
+        // （逐前缀做 ASCII 大小写不敏感匹配，避免每查询复制整条 SQL 做大写转换）
+        if (startsWithAsciiKeyword(body, "LISTEN") || startsWithAsciiKeyword(body, "NOTIFY") ||
+            startsWithAsciiKeyword(body, "UNLISTEN") || startsWithAsciiKeyword(body, "COPY") ||
+            startsWithAsciiKeyword(body, "DECLARE") || startsWithAsciiKeyword(body, "CLOSE") ||
+            startsWithAsciiKeyword(body, "FETCH") || startsWithAsciiKeyword(body, "DEALLOCATE") ||
+            startsWithAsciiKeyword(body, "PREPARE") || startsWithAsciiKeyword(body, "EXECUTE") ||
+            startsWithAsciiKeyword(body, "SET ") || startsWithAsciiKeyword(body, "BEGIN") ||
+            startsWithAsciiKeyword(body, "COMMIT") || startsWithAsciiKeyword(body, "ROLLBACK") ||
+            startsWithAsciiKeyword(body, "SAVEPOINT")) {
             return false
         }
         true
@@ -1075,16 +1102,13 @@ public class PGDatabase {
     }
 }
 
-/** ASCII 大写（SQL 关键字判定用；非 ASCII 字节原样）。 */
-func asciiUpper(s: String): String {
-    let a = s.toArray()
-    let out = ArrayList<UInt8>()
-    for (b in a) {
-        if (b >= 97u8 && b <= 122u8) {
-            out.add(b - 32u8)
-        } else {
-            out.add(b)
-        }
+/** SQL 前缀关键字 ASCII 大小写不敏感匹配（只比较前缀字节，不复制整条 SQL）。 */
+func startsWithAsciiKeyword(s: String, upper: String): Bool {
+    if (s.size < upper.size) { return false }
+    for (i in 0..upper.size) {
+        var b = s[i]
+        if (b >= 97u8 && b <= 122u8) { b -= 32u8 }
+        if (b != upper[i]) { return false }
     }
-    String.fromUtf8(out.toArray())
+    true
 }

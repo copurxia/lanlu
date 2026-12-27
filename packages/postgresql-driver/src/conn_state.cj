@@ -15,10 +15,31 @@ class PGConnState {
     let stmtCache: StmtCache
     let arena = ParamArena()
     let binaryResult: Bool   // 该连接是否启用二进制结果协议（auto/always/never 已在解析期归一化为 bool + 运行时白名单判定）
+    // 连续同 SQL 时复用 SQL 文本判定结果（只依赖 SQL 文本，不随连接状态变化）。
+    private var lastWriteSql = ""
+    private var lastWriteResult = false
+    private var lastCacheableSql = ""
+    private var lastCacheableResult = false
 
     init(stmtCacheCapacity: Int64, binaryResult: Bool) {
         this.stmtCache = StmtCache(capacity: stmtCacheCapacity)
         this.binaryResult = binaryResult
+    }
+
+    func isWriteStatement(sql: String): Bool {
+        if (sql == lastWriteSql) { return lastWriteResult }
+        let r = PGDatabase.sqlIsWriteStatement(sql)
+        lastWriteSql = sql
+        lastWriteResult = r
+        r
+    }
+
+    func isCacheableSql(sql: String): Bool {
+        if (sql == lastCacheableSql) { return lastCacheableResult }
+        let r = PGDatabase.sqlIsCacheable(sql)
+        lastCacheableSql = sql
+        lastCacheableResult = r
+        r
     }
 
     func destroy(): Unit {

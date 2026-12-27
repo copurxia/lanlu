@@ -1,5 +1,6 @@
 package cui.controls
 
+import std.deriving.*
 import cui.system.Time
 
 /**
@@ -11,7 +12,8 @@ import cui.system.Time
  * All arithmetic is pure integer minute math independent of the platform clock; only `now()` reads the
  * system clock.
  */
-public struct TimeOfDay <: Equatable<TimeOfDay> {
+@Derive[Equatable]
+public struct TimeOfDay {
     public let hour: Int64
     public let minute: Int64
 
@@ -77,14 +79,6 @@ public struct TimeOfDay <: Equatable<TimeOfDay> {
     /** Negative when this time precedes `other`, zero when equal, positive when it follows. */
     public func compareTo(other: TimeOfDay): Int64 {
         totalMinutes() - other.totalMinutes()
-    }
-
-    public operator func ==(other: TimeOfDay): Bool {
-        hour == other.hour && minute == other.minute
-    }
-
-    public operator func !=(other: TimeOfDay): Bool {
-        !(this == other)
     }
 }
 

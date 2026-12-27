@@ -78,7 +78,7 @@ public class HttpTarget {
 // RFC3986 unreserved：A-Z a-z 0-9 - . _ ~，其余一律按 UTF-8 字节 %XX。
 public func percentEncode(s: String): String {
     let sb = StringBuilder()
-    for (b in s.toArray()) {
+    for (b in s) {
         let c = b
         let unreserved = (c >= 0x41u8 && c <= 0x5Au8) || (c >= 0x61u8 && c <= 0x7Au8) ||
             (c >= 0x30u8 && c <= 0x39u8) || c == 0x2Du8 || c == 0x2Eu8 || c == 0x5Fu8 || c == 0x7Eu8
@@ -100,10 +100,25 @@ private func hexUpper(n: UInt8): Rune {
     Rune(UInt32(0x41u8 + (n - 10u8))) // 'A'
 }
 
-// 是否为绝对 URL（大小写不敏感前缀判断）。
+// 是否为绝对 URL（大小写不敏感前缀判断，不复制整条 URL）。
 func isAbsoluteUrl(s: String): Bool {
-    let lower = Headers.lowerAscii(s)
-    lower.startsWith("http://") || lower.startsWith("https://")
+    startsWithIgnoreAsciiCase(s, "http://") || startsWithIgnoreAsciiCase(s, "https://")
+}
+
+private func startsWithIgnoreAsciiCase(s: String, lowerPrefix: String): Bool {
+    if (s.size < lowerPrefix.size) {
+        return false
+    }
+    for (i in 0..lowerPrefix.size) {
+        var b = s[i]
+        if (b >= 0x41u8 && b <= 0x5Au8) {
+            b += 0x20u8
+        }
+        if (b != lowerPrefix[i]) {
+            return false
+        }
+    }
+    true
 }
 
 // baseUrl + 相对路径拼接：base 去尾部 /，path 补头部 /。

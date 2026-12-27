@@ -109,10 +109,13 @@ public class PgDialect <: Dialect {
 
 // 内部引号工具(与 csorm 的 doQuoteIdent/doQuoteTable 逻辑一致，避免循环依赖)
 func doQuoteIdent(s: String): String {
-    let bytes = s.toArray()
+    // 热路径：绝大多数标识符不含双引号，避免逐字节拷贝。
+    if (!s.contains("\"")) {
+        return "\"" + s + "\""
+    }
     let out = ArrayList<UInt8>()
     out.add(34u8) // '"'
-    for (b in bytes) {
+    for (b in s) {
         if (b == 34u8) {
             out.add(34u8) // 双引号转义
         }

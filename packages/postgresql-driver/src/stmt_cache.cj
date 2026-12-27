@@ -40,6 +40,10 @@ public class StmtCache {
     private var misses = 0
     private var evictions = 0
     private var fallbacks = 0                        // 执行失败回退 PQexecParams 的次数
+    // 连续同 SQL 快速路径：同一连接循环执行相同 SQL 时避免重复 FNV 哈希与字符串分配。
+    private var lastSql = ""
+    private var lastNParams: Int64 = -1
+    private var lastName = ""
 
     public init(capacity!: Int64 = CAPACITY_DEFAULT) {
         this.capacity = capacity
@@ -52,7 +56,14 @@ public class StmtCache {
         if (!enabled()) {
             return ""
         }
-        "llpg_" + fnv1a64(sql).toString() + "_" + nParams.toString()
+        if (nParams == lastNParams && sql == lastSql) {
+            return lastName
+        }
+        let name = "llpg_" + fnv1a64(sql).toString() + "_" + nParams.toString()
+        lastSql = sql
+        lastNParams = nParams
+        lastName = name
+        name
     }
 
     /** 是否还有空位：无需淘汰即可登记。 */
@@ -164,9 +175,8 @@ func listIndexOf(l: ArrayList<String>, v: String): Int64 {
 
 /** FNV-1a 64：SQL 文本 -> 稳定哈希（用于语句名）。 */
 public func fnv1a64(s: String): UInt64 {
-    let bytes = s.toArray()
     var hash: UInt64 = 14695981039346656037u64
-    for (b in bytes) {
+    for (b in s) {
         hash = mulMod2p64(hash ^ UInt64(b), 1099511628211u64)
     }
     hash

@@ -1,5 +1,6 @@
 package cui.controls
 
+import std.deriving.*
 import cui.system.Time
 
 /**
@@ -12,7 +13,8 @@ import cui.system.Time
  * the proleptic Gregorian calendar rather than the platform clock, so it is pure and deterministic;
  * only `today()` reads the system clock.
  */
-public struct CalendarDate <: Equatable<CalendarDate> {
+@Derive[Equatable]
+public struct CalendarDate {
     public let year: Int64
     public let month: Int64
     public let day: Int64
@@ -72,14 +74,6 @@ public struct CalendarDate <: Equatable<CalendarDate> {
     /** Negative when this date precedes `other`, zero when equal, positive when it follows. */
     public func compareTo(other: CalendarDate): Int64 {
         toEpochDay(year, month, day) - toEpochDay(other.year, other.month, other.day)
-    }
-
-    public operator func ==(other: CalendarDate): Bool {
-        year == other.year && month == other.month && day == other.day
-    }
-
-    public operator func !=(other: CalendarDate): Bool {
-        !(this == other)
     }
 }
 
