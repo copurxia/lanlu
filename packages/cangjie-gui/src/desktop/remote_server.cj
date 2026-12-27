@@ -36,6 +36,7 @@ import cui.core.{SemanticsAction, SemanticsNode, SemanticsRole}
  *   KEY <keySpec> <modsMask>             OK   (shift=1 ctrl=2 alt=4 gui=8)
  *   FOCUS <idHex>                        OK
  *   RESIZE <w> <h>                       OK
+ *   CAPTURE <pathHex>                    OK   (下一帧渲染后用后端抓帧写到该路径)
  *   SETTLE [timeoutMs]                   OK / ERR <msgHex>
  *   QUIT                                 OK
  *   错误统一为 ERR <msgHex>。
@@ -65,6 +66,8 @@ public class RemoteActionBatch {
     public let resizeHeight: Int32
     public let mods: ?RemoteKeyModifiers
     public let quit: Bool
+    public let capturePath: ?String
+    public let hasCapture: Bool
     public let hadWork: Bool
     public let gen: Int64
 
@@ -76,6 +79,7 @@ public class RemoteActionBatch {
         resizeHeight!: Int32,
         mods!: ?RemoteKeyModifiers,
         quit!: Bool,
+        capturePath!: ?String = None,
         hadWork!: Bool,
         gen!: Int64
     ) {
@@ -86,6 +90,8 @@ public class RemoteActionBatch {
         this.resizeHeight = resizeHeight
         this.mods = mods
         this.quit = quit
+        this.capturePath = capturePath
+        this.hasCapture = capturePath.isSome()
         this.hadWork = hadWork
         this.gen = gen
     }
@@ -100,6 +106,7 @@ public class RemoteActionBatch {
             resizeHeight: 0,
             mods: None,
             quit: false,
+            capturePath: None,
             hadWork: false,
             gen: 0
         )
@@ -288,6 +295,7 @@ class RemoteTestState {
     private var pendingResizeW: Int32 = 0
     private var pendingResizeH: Int32 = 0
     private var pendingMods: ?RemoteKeyModifiers = None
+    private var pendingCapturePath: ?String = None
     private var pendingQuit = false
     private var queuedGen: Int64 = 0
     private var consumedGen: Int64 = 0
@@ -327,9 +335,11 @@ class RemoteTestState {
             pendingResize = false
             let mods = pendingMods
             pendingMods = None
+            let capturePath = pendingCapturePath
+            pendingCapturePath = None
             let quit = pendingQuit
             pendingQuit = false
-            let hadWork = events.size > 0 || focus.isSome() || hasResize || mods.isSome() || quit
+            let hadWork = events.size > 0 || focus.isSome() || hasResize || mods.isSome() || capturePath.isSome() || quit
             let gen = queuedGen
             consumedGen = gen
             RemoteActionBatch(
@@ -340,6 +350,7 @@ class RemoteTestState {
                 resizeHeight: resizeH,
                 mods: mods,
                 quit: quit,
+                capturePath: capturePath,
                 hadWork: hadWork,
                 gen: gen
             )
@@ -389,8 +400,9 @@ class RemoteTestState {
 
     private func isSettled(): Bool {
         synchronized(lock) {
-            pendingEvents.isEmpty() && pendingFocus.isNone() && !pendingResize && pendingMods.isNone() && !pendingQuit &&
-                consumedGen >= queuedGen && processedGen >= queuedGen && !lastNeedsMore
+            pendingEvents.isEmpty() && pendingFocus.isNone() && !pendingResize && pendingMods.isNone() &&
+                pendingCapturePath.isNone() && !pendingQuit && consumedGen >= queuedGen && processedGen >= queuedGen &&
+                !lastNeedsMore
         }
     }
 
@@ -663,6 +675,21 @@ class RemoteTestState {
                 pendingResize = true
                 pendingResizeW = Int32(w)
                 pendingResizeH = Int32(h)
+                queuedGen += 1
+                lastNeedsMore = true
+            }
+            wake()
+            remoteWriteLine(conn, "OK")
+            return true
+        }
+        if (cmd == "CAPTURE") {
+            if (parts.size < 2) {
+                remoteRespondError(conn, "CAPTURE expects pathHex")
+                return true
+            }
+            let path = remoteHexDecode(parts[1])
+            synchronized(lock) {
+                pendingCapturePath = Some(path)
                 queuedGen += 1
                 lastNeedsMore = true
             }

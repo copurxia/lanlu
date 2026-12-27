@@ -290,7 +290,12 @@ public class Divider <: Widget {
             case Some(value) => value
             case None => ctx.theme.panelEdge
         }
-        ctx.renderer.fill(dividerRect(), c)
+        let rect = dividerRect()
+        // 未拉伸的 Divider 会量到零宽/零高矩形：跳过绘制，避免后端把空矩形当错误。
+        if (!(rect.w > 0.0) || !(rect.h > 0.0)) {
+            return
+        }
+        ctx.renderer.fill(rect, c)
     }
 
     public func handle(_: UiContext, _: UiEvent): Bool {

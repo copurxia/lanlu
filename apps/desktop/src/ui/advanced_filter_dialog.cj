@@ -33,7 +33,7 @@ func advancedFilterDialog(model: AppModel): Unit {
                     model.advancedOrderIndex.project(get: {v => v}, set: {_, v => v})
                 ).fillWidth().testId("filter.order")
             }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
-            Divider()
+            Divider().fillWidth()
             VStack {
                 Switch(model.t("library.newOnly"), model.advancedNewOnly.project(get: {v => v}, set: {_, v => v}))
                     .key("filter.new-only")
@@ -59,7 +59,7 @@ func advancedFilterDialog(model: AppModel): Unit {
                     )
                 ).key("filter.group-tanks").testId("filter.group-tanks")
             }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
-            Divider()
+            Divider().fillWidth()
             HStack {
                 Spacer()
                 Button(model.t("common.cancel"), {=> model.advancedFilterOpen.value = false})

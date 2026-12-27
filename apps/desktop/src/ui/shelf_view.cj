@@ -319,8 +319,11 @@ private func historyGroup(model: AppModel, title: String, items: ArrayList<Searc
         HStack {
             Label(title).fontSize(14.fp)
             Label(model.t("shelf.groupCount", params: [("count", "${items.size}")])).fontSize(11.5.fp).muted()
-            Divider()
-        }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
+            // 分隔线作为弹性子项吃掉剩余宽度（裸 Divider 在 HStack 中量不到宽，画不出来）。
+            Flexible {
+                Divider()
+            }
+        }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
         FlowRow {
             var index: Int64 = 0
             for (item in items) {

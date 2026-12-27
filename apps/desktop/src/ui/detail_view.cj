@@ -892,7 +892,7 @@ private func batchMemberEditModal(model: AppModel, open: State<Bool>, addTags: S
     Modal(open, onDismiss: {=> open.value = false}, body: {
         => VStack {
             Label("批量编辑 ${model.selectedCount()} 个档案").fontSize(15.fp)
-            Label("只应用填写的增量；标签使用逗号分隔。 ").fontSize(11.fp).muted()
+            Label("只应用填写的增量；标签使用逗号分隔。 ").fontSize(11.fp).muted().wrap()
             Label("添加标签").fontSize(11.fp).muted()
             TextField(addTags, key: "tank.batch-edit.add-tags").fillWidth()
             Label("移除标签").fontSize(11.fp).muted()

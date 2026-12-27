@@ -358,6 +358,11 @@ public class DesktopApp {
                                 frames += 1
                                 lastCpuNs = session.lastBuildNs + session.lastLayoutNs + session.lastEventNs
                                 let (beginNs, treeNs, resolveNs, presentNs) = draw(widget)
+                                match (remoteBatch.capturePath) {
+                                    case Some(path) =>
+                                        let _ = ctx.renderer.captureTo(path)
+                                    case None => ()
+                                }
                                 fpsMeter.record(FrameProfiler.now(), lastCpuNs + beginNs + treeNs + resolveNs, presentNs)
                                 lastRenderedGen = stateGen
                                 let outcome = session.completeFrame()

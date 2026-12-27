@@ -23,13 +23,13 @@ func usersPage(model: AppModel): Unit {
     detailCard(model, "创建用户") {
         HStack {
             // formField 限宽约 320vp，右侧「设为管理员」开关保留在行内可见。
-            VStack {formField("用户名", newName, "请输入用户名")}.width(320.vp)
+            VStack {formField("用户名", newName, "请输入用户名")}.hug().width(320.vp)
             VStack {
                 Label("设为管理员").fontSize(11.fp).muted()
                 Switch("", newAdmin.project(get: {v => v}, set: {_, v => v})).testId("settings.users.admin")
-            }.spacing(5.vp).crossAxisAlignment(CrossAxisAlignment.Start)
+            }.spacing(5.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
             Spacer()
-        }.spacing(16.vp).crossAxisAlignment(CrossAxisAlignment.End).hug()
+        }.spacing(16.vp).crossAxisAlignment(CrossAxisAlignment.End).hug().fillWidth()
         HStack {
             Button("创建用户", {
                 => if (newName.value.trimAscii().size > 0) {
@@ -125,7 +125,7 @@ func usersPage(model: AppModel): Unit {
                         model.actResetUserPassword(resetId.value, resetPw.value)
                     }
                 }).role(ButtonRole.Primary).testId("settings.users.resetConfirm")
-            }.spacing(8.vp)
+            }.spacing(8.vp).fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(360.vp)
     })
 }
@@ -799,7 +799,7 @@ func pluginsPage(model: AppModel): Unit {
         Button("安装插件", {=> model.todoToast("安装插件（wasm 上传/URL）")})
             .role(ButtonRole.Primary)
             .testId("settings.plugins.install")
-    }.crossAxisAlignment(CrossAxisAlignment.Center).hug()
+    }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 
     let delNs = rememberState<String>("plugins.delNs", {=> ""})
     let delOpen = rememberState<Bool>("plugins.delOpen", {=> false})
@@ -940,11 +940,12 @@ private func pluginConfigModal(model: AppModel, cfgNs: State<String>, cfgOpen: S
             Label("参数加载与编辑走系统设置同款表单（string/int 输入、bool 开关、array 逗号分隔）")
                 .fontSize(11.fp)
                 .muted()
+                .wrap()
             HStack {
                 Spacer()
                 Button("取消", {=> cfgOpen.value = false}).style(ghostStyleOf(model))
                 Button("关闭", {=> cfgOpen.value = false}).role(ButtonRole.Primary).testId("plugin.config.close")
-            }.spacing(8.vp)
+            }.spacing(8.vp).fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(440.vp)
     })
 }

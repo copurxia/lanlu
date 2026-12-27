@@ -751,7 +751,7 @@ private func logoutConfirmModal(model: AppModel, logoutOpen: State<Bool>): Unit 
     Modal(logoutOpen, body: {
         => VStack {
             Label("退出登录？").fontSize(15.fp)
-            Label("将清除该服务器在本机保存的会话，服务器与缓存目录会保留。").fontSize(12.fp).muted()
+            Label("将清除该服务器在本机保存的会话，服务器与缓存目录会保留。").fontSize(12.fp).muted().wrap()
             HStack {
                 Spacer()
                 Button("取消", {=> logoutOpen.value = false}).style(ghostStyleOf(model))
@@ -763,7 +763,7 @@ private func logoutConfirmModal(model: AppModel, logoutOpen: State<Bool>): Unit 
                             model.logout()
                     }
                 ).role(ButtonRole.Danger)
-            }.spacing(8.vp)
+            }.spacing(8.vp).fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(320.vp)
     })
 }
@@ -828,7 +828,7 @@ func confirmModal(model: AppModel, open: State<Bool>, title: String, desc: Strin
     Modal(open, body: {
         => VStack {
             Label(title).fontSize(15.fp)
-            Label(desc).fontSize(12.fp).muted()
+            Label(desc).fontSize(12.fp).muted().wrap()
             HStack {
                 Spacer()
                 Button("取消", {=> open.value = false}).style(ghostStyleOf(model))
@@ -840,7 +840,7 @@ func confirmModal(model: AppModel, open: State<Bool>, title: String, desc: Strin
                             onConfirm()
                     }
                 ).role(ButtonRole.Danger)
-            }.spacing(8.vp)
+            }.spacing(8.vp).fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(340.vp)
     })
 }
@@ -1010,7 +1010,7 @@ private func authPage(model: AppModel): Unit {
             Button("刷新", {=> model.loadAuthSecurity()})
                 .style(ghostStyleOf(model))
                 .testId("settings.auth.sessions.refresh")
-        }.spacing(8.vp)
+        }.spacing(8.vp).fillWidth()
         let list = model.sessions.value
         if (list.size == 0) {
             Label("暂无登录设备").fontSize(12.fp).muted()
@@ -1046,7 +1046,7 @@ private func authPage(model: AppModel): Unit {
                         .role(ButtonRole.Danger)
                         .testId("settings.auth.session.revoke.${s.id}")
                 }
-            }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(0.vp, 6.vp)
+            }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(0.vp, 6.vp)
         }
     }
     confirmModal(model, revokeOthersOpen, "确认退出其他设备？", "当前设备会保持登录，其他所有登录设备会立即失效。",
@@ -1093,7 +1093,7 @@ private func authPage(model: AppModel): Unit {
                 Button("删除", {=> model.actRevokeToken(t.id)})
                     .role(ButtonRole.Danger)
                     .testId("settings.auth.token.delete.${t.id}")
-            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(0.vp, 6.vp)
+            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(0.vp, 6.vp)
         }
     }
 }

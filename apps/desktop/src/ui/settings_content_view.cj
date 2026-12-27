@@ -51,19 +51,22 @@ func categoriesPage(model: AppModel): Unit {
     }
     // SizeProbe 探测网格真实宽度：横幅封面按 (宽-2间距)/3 的单元格宽铺满（设计稿满宽横幅）。
     SizeProbe(width: model.contentWidth) {
-        ForEachIndexed(chunkCats(filteredCats(cats, q.value, status.value), 3)) {
-            _, row => HStack {
-                ForEach(row, key: {c: AdminCategoryItem => c.catid}) {
-                    c => VStack {
-                        categoryCard(model, c, delCat, delOpen)
-                    }.flex()
-                }
-                // 末行补空槽，保持三列等宽。
-                for (_ in 0..(3 - row.size)) {
-                    VStack {}.flex()
-                }
-            }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
-        }
+        // 行距与列距统一 12vp（隐式 Stack 默认 8vp，会与列距不一致）。
+        VStack {
+            ForEachIndexed(chunkCats(filteredCats(cats, q.value, status.value), 3)) {
+                _, row => HStack {
+                    ForEach(row, key: {c: AdminCategoryItem => c.catid}) {
+                        c => VStack {
+                            categoryCard(model, c, delCat, delOpen)
+                        }.flex()
+                    }
+                    // 末行补空槽，保持三列等宽。
+                    for (_ in 0..(3 - row.size)) {
+                        VStack {}.flex()
+                    }
+                }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
+            }
+        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
     }
     confirmModal(model, delOpen, "确认删除分类",
         "将从数据库中删除该分类及其下所有档案记录（不删除磁盘文件），并清理该分类的缩略图缓存。", "删除", {
@@ -324,7 +327,7 @@ func tagsPage(model: AppModel): Unit {
                     onClick: {=> pageIdx.value += 1})
                     .enabled((pageIdx.value + 1) * 20 < p.total)
                     .testId("settings.tags.next")
-            }.crossAxisAlignment(CrossAxisAlignment.Center).hug()
+            }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
         case None => pageLoading(model, "标签加载中…")
     }
     confirmModal(
@@ -397,7 +400,7 @@ func filtersPage(model: AppModel): Unit {
         // 编辑/添加弹窗首版走 todoToast（YAGNI，计划评审已确认）。
         IconButton(IconName.Plus, label: Some("添加"), role: ButtonRole.Primary,
             onClick: {=> model.todoToast("智能分类编辑弹窗")}).testId("settings.filters.add")
-    }.hug()
+    }.hug().fillWidth()
 
     let delId = rememberState<Int64>("filters.delId", {=> -1})
     let delOpen = rememberState<Bool>("filters.delOpen", {=> false})

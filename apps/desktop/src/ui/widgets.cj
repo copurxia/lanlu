@@ -1918,7 +1918,7 @@ public func sectionHeader(title: String, trailing: () -> Unit): Unit {
         Label(title).fontSize(16.fp)
         Spacer()
         trailing()
-    }.crossAxisAlignment(CrossAxisAlignment.Center).hug()
+    }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 }
 
 // 横排卡片行（原型 .card-row）：横向滚动（滚轮/滑块齐备），只物化视口附近列；
@@ -2005,22 +2005,33 @@ public func batchActionBar(model: AppModel, onAddToTank: () -> Unit, onDelete: (
         LANLU_PANEL
     }
     let (arcids, tankIds) = splitSelection(model)
-    ZStack {
-        HStack {
-            Label("已选 ${model.selectedCount()} 项").fontSize(12.5.fp)
-            Button("收藏", {=> model.batchFavorite(arcids, tankIds, true)}).style(ghostStyleOf(model))
-            Button("取消收藏", {=> model.batchFavorite(arcids, tankIds, false)}).style(ghostStyleOf(model))
-            Button("加入合集", onAddToTank).style(ghostStyleOf(model)).enabled(arcids.size > 0)
-            Button("删除", onDelete).role(ButtonRole.Danger)
-            Button("退出", {=> model.exitSelection()}).style(ghostStyleOf(model))
+    // 胶囊按内容宽度居中：外层 HStack 的 Spacer 吸收剩余宽，避免 ZStack 被 VStack 的
+    // cross-axis stretch 拉满内容区导致描边横贯整行、按钮贴左。
+    HStack {
+        Spacer()
+        ZStack {
+            // 胶囊悬浮在卡片之上：先打层断点，否则同段"先矩形后纹理"会把胶囊底
+            // 画到卡片封面纹理下面（表现为封面盖住胶囊背景）。
+            LayerBreak()
+            HStack {
+                Label("已选 ${model.selectedCount()} 项").fontSize(12.5.fp)
+                Button("收藏", {=> model.batchFavorite(arcids, tankIds, true)}).style(ghostStyleOf(model))
+                Button("取消收藏", {=> model.batchFavorite(arcids, tankIds, false)}).style(ghostStyleOf(model))
+                Button("加入合集", onAddToTank).style(ghostStyleOf(model)).enabled(arcids.size > 0)
+                Button("删除", onDelete).role(ButtonRole.Danger)
+                Button("退出", {=> model.exitSelection()}).style(ghostStyleOf(model))
+            }
+                .spacing(8.vp)
+                .crossAxisAlignment(CrossAxisAlignment.Center)
+                .hug()
+                .padding(14.vp, 8.vp)
+                .background(panel, 999.vp)
+            StaticBorder(999.0)
         }
-            .spacing(8.vp)
-            .crossAxisAlignment(CrossAxisAlignment.Center)
-            .hug()
-            .padding(14.vp, 8.vp)
-            .background(panel, 999.vp)
-        StaticBorder(999.0)
+        Spacer()
     }
+        .crossAxisAlignment(CrossAxisAlignment.Center)
+        .fillWidth()
 }
 
 // ── 详情页共用骨架与组件（Task 11；原型 home-detail-redesign.html「档案详情/合集详情」视图）──
@@ -2059,6 +2070,32 @@ public class DetailHeroData {
     public var primaryLabel: String = ""
     public var primaryEnabled: Bool = true
     public var onPrimary: () -> Unit = {=> ()}
+}
+
+// 层断点哨兵：在树中的绘制位置插入 renderer.layerMark()，让后续录制的矩形/描边
+// 与卡片封面纹理分段（lgpu 同段内先矩形后纹理，悬浮胶囊背景会被纹理盖住）。
+class LayerBreak <: Widget {
+    public init() {
+        emit(this)
+    }
+
+    public func measure(_: UiContext, _: Size): Size {
+        Size(0.0, 0.0)
+    }
+
+    public func layout(_: UiContext, _: Rect): Unit {}
+
+    public func draw(ctx: UiContext): Unit {
+        ctx.renderer.layerMark()
+    }
+
+    public func handle(_: UiContext, _: UiEvent): Bool {
+        false
+    }
+
+    public func acceptsStretch(_: Axis): Bool {
+        false
+    }
 }
 
 // 无 hover 态圆角描边：详情 d-card / hero 封面 / 操作卡的 1px panelEdge 描边

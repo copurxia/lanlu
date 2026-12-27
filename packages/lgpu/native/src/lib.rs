@@ -1554,8 +1554,13 @@ pub extern "C" fn lgpu_draw_rect(
     b: f32,
     a: f32,
 ) -> i32 {
-    if surface.is_null() || w <= 0.0 || h <= 0.0 {
+    if surface.is_null() {
         return E_BAD_ARG;
+    }
+    // 空矩形/非有限尺寸：什么都不画，但不是错误（布局未定的零尺寸控件会走到这里；
+    // 同 lgpu_draw_shadow 约定，返回错误会让 Cangjie 侧抛异常、吞掉整棵子树的绘制）。
+    if !(w > 0.0) || !(h > 0.0) || !w.is_finite() || !h.is_finite() {
+        return 0;
     }
     let _guard = lock_surface();
     let ctx = unsafe { &mut *(surface as *mut SurfaceCtx) };
@@ -1651,8 +1656,12 @@ pub extern "C" fn lgpu_draw_rect_gradient(
     r1: f32, g1: f32, b1: f32, a1: f32,
     r2: f32, g2: f32, b2: f32, a2: f32,
 ) -> i32 {
-    if surface.is_null() || w <= 0.0 || h <= 0.0 {
+    if surface.is_null() {
         return E_BAD_ARG;
+    }
+    // 同 lgpu_draw_rect：零尺寸/非有限矩形静默跳过。
+    if !(w > 0.0) || !(h > 0.0) || !w.is_finite() || !h.is_finite() {
+        return 0;
     }
     let _guard = lock_surface();
     let ctx = unsafe { &mut *(surface as *mut SurfaceCtx) };
@@ -3702,6 +3711,30 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         assert!(msg.contains("unknown surface kind"), "unexpected error: {msg}");
+    }
+
+    /// 零尺寸/非有限矩形是布局中间态的常态：静默跳过而不是返回错误码，
+    /// 空 surface 句柄仍然是确定性错误。
+    #[test]
+    fn draw_empty_rect_is_noop_not_error() {
+        let s = lgpu_surface_create_raw(
+            LGPU_SURFACE_KIND_OFFSCREEN,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        assert!(!s.is_null(), "offscreen create failed");
+        assert_eq!(lgpu_draw_rect(s, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0), 0);
+        assert_eq!(lgpu_draw_rect(s, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0), 0);
+        assert_eq!(lgpu_draw_rect(s, 0.0, 0.0, f32::NAN, 10.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0), 0);
+        assert_eq!(
+            lgpu_draw_rect_gradient(s, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+            0
+        );
+        assert_eq!(
+            lgpu_draw_rect(std::ptr::null_mut(), 0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
+            E_BAD_ARG
+        );
+        lgpu_surface_destroy(s);
     }
 
     /// 离屏 surface 端到端：创建 → init → 绘制 → 抓帧 → resize → 再绘制/抓帧。

@@ -1285,7 +1285,7 @@ private func titleBarLogoutConfirmModal(model: AppModel, logoutOpen: State<Bool>
     Modal(logoutOpen, body: {
         => VStack {
             Label(model.t("titlebar.logoutTitle")).fontSize(15.fp)
-            Label(model.t("titlebar.logoutDescription")).fontSize(12.fp).muted()
+            Label(model.t("titlebar.logoutDescription")).fontSize(12.fp).muted().wrap()
             HStack {
                 Spacer()
                 Button(model.t("common.cancel"), {=> logoutOpen.value = false})
@@ -1299,7 +1299,7 @@ private func titleBarLogoutConfirmModal(model: AppModel, logoutOpen: State<Bool>
                             model.logout()
                     }
                 ).role(ButtonRole.Danger).testId("titlebar.logout.confirm")
-            }.spacing(8.vp)
+            }.spacing(8.vp).fillWidth()
         }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(340.vp)
     })
 }

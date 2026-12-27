@@ -551,6 +551,10 @@ public class Renderer <: Canvas {
     }
 
     public func fill(rect: Rect, color: Color): Unit {
+        // 空矩形/非有限尺寸无需绘制：部分后端对零尺寸矩形返回错误码。
+        if (!(rect.w > 0.0) || !(rect.h > 0.0)) {
+            return
+        }
         match (backend) {
             case Some(b) => b.fill(rect, color)
             case None => noBackend("fill()")

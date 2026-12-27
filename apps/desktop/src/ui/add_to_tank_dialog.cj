@@ -63,6 +63,7 @@ public func addToTankDialog(model: AppModel, open: State<Bool>, arcids: State<Ar
                 Label(model.t("dialog.addSelected", params: [("count", "${arcids.value.size}")]))
                     .fontSize(12.fp)
                     .muted()
+                    .wrap()
                 // 名称过滤： cui TextField 无 placeholder 参数，沿用 formField 的叠层占位做法。
                 ZStack {
                     TextField(filter)
@@ -118,7 +119,7 @@ public func addToTankDialog(model: AppModel, open: State<Bool>, arcids: State<Ar
                         case None => Label(model.t("dialog.loadingCollections")).fontSize(12.fp).muted()
                     }
                 }
-                Divider()
+                Divider().fillWidth()
                 // 新建合集并加入（原型批量栏同款内联创建）。
                 HStack {
                     ZStack {
