@@ -2,9 +2,27 @@ package cui.core
 
 import std.collection.ArrayList
 import lbase.{Rect, Size}
-import cui.base.{UiEvent}
+import cui.base.{UiEvent, MouseButton}
 
-private let LAZY_ROW_SCROLLBAR_FADE_MS: Int64 = 180
+private let LAZY_ROW_SCROLLBAR_FADE_MS: Int64 = 220
+private let LAZY_ROW_SWIPE_SLOP: Float32 = 6.0
+
+// 横向拖拽状态：按下后先进入 tracking（不抢卡片点击），越过 slop 才真正接管为 dragging。
+// 放在 retained state 中，LazyRow 每帧重建仍能延续同一个手势。
+private class LazyRowSwipeState {
+    var tracking: Bool = false
+    var dragging: Bool = false
+    var stoppedMotion: Bool = false
+    var startX: Float32 = 0.0
+    var startY: Float32 = 0.0
+}
+
+private func isPrimaryMouseButton(button: MouseButton): Bool {
+    match (button) {
+        case MouseButton.Left => true
+        case _ => false
+    }
+}
 
 /**
  * A horizontally scrolling list that materializes only the columns near the viewport — the horizontal
@@ -16,7 +34,9 @@ private let LAZY_ROW_SCROLLBAR_FADE_MS: Int64 = 180
  * while an item is on screen and is dropped when it scrolls off; hoist any state that must outlive
  * scrolling into the application model. The scroll offset may be owned externally (via `scroll`) for
  * coordination or animation. The `id` scopes the retained scroll and per-item state, like other
- * scrollable controls. The mouse wheel scrolls it horizontally; a bar rides the bottom edge on overflow.
+ * scrollable controls. The wheel scrolls it horizontally; a primary-button drag pans it 1:1 with
+ * momentum on release (and pressing a gliding strip stops it without activating the card); an
+ * overlay capsule scrollbar fades in on hover/scroll and can be dragged on overflow.
  */
 public class LazyRow <: Widget {
     private let id: String
@@ -30,6 +50,8 @@ public class LazyRow <: Widget {
     // 与卡片浮层同节奏的滚动条透明度补间；放在 retained state 中，
     // LazyRow 每帧重建时仍能延续当前动画进度。
     private let scrollBarFade: Tween
+    private let swipeState: LazyRowSwipeState
+    private let swipeDragId: String
     // Columns materialized this frame, each paired with its absolute index for positioning and events.
     private let visibleItems: Array<(Int64, Widget)>
     // The scroll offset snapshotted for the whole frame so build, layout and draw agree.
@@ -71,6 +93,10 @@ public class LazyRow <: Widget {
         this.scrollBar = HScrollBar("LazyRow:${ident}:thumb")
         this.scrollBarFade = localState<Tween>("LazyRow:${ident}:barFade") {
             Tween(LAZY_ROW_SCROLLBAR_FADE_MS, Easing.easeOutCubic)
+        }.value
+        this.swipeDragId = "LazyRow:${ident}:swipe"
+        this.swipeState = localState<LazyRowSwipeState>("LazyRow:${ident}:swipe") {
+            LazyRowSwipeState()
         }.value
         // lazyContentHeight computes count*(item+spacing)-spacing along any axis; here it is the width.
         let content = lazyContentHeight(this.count, this.itemWidth, this.spacing)
@@ -157,8 +183,9 @@ public class LazyRow <: Widget {
         let barActive = scrollBar.dragging(ctx)
         // 用 UiContext 中的全局指针位置判定，而不依赖 LazyRow 自身收到越界
         // MouseMove：父滚动视口可能不再把越界事件下发，否则淡出目标会永久卡在 1。
+        // 拖拽/惯性/滚轮滑行期间也保持可见，停稳后淡出。
         let rowHovered = frame.contains(ctx.mouseX, ctx.mouseY)
-        let barTarget: Float32 = if (rowHovered || barActive) {
+        let barTarget: Float32 = if (rowHovered || barActive || scrollMotion.isMoving()) {
             1.0
         } else {
             0.0
@@ -189,14 +216,65 @@ public class LazyRow <: Widget {
                     }
                     return scrollMotion.wheel(ctx, scrollStateValue, delta, content, viewportW)
                 }
-            case UiEvent.MouseDown(_, x, y) =>
-                if (scrollBar.press(ctx, frame, scrollStateValue, content, viewportW, x, y)) {
+            case UiEvent.MouseDown(button, x, y) =>
+                let primary = isPrimaryMouseButton(button)
+                if (primary && scrollBar.press(ctx, frame, scrollStateValue, content, viewportW, x, y)) {
+                    resetSwipe()
                     return true
                 }
-                if (!frame.contains(x, y)) {
+                if (!primary || !frame.contains(x, y)) {
+                    resetSwipe()
                     return false
                 }
+                // 开始追踪横向滑动：按下先不消费，让卡片仍能收到点击；越过 slop 才接管为拖拽。
+                resetSwipe()
+                swipeState.tracking = true
+                swipeState.startX = x
+                swipeState.startY = y
+                // 一碰即停：按下正在滑行（滚轮缓动/惯性）的列表时立刻停在当前可见位置。
+                if (scrollMotion.isMoving()) {
+                    swipeState.stoppedMotion = scrollMotion.stopMotion(scrollStateValue, content, viewportW)
+                }
             case UiEvent.MouseMove(x, y) =>
+                if (swipeState.dragging) {
+                    // 指针捕获：拖出列表边界仍继续跟手，直到松手。
+                    scrollMotion.updateDrag(scrollStateValue, x, content, viewportW, ctx.frame.elapsedMs)
+                    return true
+                }
+                if (swipeState.tracking) {
+                    if (!ctx.leftMouseDown) {
+                        resetSwipe()
+                    } else {
+                        let dx = x - swipeState.startX
+                        let dy = y - swipeState.startY
+                        let adx = if (dx < 0.0) {
+                            -dx
+                        } else {
+                            dx
+                        }
+                        let ady = if (dy < 0.0) {
+                            -dy
+                        } else {
+                            dy
+                        }
+                        if (adx >= LAZY_ROW_SWIPE_SLOP && adx > ady) {
+                            // 子控件已抢先接管拖拽（例如滑块）时不抢手势。
+                            if (!ctx.dragId.isEmpty()) {
+                                resetSwipe()
+                            } else {
+                                swipeState.dragging = true
+                                ctx.beginDrag(swipeDragId)
+                                scrollMotion.beginDrag(scrollStateValue, swipeState.startX, ctx.frame.elapsedMs)
+                                scrollMotion.updateDrag(scrollStateValue, x, content, viewportW, ctx.frame.elapsedMs)
+                                return true
+                            }
+                        }
+                        if (ady >= LAZY_ROW_SWIPE_SLOP && ady > adx) {
+                            // 明显是纵向手势：不劫持，交给祖先/子级。
+                            resetSwipe()
+                        }
+                    }
+                }
                 if (scrollBar.drag(ctx, frame, scrollStateValue, content, viewportW, x)) {
                     return true
                 }
@@ -204,7 +282,21 @@ public class LazyRow <: Widget {
                 if (!frame.contains(x, y) && ctx.dragId.isEmpty()) {
                     return false
                 }
-            case UiEvent.MouseUp(_, x, y) =>
+            case UiEvent.MouseUp(button, x, y) =>
+                if (isPrimaryMouseButton(button) && swipeState.dragging && ctx.isDragging(swipeDragId)) {
+                    scrollMotion.updateDrag(scrollStateValue, x, content, viewportW, ctx.frame.elapsedMs)
+                    scrollMotion.endDrag(ctx, scrollStateValue, content, viewportW, ctx.frame.elapsedMs)
+                    ctx.clearDrag()
+                    resetSwipe()
+                    return true
+                }
+                if (swipeState.tracking) {
+                    let suppressClick = swipeState.stoppedMotion
+                    resetSwipe()
+                    if (suppressClick) {
+                        return true
+                    }
+                }
                 if (!frame.contains(x, y) && ctx.dragId.isEmpty()) {
                     return false
                 }
@@ -220,6 +312,12 @@ public class LazyRow <: Widget {
             i -= 1
         }
         false
+    }
+
+    private func resetSwipe(): Unit {
+        swipeState.tracking = false
+        swipeState.dragging = false
+        swipeState.stoppedMotion = false
     }
 
     public func isFlexible(): Bool {

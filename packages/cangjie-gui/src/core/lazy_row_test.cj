@@ -1,7 +1,7 @@
 package cui.core
 
 import lbase.{Rect}
-import cui.base.{FrameInfo, UiEvent}
+import cui.base.{FrameInfo, MouseButton, UiEvent}
 
 @Test
 func lazyRowMaterializesOnlyAScreenful(): Unit {
@@ -128,4 +128,94 @@ func horizontalScrollBarDragUpdatesOffset(): Unit {
     @Expect(bar.press(ctx, frame, offset, 800.0, 200.0, thumb.x + 1.0, thumb.y + 1.0))
     let _ = bar.drag(ctx, frame, offset, 800.0, 200.0, 1000.0)
     @Expect(offset.value, Float32(600.0)) // content 800 - viewport 200
+}
+
+@Test
+func lazyRowSwipeScrollsWithPointerAndMomentum(): Unit {
+    let ctx = testContext()
+    let scroll = State<Float32>(0.0)
+    let row = LazyRow(100, 100.0, scroll: scroll, id: "test.lazyrow.swipe") {
+        _ => emit(Spacer())
+    }
+    row.layout(ctx, Rect(0.0, 0.0, 500.0, 200.0))
+    ctx.leftMouseDown = true
+    ctx.frame = FrameInfo(UInt64(100), UInt64(16))
+    // 按下不抢卡片点击。
+    @Expect(!row.handle(ctx, UiEvent.MouseDown(MouseButton.Left, 400.0, 80.0)))
+    // 越过 slop 后跟手：指针左移 80vp，内容同步滚动 80vp。
+    @Expect(row.handle(ctx, UiEvent.MouseMove(320.0, 82.0)))
+    @Expect(scroll.value, Float32(80.0))
+    // 第二帧继续拖动 60vp，同时建立速度样本。
+    ctx.frame = FrameInfo(UInt64(116), UInt64(16))
+    @Expect(row.handle(ctx, UiEvent.MouseMove(260.0, 82.0)))
+    @Expect(scroll.value, Float32(140.0))
+    // 松手后进入惯性滑行：下一帧继续前进超出松手位置。
+    ctx.frame = FrameInfo(UInt64(132), UInt64(16))
+    @Expect(row.handle(ctx, UiEvent.MouseUp(MouseButton.Left, 260.0, 82.0)))
+    let atRelease = scroll.value
+    ctx.frame = FrameInfo(UInt64(148), UInt64(16))
+    row.layout(ctx, Rect(0.0, 0.0, 500.0, 200.0))
+    @Expect(scroll.value > atRelease, true)
+}
+
+@Test
+func lazyRowTapAndSmallMovePassThroughToCards(): Unit {
+    let ctx = testContext()
+    let scroll = State<Float32>(0.0)
+    let row = LazyRow(100, 100.0, scroll: scroll, id: "test.lazyrow.tap") {
+        _ => emit(Spacer())
+    }
+    row.layout(ctx, Rect(0.0, 0.0, 500.0, 200.0))
+    ctx.leftMouseDown = true
+    @Expect(!row.handle(ctx, UiEvent.MouseDown(MouseButton.Left, 400.0, 80.0)))
+    // slop 内轻微抖动不滚动、不消费。
+    ctx.frame = FrameInfo(UInt64(16), UInt64(16))
+    @Expect(!row.handle(ctx, UiEvent.MouseMove(403.0, 81.0)))
+    @Expect(scroll.value, Float32(0.0))
+    // 抬起仍交给卡片点击。
+    @Expect(!row.handle(ctx, UiEvent.MouseUp(MouseButton.Left, 403.0, 81.0)))
+}
+
+@Test
+func lazyRowSwipeClampsAtBothEdges(): Unit {
+    let ctx = testContext()
+    let scroll = State<Float32>(0.0)
+    let row = LazyRow(6, 100.0, scroll: scroll, id: "test.lazyrow.edge") {
+        _ => emit(Spacer())
+    }
+    // content = 600, viewport = 300 → max scroll = 300.
+    row.layout(ctx, Rect(0.0, 0.0, 300.0, 120.0))
+    ctx.leftMouseDown = true
+    ctx.frame = FrameInfo(UInt64(10), UInt64(16))
+    @Expect(!row.handle(ctx, UiEvent.MouseDown(MouseButton.Left, 250.0, 60.0)))
+    @Expect(row.handle(ctx, UiEvent.MouseMove(100.0, 60.0)))
+    @Expect(scroll.value, Float32(150.0))
+    ctx.frame = FrameInfo(UInt64(26), UInt64(16))
+    @Expect(row.handle(ctx, UiEvent.MouseMove(-900.0, 60.0)))
+    @Expect(scroll.value, Float32(300.0))
+    // 反向拖回起点并越过：钳制在 0。
+    @Expect(row.handle(ctx, UiEvent.MouseMove(1500.0, 60.0)))
+    @Expect(scroll.value, Float32(0.0))
+}
+
+@Test
+func lazyRowPressStopsMomentumWithoutClicking(): Unit {
+    let ctx = testContext()
+    let scroll = State<Float32>(0.0)
+    let row = LazyRow(100, 100.0, scroll: scroll, id: "test.lazyrow.stop") {
+        _ => emit(Spacer())
+    }
+    row.layout(ctx, Rect(0.0, 0.0, 500.0, 200.0))
+    // 滚轮启动缓动，尚未停稳时按下：停在当前可见位置，抬起只用于停止不触发点击。
+    ctx.frame = FrameInfo(UInt64(0), UInt64(16))
+    @Expect(row.handle(ctx, UiEvent.MouseWheel(1.0, 0.0, 300.0, 80.0)))
+    ctx.frame = FrameInfo(UInt64(16), UInt64(16))
+    row.layout(ctx, Rect(0.0, 0.0, 500.0, 200.0))
+    let midway = scroll.value
+    @Expect(midway > Float32(0.0))
+    ctx.leftMouseDown = true
+    ctx.frame = FrameInfo(UInt64(32), UInt64(16))
+    @Expect(!row.handle(ctx, UiEvent.MouseDown(MouseButton.Left, 300.0, 80.0)))
+    @Expect(scroll.value, midway)
+    @Expect(row.handle(ctx, UiEvent.MouseUp(MouseButton.Left, 300.0, 80.0)))
 }

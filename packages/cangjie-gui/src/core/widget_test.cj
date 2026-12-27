@@ -403,6 +403,56 @@ func smoothScrollAdoptsDirectOffsetWritesImmediately(): Unit {
 }
 
 @Test
+func smoothScrollDragFollowsPointerAndFlingsWithDecay(): Unit {
+    let ctx = testContext()
+    let offset = State<Float32>(0.0)
+    let motion = SmoothScroll(0.0)
+    ctx.frame = FrameInfo(UInt64(0), UInt64(16))
+    motion.beginDrag(offset, 300.0, 0u64)
+    motion.updateDrag(offset, 260.0, 1000.0, 100.0, 16u64)
+    @Expect(offset.value, Float32(40.0))
+    motion.updateDrag(offset, 220.0, 1000.0, 100.0, 32u64)
+    @Expect(offset.value, Float32(80.0))
+    @Expect(motion.isMoving(), true)
+    motion.endDrag(ctx, offset, 1000.0, 100.0, 32u64)
+    let atRelease = offset.value
+    ctx.frame = FrameInfo(UInt64(48), UInt64(16))
+    let after = motion.animate(ctx, offset, 1000.0, 100.0)
+    @Expect(after > atRelease, true)
+    var frameMs: UInt64 = 64
+    var guard: Int64 = 0
+    while (motion.isMoving() && guard < 300) {
+        ctx.frame = FrameInfo(frameMs, UInt64(16))
+        let _ = motion.animate(ctx, offset, 1000.0, 100.0)
+        frameMs += 16
+        guard += 1
+    }
+    @Expect(!motion.isMoving(), true)
+    @Expect(offset.value > atRelease, true)
+    @Expect(offset.value <= Float32(900.0), true)
+}
+
+@Test
+func smoothScrollFlingStopsAtContentEdgeAndResetCancels(): Unit {
+    let ctx = testContext()
+    let offset = State<Float32>(850.0)
+    let motion = SmoothScroll(850.0)
+    motion.beginDrag(offset, 200.0, 0u64)
+    motion.updateDrag(offset, 100.0, 1000.0, 100.0, 16u64)
+    @Expect(offset.value, Float32(900.0))
+    motion.endDrag(ctx, offset, 1000.0, 100.0, 16u64)
+    ctx.frame = FrameInfo(UInt64(32), UInt64(16))
+    let _ = motion.animate(ctx, offset, 1000.0, 100.0)
+    @Expect(offset.value, Float32(900.0))
+    @Expect(!motion.isMoving(), true)
+    // reset 取消进行中的惯性/拖拽状态。
+    motion.beginDrag(offset, 500.0, 100u64)
+    motion.updateDrag(offset, 460.0, 1000.0, 100.0, 110u64)
+    motion.reset(offset.value)
+    @Expect(!motion.isMoving(), true)
+}
+
+@Test
 func eventHandlerConsumesMatchingEvents(): Unit {
     let ctx = testContext()
     let handler = EventHandler(onEvent: {

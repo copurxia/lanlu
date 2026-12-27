@@ -4,9 +4,18 @@ import lbase.{Rect, clampF32}
 
 internal let CUI_SCROLL_W: Float32 = 6.0
 internal let CUI_SCROLL_MARGIN: Float32 = 2.0
-internal let CUI_SCROLL_MIN_THUMB_H: Float32 = 18.0
+internal let CUI_SCROLL_MIN_THUMB_H: Float32 = 28.0
 internal let CUI_SCROLL_WHEEL_STEP: Float32 = 72.0
-private let CUI_SCROLL_EASE_MS: Int64 = 180
+private let CUI_SCROLL_EASE_MS: Int64 = 140
+// 滚动条外观：主流 overlay 胶囊（中性色、无轨道、浅色主题偏黑/深色主题偏白）。
+private let CUI_SCROLL_THUMB_ALPHA_IDLE: Float32 = 92.0
+private let CUI_SCROLL_THUMB_ALPHA_ACTIVE: Float32 = 176.0
+// 惯性滑行参数（逻辑像素 / 毫秒）：松手速度过低不甩出，过高封顶以防飞来飞去。
+private let CUI_FLING_MIN_VELOCITY: Float32 = 0.08
+private let CUI_FLING_STOP_VELOCITY: Float32 = 0.02
+private let CUI_FLING_MAX_VELOCITY: Float32 = 6.0
+private let CUI_FLING_DECAY_PER_MS: Float32 = 0.004
+private let CUI_FLING_FRAME_CAP_MS: Float32 = 40.0
 
 /**
  * Viewport width a scrollable container reserves for the bar once content overflows,
@@ -37,6 +46,15 @@ public class SmoothScroll {
     private let tween: Tween
     private var targetOffset: Float32
     private var lastApplied: Float32
+    // 直接拖拽（跟手）状态：起拖时的偏移与指针位置，拖动期间 offset = 起点 + 指针位移。
+    private var dragActive = false
+    private var dragOriginOffset: Float32 = 0.0
+    private var dragOriginPointer: Float32 = 0.0
+    private var dragLastMs: UInt64 = 0
+    private var dragVelocity: Float32 = 0.0
+    // 惯性滑行：松手后按指数衰减推进，直到速度耗尽或碰到边界。
+    private var flinging = false
+    private var flingVelocity: Float32 = 0.0
 
     public init(value: Float32) {
         let initial = max(0.0, value)
@@ -50,6 +68,113 @@ public class SmoothScroll {
     public prop value: Float32 {
         get() {
             tween.value
+        }
+    }
+
+    /** Whether wheel easing, direct dragging or a momentum fling is currently in flight. */
+    public func isMoving(): Bool {
+        dragActive || flinging || targetOffset != tween.value || !tween.settled()
+    }
+
+    /**
+     * Stops any in-flight wheel easing or fling at the currently visible offset.
+     * Returns whether something was actually moving.
+     */
+    public func stopMotion(offset: State<Float32>, contentExtent: Float32, viewportExtent: Float32): Bool {
+        let moving = isMoving()
+        if (!moving) {
+            return false
+        }
+        let base = if (dragActive) {
+            offset.value
+        } else {
+            tween.value
+        }
+        let stopAt = clampScrollOffset(base, contentExtent, viewportExtent)
+        dragActive = false
+        dragVelocity = 0.0
+        flinging = false
+        flingVelocity = 0.0
+        tween.reset(stopAt)
+        targetOffset = stopAt
+        lastApplied = stopAt
+        if (offset.value != stopAt) {
+            offset.value = stopAt
+        }
+        true
+    }
+
+    /** Starts a direct drag at `pointerPos`; wheel easing and any fling are cancelled immediately. */
+    public func beginDrag(offset: State<Float32>, pointerPos: Float32, atMs: UInt64): Unit {
+        let base = offset.value
+        flinging = false
+        flingVelocity = 0.0
+        dragActive = true
+        dragOriginOffset = base
+        dragOriginPointer = pointerPos
+        dragLastMs = atMs
+        dragVelocity = 0.0
+        tween.reset(base)
+        targetOffset = base
+        lastApplied = base
+    }
+
+    /**
+     * Tracks a live pointer drag: the offset follows the pointer 1:1 (clamped to the content),
+     * and recent sample velocity is smoothed for the fling that follows release.
+     */
+    public func updateDrag(offset: State<Float32>, pointerPos: Float32, contentExtent: Float32,
+        viewportExtent: Float32, atMs: UInt64): Unit {
+        if (!dragActive) {
+            return
+        }
+        let desired = dragOriginOffset + (dragOriginPointer - pointerPos)
+        let next = clampScrollOffset(desired, contentExtent, viewportExtent)
+        let previous = offset.value
+        if (next != previous) {
+            offset.value = next
+        }
+        tween.reset(next)
+        targetOffset = next
+        lastApplied = next
+        if (atMs > dragLastMs) {
+            let dt = Float32(Int64(atMs - dragLastMs))
+            let instant = clampF32((next - previous) / dt, -CUI_FLING_MAX_VELOCITY, CUI_FLING_MAX_VELOCITY)
+            dragVelocity = dragVelocity * 0.55 + instant * 0.45
+            dragLastMs = atMs
+        }
+    }
+
+    /**
+     * Ends a direct drag: a fast release flings with decaying momentum, otherwise the offset
+     * simply stays where the pointer left it. A pause before release cancels the fling.
+     */
+    public func endDrag(ctx: UiContext, offset: State<Float32>, contentExtent: Float32,
+        viewportExtent: Float32, atMs: UInt64): Unit {
+        if (!dragActive) {
+            return
+        }
+        dragActive = false
+        let base = clampScrollOffset(offset.value, contentExtent, viewportExtent)
+        if (base != offset.value) {
+            offset.value = base
+        }
+        tween.reset(base)
+        targetOffset = base
+        lastApplied = base
+        if (atMs > dragLastMs) {
+            let idle = Float32(Int64(atMs - dragLastMs))
+            dragVelocity = dragVelocity * max(0.0, 1.0 - idle / 90.0)
+        }
+        if (fabsScroll(dragVelocity) >= CUI_FLING_MIN_VELOCITY) {
+            flinging = true
+            flingVelocity = clampF32(dragVelocity, -CUI_FLING_MAX_VELOCITY, CUI_FLING_MAX_VELOCITY)
+            dragVelocity = 0.0
+            ctx.requestFrame()
+        } else {
+            dragVelocity = 0.0
+            flinging = false
+            flingVelocity = 0.0
         }
     }
 
@@ -75,6 +200,13 @@ public class SmoothScroll {
         contentExtent: Float32,
         viewportExtent: Float32
     ): Bool {
+        // 滚轮/直接滚动量接管时，立即取消正在进行的惯性或拖拽状态。
+        if (dragActive || flinging) {
+            dragActive = false
+            dragVelocity = 0.0
+            flinging = false
+            flingVelocity = 0.0
+        }
         adoptExternalOffset(offset.value)
         let nextTarget = clampScrollOffset(targetOffset + delta, contentExtent, viewportExtent)
         if (nextTarget != targetOffset) {
@@ -101,6 +233,50 @@ public class SmoothScroll {
         contentExtent: Float32,
         viewportExtent: Float32
     ): Float32 {
+        if (dragActive) {
+            let clamped = clampScrollOffset(offset.value, contentExtent, viewportExtent)
+            if (clamped != offset.value) {
+                offset.value = clamped
+            }
+            targetOffset = clamped
+            tween.reset(clamped)
+            lastApplied = clamped
+            return clamped
+        }
+        if (flinging) {
+            let rawDt = ctx.frame.deltaMs
+            let dt = if (rawDt > UInt64(40)) {
+                CUI_FLING_FRAME_CAP_MS
+            } else {
+                Float32(Int64(rawDt))
+            }
+            if (dt <= 0.0) {
+                ctx.requestFrame()
+                return offset.value
+            }
+            let current = offset.value
+            let velocity = flingVelocity
+            let decay = max(0.5, 1.0 - CUI_FLING_DECAY_PER_MS * dt)
+            let nextVelocity = velocity * decay
+            let travelled = (velocity + nextVelocity) * 0.5 * dt
+            let desired = current + travelled
+            let next = clampScrollOffset(desired, contentExtent, viewportExtent)
+            let hitEdge = next != desired
+            if (next != current) {
+                offset.value = next
+            }
+            tween.reset(next)
+            targetOffset = next
+            lastApplied = next
+            flingVelocity = nextVelocity
+            if (hitEdge || fabsScroll(nextVelocity) < CUI_FLING_STOP_VELOCITY) {
+                flinging = false
+                flingVelocity = 0.0
+            } else {
+                ctx.requestFrame()
+            }
+            return next
+        }
         adoptExternalOffset(offset.value)
         targetOffset = clampScrollOffset(targetOffset, contentExtent, viewportExtent)
         let next = clampScrollOffset(tween.animate(ctx, target: targetOffset), contentExtent, viewportExtent)
@@ -111,9 +287,13 @@ public class SmoothScroll {
         next
     }
 
-    /** Cancels wheel easing and adopts an exact offset, used by direct-manipulation gestures. */
+    /** Cancels wheel easing / drag / fling and adopts an exact offset. */
     public func reset(value: Float32): Unit {
         let exact = max(0.0, value)
+        dragActive = false
+        dragVelocity = 0.0
+        flinging = false
+        flingVelocity = 0.0
         tween.reset(exact)
         targetOffset = exact
         lastApplied = exact
@@ -123,6 +303,14 @@ public class SmoothScroll {
         if (value != lastApplied) {
             reset(value)
         }
+    }
+}
+
+private func fabsScroll(value: Float32): Float32 {
+    if (value < 0.0) {
+        -value
+    } else {
+        value
     }
 }
 
@@ -230,7 +418,9 @@ public class ScrollBar {
     ): Bool {
         match (scrollThumbRect(frame, offset.value, contentH, viewportH)) {
             case Some(thumb) =>
-                if (thumb.contains(x, y)) {
+                // 视觉滑块只有 4~6vp，抓取热区沿厚度方向放宽 3vp，避免难以点中。
+                let hit = Rect(thumb.x - 3.0, thumb.y - 3.0, thumb.w + 6.0, thumb.h + 6.0)
+                if (hit.contains(x, y)) {
                     ctx.beginDrag(dragId)
                     grabDy = y - thumb.y
                     return true
@@ -285,18 +475,20 @@ protected func drawVerticalScrollBar(
     let track = scrollBarTrackRect(frame)
     let thumbH = scrollThumbHeight(track, contentH, viewportH)
     let thumbTop = scrollThumbTop(track, thumbH, offset, contentH, viewportH)
-    // 轨道只给极淡的着色（alpha 28）：原型滚动条为浏览器 thin 风格——轨道透明、
-    // 仅滑块可见；alpha 80 的轨道会在内容底上画出一条明显的灰带。
-    ctx.renderer.fill(track, ctx.theme.panelEdge.withAlpha(Int64(28.0 * visibility)))
-    let thumbAlpha = if (active) {
-        230
+    // 主流 overlay 外观：不画轨道，只有一条中性半透明圆角胶囊滑块。
+    // 颜色取 theme.text（深色主题偏白、浅色主题偏黑），悬停/拖动略加粗（5→6vp）。
+    let thickness = min(track.w, 4.0 + visibility * (if (active) {
+        2.0
     } else {
-        180
-    }
-    ctx
-        .renderer
-        .fill(Rect(track.x, thumbTop, track.w, thumbH),
-            ctx.theme.accent.withAlpha(Int64(Float32(thumbAlpha) * visibility)))
+        1.0
+    }))
+    let pill = Rect(track.x + (track.w - thickness) * 0.5, thumbTop, thickness, thumbH)
+    let alpha = (if (active) {
+        CUI_SCROLL_THUMB_ALPHA_ACTIVE
+    } else {
+        CUI_SCROLL_THUMB_ALPHA_IDLE
+    }) * visibility
+    ctx.renderer.fillRoundedRect(pill, thickness * 0.5, ctx.theme.text.withAlpha(Int64(alpha)))
 }
 
 /*
@@ -368,8 +560,8 @@ protected func drawHorizontalScrollBar(
     active!: Bool = false,
     reveal!: Float32 = 1.0
 ): Unit {
-    // 悬停显现（macOS/原型 thin 风格）：reveal 由容器的补间动画驱动，
-    // 轨道和滑块同步渐入/渐出，避免指针进入时从完全透明硬切到固定 alpha。
+    // overlay 风格（macOS / Windows 11 / 移动端）：无轨道、圆角胶囊滑块，随 reveal 渐入渐出，
+    // 显现/拖动时略微加粗；中性半透明色在任何主题下都不像强调色进度条。
     let visibility = max(0.0, min(1.0, reveal))
     if (visibility <= 0.0 || contentW <= viewportW || frame.w <= 0.0) {
         return
@@ -377,17 +569,18 @@ protected func drawHorizontalScrollBar(
     let track = scrollBarTrackRectH(frame)
     let thumbW = scrollThumbWidth(track, contentW, viewportW)
     let thumbLeft = scrollThumbLeft(track, thumbW, offset, contentW, viewportW)
-    // 轨道着色同竖向滚动条：alpha 28 极淡（原型 thin 滚动条轨道透明，仅滑块可见）。
-    ctx.renderer.fill(track, ctx.theme.panelEdge.withAlpha(Int64(28.0 * visibility)))
-    let thumbAlpha = if (active) {
-        230
+    let thickness = min(track.h, 4.0 + visibility * (if (active) {
+        2.0
     } else {
-        180
-    }
-    ctx
-        .renderer
-        .fill(Rect(thumbLeft, track.y, thumbW, track.h),
-            ctx.theme.accent.withAlpha(Int64(Float32(thumbAlpha) * visibility)))
+        1.0
+    }))
+    let pill = Rect(thumbLeft, track.y + (track.h - thickness) * 0.5, thumbW, thickness)
+    let alpha = (if (active) {
+        CUI_SCROLL_THUMB_ALPHA_ACTIVE
+    } else {
+        CUI_SCROLL_THUMB_ALPHA_IDLE
+    }) * visibility
+    ctx.renderer.fillRoundedRect(pill, thickness * 0.5, ctx.theme.text.withAlpha(Int64(alpha)))
 }
 
 /*
@@ -422,7 +615,9 @@ public class HScrollBar {
     ): Bool {
         match (scrollThumbRectH(frame, offset.value, contentW, viewportW)) {
             case Some(thumb) =>
-                if (thumb.contains(x, y)) {
+                // 视觉滑块只有 4~6vp 高，抓取热区纵向放宽 4vp（主流触控目标 ≥ 14vp）。
+                let hit = Rect(thumb.x - 2.0, thumb.y - 4.0, thumb.w + 4.0, thumb.h + 8.0)
+                if (hit.contains(x, y)) {
                     ctx.beginDrag(dragId)
                     grabDx = x - thumb.x
                     return true
