@@ -83,6 +83,7 @@ void rocksdb_options_set_max_open_files(){}
 void rocksdb_options_set_max_write_buffer_number(){}
 void rocksdb_options_set_min_write_buffer_number_to_merge(){}
 void rocksdb_options_set_max_background_jobs(){}
+void rocksdb_options_set_max_total_wal_size(){}
 void rocksdb_options_set_keep_log_file_num(){}
 void rocksdb_options_set_use_fsync(){}
 void rocksdb_options_set_allow_mmap_reads(){}
@@ -92,6 +93,8 @@ void* rocksdb_block_based_options_create(){ return (void*)1; }
 void rocksdb_block_based_options_destroy(){}
 void rocksdb_block_based_options_set_no_block_cache(){}
 void rocksdb_block_based_options_set_block_cache(){}
+void rocksdb_block_based_options_set_filter_policy(){}
+void* rocksdb_filterpolicy_create_bloom(){ return (void*)1; }
 void rocksdb_block_based_options_set_cache_index_and_filter_blocks(){}
 void rocksdb_block_based_options_set_cache_index_and_filter_blocks_with_high_priority(){}
 void rocksdb_block_based_options_set_pin_l0_filter_and_index_blocks_in_cache(){}

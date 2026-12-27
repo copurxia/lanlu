@@ -11,6 +11,7 @@ override-compile-option = "-O2"
 [dependencies]
 lgpu = { path = "@REPO_ROOT@/packages/lgpu" }
 cui = { path = "@REPO_ROOT@/packages/cangjie-gui" }
+cui_kittest = { path = "@REPO_ROOT@/packages/cangjie-kittest" }
 lbase = { path = "@REPO_ROOT@/packages/lbase" }
 lcodec = { path = "@REPO_ROOT@/packages/lcodec" }
 webview = { path = "@REPO_ROOT@/packages/webview" }
