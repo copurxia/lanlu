@@ -236,6 +236,15 @@ public class PluginManagerService {
         } catch (_: Exception) {}
     }
 
+    private static func removePluginWatSource(namespace: String): Unit {
+        try {
+            let watPath = PluginPaths.buildPluginWatFilePath(namespace)
+            if (exists(Path(watPath))) {
+                remove(Path(watPath))
+            }
+        } catch (_: Exception) {}
+    }
+
     private static func deleteStoredEtag(entry: String): Unit {
         let p = getEtagSidecarPathForEntry(entry)
         try { if (exists(p)) { remove(p) } } catch (_: Exception) {}
@@ -777,6 +786,9 @@ public class PluginManagerService {
             }
         } catch (_: Exception) {}
 
+        // Remove saved WAT source sidecar for AI-authored WASIP1 plugins (best-effort).
+        removePluginWatSource(plugin.namespace)
+
         // Delete cron task for script plugins (best-effort).
         if (plugin.plugin_type == "Script") {
             let cronName = "plugin_script:${plugin.namespace}"
@@ -1042,6 +1054,8 @@ public class PluginManagerService {
 
             if (!PluginDao.update(pluginData)) {
                 out.error = "Failed to update plugin in database"
+            } else {
+                removePluginWatSource(info.namespace)
             }
             return out
         }

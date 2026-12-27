@@ -37,6 +37,13 @@ public class PluginPaths {
         FileUtils.joinPath(getPluginStorageRoot(), entry)
     }
 
+    /** AI 生成的 WAT 源码随插件保存在插件根目录，约定为 <namespace>.wat。 */
+    public static func buildPluginWatFilePath(namespace: String): String {
+        var safe = namespace.trimAscii()
+        safe = safe.replace("/", "_").replace("\\", "_").replace("..", "_")
+        FileUtils.joinPath(getPluginStorageRoot(), "${safe}.wat")
+    }
+
     public static func ensurePluginDirs(): Unit {
         FileUtils.ensureDirectoryExists(Path(getPluginStorageRoot()))
         FileUtils.ensureDirectoryExists(Path(getCacheRoot()))

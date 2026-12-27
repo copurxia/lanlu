@@ -37,7 +37,7 @@ func migrationRegistrySortedAndDeduplicatedTest(): Unit {
     }
     @Expect(all[0].version(), "V001")
     // 维护约定：新增迁移版本时同步更新这里的期望值（否则本用例会因陈旧而失败）。
-    @Expect(all[all.size - 1].version(), "V032")
+    @Expect(all[all.size - 1].version(), "V033")
 }
 
 /**
@@ -68,6 +68,7 @@ func migrationsEmptySchemaUpTest(): Unit {
         @Assert(MigrationHelpers.tableExists(db, "archives"))
         @Assert(MigrationHelpers.tableExists(db, "users"))
         @Assert(MigrationHelpers.tableExists(db, "user_tokens"))
+        @Assert(MigrationHelpers.columnExists(db, "user_tokens", "permissions"))
         @Assert(MigrationHelpers.tableExists(db, "plugins"))
         @Assert(MigrationHelpers.tableExists(db, "archive_search_docs"))
         @Assert(MigrationHelpers.tableExists(db, "source_library_items"))
@@ -77,10 +78,10 @@ func migrationsEmptySchemaUpTest(): Unit {
             scalarText(db, "SELECT version FROM schema_migrations WHERE version LIKE 'V%' ORDER BY version ASC LIMIT 1", []),
             "V001"
         )
-        // 维护约定同上：新增迁移版本时同步更新这里的期望值（V032 已注册，见 registry）。
+        // 维护约定同上：新增迁移版本时同步更新这里的期望值（V033 已注册，见 registry）。
         @Expect(
             scalarText(db, "SELECT version FROM schema_migrations WHERE version LIKE 'V%' ORDER BY version DESC LIMIT 1", []),
-            "V032"
+            "V033"
         )
     })
 }

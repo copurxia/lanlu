@@ -48,6 +48,7 @@ public struct UserTokenEntity {
     public var last_used_ip: String = ""
     public var user_agent: String = ""
     public var expires_at: ?String = None
+    public var permissions: String = "*"
 }
 
 @entity[table = "user_webauthn_credentials"]

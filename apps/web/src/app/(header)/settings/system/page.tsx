@@ -56,6 +56,7 @@ export default function SystemSettingsPage() {
     { id: 'performance', name: t('settings.system.performance'), icon: '⚡' },
     { id: 'server', name: t('settings.system.server'), icon: '🖥️' },
     { id: 'ssl', name: t('settings.system.ssl'), icon: '🔒' },
+    { id: 'ai', name: t('settings.system.ai'), icon: '🤖' },
   ];
 
   function groupSettingsByCategory(list: SystemSetting[]): SettingsByCategory {
@@ -330,6 +331,12 @@ export default function SystemSettingsPage() {
                       {category.id === 'plugins' && (
                         <div class="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
                           <p>{t('settings.system.pluginsNotice')}</p>
+                        </div>
+                      )}
+
+                      {category.id === 'ai' && (
+                        <div class="rounded-lg border border-border/60 bg-muted/30 p-4 text-sm text-muted-foreground">
+                          <p>{t('settings.system.aiNotice')}</p>
                         </div>
                       )}
 

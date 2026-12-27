@@ -38,6 +38,14 @@ public class SystemSettingsDefaults {
             // 未启用时服务端仍使用内置前端目录（frontend/out）。
             case "WEBUI_ALTERNATIVE_ENABLED" => return "false"
             case "WEBUI_PATH" => return "./data/webui"
+            // AI 助手：默认关闭，管理员配置并开启后才可用。
+            case "AI_ENABLED" => return "false"
+            case "AI_BASE_URL" => return "https://api.openai.com/v1"
+            case "AI_MODEL" => return "gpt-4o-mini"
+            case "AI_TIMEOUT_SECONDS" => return "60"
+            case "AI_MAX_TOKENS" => return "1024"
+            case "AI_MAX_TOOL_ROUNDS" => return "16"
+            case "AI_SYSTEM_PROMPT" => return "你是兰鹿（Lanlu）的内置 AI 助手，帮助用户查找、整理和理解漫画归档。回答使用用户的语言，简洁准确；涉及归档检索时优先调用工具，不要编造不存在的归档。"
             case _ => return ""
         }
     }

@@ -1,5 +1,5 @@
 import { apiClient, type AuthRequestConfig } from '@/lib/api';
-import type { ApiEnvelope, AuthToken, AuthUser, AuthSession, AuthLoginPendingTotp } from '@/types/auth';
+import type { ApiEnvelope, AuthToken, AuthUser, AuthSession, AuthLoginPendingTotp, TokenPermission } from '@/types/auth';
 import { ChunkedUploadService } from './chunked-upload-service';
 
 export class AuthService {
@@ -43,12 +43,37 @@ export class AuthService {
     return res.data as ApiEnvelope<null>;
   }
 
-  static async createToken(name: string): Promise<ApiEnvelope<{ token: AuthToken & { token: string } }>> {
+  static async getTokenPermissions(): Promise<ApiEnvelope<{ permissions: TokenPermission[] }>> {
+    const res = await apiClient.get<ApiEnvelope<{ permissions: TokenPermission[] }>>(
+      '/api/auth/token-permissions'
+    );
+    return res.data as ApiEnvelope<{ permissions: TokenPermission[] }>;
+  }
+
+  static async createToken(
+    name: string,
+    permissions?: string[]
+  ): Promise<ApiEnvelope<{ token: AuthToken & { token: string } }>> {
+    const payload: { name: string; permissions?: string[] } = { name };
+    if (permissions) {
+      payload.permissions = permissions;
+    }
     const res = await apiClient.post<ApiEnvelope<{ token: AuthToken & { token: string } }>>(
       '/api/auth/tokens',
-      { name }
+      payload
     );
     return res.data as ApiEnvelope<{ token: AuthToken & { token: string } }>;
+  }
+
+  static async updateTokenPermissions(
+    id: number,
+    permissions: string[]
+  ): Promise<ApiEnvelope<{ id: number; permissions: string[] }>> {
+    const res = await apiClient.put<ApiEnvelope<{ id: number; permissions: string[] }>>(
+      `/api/auth/tokens/${id}/permissions`,
+      { permissions }
+    );
+    return res.data as ApiEnvelope<{ id: number; permissions: string[] }>;
   }
 
   static async revokeToken(id: number): Promise<ApiEnvelope<null>> {

@@ -210,6 +210,16 @@ public class SystemSettingsService {
         settings.add(createSetting("SSL_CERT_FILE", "./data/cert/fullchain.pem", "path", "ssl", "SSL 证书链文件路径"))
         settings.add(createSetting("SSL_KEY_FILE", "./data/cert/privkey.pem", "path", "ssl", "SSL 私钥文件路径"))
 
+        // AI 助手设置 - 默认关闭，需管理员配置并启用
+        settings.add(createSetting("AI_ENABLED", SystemSettingsDefaults.codeDefault("AI_ENABLED"), "boolean", "ai", "启用内置 AI 助手"))
+        settings.add(createSetting("AI_BASE_URL", SystemSettingsDefaults.codeDefault("AI_BASE_URL"), "string", "ai", "AI 服务地址（OpenAI 兼容）"))
+        settings.add(createSetting("AI_API_KEY", "", "string", "ai", "AI 服务 API Key"))
+        settings.add(createSetting("AI_MODEL", SystemSettingsDefaults.codeDefault("AI_MODEL"), "string", "ai", "AI 默认模型"))
+        settings.add(createSetting("AI_TIMEOUT_SECONDS", SystemSettingsDefaults.codeDefault("AI_TIMEOUT_SECONDS"), "integer", "ai", "AI 请求超时（秒）"))
+        settings.add(createSetting("AI_MAX_TOKENS", SystemSettingsDefaults.codeDefault("AI_MAX_TOKENS"), "integer", "ai", "AI 单次回复最大 Token"))
+        settings.add(createSetting("AI_MAX_TOOL_ROUNDS", SystemSettingsDefaults.codeDefault("AI_MAX_TOOL_ROUNDS"), "integer", "ai", "AI 工具调用最大轮数"))
+        settings.add(createSetting("AI_SYSTEM_PROMPT", SystemSettingsDefaults.codeDefault("AI_SYSTEM_PROMPT"), "text", "ai", "AI 系统提示词"))
+
         // 定时任务/启动任务设置 - 归类到 cron 分类（不在系统设置页面显示，由定时任务管理页面管理）
         settings.add(createSetting("ENABLE_INITIAL_SCAN", "false", "boolean", "cron", "启用初始扫描"))
         settings.add(createSetting("ENABLE_INITIAL_DB_CHECK", "true", "boolean", "cron", "启用初始数据库检查"))
@@ -295,6 +305,14 @@ public class SystemSettingsService {
         translations["SSL 私钥文件路径"] = "SSL Private Key File Path"
         translations["使用备用 WebUI"] = "Use Alternative WebUI"
         translations["备用 WebUI 目录（需包含 index.html）"] = "Alternative WebUI Directory (must contain index.html)"
+        translations["启用内置 AI 助手"] = "Enable Built-in AI Assistant"
+        translations["AI 服务地址（OpenAI 兼容）"] = "AI Service Base URL (OpenAI-compatible)"
+        translations["AI 服务 API Key"] = "AI Service API Key"
+        translations["AI 默认模型"] = "Default AI Model"
+        translations["AI 请求超时（秒）"] = "AI Request Timeout (seconds)"
+        translations["AI 单次回复最大 Token"] = "Max Tokens per AI Reply"
+        translations["AI 工具调用最大轮数"] = "Max AI Tool Call Rounds"
+        translations["AI 系统提示词"] = "AI System Prompt"
 
         return translations.get(zhDescription) ?? "System Setting"
     }
@@ -572,7 +590,7 @@ public class SystemSettingsService {
      * 获取所有分类（仅返回系统设置页面显示的分类，不包含 cron）
      */
     public static func getCategories(): Array<String> {
-        return ["storage", "webui", "plugins", "performance", "server", "ssl"]
+        return ["storage", "webui", "plugins", "performance", "server", "ssl", "ai"]
     }
 
     public static func filterVisibleSettings(settings: Array<SystemSettingData>): Array<SystemSettingData> {

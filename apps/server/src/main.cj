@@ -4,6 +4,8 @@ import lanlu.bootstrap.buildLanluApp
 import lanlu.routes.*
 import lanlu.shared.config.*
 import lanlu.contexts.task.application.*
+import lanlu.contexts.task.domain.TaskRunnerContext
+import lanlu.contexts.ai.application.AiTaskRunner
 import lanlu.shared.utils.*
 import lanlu.contexts.user.domain.*
 import lanlu.contexts.system.application.*
@@ -147,6 +149,11 @@ main(): Int64 {
             return 1
         }
     }
+
+    // 注册 AI 任务执行器（避免 task.application 直接依赖 ai.application）
+    TaskRunnerHooks.setAiTaskHandler({ taskId: Int64, parameters: String, context: TaskRunnerContext =>
+        AiTaskRunner.run(taskId, parameters, context)
+    })
 
     // 启动 TaskPool（从tasks表领取pending任务执行）
     logger.debug("Application starting... step 10: starting taskpool service")

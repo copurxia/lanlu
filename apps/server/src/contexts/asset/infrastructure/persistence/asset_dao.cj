@@ -148,4 +148,47 @@ public class AssetDao {
             case None => return false
         }
     }
+
+    /**
+     * 解除所有业务表对指定资产的引用（不删除 assets 记录与磁盘文件）。
+     * 返回解除的元数据资产引用数；失败返回 -1。
+     */
+    public static func detachReferences(assetId: Int64): Int64 {
+        if (assetId <= 0) {
+            return 0
+        }
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let params: Array<Value> = [vint(assetId)]
+                    var detached: Int64 = db.execRaw("DELETE FROM metadata_assets WHERE asset_id = $1", params)
+                    try {
+                        detached += db.execRaw("DELETE FROM metadata_page_assets WHERE asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    try {
+                        db.execRaw("UPDATE archives SET cover_asset_id = 0 WHERE cover_asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    try {
+                        db.execRaw("UPDATE tankoubons SET cover_asset_id = 0 WHERE cover_asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    try {
+                        db.execRaw("UPDATE categories SET cover_asset_id = 0 WHERE cover_asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    try {
+                        db.execRaw("UPDATE users SET avatar_asset_id = 0 WHERE avatar_asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    try {
+                        db.execRaw("UPDATE tags SET icon_asset_id = 0 WHERE icon_asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    try {
+                        db.execRaw("UPDATE tags SET background_asset_id = 0 WHERE background_asset_id = $1", params)
+                    } catch (_: Exception) {}
+                    return detached
+                } catch (e: Exception) {
+                    logger.error("detach asset references failed", ("asset_id", assetId.toString()), ("error", e.message))
+                    return -1
+                }
+            case None => return -1
+        }
+    }
 }

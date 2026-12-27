@@ -4,7 +4,7 @@ import csorm.*
 
 /**
  * 用户令牌类型枚举（对标 user_tokens.token_type 列）。
- * session=登录设备令牌, api=手动创建的 API token。
+ * session=登录设备令牌, api=手动创建的 API token（AI 也复用该类型）。
  */
 public enum TokenType <: ActiveEnum {
     | Session

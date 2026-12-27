@@ -14,6 +14,14 @@ export type AdminUser = {
   createdAt?: string;
 };
 
+export type TokenPermission = {
+  key: string;
+  label: string;
+  label_en?: string;
+  description?: string;
+  description_en?: string;
+};
+
 export type AuthToken = {
   id: number;
   name: string;
@@ -23,6 +31,7 @@ export type AuthToken = {
   lastUsedIp?: string;
   userAgent?: string;
   expiresAt?: string;
+  permissions?: string[];
   token?: string; // only returned once on create/login/register
 };
 

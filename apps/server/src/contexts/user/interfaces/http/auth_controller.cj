@@ -2,10 +2,12 @@ package lanlu.contexts.user.interfaces.http
 
 import std.collection.*
 import std.convert.*
+import std.io.{ByteBuffer, readToEnd}
 import ignite.*
 import stdx.net.http.HttpStatusCode
 import lanlu.shared.config.*
 import lanlu.contexts.user.application.*
+import lanlu.contexts.user.domain.*
 import lanlu.contexts.user.infrastructure.persistence.*
 import lanlu.shared.utils.*
 import lanlu.shared.views.*
@@ -44,6 +46,8 @@ class AuthCredentialsReq <: JsonDeserializable<AuthCredentialsReq> {
 
 class TokenNameReq <: JsonDeserializable<TokenNameReq> {
     var name: String = ""
+    var permissions: String = ""
+    var permissionsSpecified: Bool = false
 
     public static func fromJson(r: JsonReader): TokenNameReq {
         let res = TokenNameReq()
@@ -55,6 +59,20 @@ class TokenNameReq <: JsonDeserializable<TokenNameReq> {
                         let n = r.readName()
                         match (n) {
                             case "name" => res.name = r.readValue<String>().trimAscii()
+                            case "permissions" =>
+                                res.permissionsSpecified = true
+                                match (r.peek()) {
+                                    case Some(BeginArray) =>
+                                        let items = ArrayList<String>()
+                                        r.startArray()
+                                        while (r.peek() != EndArray) {
+                                            items.add(r.readValue<String>().trimAscii())
+                                        }
+                                        r.endArray()
+                                        res.permissions = String.join(items.toArray(), delimiter: ",")
+                                    case Some(_) => res.permissions = r.readValue<String>().trimAscii()
+                                    case None => ()
+                                }
                             case _ => r.skip()
                         }
                     }
@@ -225,11 +243,13 @@ class TokenView <: JsonSerializable {
     let lastUsedIp: Option<String>
     let userAgent: Option<String>
     let expiresAt: Option<String>
+    let permissions: Option<Array<String>>
 
     public init(id: Int64, name: String, prefix: String, token: Option<String>,
                 createdAt: Option<String>, lastUsedAt: Option<String>, revokedAt: Option<String>,
                 current!: Option<Bool> = None, lastUsedIp!: Option<String> = None,
-                userAgent!: Option<String> = None, expiresAt!: Option<String> = None) {
+                userAgent!: Option<String> = None, expiresAt!: Option<String> = None,
+                permissions!: Option<Array<String>> = None) {
         this.id = id
         this.name = name
         this.prefix = prefix
@@ -241,6 +261,7 @@ class TokenView <: JsonSerializable {
         this.lastUsedIp = lastUsedIp
         this.userAgent = userAgent
         this.expiresAt = expiresAt
+        this.permissions = permissions
     }
 
     public func toJson(w: JsonWriter): Unit {
@@ -256,6 +277,7 @@ class TokenView <: JsonSerializable {
         if (let Some(v) <- lastUsedIp) { w.writeName("lastUsedIp").writeValue(v) }
         if (let Some(v) <- userAgent) { w.writeName("userAgent").writeValue(v) }
         if (let Some(v) <- expiresAt) { w.writeName("expiresAt").writeValue(v) }
+        if (let Some(v) <- permissions) { w.writeName("permissions").writeValue<Array<String>>(v) }
         w.endObject()
     }
 }
@@ -358,6 +380,42 @@ class LoginPendingTotpDataView <: JsonSerializable {
         w.writeName("requiresTotp").writeValue(requiresTotp)
         w.writeName("challengeId").writeValue(challengeId)
         w.writeName("methods").writeValue<Array<String>>(methods)
+        w.endObject()
+    }
+}
+
+class TokenPermissionView <: JsonSerializable {
+    let key: String
+    let labelZh: String
+    let labelEn: String
+    let descriptionZh: String
+    let descriptionEn: String
+
+    public init(def: TokenPermissionDef) {
+        this.key = def.key
+        this.labelZh = def.labelZh
+        this.labelEn = def.labelEn
+        this.descriptionZh = def.descriptionZh
+        this.descriptionEn = def.descriptionEn
+    }
+
+    public func toJson(w: JsonWriter): Unit {
+        w.startObject()
+        w.writeName("key").writeValue(key)
+        w.writeName("label").writeValue(labelZh)
+        w.writeName("label_en").writeValue(labelEn)
+        w.writeName("description").writeValue(descriptionZh)
+        w.writeName("description_en").writeValue(descriptionEn)
+        w.endObject()
+    }
+}
+
+class TokenPermissionsDataView <: JsonSerializable {
+    let permissions: Array<TokenPermissionView>
+    public init(permissions: Array<TokenPermissionView>) { this.permissions = permissions }
+    public func toJson(w: JsonWriter): Unit {
+        w.startObject()
+        w.writeName("permissions").writeValue<Array<TokenPermissionView>>(permissions)
         w.endObject()
     }
 }
@@ -495,13 +553,14 @@ public class AuthController {
     }
 
     public static func listTokens(ctx: Ctx, userId: Int64): Unit {
-        // 只列出API类型的token
+        // 列出 API 令牌（不含登录会话）
         let tokens = UserTokenDao.listByUserAndType(userId, Some("api"))
+        let tokenArr = tokens
         var views = Array<TokenView>()
-        if (tokens.size > 0) {
-            views = Array<TokenView>(tokens.size, { _ => TokenView(0, "", "", None, None, None, None) })
-            for (i in 0..tokens.size) {
-                let t = tokens[i]
+        if (tokenArr.size > 0) {
+            views = Array<TokenView>(tokenArr.size, { _ => TokenView(0, "", "", None, None, None, None) })
+            for (i in 0..tokenArr.size) {
+                let t = tokenArr[i]
                 views[i] = TokenView(
                     t.id,
                     t.name,
@@ -512,7 +571,8 @@ public class AuthController {
                     Some(t.revokedAt),
                     lastUsedIp: Some(t.lastUsedIp),
                     userAgent: Some(t.userAgent),
-                    expiresAt: Some(t.expiresAt)
+                    expiresAt: Some(t.expiresAt),
+                    permissions: Some(TokenPermissionCatalog.effectiveKeys(t.permissions))
                 )
             }
         }
@@ -548,24 +608,85 @@ public class AuthController {
 
     public static func createToken(ctx: Ctx, userId: Int64): Unit {
         let requestBody = ctx.bodyString()
-        var tokenName = "token"
+        var req = TokenNameReq()
         if (requestBody.trimAscii().size > 0) {
             try {
-                let req = JsonCodec.decode<TokenNameReq>(requestBody)
-                if (req.name.size > 0) { tokenName = req.name }
+                req = JsonCodec.decode<TokenNameReq>(requestBody)
             } catch (_: Exception) {
                 ()
             }
         }
-
-        // 手动创建的token类型为api
-        match (UserTokenDao.createToken(userId, tokenName, "api", AuthConfig.tokenPepper)) {
+        let tokenName = if (req.name.size > 0) { req.name } else { "token" }
+        var permissions = TokenPermissionCatalog.allCsv()
+        if (req.permissionsSpecified) {
+            let (normalized, err) = TokenPermissionCatalog.normalize(req.permissions)
+            if (err.size > 0) {
+                reply<String>(ctx, HttpStatusCode.STATUS_BAD_REQUEST, ApiResponse<String>(400, err, None))
+                return
+            }
+            permissions = normalized
+        }
+        match (UserTokenDao.createToken(userId, tokenName, "api", AuthConfig.tokenPepper, permissions: permissions)) {
             case Some(tokenRes) =>
-                let token = TokenView(tokenRes.tokenId, tokenName, tokenRes.prefix, Some(tokenRes.token), None, None, None)
+                let token = TokenView(
+                    tokenRes.tokenId,
+                    tokenName,
+                    tokenRes.prefix,
+                    Some(tokenRes.token),
+                    None,
+                    None,
+                    None,
+                    permissions: Some(TokenPermissionCatalog.effectiveKeys(permissions))
+                )
                 reply<TokenDataView>(ctx, HttpStatusCode.STATUS_CREATED, ApiResponse<TokenDataView>(201, "created", Some(TokenDataView(token))))
             case None =>
                 reply<String>(ctx, HttpStatusCode.STATUS_INTERNAL_SERVER_ERROR, ApiResponse<String>(500, "failed to create token", None))
         }
+    }
+
+    public static func getTokenPermissions(ctx: Ctx, userId: Int64): Unit {
+        let defs = TokenPermissionCatalog.definitions()
+        let views = Array<TokenPermissionView>(defs.size, { i => TokenPermissionView(defs[i]) })
+        reply<TokenPermissionsDataView>(ctx, HttpStatusCode.STATUS_OK,
+            ApiResponse<TokenPermissionsDataView>(200, "ok", Some(TokenPermissionsDataView(views))))
+    }
+
+    public static func updateTokenPermissions(ctx: Ctx, userId: Int64): Unit {
+        let idStr = ctx.paramsOpt("id") ?? ""
+        let tokenId = try { Int64.parse(idStr) } catch (_: Exception) { 0 }
+        if (tokenId <= 0) {
+            reply<String>(ctx, HttpStatusCode.STATUS_BAD_REQUEST, ApiResponse<String>(400, "invalid token id", None))
+            return
+        }
+        var req = TokenNameReq()
+        try {
+            req = JsonCodec.decode<TokenNameReq>(ctx.bodyString())
+        } catch (e: Exception) {
+            reply<String>(ctx, HttpStatusCode.STATUS_BAD_REQUEST, ApiResponse<String>(400, "invalid JSON body", None))
+            return
+        }
+        if (!req.permissionsSpecified) {
+            reply<String>(ctx, HttpStatusCode.STATUS_BAD_REQUEST, ApiResponse<String>(400, "permissions is required", None))
+            return
+        }
+        let (normalized, err) = TokenPermissionCatalog.normalize(req.permissions)
+        if (err.size > 0) {
+            reply<String>(ctx, HttpStatusCode.STATUS_BAD_REQUEST, ApiResponse<String>(400, err, None))
+            return
+        }
+        if (!UserTokenDao.updatePermissions(userId, tokenId, normalized)) {
+            reply<String>(ctx, HttpStatusCode.STATUS_NOT_FOUND, ApiResponse<String>(404, "token not found", None))
+            return
+        }
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("id").writeValue(tokenId)
+        w.writeName("permissions")
+        w.writeValue<Array<String>>(TokenPermissionCatalog.effectiveKeys(normalized))
+        w.endObject()
+        w.flush()
+        ResponseView.successJson(ctx, String.fromUtf8(readToEnd(out)))
     }
 
     public static func revokeToken(ctx: Ctx, userId: Int64): Unit {

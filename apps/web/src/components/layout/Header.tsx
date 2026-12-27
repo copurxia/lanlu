@@ -5,6 +5,7 @@ import { SearchBar, type SearchBarHandle } from '@/components/search/SearchBar';
 import { RecommendationService } from '@/lib/services/recommendation-service';
 import { ThemeToggle, ThemeButton } from '@/components/theme/theme-toggle';
 import { LanguageButton } from '@/components/language/LanguageButton';
+import { AssistantLauncher } from '@/components/assistant/AssistantLauncher';
 import { HomeViewMenu } from '@/components/layout/HomeViewMenu';
 import { UserMenu } from '@/components/user/UserMenu';
 import { AppSidebarNav } from '@/components/layout/AppSidebarNav';
@@ -375,6 +376,7 @@ export function Header() {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
+            <AssistantLauncher />
             <UserMenu />
             <Show when={location.pathname === '/'}>
               <HomeViewMenu />

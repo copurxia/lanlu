@@ -19,6 +19,7 @@ public class UserTokenRow {
     public var lastUsedIp: String = ""
     public var userAgent: String = ""
     public var expiresAt: String = ""
+    public var permissions: String = "*"
 
     public init() {}
 
@@ -44,7 +45,7 @@ public class CreateTokenResult {
 public class UserTokenDao {
     // 注意：表创建已由迁移系统处理，createTable() 方法已移除
 
-    public static func createToken(userId: Int64, name: String, tokenType: String, pepper: String): Option<CreateTokenResult> {
+    public static func createToken(userId: Int64, name: String, tokenType: String, pepper: String, permissions!: String = "*"): Option<CreateTokenResult> {
         let token = AuthUtils.generateTokenHex(bytesLen: 32)
         let prefix = if (token.size >= 8) {
             String.fromUtf8(token.toArray().slice(0, 8))
@@ -59,11 +60,12 @@ public class UserTokenDao {
             vtext(name.trimAscii()),
             vtext(actualType),
             vtext(prefix),
-            vtext(tokenHash)
+            vtext(tokenHash),
+            vtext(permissions.trimAscii())
         ]
         let sql = """
-            INSERT INTO user_tokens (user_id, name, token_type, token_prefix, token_hash)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO user_tokens (user_id, name, token_type, token_prefix, token_hash, permissions)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id
         """
         match (DatabaseConfig.getDatabase()) {
@@ -90,7 +92,8 @@ public class UserTokenDao {
         let sql = """
             SELECT id, user_id, name, token_type, token_prefix, token_hash, COALESCE(created_at::text, ''),
                    COALESCE(last_used_at::text, ''), COALESCE(revoked_at::text, ''),
-                   COALESCE(last_used_ip, ''), COALESCE(user_agent, ''), COALESCE(expires_at::text, '')
+                   COALESCE(last_used_ip, ''), COALESCE(user_agent, ''), COALESCE(expires_at::text, ''),
+                   COALESCE(permissions, '*')
             FROM user_tokens
             WHERE token_hash = $1 AND revoked_at IS NULL
         """
@@ -111,6 +114,7 @@ public class UserTokenDao {
                         r.lastUsedIp = row.getOrNullText(9) ?? ""
                         r.userAgent = row.getOrNullText(10) ?? ""
                         r.expiresAt = row.getOrNullText(11) ?? ""
+                        r.permissions = row.getOrNullText(12) ?? "*"
                         return r
                     })
                     if (rows.size > 0) {
@@ -163,7 +167,8 @@ public class UserTokenDao {
             case Some(t) => ("""
                 SELECT id, user_id, name, token_type, token_prefix, token_hash, COALESCE(created_at::text, ''),
                        COALESCE(last_used_at::text, ''), COALESCE(revoked_at::text, ''),
-                       COALESCE(last_used_ip, ''), COALESCE(user_agent, ''), COALESCE(expires_at::text, '')
+                       COALESCE(last_used_ip, ''), COALESCE(user_agent, ''), COALESCE(expires_at::text, ''),
+                       COALESCE(permissions, '*')
                 FROM user_tokens
                 WHERE user_id = $1 AND token_type = $2 AND revoked_at IS NULL
                 ORDER BY id DESC
@@ -171,7 +176,8 @@ public class UserTokenDao {
             case None => ("""
                 SELECT id, user_id, name, token_type, token_prefix, token_hash, COALESCE(created_at::text, ''),
                        COALESCE(last_used_at::text, ''), COALESCE(revoked_at::text, ''),
-                       COALESCE(last_used_ip, ''), COALESCE(user_agent, ''), COALESCE(expires_at::text, '')
+                       COALESCE(last_used_ip, ''), COALESCE(user_agent, ''), COALESCE(expires_at::text, ''),
+                       COALESCE(permissions, '*')
                 FROM user_tokens
                 WHERE user_id = $1 AND revoked_at IS NULL
                 ORDER BY id DESC
@@ -194,6 +200,7 @@ public class UserTokenDao {
                         r.lastUsedIp = row.getOrNullText(9) ?? ""
                         r.userAgent = row.getOrNullText(10) ?? ""
                         r.expiresAt = row.getOrNullText(11) ?? ""
+                        r.permissions = row.getOrNullText(12) ?? "*"
                         return r
                     })
                     for (row in rows) {
@@ -278,6 +285,28 @@ public class UserTokenDao {
                 try {
                     let affected = db.execRaw(sql, params)
                     return affected >= 0
+                } catch (_: Exception) {
+                    return false
+                }
+            case None => return false
+        }
+    }
+
+    public static func updatePermissions(userId: Int64, tokenId: Int64, permissions: String): Bool {
+        if (userId <= 0 || tokenId <= 0) {
+            return false
+        }
+        let params: Array<Value> = [vtext(permissions.trimAscii()), vint(tokenId), vint(userId)]
+        let sql = """
+            UPDATE user_tokens
+            SET permissions = $1
+            WHERE id = $2 AND user_id = $3 AND token_type <> 'session' AND revoked_at IS NULL
+        """
+        match (DatabaseConfig.getDatabase()) {
+            case Some(db) =>
+                try {
+                    let affected = db.execRaw(sql, params)
+                    return affected > 0
                 } catch (_: Exception) {
                     return false
                 }

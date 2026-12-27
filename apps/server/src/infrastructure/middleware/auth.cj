@@ -8,6 +8,7 @@ import lanlu.shared.views.*
 import lanlu.shared.config.*
 import lanlu.infrastructure.kv.*
 import lanlu.contexts.user.infrastructure.persistence.*
+import lanlu.contexts.user.domain.TokenPermissionCatalog
 import lanlu.shared.utils.*
 
 /**
@@ -281,5 +282,12 @@ public class AuthMiddleware {
         bindActor(ctx, row.userId)
         ctx.setLocal("auth_token_id", row.id.toString())
         ctx.setLocal("auth_token_type", row.tokenType)
+        ctx.setLocal("auth_token_permissions", row.permissions)
+    }
+
+    /** 当前请求令牌是否拥有指定权限（会话令牌/历史令牌 "*" 视为全部权限）。 */
+    public static func hasTokenPermission(ctx: Ctx, permissionKey: String): Bool {
+        let csv = ctx.getLocal("auth_token_permissions") ?? "*"
+        TokenPermissionCatalog.allows(csv, permissionKey)
     }
 }

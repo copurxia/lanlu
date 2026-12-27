@@ -2,11 +2,28 @@ package lanlu.contexts.task.application
 
 import std.collection.*
 import lanlu.contexts.task.domain.*
+import lanlu.shared.utils.*
 import lanlu.contexts.task.infrastructure.persistence.*
 import lanlu.contexts.task.application.runners.*
 import lanlu.contexts.plugin.application.PluginTaskService
 
 public type TaskRunnerHandler = (Int64, String, TaskRunnerContext) -> Unit
+
+/**
+ * 由根入口注入的外部 TaskRunner 处理器，避免 task.application 反向依赖 ai.application
+ * 形成包级循环依赖（ai.domain 的工具层需要调用 task.application 的扫描服务）。
+ */
+public class TaskRunnerHooks {
+    private static var aiTaskHandler: Option<TaskRunnerHandler> = None
+
+    public static func setAiTaskHandler(handler: TaskRunnerHandler): Unit {
+        aiTaskHandler = Some(handler)
+    }
+
+    public static func getAiTaskHandler(): Option<TaskRunnerHandler> {
+        aiTaskHandler
+    }
+}
 
 /**
  * Registry of TaskPool runner handlers.
@@ -45,7 +62,8 @@ public class TaskRunnerRegistry {
             "clear_log",
             "regenerate_cover",
             "backfill_metadata",
-            "page_metadata"
+            "page_metadata",
+            "ai_task"
         ]
         registerHandlers()
     }
@@ -154,6 +172,14 @@ public class TaskRunnerRegistry {
         }
         handlers["page_metadata"] = { taskId: Int64, parameters: String, context: TaskRunnerContext =>
             PageMetadataTaskRunner.run(taskId, parameters, context)
+        }
+        handlers["ai_task"] = { taskId: Int64, parameters: String, context: TaskRunnerContext =>
+            match (TaskRunnerHooks.getAiTaskHandler()) {
+                case Some(handler) => handler(taskId, parameters, context)
+                case None =>
+                    getLogger("task_runner_registry").error("ai_task runner not registered", ("task_id", taskId.toString()))
+                    let _ = TaskModel.failTask(taskId, "ai_task runner not registered")
+            }
         }
     }
 }

@@ -52,6 +52,7 @@ public class MigrationBootstrap {
             MigrationRegistry.register(V030_JsonbColumns())
             MigrationRegistry.register(V031_TaskLeaseAndRetry())
             MigrationRegistry.register(V032_SourceLibraryItems())
+            MigrationRegistry.register(V033_UserTokenPermissions())
             ExtensionMigrationRegistry.register(X013_PgTrgmCurrentState())
             ExtensionMigrationRegistry.register(X013_UnaccentCurrentState())
             registered = true

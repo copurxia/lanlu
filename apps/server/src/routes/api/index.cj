@@ -54,6 +54,9 @@ public func registerApiRoutes(router: App) {
     // 注册系统设置路由
     registerSystemSettingsRoutes(router)
 
+    // 注册内置 AI 助手路由
+    registerAssistantRoutes(router)
+
     // 注册用户统计路由
     UserRoutes.configure(router)
 

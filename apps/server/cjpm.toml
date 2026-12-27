@@ -16,6 +16,7 @@
   ignite = { path = "../../third_party/ignite" }
   postgresql_driver = { path = "../../packages/postgresql-driver" }
   csorm = { path = "../../packages/csorm" }
+  qwest = { path = "../../packages/qwest" }
   csorm_macros = { path = "../../packages/csorm/macros" }
   cjdotenv = { git = "https://gitcode.com/copur/cjdotenv.git", branch = "master" }
   ahash = { git = "https://gitcode.com/copur/ahash.git", branch = "master" }
