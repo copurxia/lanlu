@@ -16,7 +16,11 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
-use raw_window_handle::{OhosDisplayHandle, OhosNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+use raw_window_handle::{
+    RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
+};
+#[cfg(target_env = "ohos")]
+use raw_window_handle::{OhosDisplayHandle, OhosNdkWindowHandle};
 
 const VERSION: &str = concat!("lgpu ", env!("CARGO_PKG_VERSION"), " wgpu/vulkan");
 
@@ -306,9 +310,18 @@ pub extern "C" fn lgpu_adapter_summary(out: *mut c_char, out_len: usize) -> i32 
     adapters.len() as i32
 }
 
-/// 一个 surface 的全部运行期状态：surface + 选中的 device/queue + 配置。
+/// 一个 surface 的全部运行期状态：呈现目标 + 选中的 device/queue + 配置。
+///
+/// 平台差异在创建时归一化成两种呈现目标：有交换链的窗口 surface，以及
+/// 无窗口的离屏目标（offscreen/headless）。后续渲染路径不再分平台。
 pub struct SurfaceCtx {
-    surface: wgpu::Surface<'static>,
+    /// 窗口表面；离屏 surface（headless/CI）为 None。
+    surface: Option<wgpu::Surface<'static>>,
+    /// 无交换链时由 lgpu 自己持有的离屏呈现目标（格式与交换链一致：sRGB）。
+    headless_target: Option<wgpu::Texture>,
+    /// OHOS `fromSurfaceId` 兼容路径的 surfaceId：缓冲几何由原生侧在 init 内设置。
+    #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+    ohos_surface_id: Option<u64>,
     device: Option<wgpu::Device>,
     queue: Option<wgpu::Queue>,
     config: Option<wgpu::SurfaceConfiguration>,
@@ -451,17 +464,57 @@ impl Drop for SurfaceCtx {
     }
 }
 
-/// 用 XComponent 的 OHNativeWindow* 建 wgpu surface。
-/// 成功返回不透明句柄（!= null），失败返回 null 并可用 `lgpu_last_error()` 取原因。
-#[no_mangle]
-pub extern "C" fn lgpu_surface_create(native_window: *mut c_void) -> *mut c_void {
-    if native_window.is_null() {
-        set_error("null native window");
-        return std::ptr::null_mut();
-    }
-    if lgpu_init() != 0 {
-        return std::ptr::null_mut();
-    }
+/// 平台原始 surface 种类（与 Cangjie 侧 `SurfaceKind` 一一对应）。
+/// 调用方只传种类与原始句柄，wgpu/raw-window-handle 的构造全部收敛在 lgpu 内部。
+pub const LGPU_SURFACE_KIND_OHOS_NATIVE_WINDOW: u32 = 1;
+pub const LGPU_SURFACE_KIND_WAYLAND_SURFACE: u32 = 2;
+pub const LGPU_SURFACE_KIND_OFFSCREEN: u32 = 3;
+
+fn blank_surface_ctx(
+    surface: Option<wgpu::Surface<'static>>,
+    ohos_surface_id: Option<u64>,
+) -> *mut c_void {
+    Box::into_raw(Box::new(SurfaceCtx {
+        surface,
+        headless_target: None,
+        ohos_surface_id,
+        device: None,
+        queue: None,
+        config: None,
+        pipeline: None,
+        inst_buffer: None,
+        inst_capacity: 0,
+        screen_buffer: None,
+        bind_group: None,
+        instances: Vec::new(),
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        xform_scale: [1.0, 1.0],
+        xform_offset: [0.0, 0.0],
+        clip: [0.0, 0.0, 0.0, 0.0],
+        tex_pipeline: None,
+        tex_bgl: None,
+        tex_sampler: None,
+        tex_instances: Vec::new(),
+        tex_buffer: None,
+        tex_capacity: 0,
+        tex_order: Vec::new(),
+        layer_marks: Vec::new(),
+        atlas_pages: Vec::new(),
+        glyph_index: std::collections::HashMap::new(),
+        text_runs: std::collections::HashMap::new(),
+        text_runs_count: 0,
+        offscreen: None,
+        blit_pipeline: None,
+        blit_bgl: None,
+        blit_sampler: None,
+        blit_uv_buffer: None,
+    })) as *mut c_void
+}
+
+fn create_wgpu_surface_ctx(
+    raw_display: RawDisplayHandle,
+    raw_window: RawWindowHandle,
+) -> *mut c_void {
     let guard = match instance_slot().lock() {
         Ok(g) => g,
         Err(_) => {
@@ -473,55 +526,111 @@ pub extern "C" fn lgpu_surface_create(native_window: *mut c_void) -> *mut c_void
         set_error("instance missing");
         return std::ptr::null_mut();
     };
-
-    let raw_window = RawWindowHandle::OhosNdk(OhosNdkWindowHandle::new(
-        NonNull::new(native_window).expect("checked non-null"),
-    ));
-    let raw_display = RawDisplayHandle::Ohos(OhosDisplayHandle::new());
     let target = wgpu::SurfaceTargetUnsafe::RawHandle {
         raw_display_handle: Some(raw_display),
         raw_window_handle: raw_window,
     };
-    // SAFETY: 调用方保证 native_window 在 surface 生命周期内有效（XComponent 存活期）。
+    // SAFETY: 调用方保证原生句柄在 surface 生命周期内有效（由壳持有窗口对象）。
     match unsafe { instance.create_surface_unsafe(target) } {
-        Ok(surface) => Box::into_raw(Box::new(SurfaceCtx {
-            surface,
-            device: None,
-            queue: None,
-            config: None,
-            pipeline: None,
-            inst_buffer: None,
-            inst_capacity: 0,
-            screen_buffer: None,
-            bind_group: None,
-            instances: Vec::new(),
-            clear_color: [0.0, 0.0, 0.0, 1.0],
-            xform_scale: [1.0, 1.0],
-            xform_offset: [0.0, 0.0],
-            clip: [0.0, 0.0, 0.0, 0.0],
-            tex_pipeline: None,
-            tex_bgl: None,
-            tex_sampler: None,
-            tex_instances: Vec::new(),
-            tex_buffer: None,
-            tex_capacity: 0,
-            tex_order: Vec::new(),
-            layer_marks: Vec::new(),
-            atlas_pages: Vec::new(),
-            glyph_index: std::collections::HashMap::new(),
-            text_runs: std::collections::HashMap::new(),
-            text_runs_count: 0,
-            offscreen: None,
-            blit_pipeline: None,
-            blit_bgl: None,
-            blit_sampler: None,
-            blit_uv_buffer: None,
-        })) as *mut c_void,
+        Ok(surface) => blank_surface_ctx(Some(surface), None),
         Err(e) => {
             set_error(format!("create_surface failed: {e}"));
             std::ptr::null_mut()
         }
     }
+}
+
+#[cfg(target_env = "ohos")]
+fn create_ohos_native_window_ctx(native_window: *mut c_void) -> *mut c_void {
+    if native_window.is_null() {
+        set_error("null native window");
+        return std::ptr::null_mut();
+    }
+    let raw_window = RawWindowHandle::OhosNdk(OhosNdkWindowHandle::new(
+        NonNull::new(native_window).expect("checked non-null"),
+    ));
+    let raw_display = RawDisplayHandle::Ohos(OhosDisplayHandle::new());
+    create_wgpu_surface_ctx(raw_display, raw_window)
+}
+
+#[cfg(not(target_env = "ohos"))]
+fn create_ohos_native_window_ctx(_native_window: *mut c_void) -> *mut c_void {
+    set_error("OHOS native window surface is not supported on this target");
+    std::ptr::null_mut()
+}
+
+fn create_wayland_surface_ctx(display: *mut c_void, surface: *mut c_void) -> *mut c_void {
+    let (Some(display), Some(surface)) = (NonNull::new(display), NonNull::new(surface)) else {
+        set_error("Wayland surface requires non-null display and surface handles");
+        return std::ptr::null_mut();
+    };
+    let raw_display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display));
+    let raw_window = RawWindowHandle::Wayland(WaylandWindowHandle::new(surface));
+    create_wgpu_surface_ctx(raw_display, raw_window)
+}
+
+/// 统一 surface 创建入口：按 kind 将原始句柄映射到 lgpu 内部呈现目标。
+///
+/// - `LGPU_SURFACE_KIND_OHOS_NATIVE_WINDOW`: display 忽略，window = OHNativeWindow*
+/// - `LGPU_SURFACE_KIND_WAYLAND_SURFACE`: display = wl_display*，window = wl_surface*
+/// - `LGPU_SURFACE_KIND_OFFSCREEN`: 忽略 display/window，不创建交换链
+///
+/// 成功返回不透明句柄（!= null），失败返回 null 并可用 `lgpu_last_error()` 取原因。
+#[no_mangle]
+pub extern "C" fn lgpu_surface_create_raw(
+    kind: u32,
+    display: *mut c_void,
+    window: *mut c_void,
+) -> *mut c_void {
+    // 先校验 kind，保证非法输入在没有 Vulkan 的环境下也返回确定错误。
+    if !matches!(
+        kind,
+        LGPU_SURFACE_KIND_OHOS_NATIVE_WINDOW
+            | LGPU_SURFACE_KIND_WAYLAND_SURFACE
+            | LGPU_SURFACE_KIND_OFFSCREEN
+    ) {
+        set_error(format!("unknown surface kind: {kind}"));
+        return std::ptr::null_mut();
+    }
+    if lgpu_init() != 0 {
+        return std::ptr::null_mut();
+    }
+    match kind {
+        LGPU_SURFACE_KIND_OHOS_NATIVE_WINDOW => create_ohos_native_window_ctx(window),
+        LGPU_SURFACE_KIND_WAYLAND_SURFACE => create_wayland_surface_ctx(display, window),
+        LGPU_SURFACE_KIND_OFFSCREEN => blank_surface_ctx(None, None),
+        _ => unreachable!("kind validated above"),
+    }
+}
+
+/// 与 `lgpu_surface_create_raw` 等价，但句柄以 64 位地址传入（供仓颉/协议侧
+/// 直接传递 `handle: u64`，避免跨语言整数→指针转换）。
+#[no_mangle]
+pub extern "C" fn lgpu_surface_create_raw_handles(
+    kind: u32,
+    display: u64,
+    window: u64,
+) -> *mut c_void {
+    fn addr_to_ptr(addr: u64) -> *mut c_void {
+        if addr == 0 {
+            return std::ptr::null_mut();
+        }
+        match usize::try_from(addr) {
+            Ok(v) => v as *mut c_void,
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+    lgpu_surface_create_raw(kind, addr_to_ptr(display), addr_to_ptr(window))
+}
+
+/// 用 OHOS XComponent 的 OHNativeWindow* 建 surface（保留给现有 OHOS 壳/orig C ABI）。
+#[no_mangle]
+pub extern "C" fn lgpu_surface_create(native_window: *mut c_void) -> *mut c_void {
+    lgpu_surface_create_raw(
+        LGPU_SURFACE_KIND_OHOS_NATIVE_WINDOW,
+        std::ptr::null_mut(),
+        native_window,
+    )
 }
 
 /// 释放 `lgpu_surface_create` 返回的句柄。
@@ -625,7 +734,52 @@ fn tex_run_bounds(instances: &[(gpu::TexInstance, *mut c_void)]) -> Vec<(usize, 
     out
 }
 
-/// 取当前帧的交换链纹理。
+/// 一帧的呈现目标：窗口交换链纹理，或无窗口时的 lgpu 自有离屏纹理。
+enum FrameTarget {
+    Surface(wgpu::SurfaceTexture),
+    Headless(wgpu::Texture),
+}
+
+impl FrameTarget {
+    fn texture(&self) -> &wgpu::Texture {
+        match self {
+            FrameTarget::Surface(f) => &f.texture,
+            FrameTarget::Headless(t) => t,
+        }
+    }
+
+    fn present(self, queue: &wgpu::Queue) {
+        if let FrameTarget::Surface(frame) = self {
+            queue.present(frame);
+        }
+    }
+}
+
+/// 无交换链时按当前配置尺寸惰性创建/重建离屏呈现目标。
+fn ensure_headless_target(ctx: &mut SurfaceCtx, device: &wgpu::Device) -> Option<wgpu::Texture> {
+    let cfg = ctx.config.as_ref()?;
+    let (w, h) = (cfg.width.max(1), cfg.height.max(1));
+    let fmt = cfg.format;
+    let need_new = match &ctx.headless_target {
+        Some(t) => t.size().width != w || t.size().height != h || t.format() != fmt,
+        None => true,
+    };
+    if need_new {
+        ctx.headless_target = Some(device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lgpu-headless-target"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        }));
+    }
+    ctx.headless_target.clone()
+}
+
+/// 取当前帧的呈现目标（交换链纹理或离屏纹理）。
 ///
 /// 三种"非致命"状态必须吞掉，否则会把整个进程带走：
 ///   - Occluded：窗口被遮挡/最小化（点最大化、切前台时常发生）；
@@ -633,16 +787,26 @@ fn tex_run_bounds(instances: &[(gpu::TexInstance, *mut c_void)]) -> Vec<(usize, 
 ///   - Outdated/Lost：尺寸刚变、或 surface 需要重建 —— 用当前 config 重配一次后重试。
 /// 历史上这三类都走到 `set_error + E_NO_DEVICE`，Cangjie 侧 checkRc 抛异常后无捕获，
 /// 真机表现为**点最大化/拖边缩放直接 SIGABRT**（第 16 轮复现）。
-fn acquire_frame(ctx: &mut SurfaceCtx, device: &wgpu::Device) -> Option<wgpu::SurfaceTexture> {
+fn acquire_frame(ctx: &mut SurfaceCtx, device: &wgpu::Device) -> Option<FrameTarget> {
+    if ctx.surface.is_none() {
+        return ensure_headless_target(ctx, device).map(FrameTarget::Headless);
+    }
     for _ in 0..2 {
-        match ctx.surface.get_current_texture() {
+        let result = ctx
+            .surface
+            .as_ref()
+            .expect("checked surface is some")
+            .get_current_texture();
+        match result {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
-                return Some(f)
+                return Some(FrameTarget::Surface(f))
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 // 尺寸变化后交换链过期：按当前 config 重配再试一次。
-                if let Some(config) = ctx.config.clone() {
-                    ctx.surface.configure(device, &config);
+                if let (Some(surface), Some(config)) =
+                    (ctx.surface.as_ref(), ctx.config.clone())
+                {
+                    surface.configure(device, &config);
                 }
             }
             wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
@@ -929,6 +1093,9 @@ pub extern "C" fn lgpu_surface_init(surface: *mut c_void, width: u32, height: u3
     if ctx.config.is_some() {
         return 0; // 已初始化
     }
+    // OHOS surfaceId 兼容路径：缓冲几何必须早于 swapchain 配置；由 lgpu 自己处理，
+    // 调用方（仓颉 Surface.configure）不需要感知平台细节。
+    apply_surface_geometry(ctx, width, height);
     let guard = match instance_slot().lock() {
         Ok(g) => g,
         Err(_) => {
@@ -944,7 +1111,7 @@ pub extern "C" fn lgpu_surface_init(surface: *mut c_void, width: u32, height: u3
     let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: false,
-        compatible_surface: Some(&ctx.surface),
+        compatible_surface: ctx.surface.as_ref(),
         apply_limit_buckets: false,
     })) {
         Ok(a) => a,
@@ -964,19 +1131,34 @@ pub extern "C" fn lgpu_surface_init(surface: *mut c_void, width: u32, height: u3
         }
     };
 
-    let caps = ctx.surface.get_capabilities(&adapter);
-    let format = surface_format(&caps.formats, caps.formats[0]);
-
-    let config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        format,
-        width,
-        height,
-        present_mode: wgpu::PresentMode::AutoVsync,
-        color_space: wgpu::SurfaceColorSpace::Auto,
-        desired_maximum_frame_latency: 2,
-        alpha_mode: caps.alpha_modes[0],
-        view_formats: vec![],
+    // 窗口 surface：按交换链能力选 sRGB 格式；离屏 surface：固定 Rgba8UnormSrgb，
+    // 与窗口呈现链路保持同一 gamma/线性转换语义。
+    let config = if let Some(surface) = ctx.surface.as_ref() {
+        let caps = surface.get_capabilities(&adapter);
+        let format = surface_format(&caps.formats, caps.formats[0]);
+        wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::AutoVsync,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+        }
+    } else {
+        wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::AutoVsync,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![],
+        }
     };
     // 把所有未捕获的 wgpu 校验错误/设备丢失记到 last_error，真机上才看得到原因
     device.on_uncaptured_error(std::sync::Arc::new(|err: wgpu::Error| {
@@ -986,7 +1168,10 @@ pub extern "C" fn lgpu_surface_init(surface: *mut c_void, width: u32, height: u3
     device.set_device_lost_callback(move |reason, msg| {
         set_error(format!("device lost ({reason:?}) on {adapter_name}: {msg}"));
     });
-    ctx.surface.configure(&device, &config);
+    if let Some(surface) = ctx.surface.as_ref() {
+        surface.configure(&device, &config);
+    }
+    ctx.headless_target = None;
     ctx.device = Some(device);
     ctx.queue = Some(queue);
     ctx.config = Some(config);
@@ -1004,7 +1189,7 @@ pub extern "C" fn lgpu_present_clear(surface: *mut c_void, r: f32, g: f32, b: f3
     let _guard = lock_surface();
     let ctx = unsafe { &mut *(surface as *mut SurfaceCtx) };
     // 与 frame_end 同款：克隆句柄，避免 acquire_frame(&mut ctx) 与不可变借用冲突。
-    let (Some(device), Some(queue), Some(config)) = (
+    let (Some(device), Some(queue), Some(_config)) = (
         ctx.device.clone(),
         ctx.queue.clone(),
         ctx.config.clone(),
@@ -1018,7 +1203,7 @@ pub extern "C" fn lgpu_present_clear(surface: *mut c_void, r: f32, g: f32, b: f3
         return 0;
     };
     let view = frame
-        .texture
+        .texture()
         .create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("lgpu-clear"),
@@ -1048,8 +1233,7 @@ pub extern "C" fn lgpu_present_clear(surface: *mut c_void, r: f32, g: f32, b: f3
     }
     queue.submit(Some(encoder.finish()));
     // wgpu 30：present 挪到了 Queue 上（SurfaceTexture 不再自带 present）。
-
-    let _ = config;
+    frame.present(&queue);
     0
 }
 
@@ -1067,7 +1251,12 @@ pub extern "C" fn lgpu_surface_resize(surface: *mut c_void, width: u32, height: 
     };
     config.width = width;
     config.height = height;
-    ctx.surface.configure(device, &config);
+    if let Some(surface) = ctx.surface.as_ref() {
+        surface.configure(device, &config);
+    } else {
+        // 离屏目标在下一帧 acquire 时按新 config 重建。
+        ctx.headless_target = None;
+    }
     ctx.config = Some(config);
     0
 }
@@ -1575,7 +1764,7 @@ pub extern "C" fn lgpu_frame_end(surface: *mut c_void) -> i32 {
     let Some(frame) = acquire_frame(ctx, &device) else {
         return 0;
     };
-    let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let view = frame.texture().create_view(&wgpu::TextureViewDescriptor::default());
     // 方案C：UI 全部画进 Rgba8Unorm 离屏目标（gamma 空间混合），随后 blit 上屏。
     ensure_offscreen(ctx, &device, cfg.format);
     let Some(off_view) = ctx.offscreen.as_ref().map(|o| o.view.clone()) else {
@@ -1661,7 +1850,7 @@ pub extern "C" fn lgpu_frame_end(surface: *mut c_void) -> i32 {
         draw_blit(&mut pass, ctx);
     }
     queue.submit(Some(encoder.finish()));
-    queue.present(frame);
+    frame.present(&queue);
     // 全局延迟销毁队列：lgpu_texture_destroy 登记的纹理此刻提交完毕，可安全释放。
     flush_deferred_textures();
     STATS.frames.fetch_add(1, Ordering::Relaxed);
@@ -3383,19 +3572,45 @@ pub extern "C" fn lgpu_native_window_set_geometry(_surface_id: u64, _width: u32,
 #[cfg(target_env = "ohos")]
 #[no_mangle]
 pub extern "C" fn lgpu_surface_create_from_id(surface_id: u64) -> *mut c_void {
+    if lgpu_init() != 0 {
+        return std::ptr::null_mut();
+    }
     let window = lgpu_native_window_from_surface_id(surface_id);
     if window.is_null() {
         return std::ptr::null_mut();
     }
-    lgpu_surface_create(window)
+    let handle = create_ohos_native_window_ctx(window);
+    if !handle.is_null() {
+        // 记录 surfaceId，供 lgpu_surface_init 内部设置缓冲几何（平台细节不外泄）。
+        let ctx = unsafe { &mut *(handle as *mut SurfaceCtx) };
+        ctx.ohos_surface_id = Some(surface_id);
+    }
+    handle
 }
 
+/// 非 OHOS：surfaceId 是平台专属概念，这里统一回落为离屏 surface，
+/// 让 lwindow/调用方无需按平台分支；需要真实窗口时使用 Wayland/其他句柄 API。
 #[cfg(not(target_env = "ohos"))]
 #[no_mangle]
 pub extern "C" fn lgpu_surface_create_from_id(_surface_id: u64) -> *mut c_void {
-    set_error("lgpu_surface_create_from_id: 仅 OHOS 支持".to_string());
-    std::ptr::null_mut()
+    lgpu_surface_create_raw(
+        LGPU_SURFACE_KIND_OFFSCREEN,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    )
 }
+
+/// OHOS surfaceId 路径：在 init 配置交换链前设置缓冲几何/格式。
+/// 其他平台（以及 offscreen / Wayland surface）无需此步骤，no-op。
+#[cfg(target_env = "ohos")]
+fn apply_surface_geometry(ctx: &SurfaceCtx, width: u32, height: u32) {
+    if let Some(surface_id) = ctx.ohos_surface_id {
+        let _ = lgpu_native_window_set_geometry(surface_id, width, height);
+    }
+}
+
+#[cfg(not(target_env = "ohos"))]
+fn apply_surface_geometry(_ctx: &SurfaceCtx, _width: u32, _height: u32) {}
 
 /// 字体度量：out[0]=ascent, out[1]=descent, out[2]=line_gap, out[3]=units_per_em（均按 px_size 缩放）。
 /// 供 cui 的文本排版使用（行高、基线定位）。
@@ -3471,6 +3686,78 @@ mod tests {
     fn tex_runs_empty() {
         let list: Vec<(gpu::TexInstance, *mut c_void)> = Vec::new();
         assert!(tex_run_bounds(&list).is_empty());
+    }
+
+    /// 未知 surface kind 必须在触碰实例/Vulkan 之前就返回确定性错误。
+    #[test]
+    fn surface_create_raw_rejects_unknown_kind() {
+        let h = lgpu_surface_create_raw(99, std::ptr::null_mut(), std::ptr::null_mut());
+        assert!(h.is_null());
+        let msg = unsafe { CStr::from_ptr(lgpu_last_error()) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(msg.contains("unknown surface kind"), "unexpected error: {msg}");
+    }
+
+    /// 离屏 surface 端到端：创建 → init → 绘制 → 抓帧 → resize → 再绘制/抓帧。
+    /// 无 Vulkan 适配器（无 GPU 且无 lavapipe）时打印 skip，避免 CI 误红。
+    #[test]
+    fn offscreen_surface_renders_and_resizes() {
+        let s = lgpu_surface_create_raw(
+            LGPU_SURFACE_KIND_OFFSCREEN,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        assert!(!s.is_null(), "offscreen create failed");
+        let rc = lgpu_surface_init(s, 64, 48);
+        if rc == E_NO_ADAPTER {
+            eprintln!("[skip] 无 Vulkan 适配器，跳过离屏 surface 渲染测试");
+            lgpu_surface_destroy(s);
+            return;
+        }
+        assert_eq!(rc, 0, "surface_init failed: {}", unsafe {
+            CStr::from_ptr(lgpu_last_error()).to_string_lossy()
+        });
+        assert_eq!(lgpu_pipeline_init(s), 0, "pipeline_init failed");
+
+        let path = std::env::temp_dir().join(format!(
+            "lgpu_offscreen_test_{}.rgba",
+            std::process::id()
+        ));
+        let path_bytes = path.to_string_lossy().into_owned().into_bytes();
+
+        // 第 1 帧：64×48，整屏红块
+        assert_eq!(lgpu_frame_begin(s, 0.0, 0.0, 0.0, 1.0), 0);
+        assert_eq!(lgpu_draw_rect(s, 0.0, 0.0, 64.0, 48.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0), 0);
+        assert_eq!(lgpu_frame_end(s), 0, "frame_end failed: {}", unsafe {
+            CStr::from_ptr(lgpu_last_error()).to_string_lossy()
+        });
+        let rc = lgpu_capture_offscreen(s, path_bytes.as_ptr(), path_bytes.len());
+        assert_eq!(rc, 64_000_000 + 48, "capture failed: {}", unsafe {
+            CStr::from_ptr(lgpu_last_error()).to_string_lossy()
+        });
+        let px = std::fs::read(&path).expect("read capture");
+        assert_eq!(px.len(), 64 * 48 * 4);
+        let center = (24 * 64 + 32) * 4;
+        assert!(px[center] > 200, "expected red pixel, got {:?}", &px[center..center + 4]);
+        assert!(px[center + 1] < 50 && px[center + 2] < 50);
+
+        // resize 到 32×24，确认离屏目标按新尺寸重建
+        assert_eq!(lgpu_surface_resize(s, 32, 24), 0);
+        assert_eq!(lgpu_frame_begin(s, 0.0, 0.0, 0.0, 1.0), 0);
+        assert_eq!(lgpu_draw_rect(s, 0.0, 0.0, 32.0, 24.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0), 0);
+        assert_eq!(lgpu_frame_end(s), 0);
+        let rc = lgpu_capture_offscreen(s, path_bytes.as_ptr(), path_bytes.len());
+        assert_eq!(rc, 32_000_000 + 24, "capture after resize failed: {}", unsafe {
+            CStr::from_ptr(lgpu_last_error()).to_string_lossy()
+        });
+        let px = std::fs::read(&path).expect("read capture after resize");
+        assert_eq!(px.len(), 32 * 24 * 4);
+        let center = (12 * 32 + 16) * 4;
+        assert!(px[center + 2] > 200, "expected blue pixel, got {:?}", &px[center..center + 4]);
+
+        let _ = std::fs::remove_file(&path);
+        lgpu_surface_destroy(s);
     }
 
     /// R5.2：缓存键哈希的确定性 + 区分度（不同文本不得碰撞出同键）。

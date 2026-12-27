@@ -19,7 +19,7 @@ foreign {
     func lgpu_adapter_summary(out: CPointer<UInt8>, outLen: Int64): Int32
 
     func lgpu_surface_create(nativeWindow: CPointer<UInt8>): CPointer<UInt8>
-    func lgpu_native_window_set_geometry(surfaceId: UInt64, width: UInt32, height: UInt32): Int32
+    func lgpu_surface_create_raw_handles(kind: UInt32, display: UInt64, window: UInt64): CPointer<UInt8>
     func lgpu_surface_create_from_id(surfaceId: UInt64): CPointer<UInt8>
     func lgpu_surface_init(surface: CPointer<UInt8>, width: UInt32, height: UInt32): Int32
     func lgpu_surface_resize(surface: CPointer<UInt8>, width: UInt32, height: UInt32): Int32
@@ -135,7 +135,27 @@ public func adapterSummary(): String {
     return text[0..end]
 }
 
-/// 呈现场（一个 XComponent 原生窗口对应一个 Surface）。
+/// 原生 surface 句柄种类（编码与 lgpu 原生层常量一致）。
+/// 调用方只描述句柄种类，wgpu / raw-window-handle 的构造全部封装在 lgpu 内部。
+public enum SurfaceKind {
+    /// OHOS XComponent 的 OHNativeWindow*（放在 window 参数）。
+    | OhosNativeWindow
+    /// Wayland：display = wl_display*，window = wl_surface*。
+    | WaylandSurface
+    /// 无窗口离屏目标（headless / CI / 截图），忽略 display/window。
+    | Offscreen
+
+    /// 传给原生层的种类编码。
+    public func rawValue(): UInt32 {
+        match (this) {
+            case OhosNativeWindow => UInt32(1)
+            case WaylandSurface => UInt32(2)
+            case Offscreen => UInt32(3)
+        }
+    }
+}
+
+/// 呈现场（一个原生窗口/离屏目标对应一个 Surface）。
 public class Surface <: Resource {
     private var handle: CPointer<UInt8>
     /// 创建来源的 surfaceId（0 = 非 surfaceId 创建）
@@ -150,7 +170,8 @@ public class Surface <: Resource {
         handle.isNull()
     }
 
-    /// 用 XComponent 的 OHNativeWindow* 建 surface。nativeWindow 必须是有效指针。
+    /// 用 XComponent 的 OHNativeWindow* 建 surface（OHOS 专用；其他平台请用
+    /// fromWayland / offscreen）。nativeWindow 必须是有效指针。
     public static func create(nativeWindow: CPointer<UInt8>): Surface {
         initialize()
         let h = unsafe { lgpu_surface_create(nativeWindow) }
@@ -159,6 +180,29 @@ public class Surface <: Resource {
             throw LgpuException("lgpu_surface_create failed: ${detail}")
         }
         return Surface(h)
+    }
+
+    /// 从平台原始句柄创建 surface（跨平台统一入口）。
+    /// - `OhosNativeWindow`: `window` = OHNativeWindow*（`display` 忽略）
+    /// - `WaylandSurface`: `display` = wl_display*，`window` = wl_surface*
+    /// - `Offscreen`: 忽略句柄，创建无交换链的离屏 surface
+    public static func fromRawHandle(kind: SurfaceKind, display: UInt64, window: UInt64): Surface {
+        let h = unsafe { lgpu_surface_create_raw_handles(kind.rawValue(), display, window) }
+        if (h.isNull()) {
+            let detail = unsafe { lgpu_last_error().toString() }
+            throw LgpuException("lgpu_surface_create_raw failed: ${detail}")
+        }
+        return Surface(h)
+    }
+
+    /// 从 Wayland 原始指针地址创建 surface（`display` = wl_display*，`surface` = wl_surface*）。
+    public static func fromWayland(display: UInt64, surface: UInt64): Surface {
+        fromRawHandle(SurfaceKind.WaylandSurface, display, surface)
+    }
+
+    /// 无窗口离屏 surface（headless / CI / 截图）。
+    public static func offscreen(): Surface {
+        fromRawHandle(SurfaceKind.Offscreen, 0, 0)
     }
 
     /// 接管一个**已经存在**的 surface 句柄（由原生侧创建，例如窗口后端）。
@@ -170,8 +214,8 @@ public class Surface <: Resource {
         return Surface(raw)
     }
 
-    /// 由 XComponent 的 surfaceId 直接建 surface（lwindow 自建窗口用：
-    /// 全程在本线程完成，不跨边界传窗口指针）。
+    /// 由 surfaceId 建 surface（跨平台：OHOS 走 XComponent 原生窗口路径，
+    /// 其他平台统一回落为离屏 surface，调用方无需分平台）。
     public static func fromSurfaceId(surfaceId: Int64): Surface {
         initialize()
         let h = unsafe { lgpu_surface_create_from_id(UInt64(surfaceId)) }
@@ -185,12 +229,8 @@ public class Surface <: Resource {
     }
 
     /// 建 device/queue 并配置 swapchain（尺寸为物理像素）。
+    /// 平台相关的缓冲几何/格式设置由 lgpu 原生层在 init 内处理。
     public func configure(width: Int64, height: Int64): Unit {
-        // 先给 native window 设缓冲几何/格式，再建 swapchain：XComponent 的 surface
-        // 在 attach 前几何量可能为 0，直接建 swapchain 会导致 present 后不可见。
-        if (surfaceId > 0) {
-            let _ = unsafe { lgpu_native_window_set_geometry(UInt64(surfaceId), UInt32(width), UInt32(height)) }
-        }
         checkRc(unsafe { lgpu_surface_init(handle, UInt32(width), UInt32(height)) }, "lgpu_surface_init")
         checkRc(unsafe { lgpu_pipeline_init(handle) }, "lgpu_pipeline_init")
     }
