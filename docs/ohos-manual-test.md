@@ -23,7 +23,9 @@ bash packages/lplatform-ohos/deps/fontkit/run-host-test.sh
 
 - [ ] **键盘**：↑/↓ 能移动焦点或滚动（截图应有变化）
 - [ ] **鼠标**：移动指针位置与内容对齐（尤其纵向；若偏移，记录 `hilog | grep LANLU-INPUT` 的 `disp=(x,y) local=(x,y)`）
-- [ ] **滚轮**：列表/阅读页可滚动
+- [ ] **滚轮**：列表/阅读页可滚动，方向与系统一致（向下滚 → 内容向下/进度前进）
+- [ ] **触摸板**：双指上下/左右滑动可滚动，松手后有 coasting 惯性（逐渐减速，不是硬停）
+- [ ] **滚轮/触摸板探针**（异常时）：启动参数加 `--ps lanlu.env.LANLU_PROBE_AXIS 1`，看应用 `files/axis_trace.txt` 的 `ch=10`（overlay 创建）、`ch=9`（事件注册）、`ch=0/1`（原生轴/惯性字段）
 - [ ] **文本输入**：点进登录框能输入中文/英文（IME 桥接）；退格、回车、左右方向键、Ctrl+C/V 生效
 - [ ] 手机形态设备：点输入框弹出软键盘
 

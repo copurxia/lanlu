@@ -6,6 +6,7 @@ package lanlu_client_next.ui
 import lwindow.*
 import lwindow
 import cui.{Key, UiEvent, MouseButton}
+import cui.input.Keyboard
 
 func uiEventName(ev: UiEvent): String {
     match (ev) {
@@ -37,6 +38,56 @@ func pointerMoveAndUpMap(): Unit {
 func axisMapsToWheel(): Unit {
     let ev = LWindowEvent(LWindowEventType.PointerAxis, 0.0f32, -3.0f32, 0)
     @Expect(uiEventName(lwpEventToUi(ev)), "wheel")
+}
+
+@Test
+func wheelCarriesLastPointerForHitTesting(): Unit {
+    // 协议 pointer_axis 只有 dx/dy；引擎命中测试必须用最后指针位置，
+    // 之前恒传 (0,0) 导致除左上角覆盖容器的所有滚动区都收不到滚轮。
+    lwpNotePointer(120.0f32, 240.0f32)
+    match (lwpEventToUi(LWindowEvent(LWindowEventType.PointerAxis, 0.0f32, -3.0f32, 0))) {
+        case UiEvent.MouseWheel(dx, dy, x, y) =>
+            @Expect(dx, 0.0f32)
+            @Expect(dy, -3.0f32)
+            @Expect(x, 120.0f32)
+            @Expect(y, 240.0f32)
+        case _ => @Fail("expected MouseWheel")
+    }
+    // 未收到过指针位置时回退 (0,0)，不传负数给命中测试。
+    lwpNotePointer(-1.0f32, -1.0f32)
+    match (lwpEventToUi(LWindowEvent(LWindowEventType.PointerAxis, 0.0f32, -1.0f32, 0))) {
+        case UiEvent.MouseWheel(_, _, x, y) =>
+            @Expect(x, 0.0f32)
+            @Expect(y, 0.0f32)
+        case _ => @Fail("expected MouseWheel")
+    }
+}
+
+@Test
+func pageKeysMapFromEvdev(): Unit {
+    match (lwpEventToUi(LWindowEvent(LWindowEventType.Key, 0.0f32, 0.0f32, 104, pressed: true))) {
+        case UiEvent.KeyDown(Key.PageUp, _) => @Expect(true)
+        case UiEvent.KeyDown(_, _) => @Fail("expected Key.PageUp")
+        case _ => @Fail("expected KeyDown")
+    }
+    match (lwpEventToUi(LWindowEvent(LWindowEventType.Key, 0.0f32, 0.0f32, 109, pressed: true))) {
+        case UiEvent.KeyDown(Key.PageDown, _) => @Expect(true)
+        case UiEvent.KeyDown(_, _) => @Fail("expected Key.PageDown")
+        case _ => @Fail("expected KeyDown")
+    }
+}
+
+@Test
+func lwpKeyModifiersFeedKeyboardModifiers(): Unit {
+    Keyboard.clearModifiersOverride()
+    try {
+        let _ = lwpEventToUi(LWindowEvent(LWindowEventType.Key, 0.0f32, 0.0f32, 15, pressed: true, modifiers: 1))
+        @Expect(Keyboard.modifiers().shift, true)
+        let _ = lwpEventToUi(LWindowEvent(LWindowEventType.Key, 0.0f32, 0.0f32, 15, pressed: true, modifiers: 0))
+        @Expect(Keyboard.modifiers().shift, false)
+    } finally {
+        Keyboard.clearPlatformModifiers()
+    }
 }
 
 @Test

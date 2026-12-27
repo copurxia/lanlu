@@ -325,7 +325,19 @@ static int keycode_from_name(const char* name) {
     if (strcmp(name, "Up") == 0) return 103;
     if (strcmp(name, "Left") == 0) return 105;
     if (strcmp(name, "Right") == 0) return 106;
+    if (strcmp(name, "PageUp") == 0) return 104;
+    if (strcmp(name, "PageDown") == 0) return 109;
+    if (strcmp(name, "Insert") == 0) return 110;
+    if (strcmp(name, "Menu") == 0) return 139;
     if (strcmp(name, "Down") == 0) return 108;
+    {
+        /* F1..F12 的 evdev 键码在 F10 后跳变（59..68, 87, 88） */
+        static const int kFKeys[12] = { 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88 };
+        if (name[0] == 'F' && name[1] != '\0') {
+            int idx = atoi(name + 1);
+            if (idx >= 1 && idx <= 12) return kFKeys[idx - 1];
+        }
+    }
     if (name[1] == '\0') {
         char c = name[0];
         /* evdev 的字母键码不是连续的：必须查表（之前 16+(c-'a') 把 W/E/R/T 发成 B/C/D/E）。 */

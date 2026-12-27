@@ -51,6 +51,11 @@ export const lwpTakeImeCursorRect: () => number[];
 export const lwpTakeFrameRequest: () => number;
 export const lwpFrameDone: (serial: number) => number;
 export const lwpSendPointerAxis: (value: number, axis: number) => number;
+export const axisProbe: (src: number, action: number, tool: number, vx: number, vy: number, step: number, pinch: number, x: number, y: number, scale: number) => void;
+export const registerAxisListener: (density: number) => number;
+// 传入 ContentSlot 使用的 NodeContent，原生侧创建透明 Stack 叠加层并注册轴事件；
+// 返回 0 表示节点已挂载（事件注册失败时 registerAxisListener 会继续重试）。
+export const createAxisOverlay: (content: NodeContent) => number;
 export const lwpTakeClipboardSet: () => string;
 export const lwpTakeClipboardGet: () => number;
 export const lwpSurfaceChanged: (w: number, h: number) => number;

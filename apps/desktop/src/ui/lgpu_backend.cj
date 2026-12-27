@@ -19,7 +19,7 @@ import cui.desktop.{renderDiagHook}
 import cui.{Canvas, Key, MouseButton, SdlWindow, UiEvent, WindowSpec}
 import cui
 import cui.{ClipboardBackend, clipboardBackend}
-import cui.input.{SystemCursor, cursorSink, cursorsEnabled}
+import cui.input.{Keyboard, SystemCursor, cursorSink, cursorsEnabled}
 import cui.dialogs.{dialogDispatcher, FileDialogOptions, FileDialogRequest, FileDialogResult, resolveDialogBySerial}
 import cui.input
 
@@ -908,6 +908,8 @@ public func keyFromCode(code: Int32): Key {
         case 57 => Key.Space
         case 102 => Key.Home
         case 107 => Key.End
+        case 104 => Key.PageUp
+        case 109 => Key.PageDown
         case 111 => Key.Delete
         case 103 => Key.Up
         case 105 => Key.Left
@@ -980,7 +982,13 @@ func lwpEventToUi(ev: lwindow.LWindowEvent): UiEvent {
         case lwindow.LWindowEventType.PointerDown => UiEvent.MouseDown(mouseButtonOf(ev.key), ev.x, ev.y)
         case lwindow.LWindowEventType.PointerMove => UiEvent.MouseMove(ev.x, ev.y)
         case lwindow.LWindowEventType.PointerUp => UiEvent.MouseUp(mouseButtonOf(ev.key), ev.x, ev.y)
-        case lwindow.LWindowEventType.PointerAxis => UiEvent.MouseWheel(ev.x, ev.y, 0.0f32, 0.0f32)
+        case lwindow.LWindowEventType.PointerAxis =>
+            // 滚轮协议只带 dx/dy，不带坐标；命中测试必须用最后指针位置。
+            // 之前恒传 (0,0)，除覆盖左上角的容器外全部滚不动（Sidebar/ReaderStage 等）。
+            let (lx, ly) = lwindow.lwpLastPointer()
+            let px: Float32 = if (lx >= 0.0) { lx } else { 0.0f32 }
+            let py: Float32 = if (ly >= 0.0) { ly } else { 0.0f32 }
+            UiEvent.MouseWheel(ev.x, ev.y, px, py)
         // commit 之后组合态结束
         case lwindow.LWindowEventType.TextInput => commitUi(ev.text)
         // 输入法组合态：只影响显示（LWindowEvent.key 里装着组合串内的光标字节偏移）
@@ -989,6 +997,9 @@ func lwpEventToUi(ev: lwindow.LWindowEvent): UiEvent {
         case lwindow.LWindowEventType.DeleteSurrounding =>
             UiEvent.DeleteSurrounding(Int64(ev.key), Int64(ev.x))
         case lwindow.LWindowEventType.Key =>
+            // LWP 壳把修饰键快照随键事件带来；Keyboard.modifiers() 之前读 SDL_GetModState，
+            // 在 LWP 路径下恒为 0，Shift+点击/Shift+Tab/Ctrl 快捷键全部失效。
+            Keyboard.setPlatformModifiers(ev.modifiers)
             if (ev.pressed) { UiEvent.KeyDown(keyFromCode(ev.key), false) } else { UiEvent.KeyUp(keyFromCode(ev.key)) }
         case _ => UiEvent.Unknown(0)
     }

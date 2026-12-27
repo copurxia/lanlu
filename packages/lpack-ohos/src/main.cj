@@ -277,6 +277,7 @@ main(args: Array<String>): Int64 {
         "entry/src/main/resources/dark/element/color.json",
         "entry/src/main/cpp/CMakeLists.txt",
         "entry/src/main/cpp/input_filter.cpp",
+        "entry/src/main/cpp/axis_events.cpp",
         "entry/src/main/cpp/shell_napi.cpp",
         "entry/src/main/cpp/lwp_client.cpp",
         "entry/src/main/cpp/lwp_window.cpp",

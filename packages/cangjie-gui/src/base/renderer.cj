@@ -707,14 +707,38 @@ public class Renderer <: Canvas {
         }
     }
 
-    /** Draws a texture with its existing mapping clipped to a rounded on-screen frame. */
+    /**
+     * Draws a texture fitted into `destination`, cropped to the rounded on-screen `frame`.
+     *
+     * The rounded SDF lives on `frame` (so Cover overflow is clipped at the card edge), but
+     * the texture must still be sampled through `destination`: previously this drew the whole
+     * texture stretched into `frame`, which both distorted aspect ratios and silently dropped
+     * zoom (hover zoom passes a larger destination around the same frame). The UV sub-rect
+     * below maps the visible part of `frame` back into the source texture so Cover and zoom
+     * keep their intended geometry.
+     */
     public func textureRoundedRect(texture: Texture, destination: Rect, frame: Rect, radius: Float32): Unit {
+        if (frame.w <= 0.0 || frame.h <= 0.0 || destination.w <= 0.0 || destination.h <= 0.0) {
+            return
+        }
         match (backend) {
             case Some(b) =>
-                // UV 按整张纹理映射（frame 是屏幕坐标，当纹理子区会算出 uv>1 → 采到透明像素）。
-                // 几何用 frame（Cover 适配的 destination 可能横向溢出 frame，SDF 圆角与
-                // 可见区域都应以 frame 为准 —— 真机曾表现为相邻封面连成一条色带）。
-                b.drawTextureRounded(texture.id, frame, Option<Rect>.None, roundedRadius(frame, radius), 1.0)
+                let coversFrame = destination.x <= frame.x + 0.001 && destination.y <= frame.y + 0.001 &&
+                    destination.right() >= frame.right() - 0.001 && destination.bottom() >= frame.bottom() - 0.001
+                if (coversFrame) {
+                    let u0 = clamp01((frame.x - destination.x) / destination.w)
+                    let v0 = clamp01((frame.y - destination.y) / destination.h)
+                    let u1 = clamp01((frame.right() - destination.x) / destination.w)
+                    let v1 = clamp01((frame.bottom() - destination.y) / destination.h)
+                    let source = Rect(u0 * texture.width, v0 * texture.height,
+                        (u1 - u0) * texture.width, (v1 - v0) * texture.height)
+                    b.drawTextureRounded(texture.id, frame, Some(source), roundedRadius(frame, radius),
+                        texture.alphaFactor())
+                } else {
+                    // Contain-style fit: the image does not cover the frame, so round its own bounds.
+                    b.drawTextureRounded(texture.id, destination, Option<Rect>.None,
+                        roundedRadius(destination, radius), texture.alphaFactor())
+                }
             case None => noBackend("textureRoundedRect()")
         }
     }

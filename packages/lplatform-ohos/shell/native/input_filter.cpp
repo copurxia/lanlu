@@ -34,7 +34,45 @@ extern "C" void lanlu_lwp_resize_end(void);
 #include <cstdarg>
 #include <cstdarg>
 #include <atomic>
+#include <cstdlib>
 #include <time.h>
+
+// Axis 诊断（LANLU_PROBE_AXIS=1）：把各通道原始值落盘，逐字段对比 QPA。
+// channel: 0=原生节点 NODE_ON_AXIS, 1=coasting, 2=窗口过滤器 AXIS, 3=ArkTS onAxisEvent,
+// 9=注册诊断, 10=原生 overlay 挂载诊断
+static std::atomic<bool> g_axis_probe_on{false};
+extern "C" __attribute__((visibility("default")))
+void lanlu_axis_probe_ex(int channel, int action, int tool, int source_type,
+    double vx, double vy, double step, double pinch,
+    double x, double y, double dx, double dy, double density) {
+    if (channel == 3) {
+        g_axis_probe_on.store(true, std::memory_order_relaxed);
+    } else {
+        const char* en = getenv("LANLU_PROBE_AXIS");
+        const bool envOn = en != nullptr && en[0] == '1';
+        if (!envOn && !g_axis_probe_on.load(std::memory_order_relaxed)) return;
+    }
+    const char* home = getenv("HOME");
+    char path[512];
+    if (home != nullptr && home[0] != '\0') {
+        snprintf(path, sizeof path, "%s/axis_trace.txt", home);
+    } else {
+        snprintf(path, sizeof path, "/data/storage/el2/base/files/axis_trace.txt");
+    }
+    FILE* f = fopen(path, "a");
+    if (f == nullptr) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    fprintf(f, "t=%lld ch=%d act=%d tool=%d src=%d vx=%.3f vy=%.3f step=%.0f pinch=%.4f x=%.1f y=%.1f dx=%.1f dy=%.1f dens=%.3f\n",
+        (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, channel, action, tool, source_type,
+        vx, vy, step, pinch, x, y, dx, dy, density);
+    fclose(f);
+}
+extern "C" __attribute__((visibility("default")))
+void lanlu_axis_probe(int source, int action, int tool, double vx, double vy,
+    double step, double pinch, double x, double y, double scale) {
+    lanlu_axis_probe_ex(source >= 0 ? 3 : 2, action, tool, 0, vx, vy, step, pinch, x, y, x, y, scale);
+}
 
 static void lanlu_log(const char* fmt, ...) {
     char b[256];
@@ -92,6 +130,24 @@ static bool component_mouse_active(void) {
     const int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     const int64_t last = g_component_mouse_ms.load(std::memory_order_relaxed);
     return last != 0 && (now - last) < 50;
+}
+
+/* 组件 onAxisEvent 最近一次的时间（ms）。ArkUI 轴事件带坐标/设备类型/scrollStep，
+ * 是主通道；窗口过滤器 AXIS 只在它没来时兜底（反过来会丢掉触摸板元数据）。 */
+static std::atomic<int64_t> g_component_axis_ms{0};
+extern "C" __attribute__((visibility("default")))
+void lanlu_set_component_axis_recent(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    g_component_axis_ms.store((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000,
+        std::memory_order_relaxed);
+}
+static bool component_axis_active(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    const int64_t last = g_component_axis_ms.load(std::memory_order_relaxed);
+    return last != 0 && (now - last) < 500;
 }
 
 extern "C" {
@@ -202,11 +258,16 @@ static bool LanluMouseFilter(Input_MouseEvent* event) {
         else if (action == MOUSE_ACTION_BUTTON_DOWN) code = 11;
         else if (action == MOUSE_ACTION_BUTTON_UP) code = 12;
         if (code != 0) {
-            // 缩放会话：移动时换算新尺寸，松手时结束（壳侧 begin_resize 开启会话）
+            // 缩放会话：移动时换算新尺寸，松手时结束（壳侧 begin_resize 开启会话）。
+            // 过滤器坐标来自屏幕坐标减原点，拖边到窗口外也需要它跟踪。
             if (code == 10) lanlu_lwp_resize_track(mx, my);
             else if (code == 12) lanlu_lwp_resize_end();
-            lanlu_push_input(code, (float)fx, (float)fy,
-                             code == 10 ? 0 : lanlu_map_button(OH_Input_GetMouseEventButton(event)));
+            // 指针主通道是 XComponent.onMouse（组件内坐标，精确）；过滤器只在
+            // 组件通道最近 50ms 没来时兜底（拖出窗口/失焦），避免同一动作收两份。
+            if (!component_mouse_active()) {
+                lanlu_push_input(code, (float)fx, (float)fy,
+                                 code == 10 ? 0 : lanlu_map_button(OH_Input_GetMouseEventButton(event)));
+            }
         }
     }
     if (event == nullptr) return false;
@@ -215,6 +276,17 @@ static bool LanluMouseFilter(Input_MouseEvent* event) {
     if (action == MOUSE_ACTION_AXIS_UPDATE) {
         const int32_t axis_type = OH_Input_GetMouseEventAxisType(event);
         const float axis_value = OH_Input_GetMouseEventAxisValue(event);
+        const double ax_disp_x = (double)OH_Input_GetMouseEventDisplayX(event);
+        const double ax_disp_y = (double)OH_Input_GetMouseEventDisplayY(event);
+        lanlu_axis_probe_ex(2, action, axis_type, 0, 0.0, (double)axis_value, 0.0, 0.0,
+            0.0, 0.0, ax_disp_x, ax_disp_y, 0.0);
+        /* ArkUI onAxisEvent 主通道活跃时不重复投递，也不让它覆盖带 toolType 的换算。 */
+        if (component_axis_active()) return false;
+        if (!component_mouse_active()) {
+            const double afx = ax_disp_x - g_origin_x.load(std::memory_order_relaxed);
+            const double afy = ax_disp_y - g_origin_y.load(std::memory_order_relaxed);
+            lanlu_push_input(10, (float)afx, (float)afy, 0);
+        }
         // P5：滚轮写 L 层事件桥（action 13；x=刻度，y=0 垂直 / 1 水平）
         // 符号与 ArkUI onAxisEvent 通道一致（horizon 实测两源同号）；之前这里取负，
         // 平板（过滤器通道）与 2in1（ArkUI 通道）滚动方向相反（评审 M3）。
@@ -282,6 +354,22 @@ static const char* lanlu_key_name(int32_t code) {
         case KEYCODE_DPAD_DOWN: return "Down";
         case KEYCODE_DPAD_LEFT: return "Left";
         case KEYCODE_DPAD_RIGHT: return "Right";
+        case KEYCODE_PAGE_UP: return "PageUp";
+        case KEYCODE_PAGE_DOWN: return "PageDown";
+        case KEYCODE_INSERT: return "Insert";
+        case KEYCODE_MENU: return "Menu";
+        case KEYCODE_F1: return "F1";
+        case KEYCODE_F2: return "F2";
+        case KEYCODE_F3: return "F3";
+        case KEYCODE_F4: return "F4";
+        case KEYCODE_F5: return "F5";
+        case KEYCODE_F6: return "F6";
+        case KEYCODE_F7: return "F7";
+        case KEYCODE_F8: return "F8";
+        case KEYCODE_F9: return "F9";
+        case KEYCODE_F10: return "F10";
+        case KEYCODE_F11: return "F11";
+        case KEYCODE_F12: return "F12";
         default: return nullptr;
     }
 }
@@ -298,8 +386,6 @@ static bool LanluKeyFilter(Input_KeyEvent* event) {
     if (g_ime_active.load(std::memory_order_relaxed) != 0) return false;
     /* 组件有焦点时键已由 onKeyEvent -> sendKeyEvent 发送（带文本），这里不再重复投递。 */
     if (g_component_focused.load(std::memory_order_relaxed) != 0) return false;
-    /* 组件鼠标事件在最近 50ms 内活跃：指针已由组件内坐标那条路发出，这里不再重复 */
-    if (component_mouse_active()) return false;
     const char* name = lanlu_key_name(keyCode);
     if (name != nullptr) {
         (void)lanlu_lwp_send_key(name, action == KEY_ACTION_DOWN ? 1 : 0);

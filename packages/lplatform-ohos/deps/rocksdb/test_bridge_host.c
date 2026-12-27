@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
     void* b = rocksdb_writebatch_create();
     rocksdb_writebatch_put_cf(b, objects, "k1", 2, "a", 1);
     rocksdb_writebatch_put_cf(b, objects, "k2", 2, "b", 1);
-    rocksdb_write(b, 0, b, 0);
+    rocksdb_write(db, 0, b, 0);
     CHECK(get_eq(db, "k1", "a", 1, objects), "batch k1");
     CHECK(get_eq(db, "k2", "b", 1, objects), "batch k2");
 
@@ -101,6 +101,34 @@ int main(int argc, char** argv) {
     CHECK(get_eq(db2, "schema", "v3", 1, h2[0]), "persist meta cf");
     CHECK(get_eq(db2, "k2", "b", 1, h2[1]), "persist objects cf");
     CHECK(get_eq(db2, "k1", 0, 1, h2[1]), "persist delete");
+
+    // 两个 DB 实例同时打开（设置库 + 离线缓存预热）：内存表与落盘必须互相隔离
+    char pathA[1024], pathB[1024];
+    snprintf(pathA, sizeof pathA, "%s/settings", dir);
+    snprintf(pathB, sizeof pathB, "%s/cache", dir);
+    const char* cfsA[2] = {"meta", "objects"};
+    void* hA[2] = {0, 0};
+    void* dbA = rocksdb_open_column_families(0, pathA, 2, (void*)cfsA, 0, hA, 0);
+    const char* cfsB[2] = {"meta", "objects"};
+    void* hB[2] = {0, 0};
+    void* dbB = rocksdb_open_column_families(0, pathB, 2, (void*)cfsB, 0, hB, 0);
+    CHECK(dbA && dbB && dbA != dbB, "two dbs open");
+    rocksdb_put(dbA, 0, "settings", 8, "A", 1, 0);
+    rocksdb_put(dbB, 0, "settings", 8, "B", 1, 0);
+    CHECK(get_eq(dbA, "settings", "A", 0, 0), "dbA isolated");
+    CHECK(get_eq(dbB, "settings", "B", 0, 0), "dbB isolated");
+    rocksdb_put_cf(dbA, 0, hA[1], "only-a", 6, "1", 1, 0);
+    CHECK(get_eq(dbB, "only-a", 0, 1, hB[1]), "dbB does not see dbA cf write");
+    rocksdb_flush(dbA, 0, 0);
+    CHECK(get_eq(dbB, "settings", "B", 0, 0), "dbB survives dbA save");
+    void* hA2[2] = {0, 0};
+    void* dbA2 = rocksdb_open_column_families(0, pathA, 2, (void*)cfsA, 0, hA2, 0);
+    void* hB2[2] = {0, 0};
+    void* dbB2 = rocksdb_open_column_families(0, pathB, 2, (void*)cfsB, 0, hB2, 0);
+    CHECK(get_eq(dbA2, "settings", "A", 0, 0), "dbA persisted");
+    CHECK(get_eq(dbA2, "only-a", "1", 1, hA2[1]), "dbA cf persisted");
+    CHECK(get_eq(dbB2, "settings", "B", 0, 0), "dbB persisted");
+    CHECK(get_eq(dbB2, "only-a", 0, 1, hB2[1]), "dbB cf not polluted");
 
     if (fails == 0) printf("ok: rocksdb bridge (all checks)\n");
     return fails ? 1 : 0;

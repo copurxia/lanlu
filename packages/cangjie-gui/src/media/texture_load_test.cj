@@ -127,6 +127,10 @@ func registeredEmbeddedBytesProduceDecodedSizeTexture(): Unit {
 private class RecordingCanvas <: Canvas {
     public var draws: Int64 = 0
     public var lastDst: Rect = Rect.zero()
+    public var roundedDraws: Int64 = 0
+    public var lastRoundedDst: Rect = Rect.zero()
+    public var lastRoundedSource: ?Rect = None
+    public var lastRoundedRadius: Float32 = 0.0
     public var uploads: Int64 = 0
     public var lastUploadW: Int32 = 0
     public var lastUploadH: Int32 = 0
@@ -142,6 +146,10 @@ private class RecordingCanvas <: Canvas {
     public func fillRectGradient(rect: Rect, from: Color, to: Color, vertical: Bool): Unit {}
     public func drawTextureRounded(id: Int64, destination: Rect, source: ?Rect, radius: Float32,
         alpha: Float32): Unit {
+        roundedDraws++
+        lastRoundedDst = destination
+        lastRoundedSource = source
+        lastRoundedRadius = radius
         drawTexture(id, destination, source, alpha)
     }
 
@@ -208,5 +216,53 @@ func brandLogoActuallyDrawsWithNonEmptyRect(): Unit {
         @Expect(canvas.lastUploadH, 3i32)
     } finally {
         invalidateImage("test:titlebar-logo")
+    }
+}
+
+// 圆角封面回归（封面卡片缩放）：
+// 历史缺陷：Renderer.textureRoundedRect 直接用 frame + 整张纹理绘制，忽略 destination。
+// 结果 (1) Cover 适配溢出部分没有按比例裁切（方形图被拉伸进 3:4 框），(2) hover 缩放
+// （destination 绕中心放大）被静默丢弃，卡片封面看起来完全不缩放。
+@Test
+func roundedCoverKeepsFrameAndHonorsZoomDestination(): Unit {
+    let renderer = Renderer.headless()
+    let canvas = RecordingCanvas()
+    renderer.useBackend(canvas)
+    let ctx = UiContext(renderer, Theme.light())
+    let key = "test:rounded-cover"
+    try {
+        registerPixelImage(renderer, key, 100, 100, Array<UInt8>(100 * 100 * 4, repeat: 200u8))
+        let frame = Rect(100.0, 200.0, 168.0, 224.0)
+
+        // zoom = 1：方形图 Cover 进 3:4 框，采样宽度应为 75（宽度裁掉两侧 12.5%），
+        // 而不是整张 100 被拉伸。
+        let base = PixelImageView(key, Length(168.0, LengthUnit.Vp), Length(224.0, LengthUnit.Vp),
+            fit: ImageFit.Cover).rounded(12.0)
+        base.layout(ctx, frame)
+        base.draw(ctx)
+        @Expect(canvas.roundedDraws, 1i64)
+        @Expect(canvas.lastRoundedDst.x == frame.x && canvas.lastRoundedDst.w == frame.w, true)
+        let baseSrcW: Float32 = match (canvas.lastRoundedSource) {
+            case Some(src) => src.w
+            case None => -1.0
+        }
+        @Expect(baseSrcW > 74.5 && baseSrcW < 75.5, true)
+
+        // zoom = 1.05：目标矩形放大后可见窗口变窄，采样宽度约 75 / 1.05 = 71.43。
+        let zoomed = PixelImageView(key, Length(168.0, LengthUnit.Vp), Length(224.0, LengthUnit.Vp),
+            fit: ImageFit.Cover).zoom(1.05).rounded(12.0)
+        zoomed.layout(ctx, frame)
+        zoomed.draw(ctx)
+        @Expect(canvas.roundedDraws, 2i64)
+        @Expect(canvas.lastRoundedDst.x == frame.x && canvas.lastRoundedDst.w == frame.w, true)
+        @Expect(canvas.lastRoundedRadius > 11.0 && canvas.lastRoundedRadius < 13.0, true)
+        let zoomSrcW: Float32 = match (canvas.lastRoundedSource) {
+            case Some(src) => src.w
+            case None => -1.0
+        }
+        @Expect(zoomSrcW < baseSrcW - 2.0, true)
+        @Expect(zoomSrcW > 70.5 && zoomSrcW < 72.5, true)
+    } finally {
+        invalidatePixelImage(key)
     }
 }

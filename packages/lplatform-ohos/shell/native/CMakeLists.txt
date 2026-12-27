@@ -8,7 +8,7 @@ project(main)
 # lwp_client.cpp 需要生成的协议头（packages/lwp/include，由 tools/lwp-gen.py 产出）
 include_directories(__LWP_INCLUDE__)
 
-add_library(main SHARED input_filter.cpp shell_napi.cpp lwp_client.cpp lwp_window.cpp text_input.cpp)
+add_library(main SHARED input_filter.cpp axis_events.cpp shell_napi.cpp lwp_client.cpp lwp_window.cpp text_input.cpp)
 
 # L 层渲染器（Rust staticlib，导出 C ABI）：lgpu 自检入口需要它。
 set(LGPU_LIB "__LGPU_LIB__")

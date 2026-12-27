@@ -29,13 +29,29 @@ public struct KeyModifiers {
 }
 
 private var modifierOverride: ?KeyModifiers = None
+// 平台事件携带的最近一次修饰键状态（LWP 键事件）；LWP 路径没有 SDL 输入状态，
+// Keyboard.modifiers() 之前读 SDL_GetModState 恒为 0，导致 Shift/Ctrl 组合键失效。
+private var platformModifiers: ?KeyModifiers = None
 
 public class Keyboard {
     public static func modifiers(): KeyModifiers {
         match (modifierOverride) {
             case Some(value) => value
-            case None => KeyModifiers(unsafe { SDL_GetModState() })
+            case None =>
+                match (platformModifiers) {
+                    case Some(value) => value
+                    case None => KeyModifiers(unsafe { SDL_GetModState() })
+                }
         }
+    }
+
+    /** Records the modifier snapshot shipped by the platform with each key event (LWP shell). */
+    public static func setPlatformModifiers(mask: UInt16): Unit {
+        platformModifiers = Some(KeyModifiers(mask))
+    }
+
+    public static func clearPlatformModifiers(): Unit {
+        platformModifiers = None
     }
 
     /**

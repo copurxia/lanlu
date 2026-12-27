@@ -183,7 +183,7 @@ extern "C" unsigned int lanlu_lwp_take_clip_get(void);
 /* 引擎要求写系统剪贴板（lw_clipboard.set） */
 /* 滚轮/触摸板：ArkUI 的 onAxisEvent -> lw_input.pointer_axis
  * （OHOS 的窗口鼠标过滤器收不到 AXIS，必须走 ArkUI 节点事件，见计划 §6.2/§M3） */
-extern "C" int lanlu_filter_axis_recent(void);
+extern "C" void lanlu_set_component_axis_recent(void);
 static napi_value LwpSendPointerAxis(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value argv[2] = {nullptr, nullptr};
@@ -193,13 +193,63 @@ static napi_value LwpSendPointerAxis(napi_env env, napi_callback_info info) {
     if (argc >= 1) napi_get_value_double(env, argv[0], &value);
     if (argc >= 2) napi_get_value_int32(env, argv[1], &axis);
     napi_value out;
-    // 过滤器 AXIS 通道 200ms 内活跃 = 同一次滚动已经投递过，这里不再重复（评审 M3）
-    if (lanlu_filter_axis_recent()) {
-        napi_create_int32(env, 0, &out);
-        return out;
-    }
+    // ArkUI onAxisEvent 是带坐标/设备类型的主通道；标记活跃，过滤器兜底通道自动让位。
+    lanlu_set_component_axis_recent();
     napi_create_int32(env, lanlu_push_input(13, (float)value, (float)axis, 0), &out);
     return out;
+}
+
+/* 原生节点轴事件通道（NODE_ON_AXIS / NODE_ON_COASTING_AXIS_EVENT，对齐 QPA）。
+ * density 用于把触摸板物理 px 增量换算成引擎逻辑坐标。 */
+extern "C" int lanlu_register_axis_listener(double density);
+static napi_value RegisterAxisListener(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    double density = 0.0;
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc >= 1) napi_get_value_double(env, argv[0], &density);
+    napi_value out;
+    napi_create_int32(env, lanlu_register_axis_listener(density), &out);
+    return out;
+}
+
+/* ArkTS ContentSlot 的 NodeContent -> 原生创建透明 Stack 叠加层并注册轴事件。
+ * ArkTS 自身创建的 XComponent 不支持 NDK 节点事件注册，必须由原生建节点。 */
+extern "C" int lanlu_set_axis_overlay_content(napi_env env, napi_value value);
+static napi_value CreateAxisOverlay(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int rc = -1;
+    if (argc >= 1) rc = lanlu_set_axis_overlay_content(env, argv[0]);
+    napi_value out;
+    napi_create_int32(env, rc, &out);
+    return out;
+}
+
+/* 轴事件诊断（LANLU_PROBE_AXIS=1）：ArkTS onAxisEvent 原始字段落盘，逐字段对比 QPA。 */
+extern "C" void lanlu_axis_probe(int source, int action, int tool, double vx, double vy,
+    double step, double pinch, double x, double y, double scale);
+static napi_value AxisProbe(napi_env env, napi_callback_info info) {
+    size_t argc = 10;
+    napi_value argv[10] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    int32_t src = 0, action = 0, tool = 0;
+    double vx = 0, vy = 0, step = 0, pinch = 0, x = 0, y = 0, scale = 0;
+    if (argc >= 3) {
+        napi_get_value_int32(env, argv[0], &src);
+        napi_get_value_int32(env, argv[1], &action);
+        napi_get_value_int32(env, argv[2], &tool);
+    }
+    if (argc >= 4) napi_get_value_double(env, argv[3], &vx);
+    if (argc >= 5) napi_get_value_double(env, argv[4], &vy);
+    if (argc >= 6) napi_get_value_double(env, argv[5], &step);
+    if (argc >= 7) napi_get_value_double(env, argv[6], &pinch);
+    if (argc >= 8) napi_get_value_double(env, argv[7], &x);
+    if (argc >= 9) napi_get_value_double(env, argv[8], &y);
+    if (argc >= 10) napi_get_value_double(env, argv[9], &scale);
+    lanlu_axis_probe(src, action, tool, vx, vy, step, pinch, x, y, scale);
+    return nullptr;
 }
 
 /* 窗口原点重新种入（ArkTS 组件屏幕坐标；窗口移动/每秒自愈都会调） */
@@ -1255,6 +1305,9 @@ static napi_value ShellInit(napi_env env, napi_value exports) {
         { "lwpTakeFrameRequest", nullptr, LwpTakeFrameRequest, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "lwpFrameDone", nullptr, LwpFrameDone, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "lwpSendPointerAxis", nullptr, LwpSendPointerAxis, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "axisProbe", nullptr, AxisProbe, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "registerAxisListener", nullptr, RegisterAxisListener, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "createAxisOverlay", nullptr, CreateAxisOverlay, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "lwpTakeClipboardSet", nullptr, LwpTakeClipboardSet, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "lwpTakeClipboardGet", nullptr, LwpTakeClipboardGet, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "lwpWindowPump", nullptr, LwpWindowPump, nullptr, nullptr, nullptr, napi_default, nullptr },

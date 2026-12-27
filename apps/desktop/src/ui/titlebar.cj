@@ -112,8 +112,10 @@ private let SEARCH_ICON_INSET: Float32 = 26.0 // TextField 左内缩
 private let SEARCH_KBD_INSET: Float32 = 30.0 // TextField 右内缩
 // 搜索框控件 id（TextField key 即焦点 id；Enter 提交、「/」聚焦、Esc 失焦都按它判定）。
 private let SEARCH_FIELD_ID = "titlebar-search"
-// SDL_SCANCODE_SLASH（keyFromScancode 未映射的符号键以 RawScancode 透传）。
+// SDL_SCANCODE_SLASH（keyFromScancode 未映射的符号键以 RawScancode 透传）；
+// LWP 路径透传的是 Linux evdev 键码（slash = 53），两种都要识别。
 private let SCANCODE_SLASH: Int32 = 56
+private let EVDEV_SLASH: Int32 = 53
 // 头像底色（原型 .avatar 渐变 #4a6fa5→#2b3a55，取起色实色近似；renderer 无渐变填充）。
 private let AVATAR_BLUE = Color.rgb(0x4A, 0x6F, 0xA5)
 private let USER_MENU_OWNER = "titlebar:user-menu"
@@ -486,7 +488,7 @@ private class SearchKeys <: Widget {
                 }
             case UiEvent.KeyDown(Key.RawScancode(code), _) =>
                 // 任意输入控件聚焦时让路（不打断登录框等正常输入）。
-                if (code == SCANCODE_SLASH && ctx.focusId == "") {
+                if ((code == SCANCODE_SLASH || code == EVDEV_SLASH) && ctx.focusId == "") {
                     ctx.focus(SEARCH_FIELD_ID, viaKeyboard: true)
                     slashPending.value = true
                     return true

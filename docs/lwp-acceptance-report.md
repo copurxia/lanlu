@@ -57,7 +57,7 @@ CI 侧另有 `tools/smoke-weston.sh`（真实合成器冒烟，本机缺 weston 
 | 缺口 | 性质 | 说明 |
 |---|---|---|
 | ~~无边框窗口没有 resize 边缘~~ | **已澄清：不是缺口** | 第 101 轮我判断"拖边不能缩放"是**测错了**（拖动起点落在窗口外）。第 102 轮用窗口内坐标复验：系统原生支持无边框窗口拖边缩放，`surface.changed` 记录了尺寸变化。自绘热区的代码已撤掉，避免与系统重复处理 |
-| 滚轮 | 待人工验证 | 已接线（ArkUI `onAxisEvent` → `pointer_axis`），`uitest` 无法注入滚轮 |
+| 滚轮/触摸板/coasting | 待人工验证 | 已改为原生 overlay 节点通道（`ContentSlot` 透明 Stack 上的 `NODE_ON_AXIS` / `NODE_ON_COASTING_AXIS_EVENT` → `pointer_axis`，对齐 QPA），ArkTS `onAxisEvent` 与窗口过滤器 AXIS 保留兜底；`uitest` 无法注入滚轮，需真机触摸板/滚轮人工确认 |
 | 拖放的业务语义 | 待决策 | 壳与引擎侧都已接通并打点；"拖到书库=导入？"属产品决策 |
 | xdg-desktop-portal | 需环境 | 文件对话框/Settings 需要 D-Bus 会话 |
 | 真实合成器目视验证 | 需环境 | 本机无 weston/sway；CI 冒烟只验证握手 |

@@ -94,6 +94,8 @@ export default class EntryAbility extends UIAbility {
       // 用于自动验证 close_request -> 引擎退出（docs/lwindow-title-buttons-plan.md）。
       const vC = p2['lanlu.env.LANLU_PROBE_CLOSE'];
       AppStorage.setOrCreate<boolean>('lanluProbeClose', vC !== undefined && vC.toString() === '1');
+      const vA = p2['lanlu.env.LANLU_PROBE_AXIS'];
+      AppStorage.setOrCreate<boolean>('lanluProbeAxis', vA !== undefined && vA.toString() === '1');
     } catch (eP) {}
     // P5：不再把 ArkTS 对象交给 SDL（引擎由 shell.startEngine() 启动，窗口/输入走 L 层）
   }

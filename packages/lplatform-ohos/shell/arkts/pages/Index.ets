@@ -1,4 +1,4 @@
-import { window } from '@kit.ArkUI';
+import { window, NodeContent } from '@kit.ArkUI';
 import { inputMethod } from '@kit.IMEKit';
 import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
 import { picker } from '@kit.CoreFileKit';
@@ -474,6 +474,20 @@ struct Index {
 
   private lastDensity: number = 0;
   private originTick: number = 0;
+  // 原生节点轴事件通道（NODE_ON_AXIS + coasting，对齐 QPA）注册成功后，ArkTS onAxisEvent 让位，避免双发。
+  private axisNative: boolean = false;
+  // ContentSlot 挂载点：原生侧会往里挂一个全尺寸透明 Stack 节点并注册轴/惯性事件
+  // （ArkTS 创建的 XComponent 本身不支持 NDK 节点事件注册，见 axis_events.cpp）。
+  private axisContent: NodeContent = new NodeContent();
+  private axisOverlayBound: boolean = false;
+
+  /** 鼠标滚轮刻度换算（对齐 QPA：angle = clamp(value * -10, ±120)，120 = 1 刻度）。 */
+  private mouseWheelTicks(v: number): number {
+    let a: number = -v * 10.0;
+    if (a > 120.0) { a = 120.0; }
+    if (a < -120.0) { a = -120.0; }
+    return a / 120.0;
+  }
 
   /** 用 XComponent 自己的屏幕坐标做"内容区原点"。
    *  为什么不用 windowRect：它是启动时的快照，窗口被拖动/改尺寸后会过期，
@@ -482,8 +496,17 @@ struct Index {
   private refreshSurfaceOrigin(): void {
     let d: number = this.lastDensity;
     if (!(d > 0)) {
-      d = 1.0;
+      d = this.windowDensity();
     }
+    // 原生叠加层 + 节点轴事件通道（鼠标滚轮/触摸板/coasting）；节点可能尚未挂载，失败时下次刷新重试。
+    if (!this.axisOverlayBound) {
+      try {
+        this.axisOverlayBound = (shell.createAxisOverlay(this.axisContent) === 0);
+      } catch (eAxO) {}
+    }
+    try {
+      this.axisNative = (shell.registerAxisListener(d) === 0);
+    } catch (eAxR) {}
     try {
       const info = this.getUIContext().getComponentUtils().getRectangleById('LGPU_Main');
       if (info !== undefined && info.screenOffset !== undefined) {
@@ -1303,11 +1326,52 @@ struct Index {
           // 滚轮/触摸板 -> lw_input.pointer_axis（窗口鼠标过滤器收不到 AXIS，只能走 ArkUI 事件）
           .onAxisEvent((event: AxisEvent) => {
             try {
+              // 原生节点通道已接管（含 coasting 惯性），ArkTS 通道仅作失败兜底。
+              if (this.axisNative) { return; }
+              const dens: number = this.lastDensity > 0 ? this.lastDensity : 1.0;
               const vy: number = event.getVerticalAxisValue();
               const vx: number = event.getHorizontalAxisValue();
-              // ÷45：ArkUI 给的是像素量，协议用「逻辑刻度」（与文件桥时期同一换算）
-              if (Math.abs(vy) > 0) { shell.lwpSendPointerAxis(vy / 45.0, 0); }
-              if (Math.abs(vx) > 0) { shell.lwpSendPointerAxis(vx / 45.0, 1); }
+              let pinch: number = 0;
+              try {
+                if (event.getPinchAxisScaleValue !== undefined) {
+                  pinch = event.getPinchAxisScaleValue();
+                }
+              } catch (eP) {}
+              let touchpad: boolean = false;
+              try { touchpad = event.sourceTool === SourceTool.TOUCHPAD; } catch (eT) {}
+              if (AppStorage.get<boolean>('lanluProbeAxis') === true) {
+                try {
+                  console.info('[LANLU-AXIS] tool=' + event.sourceTool + ' act=' + event.action +
+                    ' vx=' + vx + ' vy=' + vy + ' step=' + event.scrollStep + ' pinch=' + pinch +
+                    ' x=' + event.x + ' y=' + event.y + ' dx=' + event.displayX + ' dy=' + event.displayY +
+                    ' dens=' + dens);
+                  shell.axisProbe(0, event.action, event.sourceTool, vx, vy,
+                    event.scrollStep === undefined ? 0 : event.scrollStep, pinch, event.x, event.y, dens);
+                } catch (ePr) { console.info('[LANLU-AXIS] probe err=' + ePr); }
+              }
+              // 双指捏合事件没有滚动分量：与 QPA 一致，不在滚动链路里当 0 轴下发。
+              if (Math.abs(vx) < 1e-6 && Math.abs(vy) < 1e-6) { return; }
+              // 轴事件自带光标位置（组件内 vp）：先同步指针并校准原点，引擎命中测试
+              // 才会用真实光标而不是上一次 motion（触摸板双指滑动时鼠标不动）。
+              try {
+                const ox: number = (event.displayX - event.x) * dens;
+                const oy: number = (event.displayY - event.y) * dens;
+                if (ox > 0 || oy > 0) { shell.calibrateOriginFromEvent(ox, oy); }
+              } catch (eC) {}
+              shell.sendPointerLocal(10, event.x * dens, event.y * dens, 0);
+              if (touchpad) {
+                // 触摸板：ArkTS AxisEvent 的 vx/vy 单位是 vp（不是物理 px），
+                // 按逻辑像素 1:1 映射到引擎滚动（引擎 1 刻度 = 72 逻辑 px），
+                // 方向对齐 QPA（取反）。与原生通道 -(px / density) / 72 等价。
+                const dy: number = -vy / 72.0;
+                const dx: number = -vx / 72.0;
+                if (Math.abs(dy) > 0) { shell.lwpSendPointerAxis(dy, 0); }
+                if (Math.abs(dx) > 0) { shell.lwpSendPointerAxis(dx, 1); }
+              } else {
+                // 鼠标滚轮：与 QPA/原生通道同一换算（角度增量 clamp ±120，120 = 1 刻度）
+                if (Math.abs(vy) > 0) { shell.lwpSendPointerAxis(this.mouseWheelTicks(vy), 0); }
+                if (Math.abs(vx) > 0) { shell.lwpSendPointerAxis(this.mouseWheelTicks(vx), 1); }
+              }
             } catch (eAx) {}
           })
           // 输入法不消费的可打印键（数字、部分符号）兜底：OHOS 的键先给输入法，输入法没吃的
@@ -1390,6 +1454,17 @@ struct Index {
               }).catch((eP: Error) => {});
             } catch (eM) {}
           })
+        // 透明原生叠加层：承载 NODE_ON_AXIS / NODE_ON_COASTING_AXIS_EVENT 节点。
+        // ContentSlot 无公共属性，包一层全尺寸 Stack；Transparent 不挡底层 XComponent
+        // 的鼠标/键盘/焦点，原生节点自身也设了 HIT_TEST_MODE_TRANSPARENT。
+        Stack() {
+          ContentSlot(this.axisContent)
+        }
+        .width('100%')
+        .height('100%')
+        .position({ x: 0, y: 0 })
+        .zIndex(10)
+        .hitTestBehavior(HitTestMode.Transparent)
       }
       if (this.lgpuTest) {
         XComponent({ id: 'LGPU_Test', type: XComponentType.SURFACE, controller: this.lgpuCtl })

@@ -16,7 +16,7 @@
 | OHOS 无 dmabuf 路径 | — | 无法零拷贝共享 GPU 缓冲 | 直渲染方案不需要；Wayland 侧走 wl_shm |
 | Wayland 壳未实现的能力位不置位 | `lplatform-wayland/src/shell.rs:26` | 引擎据此走降级路径（设计如此） | 约定见计划 §5.3 |
 | 拖放只传 uri 列表，未传 mime/动作 | `lw_window.drag_*` | 无法区分"复制/移动"意图 | 需要产品语义后才能定协议字段 |
-| 滚轮单位是"逻辑刻度"（÷45） | ArkTS `onAxisEvent` | 与系统设置的回滚速度可能不完全一致 | 沿用了文件桥时期的换算 |
+| 滚轮/触摸板/惯性滚动换算 | `lplatform-ohos/shell/native/axis_events.cpp` + ArkTS `onAxisEvent` 兜底 | 异常或系统改滚轮步长时，单次增量仍按 QPA 的 ±120 clamp | 原生 overlay 节点（`ContentSlot` 透明 Stack）接收 `NODE_ON_AXIS` / `NODE_ON_COASTING_AXIS_EVENT`，换算对齐 QPA：触摸板按 vp 1:1（÷72），鼠标按 `clamp(value * -10, ±120) / 120`；ArkTS 兜底同式（触摸板 vp 不再除以 density）；窗口过滤器 AXIS 保留为手机等设备兜底 |
 | 三键位置只能在上右角区域内微调 | `lw_window.set_title_buttons` + ArkTS `setDecorButtonStyle` | 不能把三键挪到左上/左下等任意位置 | OHOS `DecorButtonStyle` 只支持 margin 6–22vp / spacing 8–24vp / size 20–40vp，无自由坐标 API；任意摆放需要壳自绘 overlay（计划 §2.2 分支 B，未做） |
 | Wayland 无平台三键（引擎自绘回退） | `lplatform-wayland` 不置 `title_buttons` 能力位 | Wayland 下三键仍由引擎绘制 | 合成器侧装饰由 xdg-decoration 决定；引擎按能力位自动回退（`platformTitleButtonsWidth()==0`） |
 | 引擎只在有绘制需求时提交帧 | `lwpFrameTick` | 静止时 `frames` 计数不增长（这是正常的按需渲染，不是丢帧） | vsync 每帧仍回 `frame.done` |
