@@ -18,45 +18,123 @@ const DOMAIN = 0x0000;
 // can read (same arrangement as horizon-ohos' shell).
 // 键修饰键位掩码（与 LWP_KEY_MODIFIERS_*/SDL_KMOD_* 同值，引擎直接复用）。
 class LanluKeyMods {
-  static mask(event: KeyEvent): number {
-    let m: number = 0;
+  private static modPressed(event: KeyEvent, name: string): boolean {
     try {
-      const g = event.getModifierKeyState;
-      if (g !== undefined) {
-        // ArkTS 禁止 Function.call/apply：可选方法直接调用（逐个查，命中即置位）
-        if (g(['Shift'])) { m = m | 1; }
-        if (g(['Ctrl'])) { m = m | 64; }
-        if (g(['Alt'])) { m = m | 256; }
-        if (g(['Meta'])) { m = m | 1024; }
+      if (event.getModifierKeyState !== undefined) {
+        return event.getModifierKeyState([name]);
       }
     } catch (eM) {}
+    return false;
+  }
+
+  static mask(event: KeyEvent): number {
+    let m: number = 0;
+    if (LanluKeyMods.modPressed(event, 'Shift')) { m = m | 1; }
+    if (LanluKeyMods.modPressed(event, 'Ctrl')) { m = m | 64; }
+    if (LanluKeyMods.modPressed(event, 'Alt')) { m = m | 256; }
+    try {
+      if (event.metaKey === 1) { m = m | 1024; }
+    } catch (eMeta) {}
     return m;
   }
 
-  // 该键产生的文本（输入法没消费的键才会到这里）：优先 unicode，其次按 keyCode 查表。
-  // OHOS 的 KeyEvent.unicode 常常是 0（只有部分场景填充），所以必须自带 US 布局表兜底，
-  // 否则字母会"有键无字"（真机实测：数字进得去、字母进不去）。
+  // 符号键的基准字符（US 布局；对齐 ngram QPA 的 ohosXComponentQtKeyMap/Shift 映射表）。
+  private static symbolBase(k: number): string {
+    switch (k) {
+      case 2043: return ",";
+      case 2044: return ".";
+      case 2056: return "`";
+      case 2057: return "-";
+      case 2058: return "=";
+      case 2059: return "[";
+      case 2060: return "]";
+      case 2061: return "\\";
+      case 2062: return ";";
+      case 2063: return "'";
+      case 2064: return "/";
+      case 2065: return "@";
+      case 2066: return "+";
+      case 2010: return "*";
+      case 2011: return "#";
+      default: return "";
+    }
+  }
+
+  // Shift 后的符号字符（与基准键一一对应）。
+  private static symbolShifted(k: number): string {
+    switch (k) {
+      case 2043: return "<";
+      case 2044: return ">";
+      case 2056: return "~";
+      case 2057: return "_";
+      case 2058: return "+";
+      case 2059: return "{";
+      case 2060: return "}";
+      case 2061: return "|";
+      case 2062: return ":";
+      case 2063: return String.fromCharCode(34);
+      case 2064: return "?";
+      default: return "";
+    }
+  }
+
+  // 该键产生的文本（输入法没消费的键才会到这里）：按 keyCode + 修饰键算 US 布局字符。
+  // 对齐 ngram QPA：OHOS 的 KeyEvent.unicode 常常是 0（只有部分场景填充），不能只依赖它；
+  // 之前缺符号表且数字表错位一位（0 打成 1），导致很多符号/数字无法正确输入。
   static text(event: KeyEvent, mods: number): string {
-    const u: number = event.unicode ?? 0;
-    if (u >= 0x20 && u !== 0x7f) {
-      return String.fromCharCode(u);
+    // Ctrl/Alt/Meta 组合留给快捷键，不产生文本。
+    if ((mods & (64 | 256 | 1024)) !== 0) {
+      return '';
     }
     const k: number = event.keyCode;
     const shift: boolean = (mods & 1) !== 0;
-    if (k >= 2000 && k <= 2009) {                       // 主键盘 1..0
-      const digits: string = "1234567890";
-      const shifted: string = "!@#$%^&*()";
+    if (k >= 2000 && k <= 2009) {                       // 主键盘 0..9（KEY_0 = 2000）
+      const digits: string = "0123456789";
+      const shifted: string = ")!@#$%^&*(";
       return shift ? shifted.charAt(k - 2000) : digits.charAt(k - 2000);
     }
     if (k >= 2103 && k <= 2112) {                       // 小键盘 0..9
-      return String.fromCharCode(48 + ((k - 2103 + 9) % 10));
+      const numLock: boolean = event.isNumLockOn !== false;
+      if (!numLock || shift) {
+        return '';
+      }
+      return String.fromCharCode(48 + (k - 2103));
     }
     if (k >= 2017 && k <= 2042) {                       // A..Z
       const lower: string = "abcdefghijklmnopqrstuvwxyz";
       const c: string = lower.charAt(k - 2017);
-      return shift ? c.toUpperCase() : c;
+      const capsLock: boolean = event.isCapsLockOn === true;
+      return (shift !== capsLock) ? c.toUpperCase() : c;
     }
     if (k === 2050) { return " "; }                     // SPACE
+    const base: string = LanluKeyMods.symbolBase(k);
+    if (base !== '') {
+      if (shift) {
+        const shifted: string = LanluKeyMods.symbolShifted(k);
+        if (shifted !== '') { return shifted; }
+      }
+      return base;
+    }
+    // 小键盘运算符。
+    if (k === 2113) { return "/"; }
+    if (k === 2114) { return "*"; }
+    if (k === 2115) { return "-"; }
+    if (k === 2116) { return "+"; }
+    if (k === 2117) {
+      return (event.isNumLockOn !== false && !shift) ? "." : '';
+    }
+    if (k === 2118) {
+      return (event.isNumLockOn !== false && !shift) ? "," : '';
+    }
+    if (k === 2120) { return "="; }                     // NUMPAD_EQUALS
+    if (k === 2121) { return "("; }                     // NUMPAD_LEFT_PAREN
+    if (k === 2122) { return ")"; }                     // NUMPAD_RIGHT_PAREN
+    if (k === 2834) { return "?"; }                     // QUESTION
+    // 兜底：其他键若平台填了可打印 unicode，仍按它输入。
+    const u: number = event.unicode ?? 0;
+    if (u >= 0x20 && u < 0x10000 && u !== 0x7f) {
+      return String.fromCharCode(u);
+    }
     return '';
   }
 }

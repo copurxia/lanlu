@@ -287,6 +287,41 @@ static int ohos_keycode_to_evdev(int32_t code) {
         };
         return kLetterEvdev[code - 2017];
     }
+    /* 符号键与导航键（对照 ngram QPA：完整映射，否则标点被静默丢弃） */
+    switch (code) {
+        case 2043: return 51;   /* COMMA */
+        case 2044: return 52;   /* PERIOD */
+        case 2056: return 41;   /* GRAVE */
+        case 2057: return 12;   /* MINUS */
+        case 2058: return 13;   /* EQUALS */
+        case 2059: return 26;   /* LEFT_BRACKET */
+        case 2060: return 27;   /* RIGHT_BRACKET */
+        case 2061: return 43;   /* BACKSLASH */
+        case 2062: return 39;   /* SEMICOLON */
+        case 2063: return 40;   /* APOSTROPHE */
+        case 2064: return 53;   /* SLASH */
+        case 2065: return 3;    /* AT（Shift+2） */
+        case 2066: return 13;   /* PLUS（Shift+=） */
+        case 2010: return 9;    /* STAR（Shift+8） */
+        case 2011: return 4;    /* POUND（Shift+3） */
+        case 2067: return 139;  /* MENU */
+        case 2068: return 104;  /* PAGE_UP */
+        case 2069: return 109;  /* PAGE_DOWN */
+        case 2083: return 110;  /* INSERT */
+        case 2113: return 98;   /* NUMPAD_DIVIDE */
+        case 2114: return 55;   /* NUMPAD_MULTIPLY */
+        case 2115: return 74;   /* NUMPAD_SUBTRACT */
+        case 2116: return 78;   /* NUMPAD_ADD */
+        case 2117: return 83;   /* NUMPAD_DOT */
+        case 2118: return 121;  /* NUMPAD_COMMA */
+        case 2119: return 28;   /* NUMPAD_ENTER（与主 Enter 同码，引擎识别） */
+        case 2120: return 13;   /* NUMPAD_EQUALS（与主 = 同码） */
+        case 2121: return 179;  /* NUMPAD_LEFT_PAREN */
+        case 2122: return 180;  /* NUMPAD_RIGHT_PAREN */
+        case 2611: return 118;  /* NUMPAD_PLUSMINUS */
+        case 2834: return 214;  /* QUESTION */
+        default: break;
+    }
     return -1;
 }
 
@@ -329,14 +364,18 @@ static napi_value SendKeyEvent(napi_env env, napi_callback_info info) {
         napi_get_value_double(env, argv[3], &m);
         if (m > 0) mods = (uint16_t)m;
     }
-    const int evdev = ohos_keycode_to_evdev(code);
-    if (evdev < 0) {
-        napi_value out;
-        napi_create_int32(env, 0, &out);   /* 不认识的键：静默丢弃，不算错误 */
-        return out;
-    }
+    int evdev = ohos_keycode_to_evdev(code);
     /* 只有按下事件带文本：释放事件带文本会让输入框插两次。 */
     const char* utf8 = (down && text[0] != '\0') ? text : nullptr;
+    /* 不认识的键：无文本时静默丢弃；有文本时仍把文本送给引擎（键码用 0 占位）。 */
+    if (evdev < 0) {
+        if (utf8 == nullptr) {
+            napi_value out;
+            napi_create_int32(env, 0, &out);
+            return out;
+        }
+        evdev = 0;
+    }
     lanlu_lwp_send_key_text((uint32_t)evdev, down ? 1 : 0, utf8, mods);
     napi_value out;
     napi_create_int32(env, 1, &out);
