@@ -75,6 +75,14 @@ private class UiFake {
     var cronRunning: Bool = true
     // missing_task | conflict
     var uploadInitMode: String = "missing_task"
+    // /api/info 返回 500（测试连接失败路径）
+    var infoFail: Bool = false
+    // PUT metadata 返回 500（元数据保存失败路径）
+    var metadataPutFail: Bool = false
+    // 插件列表中 hdoujin 是否已启用（元数据插件选择/切换路径）
+    var hdoujinEnabled: Bool = false
+    // ARC_R1 收藏态（阅读器收藏切换后回填）
+    var r1Favorite: Bool = false
     private let lock = Mutex()
     private let log = ArrayList<RecordedRequest>()
     private var favoriteCallsValue: Int64 = 0
@@ -279,6 +287,9 @@ private class UiFake {
         let path = req.path
         let method = req.method
         if (path == "/api/info") {
+            if (infoFail) {
+                return FakeResponse(500, body: "{\"code\":500,\"message\":\"info failure\"}")
+            }
             return FakeResponse(200,
                 body: "{\"name\":\"Fake Server\",\"version\":\"2.0.0\",\"version_name\":\"Test\"," +
                     "\"versionName\":\"Test\",\"motd\":\"fake motd\",\"total_archives\":321," +
@@ -497,12 +508,17 @@ private class UiFake {
         }
         // ---- 插件管理 ----
         if (method == "GET" && path == "/api/admin/plugins") {
+            let hdoujin = if (hdoujinEnabled) {
+                "true"
+            } else {
+                "false"
+            }
             return FakeResponse(200,
                 body: "{\"code\":0,\"message\":\"\",\"data\":[{" +
                     "\"name\":\"EhMeta\",\"namespace\":\"ehmeta\",\"version\":\"1.4.2\",\"plugin_type\":\"metadata\"," +
                     "\"author\":\"lanlup\",\"description\":\"E站元数据\",\"enabled\":true,\"installed\":true,\"has_schema\":true}," +
                     "{\"name\":\"Hdoujin\",\"namespace\":\"hdoujin\",\"version\":\"0.9.0\",\"plugin_type\":\"metadata\"," +
-                    "\"author\":\"community\",\"description\":\"Hdoujin 元数据下载\",\"enabled\":false,\"installed\":true,\"has_schema\":false}," +
+                    "\"author\":\"community\",\"description\":\"Hdoujin 元数据下载\",\"enabled\":${hdoujin},\"installed\":true,\"has_schema\":false}," +
                     "{\"name\":\"Downloader\",\"namespace\":\"dl\",\"version\":\"1.0\",\"plugin_type\":\"download\"," +
                     "\"author\":\"x\",\"description\":\"下载器\",\"enabled\":false,\"installed\":true,\"has_schema\":false}]}")
         }
@@ -630,6 +646,9 @@ private class UiFake {
                     "\"isnew\":${isNewText}}")
         }
         if (method == "PUT" && path.startsWith("/api/archives/ARC_D1/metadata")) {
+            if (metadataPutFail) {
+                return FakeResponse(500, body: "{\"code\":500,\"message\":\"metadata failure\"}")
+            }
             return okBody()
         }
         if ((method == "PUT" || method == "DELETE") && path == "/api/archives/ARC_D1/isnew") {
@@ -666,6 +685,9 @@ private class UiFake {
         if (method == "PUT" && path.startsWith("/api/tankoubons?name=")) {
             return FakeResponse(200, body: "{\"success\":true,\"tankoubon_id\":\"TANK_NEW\"}")
         }
+        if (method == "PUT" && path.startsWith("/api/tankoubons/TANK_1/metadata") && metadataPutFail) {
+            return FakeResponse(500, body: "{\"code\":500,\"message\":\"metadata failure\"}")
+        }
         if (method == "PUT" && path.startsWith("/api/tankoubons/TANK_1/favorite")) {
             return FakeResponse(200, body: "{\"success\":true}")
         }
@@ -683,10 +705,38 @@ private class UiFake {
                 body: "{\"filtered\":1,\"result\":[{\"tankoubon_id\":\"TANK_1\",\"title\":\"测试合集\"," +
                     "\"children\":[\"ARC_D1\"],\"archive_count\":1,\"pagecount\":24,\"progress\":0}],\"total\":1}")
         }
-        if (path == "/api/archives/ARC_D1/favorite" && (method == "PUT" || method == "DELETE")) {
+        if (method == "GET" && path.startsWith("/api/archives/ARC_R1/metadata")) {
+            let fav = if (synchronized(lock) {
+                r1Favorite
+            }) {
+                "true"
+            } else {
+                "false"
+            }
+            return FakeResponse(200,
+                body: "{\"arcid\":\"ARC_R1\",\"title\":\"reader\",\"pagecount\":25,\"isfavorite\":${fav}," +
+                    "\"isnew\":false}")
+        }
+        if (method == "GET" && path.startsWith("/api/archives/ARC_M0/metadata")) {
+            return FakeResponse(200,
+                body: "{\"arcid\":\"ARC_M0\",\"title\":\"第1话 相遇\",\"pagecount\":24,\"isfavorite\":false," +
+                    "\"isnew\":false,\"description\":\"成员简介\",\"tags\":[\"tag:member\"]}")
+        }
+        if (method == "GET" && path.startsWith("/api/archives/ARC_M0/files")) {
+            return FakeResponse(200,
+                body: "{\"pages\":[{\"id\":\"page_001.avif\",\"type\":\"image\",\"title\":\"第1页\"," +
+                    "\"metadata\":{\"title\":\"成员页1\",\"description\":\"页面简介\",\"order_index\":1}}]}")
+        }
+        if (method == "PUT" && path.startsWith("/api/archives/ARC_M0/metadata")) {
+            return okBody()
+        }
+        if ((method == "PUT" || method == "DELETE") && path.startsWith("/api/archives/") && path.endsWith("/favorite")) {
             synchronized(lock) {
                 favoriteCallsValue += 1
                 favoriteMethodValue = method
+                if (path.contains("/ARC_R1/")) {
+                    r1Favorite = (method == "PUT")
+                }
             }
             return okBody()
         }
@@ -825,6 +875,10 @@ func libraryCardClickOpensDetail(): Unit {
         app.harness.getByTestId("library.card.ARC402").click()
         app.settle()
         @Expect(pageEquals(app.model.page.value, Page.Detail("ARC402")), true)
+        // 页面交叉淡化在本帧提交后应退出过渡态，不再持续请求帧。
+        @Expect(app.model.pageTransitionPending, false)
+        let idle = app.step()
+        @Expect(idle.continuousRequested, false)
     } finally {
         app.close()
     }
@@ -961,9 +1015,20 @@ func settingsThemeSegmentSwitch(): Unit {
         let seg = app.harness.getByTestId("settings.theme")
         let b = seg.bounds
         app.harness.clickAt(b.x + b.w * 0.75, b.y + b.h / 2.0)
+        app.step()
+        // 设置页分段切换没有指针来源，涟漪待处理期间主题尚未提交且原点回落到窗口中心。
+        @Expect(app.model.themeRipplePending, true)
+        @Expect(app.model.themeRippleTarget, "light")
+        @Expect(app.model.settings.theme, "dark")
+        @Expect(app.model.themeRippleX < 0.0, true)
+        @Expect(app.model.themeRippleY < 0.0, true)
         app.settle()
         @Expect(app.model.settings.theme, "light")
+        @Expect(app.model.themeRipplePending, false)
+        @Expect(app.model.themeRippleTarget.isEmpty(), true)
         @Expect(app.harness.getByTestId("settings.theme").value, "亮色")
+        let idle = app.step()
+        @Expect(idle.continuousRequested, false)
     } finally {
         app.close()
     }
@@ -982,6 +1047,11 @@ func settingsCacheClearShowsToast(): Unit {
         let ok = app.pumpUntil({=> app.model.toaster.count() > 0})
         @Expect(ok, true)
         @Expect(app.model.toaster.count() > 0, true)
+        // 动画时钟推进超过存活时间后 Toast 自动移除，并停止持续请求帧。
+        app.harness.advance(5000)
+        @Expect(app.model.toaster.count(), 0)
+        let idle = app.step()
+        @Expect(idle.continuousRequested, false)
     } finally {
         app.close()
     }
@@ -2449,6 +2519,11 @@ func themeRippleDefersApplyAndRejectsOverlappingSwitch(): Unit {
         @Expect(app.model.themeRipplePending, true)
         @Expect(app.model.themeRippleTarget, "light")
         @Expect(app.model.settings.theme, "dark")
+        // 涟漪圆心取实际点击点，图标形变中心取按钮中心（供 GPU 快照动画阶段使用）。
+        @Expect(app.model.themeRippleX >= b.x && app.model.themeRippleX <= b.x + b.w, true)
+        @Expect(app.model.themeRippleY >= b.y && app.model.themeRippleY <= b.y + b.h, true)
+        @Expect(app.model.themeToggleX >= b.x && app.model.themeToggleX <= b.x + b.w, true)
+        @Expect(app.model.themeToggleY >= b.y && app.model.themeToggleY <= b.y + b.h, true)
         // 涟漪待处理期间再次请求另一目标应被忽略。
         app.model.setTheme("dark")
         @Expect(app.model.themeRippleTarget, "light")
@@ -2464,6 +2539,11 @@ func themeRippleDefersApplyAndRejectsOverlappingSwitch(): Unit {
         app.step()
         @Expect(app.model.settings.theme, "dark")
         @Expect(app.model.themeRipplePending, false)
+        @Expect(app.model.themeRippleTarget.isEmpty(), true)
+        @Expect(app.model.themeRippleX < 0.0, true)
+        app.settle()
+        let idle = app.step()
+        @Expect(idle.continuousRequested, false)
     } finally {
         app.close()
     }
@@ -4716,6 +4796,1155 @@ func readerAutoPlayIntervalTapTurnAndWebtoonScroll(): Unit {
         app.harness.scrollBy(0.0, -8.0, x: 720.0, y: 450.0)
         let scrolled = stepUntil(app, {=> app.model.reader.displayPage > startPage}, maxSteps: 120)
         @Expect(scrolled, true)
+    } finally {
+        app.close()
+    }
+}
+
+// ---- 补齐：卡片浮层/批量选择/空态、书架切换、详情与合集主操作/错误重试/右键菜单 ----
+
+@Test
+func libraryCardHoverActionsSelectionBatchAndEmptyReload(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1")
+    try {
+        app.settle()
+        let card = app.harness.getByTestId("library.card.ARC402")
+        let b = card.bounds
+        app.harness.hoverAt(b.x + b.w / 2.0, b.y + b.h / 2.0)
+        stepN(app, 3)
+        app.settle()
+        let details = app.harness.getByTestId("card.hover.details:arc:ARC402")
+        let favorite = app.harness.getByTestId("card.hover.favorite:arc:ARC402")
+        let select = app.harness.getByTestId("card.hover.select:arc:ARC402")
+        @Expect(details.label, app.model.t("reader.viewDetails"))
+        @Expect(favorite.label, app.model.t("detail.favorite"))
+        @Expect(select.label, app.model.t("common.select"))
+        favorite.click()
+        let favDone = app.pumpUntil({=> fake.requestCount("PUT", "/api/archives/ARC402/favorite") >= 1})
+        @Expect(favDone, true)
+        expireToasts(app)
+        app.harness.getByTestId("library.card.ARC402").hover()
+        stepN(app, 3)
+        app.settle()
+        @Expect(app.harness.getByTestId("card.hover.favorite:arc:ARC402").label,
+            app.model.t("detail.unfavorite"))
+        // 多选入口进入选择模式并选中本卡；选择模式下点卡片切换选中。
+        app.harness.getByTestId("card.hover.select:arc:ARC402").click()
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, true)
+        @Expect(app.model.isSelected("ARC402"), true)
+        @Expect(app.harness.queryByLabel("已选 1 项").isSome(), true)
+        app.harness.getByTestId("library.card.ARC403").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedCount(), 2)
+        app.harness.getByTestId("library.card.ARC403").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedCount(), 1)
+        @Expect(app.model.isSelected("ARC403"), false)
+        // 加入合集打开对话框，取消后保留选择态。
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "加入合集").click()
+        let dialogOpened = app.pumpUntil({
+            => app.harness.queryByRole(SemanticsRole.Dialog).isSome() &&
+                app.harness.queryByLabel(app.model.t("dialog.addToCollection")).isSome()
+        })
+        @Expect(dialogOpened, true)
+        @Expect(clickModalButton(app, app.model.t("common.cancel")), true)
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isNone()}), true)
+        @Expect(app.model.selectionMode.value, true)
+        // 点「退出」清除选择。
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "退出").click()
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, false)
+        @Expect(app.model.selectedCount(), 0)
+        // 再从另一张卡的多选入口进入选择态，做批量收藏/取消收藏/删除。
+        let card4 = app.harness.getByTestId("library.card.ARC405")
+        let b4 = card4.bounds
+        app.harness.hoverAt(b4.x + b4.w / 2.0, b4.y + b4.h / 2.0)
+        stepN(app, 3)
+        app.settle()
+        app.harness.getByTestId("card.hover.select:arc:ARC405").click()
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, true)
+        @Expect(app.model.isSelected("ARC405"), true)
+        // 批量取消收藏/收藏（完成后刷新书库但保留选择栏）。
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "取消收藏").click()
+        let unfavDone = app.pumpUntil({
+            => fake.requestCount("DELETE", "/api/archives/ARC405/favorite") >= 1 && app.model.toaster.count() > 0
+        })
+        @Expect(unfavDone, true)
+        expireToasts(app)
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "收藏").click()
+        let favBatchDone = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/archives/ARC405/favorite") >= 1 && app.model.toaster.count() > 0
+        })
+        @Expect(favBatchDone, true)
+        expireToasts(app)
+        // 批量删除走二次确认并退出选择。
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, "删除").click()
+        @Expect(clickConfirmModal(app, app.model.t("library.delete")), true)
+        let delDone = app.pumpUntil({
+            => hasRequestPath(fake, "DELETE", ["/api/archives/ARC405"]) && !app.model.selectionMode.value &&
+                app.model.toaster.count() > 0
+        })
+        @Expect(delDone, true)
+        expireToasts(app)
+        // 空搜索态点“重新加载”重新请求。
+        app.model.query.filter = "zzz"
+        app.model.searchText.value = "zzz"
+        app.model.items.value = SearchItemView.empty(queryKey: "empty", language: "")
+        app.model.recordsTotal.value = 0
+        app.model.loading.value = false
+        app.settle()
+        @Expect(app.harness.queryByTestId("library.empty.reload").isSome(), true)
+        @Expect(app.harness.getByTestId("library.empty.reload").isEnabled, true)
+        let beforeReload = fake.requestCount("GET", "/api/search")
+        app.harness.getByTestId("library.empty.reload").click()
+        let reloaded = app.pumpUntil({
+            => fake.requestCount("GET", "/api/search") > beforeReload && !app.model.loading.value
+        })
+        @Expect(reloaded, true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func shelfToolbarTabsNewOnlyAndHistoryCardNavigation(): Unit {
+    let app = AppHarness.offline(fixture: "shelf")
+    try {
+        app.settle()
+        clickSegment(app, "shelf.tabs", 1, 2)
+        @Expect(app.model.shelfTab.value, 1)
+        @Expect(app.harness.queryByTestId("library.card.ARC800").isSome(), true)
+        clickSegment(app, "shelf.tabs", 0, 2)
+        @Expect(app.model.shelfTab.value, 0)
+        // 快捷筛选「新入库」。
+        app.harness.getByTestId("shelf.nav.newOnly").click()
+        app.settle()
+        @Expect(app.model.shelfFilter.value, 3)
+        @Expect(app.harness.queryByTestId("library.card.ARC701").isSome(), true)
+        @Expect(app.harness.queryByTestId("library.card.ARC700").isNone(), true)
+        // 叠加搜索词制造无匹配空态。
+        enterText(app, "library.search", "zzz")
+        app.settle()
+        @Expect(app.harness.queryByLabel(app.model.t("shelf.noMatch")).isSome(), true)
+        @Expect(app.harness.queryByLabel(app.model.t("shelf.adjustFilter")).isSome(), true)
+        // 清空筛选与搜索，切历史并改排序。
+        app.harness.getByTestId("shelf.nav.newOnly").click()
+        app.harness.getByTestId("library.search").click()
+        app.harness.run()
+        app.harness.pressKey(Key.Letter(65), ctrl: true)
+        app.harness.run()
+        app.harness.pressKey(Key.Backspace)
+        app.harness.run()
+        app.settle()
+        @Expect(app.model.shelfSearchText.value, "")
+        app.harness.getByTestId("shelf.nav.history").click()
+        app.settle()
+        @Expect(app.model.shelfTab.value, 1)
+        app.harness.getByTestId("shelf.sort").click()
+        let expanded = app.pumpUntil({
+            => match (app.harness.queryByTestId("shelf.sort")) {
+                case Some(s) => s.isExpanded
+                case None => false
+            }
+        })
+        @Expect(expanded, true)
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, app.model.t("library.sort.title")).click()
+        app.settle()
+        @Expect(app.model.shelfHistorySortIndex.value, 1)
+        // 点击历史卡片标题区进入详情（封面区可能被失败重试层覆盖）。
+        let histCard = app.harness.getByTestId("library.card.ARC800")
+        let hb = histCard.bounds
+        app.harness.clickAt(hb.x + hb.w / 2.0, hb.y + hb.h - 12.0)
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC800")), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func detailPrimaryPreviewModesAndLoadRetry(): Unit {
+    let app = AppHarness.offline(fixture: "detail")
+    try {
+        app.settle()
+        // 页面预览：切到列表态并点页进入阅读器。
+        app.harness.getByTestId("pv-seg:1").click()
+        app.settle()
+        @Expect(app.model.pageViewIndex.value, 1)
+        @Expect(app.harness.queryByTestId("page.row.1").isSome(), true)
+        app.harness.getByTestId("page.row.5").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Reader("ARC_D1", 5)), true)
+        // 重新种入详情页数据后再测树态。
+        seedArchiveDetail(app.model)
+        app.settle()
+        app.harness.getByTestId("pv-seg:2").click()
+        app.settle()
+        @Expect(app.model.pageViewIndex.value, 2)
+        app.harness.getByTestId("page.row.1").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Reader("ARC_D1", 1)), true)
+        // 重新种入详情后点 hero 主按钮开始/继续阅读。
+        seedArchiveDetail(app.model)
+        app.settle()
+        let primary = app.harness.getByTestId("detail.primary")
+        @Expect(primary.label, app.model.t("detail.continueReading").replace("{page}", "15"))
+        primary.click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Reader("ARC_D1", 15)), true)
+    } finally {
+        app.close()
+    }
+    // 元数据加载失败面板的“重试”重新拉取并恢复。
+    let fake = UiFake()
+    let retryApp = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1")
+    try {
+        retryApp.settle()
+        retryApp.model.meta.value = None
+        retryApp.model.detailLoadState.value = "error"
+        retryApp.model.detailLoadError.value = "boom"
+        retryApp.settle()
+        @Expect(retryApp.harness.queryByLabel("boom").isSome(), true)
+        retryApp.harness.getByTestId("detail.load.retry").click()
+        let recovered = retryApp.pumpUntil({
+            => retryApp.model.detailLoadState.value == "ready" && retryApp.model.meta.value.isSome()
+        })
+        @Expect(recovered, true)
+        @Expect(retryApp.harness.queryByTestId("detail.primary").isSome(), true)
+    } finally {
+        retryApp.close()
+    }
+}
+
+@Test
+func tankPrimaryEmptyRetryMembersAndContextMenus(): Unit {
+    let app = AppHarness.offline(fixture: "tank")
+    try {
+        app.settle()
+        // 合集 hero 主按钮打开“添加档案”对话框。
+        let primary = app.harness.getByTestId("detail.primary")
+        @Expect(primary.label, "添加档案")
+        primary.click()
+        let opened = app.pumpUntil({
+            => app.harness.queryByRole(SemanticsRole.Dialog).isSome() &&
+                app.harness.queryByLabel(app.model.t("dialog.addArchives")).isSome()
+        })
+        @Expect(opened, true)
+        @Expect(clickModalButton(app, app.model.t("common.cancel")), true)
+        @Expect(app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isNone()}), true)
+        // 网格态多选入口进入选择模式并点选/取消成员。
+        let member = app.harness.getByTestId("library.card.ARC_M0")
+        let mb = member.bounds
+        app.harness.hoverAt(mb.x + mb.w / 2.0, mb.y + mb.h / 2.0)
+        stepN(app, 3)
+        app.settle()
+        @Expect(app.harness.getByTestId("card.hover.select:arc:ARC_M0").label, app.model.t("common.select"))
+        app.harness.getByTestId("card.hover.select:arc:ARC_M0").click()
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, true)
+        @Expect(app.model.isSelected("ARC_M0"), true)
+        @Expect(app.harness.queryByTestId("member.select.ARC_M1").isSome(), true)
+        app.harness.getByTestId("member.select.ARC_M1").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedCount(), 2)
+        app.harness.getByTestId("member.select.ARC_M1").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedCount(), 1)
+        scrollTestIdIntoView(app, "tank.batch.favorite")
+        app.harness.getByRoleAndLabel(SemanticsRole.Button, app.model.t("detail.exit")).click()
+        stepN(app, 2)
+        @Expect(app.model.selectionMode.value, false)
+        // 切到列表态，行卡片点击打开详情。
+        scrollRowIntoViewTop(app, "mb-seg:1")
+        app.harness.getByTestId("mb-seg:1").click()
+        app.settle()
+        @Expect(app.model.tankMemberViewIndex.value, 1)
+        scrollRowIntoViewTop(app, "member.row.ARC_M0")
+        @Expect(app.harness.queryByTestId("member.row.ARC_M0").isSome(), true)
+        app.harness.getByTestId("member.row.ARC_M0").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC_M0")), true)
+        // 返回合集，右键成员卡片打开上下文菜单并选“打开详情”。
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        app.model.page.value = Page.Tank("TANK_1")
+        app.model.meta.value = None
+        app.model.detailLoadState.value = "idle"
+        app.model.tankMembersState.value = "ready"
+        seedTankDetail(app.model)
+        app.settle()
+        scrollRowIntoViewTop(app, "member.row.ARC_M0")
+        let row = app.harness.getByTestId("member.row.ARC_M0")
+        let rb = row.bounds
+        app.harness.rightClickAt(rb.x + rb.w / 2.0, rb.y + rb.h / 2.0)
+        app.settle()
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.MenuItem, "标为已读").isSome(), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.MenuItem, "从合集移除").isSome(), true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.MenuItem).isNone(), true)
+        app.harness.rightClickAt(rb.x + rb.w / 2.0, rb.y + rb.h / 2.0)
+        app.settle()
+        app.harness.getByRoleAndLabel(SemanticsRole.MenuItem, "打开详情").click()
+        app.settle()
+        @Expect(pageEquals(app.model.page.value, Page.Detail("ARC_M0")), true)
+    } finally {
+        app.close()
+    }
+    // 合集/成员加载失败重试与空成员“添加档案”。
+    let fake = UiFake()
+    let retryApp = AppHarness.withServer({req => fake.handle(req)}, fixture: "tank", token: "tok-1")
+    try {
+        retryApp.settle()
+        retryApp.model.tank.value = None
+        retryApp.model.tankLoadState.value = "error"
+        retryApp.model.tankLoadError.value = "tank boom"
+        retryApp.settle()
+        @Expect(retryApp.harness.queryByLabel("tank boom").isSome(), true)
+        retryApp.harness.getByTestId("detail.load.retry").click()
+        let tankOk = retryApp.pumpUntil({
+            => retryApp.model.tankLoadState.value == "ready" && retryApp.model.tank.value.isSome()
+        })
+        @Expect(tankOk, true)
+        // 成员加载失败重试。
+        retryApp.model.tankMembersState.value = "error"
+        retryApp.model.tankMembersError.value = "members boom"
+        retryApp.settle()
+        @Expect(retryApp.harness.queryByTestId("tank.members.retry").isSome(), true)
+        retryApp.harness.getByTestId("tank.members.retry").click()
+        let membersOk = retryApp.pumpUntil({
+            => retryApp.model.tankMembersState.value == "ready" && retryApp.model.tankMembers.value.size > 0
+        })
+        @Expect(membersOk, true)
+        // 空成员引导与“添加档案”按钮。
+        retryApp.model.tankMembers.value = SearchItemView.empty(queryKey: "empty-members", language: "en")
+        retryApp.model.tankMembersState.value = "ready"
+        retryApp.settle()
+        @Expect(retryApp.harness.queryByTestId("tank.empty.add").isSome(), true)
+        retryApp.harness.getByTestId("tank.empty.add").click()
+        let addOpen = retryApp.pumpUntil({
+            => retryApp.harness.queryByRole(SemanticsRole.Dialog).isSome() &&
+                retryApp.harness.queryByLabel(retryApp.model.t("dialog.addArchives")).isSome()
+        })
+        @Expect(addOpen, true)
+    } finally {
+        retryApp.close()
+    }
+}
+
+// ---- 交互补齐：登录/标题栏/设置/元数据 ----
+
+@Test
+func loginPasswordRevealConnectionFailuresAndServerSwitch(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "login", serverUsername: "alice")
+    try {
+        app.settle()
+        let url = match (app.server) {
+            case Some(s) => s.url("")
+            case None => ""
+        }
+        let firstId = app.model.selectedServerId.value
+        @Expect(firstId.size > 0, true)
+        let second = app.model.settings.upsertServer("", "Second Server", url)
+        second.username = "bob"
+        app.model.serversVersion.value = app.model.serversVersion.value + 1
+        app.settle()
+        // 密码明文/掩码切换（trailing 眼睛热区，不进焦不改值）。
+        enterText(app, "login.username", "alice")
+        enterText(app, "login.password", "secret")
+        @Expect(app.harness.getByTestId("login.password").value, "••••")
+        let pb = app.harness.getByTestId("login.password").bounds
+        app.harness.clickAt(pb.x + pb.w - 12.0, pb.y + pb.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.harness.getByTestId("login.password").value, "secret")
+        let pb2 = app.harness.getByTestId("login.password").bounds
+        app.harness.clickAt(pb2.x + pb2.w - 12.0, pb2.y + pb2.h / 2.0)
+        stepN(app, 2)
+        @Expect(app.harness.getByTestId("login.password").value, "••••")
+        // 添加服务器弹窗：空地址校验 + /api/info 失败时的连接测试失败反馈。
+        fake.infoFail = true
+        app.harness.getByTestId("login.addServer").click()
+        stepN(app, 2)
+        @Expect(app.model.serverModalOpen.value, true)
+        app.harness.getByTestId("server.test").click()
+        stepN(app, 2)
+        @Expect(app.model.testConnResult.value, "请输入服务器地址")
+        @Expect(app.harness.queryByLabel("请输入服务器地址").isSome(), true)
+        enterText(app, "server.name", "Third Server")
+        enterText(app, "server.url", url)
+        app.harness.getByTestId("server.test").click()
+        stepN(app, 2)
+        @Expect(app.model.testConnResult.value, "testing")
+        let testFailed = app.pumpUntil({
+            => app.model.testConnResult.value.size > 0 && app.model.testConnResult.value != "testing" &&
+                app.model.testConnResult.value != "ok"
+        })
+        @Expect(testFailed, true)
+        @Expect(app.harness.queryByLabel(app.model.testConnResult.value).isSome(), true)
+        app.harness.getByTestId("server.cancel").click()
+        let modalClosed = app.pumpUntil(
+            {=> app.model.serverModalOpen.value == false && app.harness.queryByRole(SemanticsRole.Dialog).isNone()})
+        @Expect(modalClosed, true)
+        // 登录在 info 探测失败时保持登录页并展示内联错误条。
+        app.harness.getByTestId("login.submit").click()
+        let loginFailed = app.pumpUntil({=> !app.model.loading.value && app.model.loginError.value.size > 0})
+        @Expect(loginFailed, true)
+        @Expect(pageEquals(app.model.page.value, Page.Login), true)
+        @Expect(app.model.api.isNone(), true)
+        @Expect(app.harness.queryByLabel(app.model.loginError.value).isSome(), true)
+        // 服务器卡片切换：账号表单按服务器档案初始化（切服重建，不串用未提交输入）。
+        app.harness.getByTestId("login.server.${second.id}").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedServerId.value, second.id)
+        @Expect(app.harness.getByTestId("login.username").value, "bob")
+        @Expect(app.harness.getByTestId("login.password").value, "")
+        app.harness.getByTestId("login.server.${firstId}").click()
+        stepN(app, 2)
+        @Expect(app.model.selectedServerId.value, firstId)
+        @Expect(app.harness.getByTestId("login.username").value, "alice")
+        // 服务恢复后重试登录成功进入书库。
+        fake.infoFail = false
+        app.harness.getByTestId("login.submit").click()
+        let ok = app.pumpUntil({=> pageEquals(app.model.page.value, Page.Library)})
+        @Expect(ok, true)
+        @Expect(selectedToken(app.model), "tok-1")
+        @Expect(app.model.settings.activeServerId, firstId)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func titlebarSearchKeysAndUserMenuKeyboardServerSwitch(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "library", token: "tok-1",
+        serverUsername: "alice")
+    try {
+        app.model.settings.username = "alice"
+        let url = match (app.server) {
+            case Some(s) => s.url("")
+            case None => ""
+        }
+        let firstId = app.model.settings.servers.at(0).id
+        let second = app.model.settings.upsertServer("", "Second Server", url)
+        second.username = "alice"
+        second.token = "tok-2"
+        app.model.serversVersion.value = app.model.serversVersion.value + 1
+        app.settle()
+        // 「/」快捷键聚焦顶栏搜索框且不把斜杠写进内容。
+        let focusIdle = app.harness.uiSession().focusId
+        @Expect(focusIdle, "")
+        app.harness.pressKey(Key.RawScancode(56))
+        app.harness.typeText("/")
+        app.harness.run()
+        let focusSlash = app.harness.uiSession().focusId
+        @Expect(focusSlash, "titlebar-search")
+        @Expect(app.model.searchText.value, "")
+        @Expect(app.harness.getByTestId("library.search").isFocused, true)
+        // Enter 提交搜索条件。
+        app.harness.typeText("abc")
+        app.harness.run()
+        @Expect(app.model.searchText.value, "abc")
+        app.harness.pressKey(Key.Enter)
+        app.harness.run()
+        @Expect(app.model.query.filter, "abc")
+        // Esc 失焦；再次聚焦后斜杠作为普通字符输入。
+        app.harness.pressKey(Key.Escape)
+        app.harness.run()
+        let focusAfterEsc = app.harness.uiSession().focusId
+        @Expect(focusAfterEsc, "")
+        app.harness.getByTestId("library.search").click()
+        app.harness.run()
+        let focusClick = app.harness.uiSession().focusId
+        @Expect(focusClick, "titlebar-search")
+        app.harness.pressKey(Key.RawScancode(56))
+        app.harness.typeText("/")
+        app.harness.run()
+        @Expect(app.model.searchText.value, "abc/")
+        // 自动补全浮层存在时首次 Esc 先关闭建议，再按一次才让搜索框失焦。
+        app.harness.pressKey(Key.Escape)
+        app.harness.run()
+        app.harness.pressKey(Key.Escape)
+        app.harness.run()
+        let focusAfterSecondEsc = app.harness.uiSession().focusId
+        @Expect(focusAfterSecondEsc, "")
+        // 用户菜单键盘：Down×3 到「切换服务器」，Right 展开子菜单并跳过当前服务器。
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.harness.run()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.upload").isSome(), true)
+        app.harness.pressKey(Key.Down)
+        app.harness.run()
+        app.harness.pressKey(Key.Down)
+        app.harness.run()
+        app.harness.pressKey(Key.Down)
+        app.harness.run()
+        app.harness.pressKey(Key.Right)
+        app.harness.run()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.server.${second.id}").isSome(), true)
+        @Expect(app.harness.getByTestId("titlebar.userMenu.server.${second.id}").isSelected, false)
+        @Expect(app.harness.getByTestId("titlebar.userMenu.server.${firstId}").isSelected, true)
+        app.harness.pressKey(Key.Down)
+        app.harness.run()
+        app.harness.pressKey(Key.Up)
+        app.harness.run()
+        app.harness.pressKey(Key.Left)
+        app.harness.run()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.server.${second.id}").isNone(), true)
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.upload").isSome(), true)
+        // 重新展开并用 Enter 切换到第二台服务器（带已存会话，静默恢复进书库）。
+        app.harness.pressKey(Key.Right)
+        app.harness.run()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.server.${second.id}").isSome(), true)
+        app.harness.pressKey(Key.Enter)
+        let switched = app.pumpUntil({
+            => app.model.settings.activeServerId == second.id && pageEquals(app.model.page.value, Page.Library)
+        })
+        @Expect(switched, true)
+        @Expect(app.model.selectedServerId.value, second.id)
+        @Expect(hasRequestPath(fake, "GET", ["/api/auth/me"]), true)
+        // 鼠标路径：用户菜单 → 切换服务器 → 第一台服务器切回。
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.settle()
+        app.harness.getByTestId("titlebar.userMenu.switchServer").click()
+        app.settle()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.server.${firstId}").isSome(), true)
+        app.harness.getByTestId("titlebar.userMenu.server.${firstId}").click()
+        let back = app.pumpUntil({
+            => app.model.settings.activeServerId == firstId && pageEquals(app.model.page.value, Page.Library)
+        })
+        @Expect(back, true)
+        @Expect(app.model.selectedServerId.value, firstId)
+        // Esc 关闭用户菜单；点击外部关闭。
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.settle()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.upload").isSome(), true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.upload").isNone(), true)
+        app.harness.getByTestId("titlebar.userMenu").click()
+        app.settle()
+        app.harness.clickAt(700.0, 500.0)
+        app.settle()
+        @Expect(app.harness.queryByTestId("titlebar.userMenu.upload").isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func settingsRemainingCancelValidationAndPlaceholders(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "settings", token: "tok-1")
+    try {
+        app.settle()
+        let _ = app.pumpUntil({=> false}, timeoutMs: 60)
+        // 「关于」三处占位交互：各弹一次 toast，不发请求。
+        app.harness.getByTestId("settings.nav.about").click()
+        app.settle()
+        for (id in ["settings.about.project", "settings.about.licenses", "settings.about.checkUpdates"]) {
+            scrollTestIdIntoView(app, id)
+            let before = fake.pathUris().size
+            app.harness.getByTestId(id).click()
+            let toasted = app.pumpUntil({=> app.model.toaster.count() > 0})
+            @Expect(toasted, true)
+            @Expect(fake.pathUris().size, before)
+            expireToasts(app)
+        }
+        // 账户安全：空凭据/短密码守卫，TOTP 关闭与撤销其他设备确认取消。
+        app.harness.getByTestId("settings.nav.security").click()
+        let loaded = app.pumpUntil({
+            => app.model.sessions.value.size == 2 && app.model.apiTokens.value.size == 1 &&
+                app.model.passkeys.value.size == 1 && app.model.sessions.value[0].id == 11 && totpEnabledFlag(app)
+        })
+        @Expect(loaded, true)
+        let pwPosts = fake.requestCount("POST", "/api/auth/password")
+        let namePosts = fake.requestCount("POST", "/api/auth/username")
+        typeIntoLabel(app, "用户名", "", replace: true)
+        @Expect(app.harness.getByRoleAndLabel(SemanticsRole.TextField, "用户名").value, "")
+        app.harness.getByTestId("settings.auth.saveCred").click()
+        stepN(app, 4)
+        @Expect(fake.requestCount("POST", "/api/auth/password"), pwPosts)
+        @Expect(fake.requestCount("POST", "/api/auth/username"), namePosts)
+        typeIntoLabel(app, "新密码", "123")
+        app.harness.getByTestId("settings.auth.saveCred").click()
+        stepN(app, 4)
+        @Expect(fake.requestCount("POST", "/api/auth/password"), pwPosts)
+        @Expect(fake.requestCount("POST", "/api/auth/username"), namePosts)
+        @Expect(app.harness.getByRoleAndLabel(SemanticsRole.TextField, "新密码").value, "••••")
+        scrollTestIdIntoView(app, "settings.auth.totp.disable")
+        app.harness.getByTestId("settings.auth.totp.disable").click()
+        @Expect(clickConfirmModal(app, "取消"), true)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(totpEnabledFlag(app), true)
+        @Expect(fake.requestCount("DELETE", "/api/auth/totp") == 0, true)
+        scrollTestIdIntoView(app, "settings.auth.sessions.revokeOthers")
+        app.harness.getByTestId("settings.auth.sessions.revokeOthers").click()
+        stepN(app, 6)
+        @Expect(clickModalButton(app, "取消"), true)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(fake.requestCount("POST", "/api/auth/sessions/revoke-others") == 0, true)
+        scrollTestIdIntoView(app, "settings.auth.token.name")
+        app.harness.getByTestId("settings.auth.token.create").click()
+        stepN(app, 4)
+        @Expect(fake.requestCount("POST", "/api/auth/tokens") == 0, true)
+        // 用户管理：自身行操作禁用；空用户名不创建；重置密码取消/短密码不提交；删除确认取消。
+        app.model.settings.username = "alice"
+        app.settle()
+        app.harness.getByTestId("settings.nav.users").click()
+        stepN(app, 4)
+        let usersLoaded = app.pumpUntil({
+            => app.model.adminUsers.value.size == 2 && app.model.adminUsers.value[0].username == "alice"
+        })
+        @Expect(usersLoaded, true)
+        app.settle()
+        @Expect(app.harness.getByTestId("settings.users.reset.1").isEnabled, false)
+        @Expect(app.harness.getByTestId("settings.users.role.1").isEnabled, false)
+        @Expect(app.harness.getByTestId("settings.users.delete.1").isEnabled, false)
+        let userPosts = fake.requestCount("POST", "/api/auth/admin/users")
+        app.harness.getByTestId("settings.users.create").click()
+        stepN(app, 4)
+        @Expect(fake.requestCount("POST", "/api/auth/admin/users"), userPosts)
+        scrollTestIdIntoView(app, "settings.users.reset.2")
+        let resetPosts = fake.requestCount("POST", "/api/auth/admin/users/2/reset-password")
+        app.harness.getByTestId("settings.users.reset.2").click()
+        let resetOpen = app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isSome()})
+        @Expect(resetOpen, true)
+        @Expect(clickModalButton(app, "取消"), true)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        app.harness.getByTestId("settings.users.reset.2").click()
+        let resetOpen2 = app.pumpUntil({=> app.harness.queryByRole(SemanticsRole.Dialog).isSome()})
+        @Expect(resetOpen2, true)
+        typeIntoLabel(app, "新密码", "123")
+        app.harness.getByTestId("settings.users.resetConfirm").click()
+        stepN(app, 4)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        @Expect(fake.requestCount("POST", "/api/auth/admin/users/2/reset-password"), resetPosts)
+        @Expect(clickModalButton(app, "取消"), true)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        scrollTestIdIntoView(app, "settings.users.delete.2")
+        let deletes = fake.requestCount("DELETE", "/api/auth/admin/users/2")
+        app.harness.getByTestId("settings.users.delete.2").click()
+        stepN(app, 6)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isSome(), true)
+        @Expect(clickModalButton(app, "取消"), true)
+        app.settle()
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        @Expect(fake.requestCount("DELETE", "/api/auth/admin/users/2"), deletes)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func metadataAssetsHoverPlaceholdersCloseAndBreadcrumbBack(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "detail", token: "tok-1", width: 1600)
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        app.harness.getByTestId("detail.edit").click()
+        let opened = app.pumpUntil({
+            => app.model.metadataEditorOpen.value && app.model.plugins.value.size == 3
+        })
+        @Expect(opened, true)
+        // 资产热区常驻语义；悬停前不发布操作钮，悬停后按槽位发布并支持占位点击。
+        @Expect(app.harness.getByTestId("metadata.assetSlot.0").label, "横幅背景")
+        @Expect(app.harness.getByTestId("metadata.assetSlot.1").label, "封面")
+        @Expect(app.harness.getByTestId("metadata.assetSlot.2").label, "标志")
+        @Expect(app.harness.queryByTestId("metadata.asset.0.0").isNone(), true)
+        app.harness.getByTestId("metadata.assetSlot.0").hover()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("metadata.asset.0.0").label, "上传资产")
+        @Expect(app.harness.getByTestId("metadata.asset.0.1").label, "从页面选择横幅")
+        @Expect(app.harness.getByTestId("metadata.asset.0.2").label, "清除资产")
+        app.harness.getByTestId("metadata.asset.0.1").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(fake.requestCount("PUT", "/api/archives") == 0, true)
+        expireToasts(app)
+        app.harness.getByTestId("metadata.assetSlot.1").hover()
+        stepN(app, 3)
+        @Expect(app.harness.queryByTestId("metadata.asset.0.0").isNone(), true)
+        @Expect(app.harness.getByTestId("metadata.asset.1.0").label, "上传资产")
+        @Expect(app.harness.getByTestId("metadata.asset.1.1").label, "清除资产")
+        app.harness.getByTestId("metadata.asset.1.1").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > 0, true)
+        expireToasts(app)
+        app.harness.hoverAt(800.0, 420.0)
+        stepN(app, 3)
+        @Expect(app.harness.queryByTestId("metadata.asset.1.0").isNone(), true)
+        // 侧栏「+」占位（批量页编辑）。
+        app.harness.getByTestId("metadata.side.add").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(fake.requestCount("POST", "/api/metadata_plugin") == 0, true)
+        expireToasts(app)
+        // 进入页级编辑：缩略图/附件占位，不触发保存或插件请求。
+        app.harness.getByTestId("metadata.page.0").click()
+        stepN(app, 2)
+        @Expect(app.model.metadataEditorLevel.value, 2)
+        let crumb0Label = app.harness.getByTestId("metadata-crumbs:crumb:0").label
+        @Expect(crumb0Label.contains("档案 ·"), true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, crumb0Label).isSome(), true)
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:1").label, "P.1")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:1").isSelected, true)
+        app.harness.getByTestId("metadata.thumb.replace").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > 0, true)
+        expireToasts(app)
+        scrollMetadataFieldIntoView(app, "metadata.attachments.add")
+        app.harness.getByTestId("metadata.attachments.add").click()
+        stepN(app, 2)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(fake.requestCount("PUT", "/api/archives") == 0, true)
+        expireToasts(app)
+        // 修改标题后点面包屑返回档案级：草稿重置且脏标记清除。
+        scrollMetadataFieldIntoView(app, "metadata.title")
+        typeIntoTestId(app, "metadata.title", "临时页标题", replace: true)
+        @Expect(app.model.metadataEditorDirty.value, true)
+        app.harness.getByTestId("metadata-crumbs:crumb:0").click()
+        stepN(app, 2)
+        @Expect(app.model.metadataEditorLevel.value, 1)
+        @Expect(app.model.metadataEditorDirty.value, false)
+        @Expect(app.model.metadataTitle.value.contains("とても長い"), true)
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:0").isSelected, true)
+        @Expect(app.harness.queryByTestId("metadata-crumbs:crumb:1").isNone(), true)
+        // 关闭按钮与 Esc 关闭均可退出编辑器。
+        app.harness.getByTestId("metadata.close").click()
+        let closed = app.pumpUntil({=> !app.model.metadataEditorOpen.value})
+        @Expect(closed, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+        app.harness.getByTestId("detail.edit").click()
+        let reopened = app.pumpUntil({=> app.model.metadataEditorOpen.value})
+        @Expect(reopened, true)
+        app.harness.pressKey(Key.Escape)
+        let dismissed = app.pumpUntil({=> !app.model.metadataEditorOpen.value})
+        @Expect(dismissed, true)
+        @Expect(app.harness.queryByRole(SemanticsRole.Dialog).isNone(), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func metadataPluginSelectSecondTankSideDrillAndSaveFailure(): Unit {
+    let fake = UiFake()
+    fake.hdoujinEnabled = true
+    fake.metadataPutFail = true
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "tank", token: "tok-1")
+    try {
+        app.model.isAdmin.value = true
+        app.settle()
+        app.harness.getByTestId("tank.edit").click()
+        let opened = app.pumpUntil({
+            => app.model.metadataEditorOpen.value && app.model.metadataEditorLevel.value == 0 &&
+                app.model.plugins.value.size == 3
+        })
+        @Expect(opened, true)
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:0").label, "合集 · 某个合集")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:0").isSelected, true)
+        @Expect(app.harness.queryByRoleAndLabel(SemanticsRole.Button, "合集 · 某个合集").isNone(), true)
+        // 插件下拉：选择第二个元数据插件并运行任务，请求体带目标与参数。
+        scrollMetadataFieldIntoView(app, "metadata.plugin")
+        app.settle()
+        app.harness.getByTestId("metadata.plugin").click()
+        let popup = app.pumpUntil({=> app.harness.queryByTestId("metadata.plugin.item.1").isSome()})
+        @Expect(popup, true)
+        @Expect(app.harness.getByTestId("metadata.plugin.item.0").label, "EhMeta")
+        @Expect(app.harness.getByTestId("metadata.plugin.item.0").isSelected, true)
+        @Expect(app.harness.getByTestId("metadata.plugin.item.1").label, "Hdoujin")
+        app.harness.getByTestId("metadata.plugin.item.1").click()
+        let closed = app.pumpUntil({=> app.harness.queryByTestId("metadata.plugin.item.0").isNone()})
+        @Expect(closed, true)
+        @Expect(app.harness.getByTestId("metadata.plugin").value, "Hdoujin")
+        scrollMetadataFieldIntoView(app, "metadata.plugin.run")
+        app.settle()
+        typeIntoTestId(app, "metadata.plugin.param", "tank-42")
+        app.harness.getByTestId("metadata.plugin.run").click()
+        let ran = app.pumpUntil({
+            => fake.requestCount("POST", "/api/metadata_plugin") >= 1 && app.model.metadataPluginPreview.value &&
+                !app.model.metadataPluginRunning.value
+        })
+        @Expect(ran, true)
+        let body = fake.lastBody("POST", "/api/metadata_plugin")
+        @Expect(body.contains("tankoubon"), true)
+        @Expect(body.contains("TANK_1"), true)
+        @Expect(body.contains("hdoujin"), true)
+        @Expect(body.contains("tank-42"), true)
+        @Expect(body.contains("write_back"), true)
+        @Expect(app.model.toaster.count() > 0, true)
+        expireToasts(app)
+        // 侧栏下钻到成员档案，再返回合集，再下钻到成员页。
+        app.harness.getByTestId("metadata.tank.0").click()
+        stepN(app, 2)
+        let memberLoaded = app.pumpUntil({
+            => app.model.metadataEditorLevel.value == 1 && app.model.metadataTitle.value == "第1话 相遇" &&
+                app.model.metadataDescription.value == "成员简介" && app.model.metadataEditorPages.value.size == 1
+        })
+        @Expect(memberLoaded, true)
+        @Expect(fake.requestCount("GET", "/api/archives/ARC_M0/metadata") >= 1, true)
+        @Expect(fake.requestCount("GET", "/api/archives/ARC_M0/files") >= 1, true)
+        @Expect(app.model.metadataVolumeNo.value, "1")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:0").label, "合集 · 某个合集")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:1").label, "第1话 相遇")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:1").isSelected, true)
+        app.harness.getByTestId("metadata-crumbs:crumb:0").click()
+        stepN(app, 2)
+        @Expect(app.model.metadataEditorLevel.value, 0)
+        @Expect(app.model.metadataTitle.value, "某个合集")
+        @Expect(app.model.metadataVolumeNo.value, "")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:0").isSelected, true)
+        app.harness.getByTestId("metadata.tank.0").click()
+        stepN(app, 2)
+        let memberAgain = app.pumpUntil({
+            => app.model.metadataEditorLevel.value == 1 && app.model.metadataDescription.value == "成员简介" &&
+                app.model.metadataEditorPages.value.size == 1
+        })
+        @Expect(memberAgain, true)
+        app.harness.getByTestId("metadata.page.0").click()
+        stepN(app, 2)
+        @Expect(app.model.metadataEditorLevel.value, 2)
+        @Expect(app.model.metadataTitle.value, "成员页1")
+        @Expect(app.model.metadataDescription.value, "页面简介")
+        @Expect(app.model.metadataOrderIndex.value, "1")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:0").label, "合集 · 某个合集")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:1").label, "档案 · 第1话 相遇")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:2").label, "P.1 · 成员页1")
+        @Expect(app.harness.getByTestId("metadata-crumbs:crumb:2").isSelected, true)
+        app.harness.getByTestId("metadata-crumbs:crumb:1").click()
+        stepN(app, 2)
+        @Expect(app.model.metadataEditorLevel.value, 1)
+        @Expect(app.model.metadataTitle.value, "第1话 相遇")
+        @Expect(app.model.metadataDescription.value, "成员简介")
+        @Expect(app.model.metadataTags.value, "tag:member")
+        @Expect(app.model.metadataVolumeNo.value, "1")
+        @Expect(app.model.metadataEditorDirty.value, false)
+        scrollMetadataFieldIntoView(app, "metadata.volume")
+        app.settle()
+        @Expect(app.harness.getByTestId("metadata.volume").value, "1")
+        app.harness.getByTestId("metadata-crumbs:crumb:0").click()
+        stepN(app, 2)
+        @Expect(app.model.metadataEditorLevel.value, 0)
+        @Expect(app.model.metadataTitle.value, "某个合集")
+        @Expect(app.harness.queryByTestId("metadata.volume").isNone(), true)
+        // 保存失败保留草稿并可重试成功。
+        scrollMetadataFieldIntoView(app, "metadata.title")
+        app.settle()
+        typeIntoTestId(app, "metadata.title", "合集失败标题", replace: true)
+        @Expect(app.model.metadataEditorDirty.value, true)
+        app.harness.getByTestId("metadata.save").click()
+        let failed = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/tankoubons/TANK_1/metadata") >= 1 && !app
+                .model
+                .metadataEditorSaving
+                .value
+        })
+        @Expect(failed, true)
+        @Expect(app.model.metadataEditorOpen.value, true)
+        @Expect(app.model.metadataEditorDirty.value, true)
+        @Expect(app.model.metadataTitle.value, "合集失败标题")
+        @Expect(app.model.toaster.count() > 0, true)
+        expireToasts(app)
+        fake.metadataPutFail = false
+        let puts = fake.requestCount("PUT", "/api/tankoubons/TANK_1/metadata")
+        app.harness.getByTestId("metadata.save").click()
+        let saved = app.pumpUntil({
+            => fake.requestCount("PUT", "/api/tankoubons/TANK_1/metadata") > puts && !app
+                .model
+                .metadataEditorOpen
+                .value && !app.model.metadataEditorSaving.value
+        })
+        @Expect(saved, true)
+        @Expect(app.model.metadataEditorDirty.value, false)
+        @Expect(app.model.toaster.count() > 0, true)
+        @Expect(pageEquals(app.model.page.value, Page.Tank("TANK_1")), true)
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerFavoriteEndPageMediaInfoAndDockKeyboardSeek(): Unit {
+    let fake = UiFake()
+    let app = AppHarness.withServer({req => fake.handle(req)}, fixture: "reader", token: "tok-1")
+    try {
+        app.settle()
+        // 顶栏收藏切换：DELETE 取消收藏后元数据刷新为未收藏，PUT 恢复收藏。
+        @Expect(app.harness.getByTestId("reader.fav").label, app.model.t("detail.unfavorite"))
+        @Expect(app.harness.getByTestId("reader.fav").isSelected, true)
+        app.harness.getByTestId("reader.fav").click()
+        let unfavored = app.pumpUntil({
+            => !metaIsFavorite(app) && fake.favoriteCalls() >= 1 &&
+                fake.requestCount("GET", "/api/archives/ARC_R1/metadata") >= 1
+        })
+        @Expect(unfavored, true)
+        @Expect(fake.favoriteMethod(), "DELETE")
+        @Expect(app.harness.getByTestId("reader.fav").label, app.model.t("detail.favorite"))
+        @Expect(app.harness.getByTestId("reader.fav").isSelected, false)
+        app.harness.getByTestId("reader.fav").click()
+        let refavored = app.pumpUntil({=> metaIsFavorite(app) && fake.favoriteCalls() >= 2})
+        @Expect(refavored, true)
+        @Expect(fake.favoriteMethod(), "PUT")
+        @Expect(app.harness.getByTestId("reader.fav").label, app.model.t("detail.unfavorite"))
+        @Expect(app.harness.getByTestId("reader.fav").isSelected, true)
+        // 媒体信息浮层：设置抽屉开启后展示当前页信息，方向键翻页同步刷新。
+        @Expect(app.harness.queryByTestId("reader.mediaInfo").isNone(), true)
+        app.harness.getByTestId("reader.settings").click()
+        app.settle()
+        @Expect(app.model.readerShowInfo.value, false)
+        app.harness.getByTestId("reader.showInfo").click()
+        app.settle()
+        @Expect(app.model.readerShowInfo.value, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.readerSettingsOpen.value, false)
+        @Expect(app.harness.getByTestId("reader.mediaInfo").label.startsWith("p.12 · image"), true)
+        app.harness.pressKey(Key.Right)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        @Expect(app.harness.getByTestId("reader.mediaInfo").label.startsWith("p.13"), true)
+        // dock 获得焦点后的键盘翻页：←/→ 单页、PgUp/PgDn 十页、Home/End 首末页。
+        app.harness.getByTestId("reader.dock").focus()
+        stepN(app, 2)
+        @Expect(app.harness.uiSession().focusId, "reader:dock")
+        @Expect(app.harness.getByTestId("reader.dock").isFocused, true)
+        app.harness.pressKey(Key.Right)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 14)
+        @Expect(app.harness.uiSession().focusId, "reader:dock")
+        @Expect(app.harness.getByTestId("reader.dock.seek").value, "14/25")
+        app.harness.pressKey(Key.Left)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        app.harness.pressKey(Key.PageDown)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 23)
+        app.harness.pressKey(Key.PageUp)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 13)
+        app.harness.pressKey(Key.End)
+        stepN(app, 2)
+        @Expect(app.model.reader.displayPage, 25)
+        let htmlLane = app.pumpUntil({=> app.harness.queryByTestId("reader.dock.htmlSeek").isSome()})
+        @Expect(htmlLane, true)
+        @Expect(app.harness.getByTestId("reader.dock.tab.Html.24").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.dock.htmlSeek").label, "页内进度")
+        app.harness.pressKey(Key.Home)
+        let backToFirst = app.pumpUntil({
+            => app.model.reader.displayPage == 1 && app.harness.queryByTestId("reader.dock.seek").isSome() &&
+                app.harness.getByTestId("reader.dock.seek").value == "1/25"
+        })
+        @Expect(backToFirst, true)
+        @Expect(app.harness.uiSession().focusId, "reader:dock")
+    } finally {
+        app.close()
+    }
+    // 虚拟结束页：无候选时“打开下一档案”禁用；结束页无媒体信息；可查看详情。
+    let endOpts = FixtureOptions()
+    endOpts.readerEnd = true
+    let endApp = AppHarness.offline(fixture: "reader", fixtureOptions: endOpts)
+    try {
+        endApp.settle()
+        @Expect(endApp.model.reader.onVirtualEnd, true)
+        @Expect(endApp.harness.getByTestId("reader.end.open").label, endApp.model.t("reader.openNext"))
+        @Expect(endApp.harness.getByTestId("reader.end.open").isEnabled, false)
+        @Expect(endApp.harness.getByTestId("reader.end.detail").label, endApp.model.t("reader.viewDetails"))
+        @Expect(endApp.harness.getByTestId("reader.end.detail").isEnabled, true)
+        endApp.harness.getByTestId("reader.end.open").click()
+        stepN(endApp, 2)
+        @Expect(endApp.model.hasNextCandidate(), false)
+        @Expect(pageEquals(endApp.model.page.value, Page.Reader("ARC_R1", 12)), true)
+        @Expect(endApp.harness.queryByTestId("reader.mediaInfo").isNone(), true)
+        endApp.harness.getByTestId("reader.settings").click()
+        endApp.settle()
+        endApp.harness.getByTestId("reader.showInfo").click()
+        endApp.settle()
+        @Expect(endApp.model.readerShowInfo.value, true)
+        endApp.harness.pressKey(Key.Escape)
+        endApp.settle()
+        @Expect(endApp.harness.queryByTestId("reader.mediaInfo").isNone(), true)
+        endApp.harness.getByTestId("reader.end.detail").click()
+        let detailOpened = endApp.pumpUntil({=> pageEquals(endApp.model.page.value, Page.Detail("ARC_R1"))})
+        @Expect(detailOpened, true)
+    } finally {
+        endApp.close()
+    }
+}
+
+@Test
+func readerModeSegmentsAudioStageTransportAndVolume(): Unit {
+    let opts = FixtureOptions()
+    opts.readerAudio = true
+    let app = AppHarness.offline(fixture: "reader", fixtureOptions: opts)
+    try {
+        app.settle()
+        @Expect(app.model.reader.displayPage, 6)
+        app.harness.getByTestId("reader.settings").click()
+        app.settle()
+        @Expect(app.model.readerSettingsOpen.value, true)
+        @Expect(app.harness.getByTestId("reader.modeSeg.0").label, app.model.t("reader.ltr"))
+        @Expect(app.harness.getByTestId("reader.modeSeg.1").label, app.model.t("reader.rtl"))
+        @Expect(app.harness.getByTestId("reader.modeSeg.2").label, app.model.t("reader.vertical"))
+        @Expect(app.harness.getByTestId("reader.modeSeg.3").label, app.model.t("reader.webtoon"))
+        @Expect(app.harness.getByTestId("reader.modeSeg.0").isSelected, true)
+        app.harness.getByTestId("reader.modeSeg.1").click()
+        stepN(app, 10)
+        @Expect(app.model.reader.mode.toSettingString(), "single-rtl")
+        @Expect(app.harness.getByTestId("reader.modeSeg.1").isSelected, true)
+        @Expect(app.harness.getByTestId("reader.modeSeg.0").isSelected, false)
+        app.harness.getByTestId("reader.modeSeg.3").click()
+        stepN(app, 10)
+        @Expect(app.model.reader.mode.toSettingString(), "webtoon")
+        app.harness.getByTestId("reader.modeSeg.0").click()
+        stepN(app, 10)
+        @Expect(app.model.reader.mode.toSettingString(), "single-ltr")
+        @Expect(app.harness.getByTestId("reader.modeSeg.0").isSelected, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        @Expect(app.model.readerSettingsOpen.value, false)
+        @Expect(app.model.reader.displayPage, 6)
+        // 音频舞台 Transport：播放/暂停、拖动进度、±5 秒、静音与拖动音量。
+        let runner = UiTestRunner()
+        app.model.playback.processRunner = Some(runner)
+        app.model.playback.loaded = true
+        app.model.playback.durationSec = 100.0
+        app.model.playback.mediaKey = "ARC_R1:5"
+        app.model.playback.isVideo = false
+        stepN(app, 2)
+        @Expect(app.harness.getByTestId("reader.stage.back").label, "后退5秒")
+        @Expect(app.harness.getByTestId("reader.stage.fwd").label, "前进5秒")
+        @Expect(app.harness.getByTestId("reader.stage.seek").isEnabled, true)
+        @Expect(app.harness.getByTestId("reader.stage.seek").value, "00:00/01:40")
+        @Expect(app.harness.getByTestId("reader.stage.mute").value, "on")
+        @Expect(app.harness.getByTestId("reader.stage.volume").value, "100%")
+        app.harness.getByTestId("reader.stage.play").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.playing, true)
+        @Expect(runner.label().contains("start"), true)
+        @Expect(app.harness.getByTestId("reader.stage.play").label, "暂停")
+        @Expect(app.harness.getByTestId("reader.stage.play").value, "playing")
+        app.harness.getByTestId("reader.stage.play").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.playing, false)
+        @Expect(runner.label().contains("pause"), true)
+        @Expect(app.harness.getByTestId("reader.stage.play").label, "播放")
+        @Expect(app.harness.getByTestId("reader.stage.play").value, "paused")
+        let sb = app.harness.getByTestId("reader.stage.seek").bounds
+        let scy = sb.y + sb.h / 2.0
+        app.harness.dragAt(sb.x + sb.w * 0.5, scy, sb.x + sb.w * 0.75, scy)
+        stepN(app, 2)
+        @Expect(app.model.playback.positionSec > 73.0 && app.model.playback.positionSec < 77.0, true)
+        @Expect(app.harness.getByTestId("reader.stage.seek").value, "01:15/01:40")
+        app.harness.getByTestId("reader.stage.back").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.positionSec > 68.0 && app.model.playback.positionSec < 72.0, true)
+        app.harness.getByTestId("reader.stage.fwd").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.positionSec > 73.0 && app.model.playback.positionSec < 77.0, true)
+        app.harness.getByTestId("reader.stage.mute").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.muted, true)
+        @Expect(app.harness.getByTestId("reader.stage.mute").value, "muted")
+        app.harness.getByTestId("reader.stage.mute").click()
+        stepN(app, 2)
+        @Expect(app.model.playback.muted, false)
+        @Expect(app.harness.getByTestId("reader.stage.mute").value, "on")
+        let vb = app.harness.getByTestId("reader.stage.volume").bounds
+        let vcy = vb.y + vb.h / 2.0
+        app.harness.dragAt(vb.x + vb.w * 0.25, vcy, vb.x + vb.w * 0.5, vcy)
+        stepN(app, 2)
+        @Expect(app.model.playback.volume > 0.49 && app.model.playback.volume < 0.51, true)
+        @Expect(app.harness.getByTestId("reader.stage.volume").value, "50%")
+    } finally {
+        app.close()
+    }
+}
+
+@Test
+func readerHtmlDragRetryAndWebtoonZoomScrollbarDrag(): Unit {
+    let htmlOpts = FixtureOptions()
+    htmlOpts.readerHtml = true
+    let htmlApp = AppHarness.offline(fixture: "reader", height: 600, fixtureOptions: htmlOpts)
+    try {
+        let ready = htmlApp.pumpUntil({=> htmlApp.model.htmlPage.state == "ready"})
+        @Expect(ready, true)
+        htmlApp.settle()
+        @Expect(htmlApp.model.reader.displayPage, 25)
+        let stage = htmlApp.harness.getByTestId("reader.stage").bounds
+        let cx = stage.x + stage.w / 2.0
+        // 舞台内上下拖动滚动 html 正文；反向拖动回滚。
+        htmlApp.harness.dragAt(cx, stage.y + stage.h * 0.65, cx, stage.y + stage.h * 0.2)
+        stepN(htmlApp, 2)
+        let afterDragDown = htmlApp.model.htmlPage.scrollY()
+        @Expect(afterDragDown > 1.0, true)
+        htmlApp.harness.dragAt(cx, stage.y + stage.h * 0.2, cx, stage.y + stage.h * 0.65)
+        stepN(htmlApp, 2)
+        let afterDragUp = htmlApp.model.htmlPage.scrollY()
+        @Expect(afterDragUp < afterDragDown, true)
+        // 模拟加载失败后点击舞台重试恢复。
+        let key = htmlApp.model.htmlPage.pageKey
+        @Expect(key.contains("ch14.xhtml"), true)
+        htmlApp.model.htmlPage.htmlFailed(key, "html boom")
+        htmlApp.model.readerVersion.value += 1
+        stepN(htmlApp, 2)
+        @Expect(htmlApp.model.htmlPage.state, "error")
+        htmlApp.harness.getByTestId("reader.stage").click()
+        stepN(htmlApp, 2)
+        @Expect(htmlApp.model.htmlPage.state, "ready")
+    } finally {
+        htmlApp.close()
+    }
+    // 条漫：双击缩放开关、滚轮翻页与滚动条滑块拖动。
+    let app = AppHarness.offline(fixture: "reader")
+    try {
+        app.settle()
+        @Expect(app.model.reader.displayPage, 12)
+        app.harness.getByTestId("reader.settings").click()
+        app.settle()
+        app.harness.getByTestId("reader.doubleTapZoom").click()
+        app.settle()
+        @Expect(app.model.reader.doubleTapZoom, true)
+        app.harness.pressKey(Key.Escape)
+        app.settle()
+        for (_ in 0..3) {
+            app.harness.getByTestId("reader.mode").click()
+            stepN(app, 4)
+        }
+        @Expect(app.model.reader.mode.toSettingString(), "webtoon")
+        @Expect(app.model.reader.displayPage, 12)
+        @Expect(app.harness.getByTestId("reader.stage").value, "fit")
+        app.harness.getByTestId("reader.stage").doubleClick()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("reader.stage").value, "zoomed")
+        app.harness.advance(700)
+        app.step()
+        app.harness.getByTestId("reader.stage").doubleClick()
+        stepN(app, 3)
+        @Expect(app.harness.getByTestId("reader.stage").value, "fit")
+        var tries = 0
+        while (app.model.reader.displayPage == 12 && tries < 12) {
+            app.harness.scrollBy(0.0, -12.0, x: 720.0, y: 450.0)
+            stepN(app, 12)
+            tries += 1
+        }
+        @Expect(app.model.reader.displayPage > 12, true)
+        @Expect(app.harness.getByTestId("reader.stage.webtoonThumb").label, "条漫滚动条")
+        let tb = app.harness.getByTestId("reader.stage.webtoonThumb").bounds
+        let beforeDragPage = app.model.reader.displayPage
+        let tx = tb.x + tb.w / 2.0
+        let ty = tb.y + tb.h / 2.0
+        app.harness.dragAt(tx, ty, tx, ty + 180.0)
+        let dragged = stepUntil(app, {=> app.model.reader.displayPage > beforeDragPage}, maxSteps: 120)
+        @Expect(dragged, true)
     } finally {
         app.close()
     }

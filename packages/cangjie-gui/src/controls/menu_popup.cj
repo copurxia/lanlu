@@ -2,7 +2,7 @@ package cui.controls
 
 import lbase.{Rect}
 import cui.base.{FontSizes, SurfaceStyle}
-import cui.core.{CUI_SMALL_H, UiContext, drawSurface}
+import cui.core.{CUI_SMALL_H, SemanticsAction, SemanticsNode, SemanticsRole, UiContext, drawSurface}
 
 // Padding strips above and below the rows inside a menu popup.
 private let MENU_ROW_PAD: Float32 = 5.0
@@ -116,7 +116,23 @@ internal func drawMenuPopup(ctx: UiContext, menu: Rect, items: Array<MenuItem>, 
     var y = menu.y + MENU_ROW_PAD
     var i = 0
     while (i < items.size) {
-        drawMenuRow(ctx, items[i], Rect(menu.x + 4.0, y, max(0.0, menu.w - 8.0), CUI_SMALL_H), i == highlight)
+        let row = Rect(menu.x + 4.0, y, max(0.0, menu.w - 8.0), CUI_SMALL_H)
+        let item = items[i]
+        if (!item.isSeparator) {
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.MenuItem,
+                    row,
+                    id: "menu.item.${i}",
+                    testId: Some("menu.item.${i}"),
+                    label: item.label,
+                    enabled: item.enabled,
+                    selected: i == highlight,
+                    actions: [SemanticsAction.Click]
+                )
+            )
+        }
+        drawMenuRow(ctx, item, row, i == highlight)
         y += CUI_SMALL_H
         i += 1
     }
@@ -155,6 +171,6 @@ private func drawMenuRow(ctx: UiContext, item: MenuItem, row: Rect, highlightInd
 }
 
 internal func menuPopupSurface(ctx: UiContext): SurfaceStyle {
-    SurfaceStyle(ctx.theme.panelRaised, border: ctx.theme.panelEdge, radius: ctx.theme.controlRadius,
-        borderWidth: 1.0, shadow: ctx.theme.shadow, shadowOffsetY: 4.0)
+    SurfaceStyle(ctx.theme.panelRaised, border: ctx.theme.panelEdge, radius: ctx.theme.controlRadius, borderWidth: 1.0,
+        shadow: ctx.theme.shadow, shadowOffsetY: 4.0)
 }

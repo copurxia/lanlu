@@ -5,7 +5,9 @@ import lanlu_client_next.app.*
 
 // 阅读页（T2 重写）：舞台 + 底部 dock 的组合壳。
 // - 方向键 ←/→/↑/↓ 映射为 KeyCode 走 model.readerKeyTurn（LTR/RTL/TTB 换算与
-//   webtoon 豁免全在 ReaderModel.keyDirection，视图不再硬编码 ±1）；Esc 返回详情，
+//   webtoon 豁免全在 ReaderModel.keyDirection，视图不再硬编码 ±1）；但 dock 获得
+//   键盘焦点时 ←/→ 属于 dock 的翻页 seek（由 ReaderKeyRouter 放行给 ReaderDock）。
+//   Esc 返回详情，
 //   但页面导航/阅读设置抽屉开着时先关抽屉（抽屉是 overlay，Esc 本由 Drawer 在事件
 //   落树前消费并 onDismiss，这里的判断是兜底：overlay 未注册的瞬间也保持语义一致）。
 // - 滚轮：不在这里消费，放行给 ReaderStage——长图模式先滚图、到边缘再翻页；
@@ -21,25 +23,11 @@ import lanlu_client_next.app.*
 public func readerView(model: AppModel): Unit {
     // 订阅 ReaderModel 非 State 变更（mode/spread/lane 等），再读 reader.* 普通属性。
     let _ = model.readerVersion.value
-    EventHandler(onEvent: { event =>
-        match (event) {
-            case UiEvent.KeyDown(Key.Left, false) =>
-                model.noteReaderActivity()
-                model.readerKeyTurn(KeyCode.KeyLeft)
-                true
-            case UiEvent.KeyDown(Key.Right, false) =>
-                model.noteReaderActivity()
-                model.readerKeyTurn(KeyCode.KeyRight)
-                true
-            case UiEvent.KeyDown(Key.Up, false) =>
-                model.noteReaderActivity()
-                model.readerKeyTurn(KeyCode.KeyUp)
-                true
-            case UiEvent.KeyDown(Key.Down, false) =>
-                model.noteReaderActivity()
-                model.readerKeyTurn(KeyCode.KeyDown)
-                true
-            // PgDn/PgUp 与空格：html 页页内翻滚；非 html 页不消费（方向键翻页不受影响）。
+    EventHandler(onEvent: {
+        event => match (event) {
+            // 方向键由子树顶部的 ReaderKeyRouter 处理：dock 聚焦时 ←/→ 要放行给 dock，
+            // 外层 EventHandler 在子树前无条件消费会让 dock 键盘导航永远收不到事件。
+            // PgDn/PgUp 与空格：html 页页内翻滚；非 html 页不消费（dock 聚焦时由 dock 处理）。
             // Key.PageUp/PageDown 是框架分支新收进枚举的成员，不再写 scancode 魔数。
             case UiEvent.KeyDown(Key.PageDown, false) =>
                 model.noteReaderActivity()
@@ -82,7 +70,7 @@ public func readerView(model: AppModel): Unit {
 
 private func readerBody(model: AppModel): Unit {
     if (model.pages.value.size == 0) {
-        Panel { Label(model.t("reader.loadingPages")).muted() }
+        Panel {Label(model.t("reader.loadingPages")).muted()}
         return
     }
     // chrome 可见时，内容区预留顶栏高度（52vp），避免舞台内容被顶栏遮挡。
@@ -107,19 +95,23 @@ private func readerBody(model: AppModel): Unit {
             // 因此用 Flexible(weight:) 包裹分配比例。
             if (tapTurns) {
                 Flexible(weight: 3.0) {
-                    ClickArea(onClick: {=> model.readerTurnPage(false) }, label: model.t("reader.prevPage"),
+                    ClickArea(onClick: {=> model.readerTurnPage(false)}, label: model.t("reader.prevPage"),
                         testId: "reader.prev") {
                         // 透明撑开：Panel 会绘制不透明底色盖住页面，故用 Spacer。
                         Spacer().fillHeight()
                     }
                 }
             }
-            Flexible(weight: if (tapTurns) { 4.0 } else { 10.0 }) {
+            Flexible(weight: if (tapTurns) {
+                4.0
+            } else {
+                10.0
+            }) {
                 // 中央点击：autoHide 开启时切换 chrome 显隐（标准阅读器交互）；autoHide
                 // 关闭时不应隐藏 chrome——用户没开自动隐藏就是期望 chrome 始终可见，
                 // 否则任何点击（占 100% 宽度）都会误藏 chrome 且移动鼠标无法恢复。
-                ClickArea(onClick: {=>
-                    if (model.reader.autoHide) {
+                ClickArea(onClick: {
+                    => if (model.reader.autoHide) {
                         model.toggleReaderChrome()
                     }
                 }, label: model.t("reader.toggleChrome"), testId: "reader.toggleChrome") {
@@ -128,7 +120,7 @@ private func readerBody(model: AppModel): Unit {
             }
             if (tapTurns) {
                 Flexible(weight: 3.0) {
-                    ClickArea(onClick: {=> model.readerTurnPage(true) }, label: model.t("reader.nextPage"),
+                    ClickArea(onClick: {=> model.readerTurnPage(true)}, label: model.t("reader.nextPage"),
                         testId: "reader.next") {
                         Spacer().fillHeight()
                     }
@@ -139,5 +131,58 @@ private func readerBody(model: AppModel): Unit {
         ReaderStage(model)
         // 底部 lane 胶囊：随 chrome 显隐（Spring 滑出/淡出在 dock 内部）。
         readerDock(model)
+        // 键盘路由必须放在 ZStack 末尾（逆序派发 → 最先收到事件），先于 dock/stage 判定：
+        // dock 聚焦时 ←/→ 放行给 dock，其余方向键仍走 readerKeyTurn（含 webtoon 豁免）。
+        ReaderKeyRouter(model)
     }.flex().padding(0.0, topPad, 0.0, 0.0)
+}
+
+// 零尺寸键盘路由器：不参与布局/绘制，只做方向键归属判定。
+class ReaderKeyRouter <: Widget {
+    private let model: AppModel
+
+    public init(model: AppModel) {
+        this.model = model
+        emit(this)
+    }
+
+    public func measure(_: UiContext, _: Size): Size {
+        Size(0.0, 0.0)
+    }
+
+    public func layout(_: UiContext, _: Rect): Unit {}
+
+    public func draw(_: UiContext): Unit {}
+
+    public func participatesInLayout(): Bool {
+        false
+    }
+
+    public func handle(ctx: UiContext, event: UiEvent): Bool {
+        match (event) {
+            case UiEvent.KeyDown(Key.Left, false) =>
+                if (ctx.hasFocus("reader:dock")) {
+                    return false
+                }
+                model.noteReaderActivity()
+                model.readerKeyTurn(KeyCode.KeyLeft)
+                true
+            case UiEvent.KeyDown(Key.Right, false) =>
+                if (ctx.hasFocus("reader:dock")) {
+                    return false
+                }
+                model.noteReaderActivity()
+                model.readerKeyTurn(KeyCode.KeyRight)
+                true
+            case UiEvent.KeyDown(Key.Up, false) =>
+                model.noteReaderActivity()
+                model.readerKeyTurn(KeyCode.KeyUp)
+                true
+            case UiEvent.KeyDown(Key.Down, false) =>
+                model.noteReaderActivity()
+                model.readerKeyTurn(KeyCode.KeyDown)
+                true
+            case _ => false
+        }
+    }
 }

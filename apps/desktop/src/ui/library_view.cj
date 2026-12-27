@@ -448,7 +448,7 @@ private func emptyState(model: AppModel): Unit {
         Label(model.t("library.emptyDetail")).fontSize(12.fp).muted()
         IconButton(IconName.Refresh, label: Some(model.t("library.reload")), role: ButtonRole.Primary) {
             => model.submitSearch(1)
-        }
+        }.testId("library.empty.reload")
     }.spacing(12.vp).mainAxisAlignment(MainAxisAlignment.Center).crossAxisAlignment(CrossAxisAlignment.Center)
 }
 

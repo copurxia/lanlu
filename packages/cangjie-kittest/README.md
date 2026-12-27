@@ -98,7 +98,8 @@ let h = HarnessBuilder()
 |---|---|
 | `node.click()` / `node.doubleClick()` / `node.hover()` | 在节点中心合成指针事件 |
 | `node.focus()` | 将键盘焦点移到节点交互身份（`id`） |
-| `h.clickAt(x, y)` / `doubleClickAt` / `hoverAt` | 按坐标合成指针事件 |
+| `h.clickAt(x, y)` / `doubleClickAt` / `rightClickAt` / `hoverAt` | 按坐标合成指针事件（右键按下/抬起可打开 ContextMenu） |
+| `h.dragAt(x1, y1, x2, y2)` | 按下左键从起点拖动到终点后抬起 |
 | `h.typeText(s)` | 注入文本输入（需先聚焦输入框） |
 | `h.pressKey(key, shift!, ctrl!, alt!, gui!)` | 合成按键；`Tab`/`Shift+Tab` 走壳侧焦点遍历 |
 | `h.scrollBy(dx, dy, x!, y!)` / `scrollAt(x, y, dx, dy)` | 合成滚轮事件 |

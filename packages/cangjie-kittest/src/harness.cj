@@ -361,8 +361,22 @@ public class Harness {
         pendingEvents.add(UiEvent.MouseUp(MouseButton.Left, x, y))
     }
 
+    public func rightClickAt(x: Float32, y: Float32): Unit {
+        pendingEvents.add(UiEvent.MouseMove(x, y))
+        pendingEvents.add(UiEvent.MouseDown(MouseButton.Right, x, y))
+        pendingEvents.add(UiEvent.MouseUp(MouseButton.Right, x, y))
+    }
+
     public func hoverAt(x: Float32, y: Float32): Unit {
         pendingEvents.add(UiEvent.MouseMove(x, y))
+    }
+
+    /** Presses the left button at (x1, y1), drags to (x2, y2), and releases there. */
+    public func dragAt(x1: Float32, y1: Float32, x2: Float32, y2: Float32): Unit {
+        pendingEvents.add(UiEvent.MouseMove(x1, y1))
+        pendingEvents.add(UiEvent.MouseDown(MouseButton.Left, x1, y1))
+        pendingEvents.add(UiEvent.MouseMove(x2, y2))
+        pendingEvents.add(UiEvent.MouseUp(MouseButton.Left, x2, y2))
     }
 
     public func typeText(text: String): Unit {

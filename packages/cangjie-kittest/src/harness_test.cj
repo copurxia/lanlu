@@ -295,6 +295,77 @@ func lazyColumnScrollRevealsLaterRows(): Unit {
 }
 
 @Test
+func rightClickOpensContextMenuAndDragTracksPointer(): Unit {
+    let chosen = State<Int64>(0)
+    let dragDelta = State<Float32>(0.0)
+    let h = HarnessBuilder().size(360.0, 260.0).build {
+        VStack {
+            ContextMenu(items: [MenuItem("Inspect", {=> chosen.value = 1})], key: "menu") {
+                Button("Target", {=> ()}).key("target").testId("target")
+            }
+            DragProbe(dragDelta, key: "drag").testId("drag")
+        }
+    }
+    h.run()
+    let target = h.getByTestId("target").bounds
+    h.rightClickAt(target.x + target.w / 2.0, target.y + target.h / 2.0)
+    h.run()
+    h.getByRoleAndLabel(SemanticsRole.MenuItem, "Inspect").click()
+    h.run()
+    @Expect(chosen.value, Int64(1))
+
+    let drag = h.getByTestId("drag").bounds
+    h.dragAt(drag.x + 10.0, drag.y + 10.0, drag.x + 70.0, drag.y + 20.0)
+    h.run()
+    @Expect(dragDelta.value > 0.0)
+}
+
+class DragProbe <: Widget {
+    private let delta: State<Float32>
+    private var frame = Rect.zero()
+    private var dragging = false
+    private var startX: Float32 = 0.0
+
+    init(delta: State<Float32>, key!: ?String = None) {
+        this.delta = delta
+        emit(this)
+    }
+
+    public func measure(_: UiContext, available: Size): Size {
+        Size(min(200.0, available.w), min(60.0, available.h))
+    }
+
+    public func layout(_: UiContext, rect: Rect): Unit {
+        frame = rect
+    }
+
+    public func draw(_: UiContext): Unit {}
+
+    public func handle(_: UiContext, event: UiEvent): Bool {
+        match (event) {
+            case UiEvent.MouseDown(MouseButton.Left, x, y) =>
+                if (frame.contains(x, y)) {
+                    dragging = true
+                    startX = x
+                    return true
+                }
+            case UiEvent.MouseMove(x, _) =>
+                if (dragging) {
+                    delta.value = x - startX
+                    return true
+                }
+            case UiEvent.MouseUp(MouseButton.Left, _, _) =>
+                if (dragging) {
+                    dragging = false
+                    return true
+                }
+            case _ => ()
+        }
+        false
+    }
+}
+
+@Test
 func tooltipAppearsAfterHoverDelay(): Unit {
     let h = HarnessBuilder().size(360.0, 220.0).build {
         Tooltip(text: "Helpful hint") {

@@ -3,7 +3,7 @@ package cui.controls
 import std.collection.ArrayList
 import lbase.{Color, Pen, Rect, Size}
 import cui.base.{FontSizes, MouseButton, UiEvent}
-import cui.core.{CursorShape, UiContext, Widget, resolveControlKey, emit}
+import cui.core.{CursorShape, SemanticsAction, SemanticsNode, SemanticsRole, UiContext, Widget, resolveControlKey, emit}
 
 private let BC_H: Float32 = 28.0
 private let BC_HPAD: Float32 = 7.0
@@ -57,6 +57,36 @@ public class Breadcrumb <: Widget {
                 x += BC_SEP_W
             }
         }
+        // Publish clickable crumbs as buttons and the trailing current location as a label, so
+        // assistive tech and UI automation can address segments individually.
+        for (i in 0..items.size) {
+            let idx = items[i]
+            if (idx == BC_ELLIPSIS) {
+                continue
+            }
+            let isCurrent = idx == segments.size - 1
+            let clickable = !isCurrent && onSelect.isSome()
+            let nodeId = id + ":crumb:" + idx.toString()
+            ctx.publishSemantics(
+                SemanticsNode(
+                    if (clickable) {
+                        SemanticsRole.Button
+                    } else {
+                        SemanticsRole.Label
+                    },
+                    itemRects[i],
+                    id: nodeId,
+                    testId: Some(nodeId),
+                    label: segments[idx],
+                    selected: isCurrent,
+                    actions: if (clickable) {
+                        [SemanticsAction.Click]
+                    } else {
+                        Array<SemanticsAction>()
+                    }
+                )
+            )
+        }
     }
 
     public func isFlexible(): Bool {
@@ -82,9 +112,10 @@ public class Breadcrumb <: Widget {
 
     public func handle(ctx: UiContext, event: UiEvent): Bool {
         match (event) {
-            case UiEvent.MouseMove(x, y) => if (clickableIndexAt(x, y) >= 0) {
-                ctx.claimHover(id, CursorShape.Interactive)
-            }
+            case UiEvent.MouseMove(x, y) =>
+                if (clickableIndexAt(x, y) >= 0) {
+                    ctx.claimHover(id, CursorShape.Interactive)
+                }
             case UiEvent.MouseDown(MouseButton.Left, x, y) =>
                 let hit = clickableIndexAt(x, y)
                 if (hit >= 0) {

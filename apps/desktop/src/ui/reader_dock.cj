@@ -382,7 +382,7 @@ class ReaderDock <: Widget {
             SemanticsNode(
                 SemanticsRole.Other("ReaderDock"),
                 shiftedFrame,
-                id: "reader.dock",
+                id: "reader:dock",
                 testId: Some("reader.dock"),
                 label: "阅读器控制栏",
                 focused: ctx.hasFocus("reader:dock"),
@@ -1434,7 +1434,7 @@ class ReaderDock <: Widget {
             return false
         }
         model.noteReaderActivity()
-        model.gotoPage(max(1, min(total, model.reader.displayPage + 1 + delta)))
+        model.gotoPage(max(1, min(total, model.reader.displayPage + delta)))
         true
     }
 

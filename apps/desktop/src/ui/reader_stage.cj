@@ -939,14 +939,23 @@ class ReaderStage <: Widget {
         let maxOffset = max(1.0, contentHeight - frame.h)
         let thumbY = track.y + (track.h - thumbHeight) * max(0.0, min(1.0, st.webtoonScroll.value / maxOffset))
         ctx.renderer.fill(track, ctx.theme.panelEdge.withAlpha(28))
-        ctx
-            .renderer
-            .fill(Rect(track.x, thumbY, track.w, thumbHeight),
-                ctx.theme.accent.withAlpha(if (st.webtoonBar.dragging(ctx)) {
-                    230
-                } else {
-                    180
-                }))
+        let thumb = Rect(track.x, thumbY, track.w, thumbHeight)
+        ctx.renderer.fill(thumb, ctx.theme.accent.withAlpha(if (st.webtoonBar.dragging(ctx)) {
+            230
+        } else {
+            180
+        }))
+        // 滚动条滑块语义：读屏/自动化可定位并按几何拖动。
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Other("ScrollBar"),
+                thumb,
+                id: "reader.stage.webtoonThumb",
+                testId: Some("reader.stage.webtoonThumb"),
+                label: "条漫滚动条",
+                value: "${model.reader.displayPage}/${model.reader.displayTotal}"
+            )
+        )
     }
 
     private func pageCell(i: Int64): Rect {
@@ -1388,6 +1397,39 @@ class ReaderStage <: Widget {
         }
         let durationW = ctx.renderer.textWidth(duration, pointSize: 11.0)
         ctx.renderer.text(duration, muteRect.x - 8.0 - durationW, seekRect.y, ctx.theme.onMediaDim, pointSize: 11.0)
+        // 舞台播放控制热区语义（与 dock 控件等效，供读屏/自动化定位）。
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Button, backRect, id: "reader.stage.back", testId: Some("reader.stage.back"),
+                label: "后退5秒", actions: [SemanticsAction.Click]))
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Button, playRect, id: "reader.stage.play", testId: Some("reader.stage.play"),
+                label: if (pb.playing) {
+                    "暂停"
+                } else {
+                    "播放"
+                }, value: if (pb.playing) {
+                    "playing"
+                } else {
+                    "paused"
+                }, actions: [SemanticsAction.Click]))
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Button, fwdRect, id: "reader.stage.fwd", testId: Some("reader.stage.fwd"),
+                label: "前进5秒", actions: [SemanticsAction.Click]))
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Slider, seekRect, id: "reader.stage.seek", testId: Some("reader.stage.seek"),
+                label: "播放进度", value: "${current}/${duration}", enabled: pb.durationSec > 0.0 && pb.loaded,
+                actions: [SemanticsAction.Click]))
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Button, muteRect, id: "reader.stage.mute", testId: Some("reader.stage.mute"),
+                label: "音量", value: if (pb.muted) {
+                    "muted"
+                } else {
+                    "on"
+                }, actions: [SemanticsAction.Click]))
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Slider, volumeRect, id: "reader.stage.volume",
+                testId: Some("reader.stage.volume"), label: "音量",
+                value: "${Int64(max(0.0, min(1.0, pb.volume)) * 100.0)}%", actions: [SemanticsAction.Click]))
         drawCircleButton(ctx, backRect, "reader:stage:back", {
             => drawSkipGlyph(ctx.renderer, backRect.centerX(), backRect.centerY(), -1.0, onMedia)
         })
@@ -1502,6 +1544,14 @@ class ReaderStage <: Widget {
 
     // 结束页按钮：主操作 accent 底 / 次操作 field 底；disabled 灰显不响应。
     private func drawEndButton(ctx: UiContext, rect: Rect, hoverId: String, label: String, enabled: Bool, primary: Bool): Unit {
+        let a11yId = if (hoverId == "reader:end:open") {
+            "reader.end.open"
+        } else {
+            "reader.end.detail"
+        }
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Button, rect, id: a11yId, testId: Some(a11yId), label: label, enabled: enabled,
+                actions: [SemanticsAction.Click]))
         let hovered = enabled && ctx.isHovered(hoverId)
         let bg = if (!enabled) {
             ctx.theme.field
@@ -1577,6 +1627,9 @@ class ReaderStage <: Widget {
         let tw = ctx.renderer.textWidth(text, pointSize: ps)
         let th = ctx.renderer.textHeight(pointSize: ps)
         let box = Rect(frame.x + 12.0, frame.bottom() - 12.0 - th - 14.0, tw + 24.0, th + 14.0)
+        ctx.publishSemantics(
+            SemanticsNode(SemanticsRole.Label, box, id: "reader.mediaInfo", testId: Some("reader.mediaInfo"),
+                label: text))
         ctx.renderer.fillRoundedRect(box, 10.0, ctx.theme.overlaySurface)
         ctx.renderer.strokeRoundedRect(box.inset(0.5), 9.5, Pen(width: 1.0, color: ctx.theme.overlayBorder))
         ctx.renderer.text(text, box.x + 12.0, box.y + 7.0, ctx.theme.onOverlayDim, pointSize: ps)

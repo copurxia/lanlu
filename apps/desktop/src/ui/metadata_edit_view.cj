@@ -253,9 +253,45 @@ private class MetadataAssetsChrome <: Widget {
         drawDashedLogoBorder(ctx.renderer, logo, Color.rgba(255, 255, 255, 92))
         ctx.renderer.textCenter("CLEARLOGO 标志", logo, onMedia.withAlpha(166), pointSize: 10.5)
 
+        // 三个资产热区常驻发布语义，便于读屏与 UI 自动化无需猜测坐标即可悬停。
+        for (slotIdx in 0..3) {
+            let id = "metadata.assetSlot.${slotIdx}"
+            let slotLabel = if (slotIdx == 0) {
+                "横幅背景"
+            } else if (slotIdx == 1) {
+                "封面"
+            } else {
+                "标志"
+            }
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.Other("AssetSlot"),
+                    slotRect(slotIdx),
+                    id: id,
+                    testId: Some(id),
+                    label: slotLabel
+                )
+            )
+        }
+
         let slot = hoveredSlot(ctx.mouseX, ctx.mouseY)
         if (slot >= 0) {
             drawSlotOverlay(ctx, slot)
+            // 悬停时操作按钮才出现：同步发布语义，便于读屏与 UI 自动化定位热区。
+            let buttons = actionRects(slot)
+            for (i in 0..buttons.size) {
+                let id = "metadata.asset.${slot}.${i}"
+                ctx.publishSemantics(
+                    SemanticsNode(
+                        SemanticsRole.Button,
+                        buttons[Int64(i)],
+                        id: id,
+                        testId: Some(id),
+                        label: assetActionLabel(slot, i),
+                        actions: [SemanticsAction.Click]
+                    )
+                )
+            }
         }
     }
 
@@ -471,7 +507,9 @@ private func pagePreview(model: AppModel): Unit {
                 }
             })
             Label("条目路径：${page.sourcePath}").fontSize(10.fp).muted().maxLines(1)
-            Button("替换缩略图", {=> model.todoToast("缩略图上传")}).style(ghostStyleOf(model))
+            Button("替换缩略图", {=> model.todoToast("缩略图上传")})
+                .style(ghostStyleOf(model))
+                .testId("metadata.thumb.replace")
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
     }.spacing(14.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 }
@@ -623,7 +661,7 @@ private func pageAttachments(model: AppModel): Unit {
                 }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
                 IconButton(IconName.Plus, label: Some("添加附件"), style: Some(ghostStyleOf(model)), onClick: {
                     => model.todoToast("附件上传")
-                })
+                }).testId("metadata.attachments.add")
             }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
         }.fillWidth()
     }.spacing(7.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
@@ -651,7 +689,7 @@ private func metadataSide(model: AppModel): Unit {
                 } else {
                     "批量页编辑"
                 })
-            }).key("metadata:side-add")
+            }).key("metadata:side-add").testId("metadata.side.add")
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(14.vp, 10.vp)
         Divider()
         ScrollView(key: "metadata-side-list") {

@@ -113,7 +113,7 @@
 | 桌面 `net/` | DTO/API lint｜无 | 重试/超时/假时钟｜有（#26：重试策略/分片重试/read timeout/离线回退 6 例，假时钟） | fake HTTP server｜有（#26：`FakeHttpServer` 127.0.0.1 临时端口） | 服务端 fixture｜部分（#24 契约 fixture 4 例） | — | 断网 soak｜无 | Ph2 |
 | 桌面 `app/model.cj` | 状态枚举 lint｜无 | 登录/切服/上传/taskpool 状态机｜有（#26：`model_flow_test.cj` 10 例） | fake net/storage｜有（#26：fake HTTP + 注入临时 OfflineCache） | — | headless 场景｜无 | — | Ph2 |
 | 桌面 storage/offline | schema/version｜有（`db_schema_test`） | 临时目录 CRUD｜有（`offline_cache_test` 等） | 崩溃/重启恢复｜有（#26：运行中 DB 目录快照重开 2 例，含 WAL/progress retry 状态） | schema fixture｜无 | — | 长时 soak｜无 | Ph2 |
-| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 + CUI 语义/路由单测（`ui_session_test.cj` 8 例）+ `cui_kittest` 自测 14 例 | 页面级 UI 自动化｜`AppHarness` 85 例（登录/书库/书架/搜索补全/详情与溢出菜单/合集/阅读器及 dock/设置各板块/高级筛选/上传拖放与冲突/元数据编辑器/字体/传输清理/自动播放与条漫/主题/语言/服务器弹窗/标题栏；4 个语义快照 + 可访问名检查） | 语义快照｜4 页 golden（`tests/snapshots/semantics/`） | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
+| 桌面 ui reader/library/login | `cjlint`｜baseline 门禁（#31） | helper/logic｜5 个测试文件 + CUI 语义/路由单测（`ui_session_test.cj` 8 例）+ `cui_kittest` 自测 15 例 | 页面级 UI 自动化｜`AppHarness` 97 例（登录/书库/书架/搜索补全/详情与溢出菜单/合集/阅读器及 dock/设置各板块/高级筛选/上传拖放与冲突/元数据编辑器与资产/字体/传输清理/自动播放与条漫/音频/主题/语言/服务器弹窗/标题栏；4 个语义快照 + 可访问名检查） | 语义快照｜4 页 golden（`tests/snapshots/semantics/`） | Xvfb snapshot/Weston｜部分 | 视觉差异/性能｜无 | Ph3/Ph4 |
 | 桌面 lcodec/lwindow/lgpu | ABI/符号｜部分 | 17/47 等现有例｜部分 | stub FFI/离屏渲染｜部分 | 协议 fixture｜无 | render smoke｜部分 | GPU/真机｜无 | Ph1/Ph4 |
 
 ### 4.3 Web、移动端、extension、MCP 矩阵
@@ -707,15 +707,15 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
   `.testId/.semantics` 修饰器与公开帧驱动 `UiSession`（`desktop/ui_session.cj`，`DesktopApp.run` 委托同一路由）；
   新增独立包 `packages/cangjie-kittest`（`cui_kittest`，仅依赖 `cui` + std），提供 `HarnessBuilder` /
   `Harness` / `Node` 查询、真实 UiEvent 动作、`run/runUntil` 稳定等待、可访问名检查、语义快照与诊断；
-  自测 14 例通过（Button/Checkbox/TextField/Tab 焦点/Modal 遮挡与 Esc/Dropdown 浮层选项与外部点击/
-  选中释放不穿透底层控件/懒加载列表滚动/Tooltip 延迟/焦点动作/诊断/无障碍/快照格式）。
+  自测 15 例通过（Button/Checkbox/TextField/Tab 焦点/Modal 遮挡与 Esc/Dropdown 浮层选项与外部点击/
+  选中释放不穿透底层控件/懒加载列表滚动/右键 ContextMenu 与拖动坐标/Tooltip 延迟/焦点动作/诊断/无障碍/快照格式）。
 - **CUI 路由回归**：新增 `packages/cangjie-gui/src/desktop/ui_session_test.cj` 8 例，覆盖 Tab/Shift+Tab、
   Modal 遮挡与背景点击拦截/Esc、Dropdown 浮层优先与外部点击关闭、标准控件语义与 `.testId`、
   Drawer 关闭后语义清空、双击计数、hover 单赢家、WindowResized 重排；另在 `controls_test.cj` 新增
   `overlayPressSwallowsReleaseAfterClosing` 回归浮层按压归属；本机 SDL 桩基线下新增全通过。
 - **client-next 接入**：`appRoot` 迁入 `src/ui/root_view.cj`；`src/testing/` 提供 `AppHarness`（离线 fixture 与
   `withServer` + 共享 `FakeServer`）、从 `snapshot_harness.cj` 收敛的 fixture 数据、`pumpUntil` 后台 worker 泵；
-  `app_ui_test.cj` 85 条页面级用例覆盖登录成功/失败/TOTP 与 TOTP 失败返回/恢复码重提、服务器弹窗空地址校验/新增探测/
+  `app_ui_test.cj` 97 条页面级用例覆盖登录成功/失败/TOTP 与 TOTP 失败返回/恢复码重提、服务器弹窗空地址校验/新增探测/
   编辑取消/删除确认、书库搜索/卡片跳转/导航筛选/排序下拉/侧栏分类与分组下拉、书架标签页快捷筛选/搜索/历史续读与返回、
   详情收藏/已读切换/编辑/删除/加入合集/页面预览/所属合集与相关推荐跳转、合集详情收藏/编辑/删除/筛选/成员打开、
   合集成员多选/批量栏与批量编辑/移除确认、阅读器点击与键盘翻页/模式切换/自动隐藏/设置与侧栏抽屉/页缩略图跳转、
@@ -755,12 +755,15 @@ run **1511**（`build.yaml`）的 `client-next-test` **success，13m03s，261/26
   左右翻页、自动播放开关/间隔滑条 1–10 秒与定时推进、条漫模式忽略按键翻页并由滚轮推进页码；同时在既有高级筛选/
   合集批量/定时任务用例中补排序方向、批量取消与编辑取消断言。为上述控件补稳定 testId（元数据编辑器关闭/字段/开关/
   侧栏行/取消保存、阅读器自动播放间隔滑条），新增用例全部经真实 UI 事件驱动并断言模型状态与请求体。
+- **后续扩展（2026-12-26，第五轮，共 97 条）**：针对“除系统原生接口外的全部用户交互”做收口——补齐登录连接失败/切换服务器与档案回填、标题栏搜索键盘提交/Esc 失焦与用户菜单键盘切换服务器、设置页剩余取消/校验/占位反馈、元数据资产悬停占位与面包屑多级返回、元数据插件选择/第二合集侧栏钻取/保存失败重试、阅读器收藏切换/结束页/媒体信息/dock 键盘 seek、阅读模式分段/音频 stage 播放进度与音量、HTML 拖动重试与条漫缩放滚动条拖动；同时新增 `cangjie-kittest` 的 `rightClickAt`/`dragAt` 动作与自测。为本轮自绘控件补真实语义节点（`metadata.assetSlot.*`/`metadata.asset.*`、`reader.modeSeg.*`、`reader.stage.*`、`reader.end.*`、`reader.mediaInfo`、`titlebar.userMenu.server.*`、`Breadcrumb` 分段与 `MenuItem`），语义快照 `detail.txt` 仅将详情主按钮更新为 `detail.primary`。修复的真实缺陷：阅读器 dock 语义 id 与焦点身份不一致（`reader.dock` → `reader:dock`）、`seekPageBy(delta)` 未按当前显示页相对计算、阅读器方向键在 dock 聚焦时被拦截（新增 `ReaderKeyRouter` 将 Left/Right 放行给 dock 并支持 Up/Down 翻页）、`FocusTarget` 悬停认领早于子树导致内层悬停操作条不出现。新增用例全部走真实 UI 事件并断言模型状态、可见语义与请求体；动画交互同步收口：明暗主题涟漪（标题栏与设置分段的待处理/重叠拒绝/点击与按钮坐标/回退完成/停帧）、页面交叉淡化提交与空闲停帧、Toast 动画时钟自动过期与停帧均有断言，`Spring`/`Tween`/缓动/续帧由 `cui.core` 动画单测覆盖、`Modal`/`Drawer`/`Toast` 动画退出由 `cui.controls` 组件测试覆盖（GPU 快照逐像素动画不在 headless 自动化范围）。桌面端全量 380/380（UI 97/97）、`cangjie-kittest` 15/15 通过，`cangjie-gui` 受改动影响的 breadcrumb/menu/focus 用例通过（其余无渲染后端 error 为既有桩环境基线）。
 - **接线**：`tools/deps-rules.toml` 登记 `cui_kittest`（`lanlu_client_next` allowed_deps 增加 `cui_kittest`）；
   `.github/workflows/client-next.yml` push/PR paths 补 `packages/cangjie-gui/**`、`packages/cangjie-kittest/**`，
   依赖完整性检查加入新包，Linux build-test 增加 `cui_kittest` 自测步骤；xtask 真实仓库闭包测试补两个新路径
   （`desktop` 分组与 `lanlu_client_next` 下游传播）；README/新包 README/本路线图同步。
 - **边界**：第一版不做像素截图比对（仍受 lgpu 离屏 surface 阻塞）；不承诺 Windows GUI 自动化（D-07）；
-  `--snapshot` BMP 冒烟保留为独立 advisory 链路。
+  `--snapshot` BMP 冒烟保留为独立 advisory 链路。系统原生/外部边界不纳入 UI 自动化：原生文件选择器、
+  WebAuthn/系统验证、TOTP 扫码、真实 libvlc/libass 媒体解码与窗口/OS 级控制；元数据资产槽位等尚未接真实能力的入口
+  仅断言 `todoToast` 占位反馈。
 
 ### 10.2 五阶段路线图
 

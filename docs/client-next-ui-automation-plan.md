@@ -3,7 +3,7 @@
 - 日期：2026-12-26
 - 范围：`apps/desktop`（client-next）、`packages/cangjie-gui`（cui）、新增测试包 `packages/cangjie-kittest`
 - 参考：egui 的 [egui_kittest](https://docs.rs/egui_kittest/latest/egui_kittest/)（基于 kittest / AccessKit 的 UI 测试库）
-- 状态：**P1–P3 已实施（2026-12-26）**：CUI 语义树/UiSession、`packages/cangjie-kittest`（14 自测）、client-next `AppHarness` 与 85 条页面级 UI 自动化用例、4 个语义快照与 CI/依赖规则接线均已落地；扩展场景与交互缺陷修复见 `docs/testing-roadmap.md` §10.1.10。
+- 状态：**P1–P3 已实施（2026-12-26）**：CUI 语义树/UiSession、`packages/cangjie-kittest`（15 自测）、client-next `AppHarness` 与 97 条页面级 UI 自动化用例、4 个语义快照与 CI/依赖规则接线均已落地；扩展场景与交互缺陷修复见 `docs/testing-roadmap.md` §10.1.10。
 
 ---
 
@@ -480,7 +480,7 @@ HStack bounds=(0,0,1440,900)
 - [x] CUI 标准控件 + `FocusTarget`/`ClickArea` 具备语义节点；`.testId/.semantics` 可用；录制关闭时生产路径无额外分配。
 - [x] `UiSession` 公开且 `DesktopApp` 已委托；现有 CUI 全量失败名册相对 HEAD 无新增（47=47，均为既有 headless 无渲染后端/环境基线），新增 8 条路由/语义回归测试与 1 条浮层按压释放回归通过。
 - [x] client-next 导出 `appRoot`；`AppHarness` 离线可用；FakeServer 共享；snapshot seed 收敛为测试 fixture（生产不再保留大段临时快照装置，或只留最小入口）。
-- [x] 首批 ≥15 条页面/组件 UI 自动化用例在 Linux CI 通过且稳定（85 条，含四轮扩展操作路径）；5 个优先页面关键交互有 testId + 可访问名。
+- [x] 首批 ≥15 条页面/组件 UI 自动化用例在 Linux CI 通过且稳定（97 条，含五轮扩展操作路径）；5 个优先页面关键交互有 testId + 可访问名。
 - [x] 语义快照 4 个以上稳定页面入库，`KITTEST_UPDATE_SNAPSHOTS=1` 可更新；文档说明更新流程。
 - [x] `check-deps` 通过（仓库无独立 `check-layering` 脚本，平台隔离由 `check-platform-isolation.py` 守卫）；workflow paths 补 `cangjie-gui` 与新包；xtask 真实仓库闭包测试补两路径并通过。
 - [x] README / `docs/testing-roadmap.md` / 新包 README 更新；提交前按 AGENTS.md 执行 fmt/lint/test。

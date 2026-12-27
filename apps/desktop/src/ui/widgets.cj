@@ -1408,10 +1408,14 @@ class CardHoverActions <: Widget {
     private let onDetails: () -> Unit
     private let onFavorite: () -> Unit
     private let onSelect: () -> Unit
+    private let detailsLabel: String
+    private let favoriteLabel: String
+    private let selectLabel: String
     private var frame = Rect.zero()
 
     public init(key: String, visible: State<Bool>, progress: Float32, favorited: Bool, onDetails: () -> Unit,
-        onFavorite: () -> Unit, onSelect: () -> Unit) {
+        onFavorite: () -> Unit, onSelect: () -> Unit, detailsLabel!: String = "", favoriteLabel!: String = "",
+        selectLabel!: String = "") {
         this.key = key
         this.hoverVisible = visible
         this.progress = progress
@@ -1419,6 +1423,9 @@ class CardHoverActions <: Widget {
         this.onDetails = onDetails
         this.onFavorite = onFavorite
         this.onSelect = onSelect
+        this.detailsLabel = detailsLabel
+        this.favoriteLabel = favoriteLabel
+        this.selectLabel = selectLabel
         emit(this)
     }
 
@@ -1426,8 +1433,28 @@ class CardHoverActions <: Widget {
         Size.zero()
     }
 
-    public func layout(_: UiContext, rect: Rect): Unit {
+    public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
+        if (!hoverVisible.value && progress <= 0.01) {
+            return
+        }
+        publishButton(ctx, detailsRect(), "details", detailsLabel)
+        publishButton(ctx, favoriteRect(), "favorite", favoriteLabel)
+        publishButton(ctx, selectRect(), "select", selectLabel)
+    }
+
+    private func publishButton(ctx: UiContext, bounds: Rect, suffix: String, label: String): Unit {
+        let id = "card.hover.${suffix}:${key}"
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                bounds,
+                id: id,
+                testId: Some(id),
+                label: label,
+                actions: [SemanticsAction.Click]
+            )
+        )
     }
 
     private func detailsRect(): Rect {
@@ -1711,7 +1738,12 @@ private func homeCoverCard(model: AppModel, id: String, title: String, meta: Str
                     // 命中层始终留在封面树中，避免按下后即时重建移除浮层、MouseUp 穿透到卡片主体。
                     // 选择模式下不挂载：浮层按钮的详情/收藏语义与 toggle 选中冲突。
                     if (!selecting) {
-                        CardHoverActions(cardKey, overlayHovered, overlayT, favorited, onClick, onFavorite, onSelect)
+                        CardHoverActions(cardKey, overlayHovered, overlayT, favorited, onClick, onFavorite, onSelect,
+                            detailsLabel: model.t("reader.viewDetails"), favoriteLabel: if (favorited) {
+                                model.t("detail.unfavorite")
+                            } else {
+                                model.t("detail.favorite")
+                            }, selectLabel: model.t("common.select"))
                     }
                     // 顶部角标行：左上合集类型、右上 NEW（原型 .badge-type / .badge-new 位置）；
                     // 选择模式下 NEW 让位给勾选圆点（选择态比「新到」更需要一目了然）。
@@ -2455,7 +2487,7 @@ public func detailHero(model: AppModel, data: DetailHeroData, coverAssetId: Int6
                 ZStack {
                     VStack {
                         IconButton(IconName.Play, label: Some(data.primaryLabel), role: ButtonRole.Primary,
-                            onClick: data.onPrimary).enabled(data.primaryEnabled)
+                            onClick: data.onPrimary).enabled(data.primaryEnabled).testId("detail.primary")
                         HStack {
                             actionIcons()
                         }.spacing(4.vp).mainAxisAlignment(MainAxisAlignment.SpaceBetween).hug()

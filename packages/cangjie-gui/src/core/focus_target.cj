@@ -54,15 +54,17 @@ public class FocusTarget <: Widget {
         } else {
             None
         }
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: id,
-            testId: nodeTestId,
-            label: accessibleLabel,
-            focused: ctx.hasFocus(id),
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: id,
+                testId: nodeTestId,
+                label: accessibleLabel,
+                focused: ctx.hasFocus(id),
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -73,12 +75,14 @@ public class FocusTarget <: Widget {
     }
 
     public func handle(ctx: UiContext, event: UiEvent): Bool {
-        claimHoverIfInside(ctx, event, frame, id, CursorShape.Interactive)
         // 子树中的交互控件（嵌套 ClickArea、内部按钮等）优先消费指针与按键事件，
         // 只有子树无人处理时才由本节点按框内命中的整块区域触发。
         if (child.handle(ctx, event)) {
             return true
         }
+        // 悬停认领放在子树之后：内层传感器（如卡片 HoverLift）先声明自己的 hoverId，
+        // 外层整块焦点区再兜底，避免 wrapper 抢走悬停导致内层浮层操作条不出现。
+        claimHoverIfInside(ctx, event, frame, id, CursorShape.Interactive)
         match (event) {
             case UiEvent.MouseDown(MouseButton.Left, x, y) =>
                 if (frame.contains(x, y)) {

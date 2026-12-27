@@ -76,24 +76,29 @@ private func shelfSidebar(model: AppModel, derived: ShelfDerived): Unit {
         VStack {
             Label(model.t("shelf.section")).fontSize(11.fp).muted().padding(10.vp, 6.vp)
             NavItem(model.t("shelf.favorites"), active: model.shelfTab.value == 0,
-                count: "${model.shelfFavorites.value.size}", glyph: Some(GhostGlyph.Heart)) {
+                count: "${model.shelfFavorites.value.size}", glyph: Some(GhostGlyph.Heart),
+                testId: "shelf.nav.favorites") {
                 => model.selectShelfTab(0)
             }
             NavItem(model.t("shelf.history"), active: model.shelfTab.value == 1, count: "${derived.historyCount}",
-                glyph: Some(GhostGlyph.Named(IconName.Clock))) {
+                glyph: Some(GhostGlyph.Named(IconName.Clock)), testId: "shelf.nav.history") {
                 => model.selectShelfTab(1)
             }
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 8.vp)
         VStack {
             Label(model.t("shelf.quickFilters")).fontSize(11.fp).muted().padding(10.vp, 6.vp)
-            NavItem(model.t("shelf.unfinished"), active: model.shelfFilter.value == 1, glyph: Some(GhostGlyph.Pages)) {
+            NavItem(model.t("shelf.unfinished"), active: model.shelfFilter.value == 1, glyph: Some(GhostGlyph.Pages),
+                testId: "shelf.nav.unfinished") {
                 => model.toggleShelfFilter(1)
             }
-            NavItem(model.t("shelf.collectionsOnly"), active: model.shelfFilter.value == 2, glyph: Some(GhostGlyph.Book)) {
+            NavItem(model.t("shelf.collectionsOnly"), active: model.shelfFilter.value == 2, glyph: Some(GhostGlyph.Book),
+                testId: "shelf.nav.collections") {
                 => model.toggleShelfFilter(2)
             }
             NavItem(model.t("shelf.newOnly"), active: model.shelfFilter.value == 3,
-                glyph: Some(GhostGlyph.Named(IconName.Sparkle))) {=> model.toggleShelfFilter(3)}
+                glyph: Some(GhostGlyph.Named(IconName.Sparkle)), testId: "shelf.nav.newOnly") {
+                => model.toggleShelfFilter(3)
+            }
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 8.vp)
         Spacer()
     }.spacing(2.vp).hug().width(SHELF_SIDE_W).background(bg)
@@ -122,7 +127,7 @@ private func shelfToolbar(model: AppModel, count: Int64): Unit {
                 }
             ),
             key: "shelf:tabs"
-        ).width(190.vp)
+        ).width(190.vp).testId("shelf.tabs")
         Spacer()
         Label(if (model.shelfTab.value == 0) {
             model.t("shelf.favoriteCount", params: [("count", "${count}")])

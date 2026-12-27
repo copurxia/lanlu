@@ -326,7 +326,7 @@ private func detailLoadPanel(model: AppModel, state: String, message: String, re
                         } else {
                             "加载失败"
                         }).muted().wrap().maxWidth(320.vp)
-                        Button("重试", retry).role(ButtonRole.Primary)
+                        Button("重试", retry).role(ButtonRole.Primary).testId("detail.load.retry")
                     }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
                 } else {
                     VStack {
@@ -698,13 +698,13 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
                     } else {
                         "成员加载失败"
                     }).muted().wrap()
-                    Button("重试", {=> model.retryTank(t.id)}).style(ghostStyleOf(model))
+                    Button("重试", {=> model.retryTank(t.id)}).style(ghostStyleOf(model)).testId("tank.members.retry")
                 }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(12.vp)
             } else if (members.size == 0) {
                 VStack {
                     Label("这个合集还没有档案").fontSize(13.fp)
                     Label("添加档案后即可阅读、排序和执行批量操作。 ").fontSize(11.fp).muted()
-                    Button("添加档案", {=> addOpen.value = true}).role(ButtonRole.Primary)
+                    Button("添加档案", {=> addOpen.value = true}).role(ButtonRole.Primary).testId("tank.empty.add")
                 }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(12.vp)
             } else {
                 let shown = filteredMembers(model, filterMemo)

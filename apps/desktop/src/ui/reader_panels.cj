@@ -198,6 +198,18 @@ private class ReaderModeSeg <: Widget {
             } else {
                 ctx.theme.mutedText
             }
+            let segId = "reader.modeSeg.${i}"
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.Button,
+                    r,
+                    id: segId,
+                    testId: Some(segId),
+                    label: labels[Int64(i)],
+                    selected: Int64(i) == current,
+                    actions: [SemanticsAction.Click]
+                )
+            )
             ctx.renderer.textCenter(labels[Int64(i)], r, color, pointSize: SEG_PS)
         }
     }

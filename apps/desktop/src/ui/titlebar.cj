@@ -168,14 +168,16 @@ public class WinControlButton <: Widget {
             case WinGlyph.Max => "Maximize"
             case WinGlyph.Close => "Close"
         }
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: hoverId,
-            testId: Some(hoverId),
-            label: label,
-            actions: [SemanticsAction.Click]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: hoverId,
+                testId: Some(hoverId),
+                label: label,
+                actions: [SemanticsAction.Click]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -556,16 +558,22 @@ private class NavPill <: Widget {
             } else {
                 false
             }
-            ctx.publishSemantics(SemanticsNode(
-                SemanticsRole.Button,
-                itemRect(ctx, i),
-                id: ids[i],
-                testId: Some(testIds[i]),
-                label: labels[i],
-                enabled: enabled,
-                selected: selected,
-                actions: if (enabled) { [SemanticsAction.Click] } else { [] }
-            ))
+            ctx.publishSemantics(
+                SemanticsNode(
+                    SemanticsRole.Button,
+                    itemRect(ctx, i),
+                    id: ids[i],
+                    testId: Some(testIds[i]),
+                    label: labels[i],
+                    enabled: enabled,
+                    selected: selected,
+                    actions: if (enabled) {
+                        [SemanticsAction.Click]
+                    } else {
+                        []
+                    }
+                )
+            )
         }
     }
 
@@ -703,15 +711,17 @@ private class UserMenuChip <: Widget {
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
-        ctx.publishSemantics(SemanticsNode(
-            SemanticsRole.Button,
-            rect,
-            id: USER_MENU_OWNER,
-            testId: Some("titlebar.userMenu"),
-            label: model.settings.username,
-            focused: ctx.hasFocus(USER_MENU_OWNER),
-            actions: [SemanticsAction.Click, SemanticsAction.Focus]
-        ))
+        ctx.publishSemantics(
+            SemanticsNode(
+                SemanticsRole.Button,
+                rect,
+                id: USER_MENU_OWNER,
+                testId: Some("titlebar.userMenu"),
+                label: model.settings.username,
+                focused: ctx.hasFocus(USER_MENU_OWNER),
+                actions: [SemanticsAction.Click, SemanticsAction.Focus]
+            )
+        )
     }
 
     public func draw(ctx: UiContext): Unit {
@@ -734,7 +744,8 @@ private class UserMenuChip <: Widget {
         let initial = initialLetter()
         let tw = ctx.renderer.textWidth(initial, pointSize: 11.0)
         let th = ctx.renderer.textHeight(pointSize: 11.0)
-        ctx.renderer.text(initial, ax - tw / 2.0, frame.centerY() - th * 0.3519, Color.rgb(255, 255, 255), pointSize: 11.0)
+        ctx.renderer.text(initial, ax - tw / 2.0, frame.centerY() - th * 0.3519, Color.rgb(255, 255, 255),
+            pointSize: 11.0)
         let name = displayName()
         let nw = ctx.renderer.textWidth(name, pointSize: 12.0)
         let nh = ctx.renderer.textHeight(pointSize: 12.0)
@@ -907,14 +918,16 @@ private class UserMenuChip <: Widget {
             let itemTestIds = ["titlebar.userMenu.upload", "titlebar.userMenu.settings",
                 "titlebar.userMenu.switchServer", "titlebar.userMenu.logout"]
             for (i in 0..USER_MENU_ITEM_COUNT) {
-                ctx.publishSemantics(SemanticsNode(
-                    SemanticsRole.MenuItem,
-                    rowRect(plain, i),
-                    id: "usermenu.item.${i}",
-                    testId: Some(itemTestIds[i]),
-                    label: itemLabel(i),
-                    actions: [SemanticsAction.Click]
-                ))
+                ctx.publishSemantics(
+                    SemanticsNode(
+                        SemanticsRole.MenuItem,
+                        rowRect(plain, i),
+                        id: "usermenu.item.${i}",
+                        testId: Some(itemTestIds[i]),
+                        label: itemLabel(i),
+                        actions: [SemanticsAction.Click]
+                    )
+                )
             }
         }
         for (i in 0..USER_MENU_ITEM_COUNT) {
@@ -999,6 +1012,17 @@ private class UserMenuChip <: Widget {
             let server = model.settings.servers.at(i)
             let row = serverRowRect(shell, i)
             let current = server.id == model.settings.activeServerId
+            if (serverMenuOpen.value) {
+                let a11yId = "titlebar.userMenu.server.${server.id}"
+                let rowLabel = if (server.name.trimAscii().size > 0) {
+                    server.name.trimAscii()
+                } else {
+                    server.baseUrl
+                }
+                ctx.publishSemantics(
+                    SemanticsNode(SemanticsRole.MenuItem, row, id: a11yId, testId: Some(a11yId), label: rowLabel,
+                        selected: current, actions: [SemanticsAction.Click]))
+            }
             if (i == serverHighlight.value && !current) {
                 ctx.renderer.fillRoundedRect(row, 7.0, userMenuAlpha(hover, progress))
             }
@@ -1262,8 +1286,9 @@ private func titleBarLogoutConfirmModal(model: AppModel, logoutOpen: State<Bool>
             Label(model.t("titlebar.logoutDescription")).fontSize(12.fp).muted()
             HStack {
                 Spacer()
-                Button(model.t("common.cancel"), {=> logoutOpen.value = false}).style(ghostStyleOf(model)).testId(
-                    "titlebar.logout.cancel")
+                Button(model.t("common.cancel"), {=> logoutOpen.value = false})
+                    .style(ghostStyleOf(model))
+                    .testId("titlebar.logout.cancel")
                 Button(
                     model.t("overview.logout"),
                     {
@@ -1294,8 +1319,7 @@ public func titleBar(window: SdlWindow, model: AppModel): Unit {
 }
 
 // 顶栏主体（不依赖 SdlWindow，供无头 UI 自动化复用同一视图树）。
-public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -> Unit,
-    maximize!: () -> Unit): Unit {
+public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -> Unit, maximize!: () -> Unit): Unit {
     let logoutOpen = rememberState<Bool>("titlebar:logout-open", {=> false})
     let onLogin = match (model.page.value) {
         case Page.Login => true
@@ -1324,8 +1348,7 @@ public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -
         TitleBarBackground()
         HStack {
             if (showBack) {
-                GhostIconButton(GhostGlyph.Back, "titlebar:back", label: model.t("nav.back"),
-                    testId: "titlebar.back") {
+                GhostIconButton(GhostGlyph.Back, "titlebar:back", label: model.t("nav.back"), testId: "titlebar.back") {
                     => model.leaveDetailOrSettings()
                 }
             }
@@ -1343,9 +1366,11 @@ public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -
                         model.shelfSearchText
                     } else {
                         model.searchText
-                    }, key: SEARCH_FIELD_ID, chrome: false,
-                        label: Some(if (onShelf) { model.t("shelf.search") } else { model.t("nav.search") })).padding(
-                        SEARCH_ICON_INSET + 4.0, 0.0, SEARCH_KBD_INSET + 4.0, 0.0).testId("library.search")
+                    }, key: SEARCH_FIELD_ID, chrome: false, label: Some(if (onShelf) {
+                        model.t("shelf.search")
+                    } else {
+                        model.t("nav.search")
+                    })).padding(SEARCH_ICON_INSET + 4.0, 0.0, SEARCH_KBD_INSET + 4.0, 0.0).testId("library.search")
                     SearchPlaceholder(model, onShelf)
                     if (!onShelf) {
                         SearchAutocomplete(model, SEARCH_FIELD_ID)
@@ -1377,8 +1402,14 @@ public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -
                 WinControlButton(WinGlyph.Max, "titlebar:max") {_ => maximize()}
                 WinControlButton(WinGlyph.Close, "titlebar:close") {ctx => ctx.requestClose()}
             }
-        }.spacing(10.0).crossAxisAlignment(CrossAxisAlignment.Center)
-            .padding(16.0, 0.0, 16.0 + (if (platformBtnW > 0.0) { platformBtnW + 8.0 } else { 0.0 }), 0.0)
+        }
+            .spacing(10.0)
+            .crossAxisAlignment(CrossAxisAlignment.Center)
+            .padding(16.0, 0.0, 16.0 + (if (platformBtnW > 0.0) {
+                platformBtnW + 8.0
+            } else {
+                0.0
+            }), 0.0)
         // 顶层键盘接线件：最后声明 = 事件分发最优先（只吃不相关鼠标事件之外的键）。
         SearchKeys(model)
     // alignment 是 ZStack 专有链式，须排在返回 Widget 的通用修饰器 height 之前。
