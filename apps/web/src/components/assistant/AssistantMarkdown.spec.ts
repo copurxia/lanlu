@@ -20,7 +20,7 @@ describe('AssistantMarkdown parser', () => {
       { type: 'paragraph', text: '找到 1 个：' },
       { type: 'unordered-list', items: ['**A**\n说明', 'B'] },
       { type: 'ordered-list', items: ['第一', '第二'] },
-      { type: 'heading', text: '标题' },
+      { type: 'heading', text: '标题', level: 3 },
     ]);
   });
 
@@ -30,6 +30,62 @@ describe('AssistantMarkdown parser', () => {
     );
     expect(blocks).toEqual([
       { type: 'table', headers: ['分类', '归档数'], rows: [['科幻', '1'], ['治愈', '2']] },
+    ]);
+  });
+
+  it('parses fenced code blocks with language and preserves content', () => {
+    const blocks = parseMarkdownBlocks('说明：\n\n```ts\nconst a = 1;\n  console.log(a);\n```\n结尾');
+    expect(blocks).toEqual([
+      { type: 'paragraph', text: '说明：' },
+      { type: 'code', language: 'ts', text: 'const a = 1;\n  console.log(a);' },
+      { type: 'paragraph', text: '结尾' },
+    ]);
+    expect(parseMarkdownBlocks('```\nunclosed')).toEqual([
+      { type: 'code', language: '', text: 'unclosed' },
+    ]);
+  });
+
+  it('parses blockquotes and horizontal rules', () => {
+    const blocks = parseMarkdownBlocks('> 引用第一行\n> 引用第二行\n\n---\n\n正文');
+    expect(blocks).toEqual([
+      { type: 'blockquote', text: '引用第一行\n引用第二行' },
+      { type: 'hr' },
+      { type: 'paragraph', text: '正文' },
+    ]);
+  });
+
+  it('parses italic, strikethrough, links, images and autolinks', () => {
+    expect(
+      parseInlineTokens('*斜体* ~~删除~~ [链接](https://example.com) ![图](/api/assets/1) https://example.org/a?b=1。')
+    ).toEqual([
+      { type: 'italic', value: '斜体' },
+      { type: 'text', value: ' ' },
+      { type: 'strike', value: '删除' },
+      { type: 'text', value: ' ' },
+      { type: 'link', value: '链接', href: 'https://example.com' },
+      { type: 'text', value: ' ' },
+      { type: 'image', value: '图', src: '/api/assets/1' },
+      { type: 'text', value: ' ' },
+      { type: 'link', value: 'https://example.org/a?b=1', href: 'https://example.org/a?b=1' },
+      { type: 'text', value: '。' },
+    ]);
+  });
+
+  it('rejects unsafe link and image protocols', () => {
+    expect(parseInlineTokens('[x](javascript:alert(1)) ![x](javascript:alert(1))')).toEqual([
+      { type: 'text', value: '[x](javascript:alert(1)) ![x](javascript:alert(1))' },
+    ]);
+    expect(parseInlineTokens('[x](data:text/html,boom)')).toEqual([
+      { type: 'text', value: '[x](data:text/html,boom)' },
+    ]);
+    expect(parseInlineTokens('![x](data:image/png;base64,AAAA)')).toEqual([
+      { type: 'text', value: '![x](data:image/png;base64,AAAA)' },
+    ]);
+  });
+
+  it('supports escaped markers as plain text', () => {
+    expect(parseInlineTokens('\\*not italic\\* and \\\\')).toEqual([
+      { type: 'text', value: '*not italic* and \\' },
     ]);
   });
 

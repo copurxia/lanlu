@@ -1,14 +1,30 @@
-import { For, Show, createSignal, createTrackedEffect } from 'solid-js';
+import { For, Show, createSignal, createTrackedEffect, onCleanup } from 'solid-js';
 import { useLocation } from '@solidjs/router';
-import { Sparkles, LoaderCircle, SendHorizontal, Trash2, X, CheckCircle, XCircle, ChevronDown } from '@lucide/solid';
+import { Sparkles, LoaderCircle, SendHorizontal, Trash2, X, CheckCircle, XCircle, ChevronDown, Paperclip, Mic, Square, Clock, Plus } from '@lucide/solid';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAssistant, type AssistantMessage } from '@/contexts/AssistantContext';
 import { AssistantAttachments } from '@/components/assistant/AssistantAttachments';
+import { AssistantChoiceCard } from '@/components/assistant/AssistantChoiceCard';
 import { AssistantMarkdown } from '@/components/assistant/AssistantMarkdown';
+import { AssistantService, isMediaAttachment, type AssistantAttachment } from '@/lib/services/assistant-service';
 import { useMediaQuery } from '@/components/ui/unified-menu/hooks/use-media-query';
 import { cn } from '@/lib/utils/utils';
+
+const MAX_ATTACHMENTS = 4;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function formatConversationTime(raw: string): string {
+  if (!raw) return '';
+  const normalized = raw.trim().replace(' ', 'T');
+  const parsed = new Date(normalized);
+  if (!Number.isNaN(parsed.getTime())) {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+  }
+  return raw.trim().slice(0, 16);
+}
 
 interface PanelBodyProps {
   onClose: () => void;
@@ -19,8 +35,130 @@ function AssistantPanelBody(props: PanelBodyProps) {
   const { t } = useLanguage();
   const location = useLocation();
   const [input, setInput] = createSignal('');
+  const [uploads, setUploads] = createSignal<AssistantAttachment[]>([]);
+  const [uploadingCount, setUploadingCount] = createSignal(0);
+  const [uploadError, setUploadError] = createSignal('');
+  const [recording, setRecording] = createSignal(false);
   const [openProcessIds, setOpenProcessIds] = createSignal<Record<string, boolean>>({});
+  const [showHistory, setShowHistory] = createSignal(false);
   let textareaRef: HTMLTextAreaElement | undefined;
+  let fileInputRef: HTMLInputElement | undefined;
+  let mediaRecorder: MediaRecorder | null = null;
+  let recordStream: MediaStream | null = null;
+  let recordChunks: Blob[] = [];
+
+  const stopRecordTracks = () => {
+    recordStream?.getTracks().forEach((track) => track.stop());
+    recordStream = null;
+  };
+
+  const uploadFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    setUploadError('');
+    const remaining = MAX_ATTACHMENTS - uploads().length;
+    if (remaining <= 0) {
+      setUploadError(t('assistant.tooManyAttachments'));
+      return;
+    }
+    if (files.length > remaining) {
+      setUploadError(t('assistant.tooManyAttachments'));
+    }
+    const selected = files.slice(0, remaining);
+    for (const file of selected) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setUploadError(t('assistant.attachmentTooLarge'));
+        continue;
+      }
+      setUploadingCount((count) => count + 1);
+      try {
+        const uploaded = await AssistantService.uploadAttachment(file);
+        setUploads((prev) => (prev.length >= MAX_ATTACHMENTS ? prev : [...prev, uploaded]));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setUploadError(t('assistant.uploadFailed', { message }));
+      } finally {
+        setUploadingCount((count) => Math.max(0, count - 1));
+      }
+    }
+  };
+
+  const startRecording = async () => {
+    if (uploads().length >= MAX_ATTACHMENTS) {
+      setUploadError(t('assistant.tooManyAttachments'));
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setUploadError(t('assistant.recordUnsupported'));
+      return;
+    }
+    setUploadError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordStream = stream;
+      const recorder = new MediaRecorder(stream);
+      mediaRecorder = recorder;
+      recordChunks = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) recordChunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        const mime = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(recordChunks, { type: mime });
+        recordChunks = [];
+        mediaRecorder = null;
+        stopRecordTracks();
+        setRecording(false);
+        if (blob.size > 0) {
+          const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+          const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mime });
+          void uploadFiles([file]);
+        }
+      };
+      recorder.start();
+      setRecording(true);
+    } catch {
+      mediaRecorder = null;
+      stopRecordTracks();
+      setRecording(false);
+      setUploadError(t('assistant.recordFailed'));
+    }
+  };
+
+  const toggleRecording = () => {
+    if (recording()) {
+      try {
+        mediaRecorder?.stop();
+      } catch {
+        setRecording(false);
+      }
+      return;
+    }
+    void startRecording();
+  };
+
+  const removeUpload = (id: string) => {
+    setUploads((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  void assistant.refreshConversations();
+
+  onCleanup(() => {
+    if (mediaRecorder) {
+      mediaRecorder.onstop = null;
+      try {
+        if (mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      } catch {
+        // ignore recorder stop failures on unmount
+      }
+    }
+    mediaRecorder = null;
+    recordChunks = [];
+    stopRecordTracks();
+  });
 
   const toggleProcess = (id: string) => {
     setOpenProcessIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -48,9 +186,12 @@ function AssistantPanelBody(props: PanelBodyProps) {
 
   const send = async () => {
     const text = input().trim();
-    if (!text || assistant.sending) return;
+    const files = uploads();
+    if ((!text && files.length === 0) || assistant.sending || uploadingCount() > 0) return;
     setInput('');
-    await assistant.sendMessage(text, buildPageContext());
+    setUploads([]);
+    setUploadError('');
+    await assistant.sendMessage(text, buildPageContext(), files);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -86,10 +227,20 @@ function AssistantPanelBody(props: PanelBodyProps) {
   const renderMessage = (message: AssistantMessage) => {
     const isUser = message.role === 'user';
     if (isUser) {
+      const media = (message.attachments ?? []).filter(isMediaAttachment);
       return (
         <div class="flex justify-end">
-          <div class="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-muted px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
-            {message.content}
+          <div class="flex max-w-[85%] min-w-0 flex-col items-end gap-2">
+            <Show when={message.content.trim().length > 0}>
+              <div class="max-w-full min-w-0 break-words rounded-2xl bg-muted px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
+                <AssistantMarkdown content={message.content} />
+              </div>
+            </Show>
+            <Show when={media.length > 0}>
+              <div class="max-w-full">
+                <AssistantAttachments attachments={media} />
+              </div>
+            </Show>
           </div>
         </div>
       );
@@ -210,11 +361,22 @@ function AssistantPanelBody(props: PanelBodyProps) {
             </div>
           </Show>
 
+          <Show when={message.pending && message.content.length === 0}>
+            <div class="flex items-center gap-1 py-1" role="status" aria-label={t('assistant.typing')}>
+              <span class="sr-only">{t('assistant.typing')}</span>
+              <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70" style={{ 'animation-delay': '0ms' }} />
+              <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70" style={{ 'animation-delay': '120ms' }} />
+              <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70" style={{ 'animation-delay': '240ms' }} />
+            </div>
+          </Show>
           <Show when={message.content.length > 0}>
-            <AssistantMarkdown content={message.content} />
+            <AssistantMarkdown content={message.content} streaming={message.pending === true} />
           </Show>
           <Show when={message.attachments && message.attachments!.length > 0}>
             <AssistantAttachments attachments={message.attachments!} />
+          </Show>
+          <Show when={message.choices && message.choices!.length > 0}>
+            <AssistantChoiceCard choices={message.choices!} />
           </Show>
           <Show when={message.error}>
             <div class="text-xs text-destructive">{message.error}</div>
@@ -254,11 +416,43 @@ function AssistantPanelBody(props: PanelBodyProps) {
             type="button"
             variant="ghost"
             size="icon"
+            class={cn('h-8 w-8', showHistory() && 'bg-muted')}
+            onClick={() => {
+              setShowHistory((prev) => !prev);
+              void assistant.refreshConversations();
+            }}
+            aria-label={t('assistant.history')}
+            aria-expanded={showHistory() ? 'true' : 'false'}
+            title={t('assistant.history')}
+          >
+            <Clock class="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
             class="h-8 w-8"
-            disabled={assistant.messages.length === 0}
+            disabled={assistant.sending || assistant.messages.length === 0}
             onClick={() => {
               assistant.clearMessages();
               setOpenProcessIds({});
+              setShowHistory(false);
+            }}
+            aria-label={t('assistant.newChat')}
+            title={t('assistant.newChat')}
+          >
+            <Plus class="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="h-8 w-8"
+            disabled={assistant.sending || assistant.messages.length === 0}
+            onClick={() => {
+              assistant.clearMessages();
+              setOpenProcessIds({});
+              setShowHistory(false);
             }}
             aria-label={t('assistant.clear')}
             title={t('assistant.clear')}
@@ -279,7 +473,72 @@ function AssistantPanelBody(props: PanelBodyProps) {
         </div>
       </div>
 
-      <div ref={(el) => { listRef = el; }} class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <Show when={showHistory()}>
+        <div class="max-h-64 min-h-0 shrink-0 overflow-y-auto border-b border-border/70 bg-muted/20 px-2 py-2">
+          <Show
+            when={assistant.conversations.length > 0}
+            fallback={
+              <div class="px-2 py-4 text-center text-xs text-muted-foreground">
+                {t('assistant.historyEmpty')}
+              </div>
+            }
+          >
+            <For each={assistant.conversations}>
+              {(item) => (
+                <div
+                  class={cn(
+                    'group flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-muted',
+                    assistant.conversationId === item.id && 'bg-muted'
+                  )}
+                >
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 text-left disabled:opacity-60"
+                    disabled={assistant.sending || assistant.loadingConversation}
+                    onClick={() => {
+                      void assistant.loadConversation(item.id).then(() => {
+                        setOpenProcessIds({});
+                        setShowHistory(false);
+                      });
+                    }}
+                  >
+                    <div class="truncate font-medium text-foreground">
+                      {item.title || t('assistant.untitledConversation')}
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>{formatConversationTime(item.updatedAt)}</span>
+                      <Show when={item.messageCount > 0}>
+                        <span>·</span>
+                        <span>{t('assistant.messageCount', { count: String(item.messageCount) })}</span>
+                      </Show>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100 disabled:opacity-40"
+                    disabled={assistant.sending}
+                    onClick={() => {
+                      void assistant.deleteConversation(item.id);
+                    }}
+                    aria-label={t('assistant.deleteConversation')}
+                    title={t('assistant.deleteConversation')}
+                  >
+                    <Trash2 class="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </For>
+          </Show>
+        </div>
+      </Show>
+
+      <div class="relative min-h-0 flex-1">
+        <Show when={assistant.loadingConversation}>
+          <div class="absolute inset-0 z-10 flex items-center justify-center bg-background/60">
+            <LoaderCircle class="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        </Show>
+      <div ref={(el) => { listRef = el; }} class="h-full min-h-0 space-y-4 overflow-y-auto px-4 py-4">
         <Show
           when={assistant.messages.length > 0}
           fallback={
@@ -310,12 +569,105 @@ function AssistantPanelBody(props: PanelBodyProps) {
           <For each={assistant.messages}>{(message) => renderMessage(message)}</For>
         </Show>
       </div>
+      </div>
 
       <div class="border-t border-border/70 px-4 py-3">
         <Show when={assistant.error && assistant.messages.length === 0}>
           <div class="mb-2 text-xs text-destructive">{assistant.error}</div>
         </Show>
+        <Show when={uploads().length > 0 || uploadingCount() > 0 || recording()}>
+          <div class="mb-2 flex flex-wrap items-center gap-1.5">
+            <For each={uploads()}>
+              {(item) => (
+                <div class="relative flex max-w-[180px] items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 py-1 pr-6 pl-1.5 text-[11px]">
+                  <Show
+                    when={item.kind === 'image' && item.url}
+                    fallback={
+                      <Show
+                        when={item.kind === 'audio'}
+                        fallback={<Paperclip class="h-3 w-3 shrink-0 text-muted-foreground" />}
+                      >
+                        <Mic class="h-3 w-3 shrink-0 text-muted-foreground" />
+                      </Show>
+                    }
+                  >
+                    <img
+                      src={item.url}
+                      alt={item.name || item.id}
+                      class="h-7 w-7 rounded object-cover"
+                    />
+                  </Show>
+                  <span class="truncate text-foreground/80">{item.name || item.title || item.id}</span>
+                  <button
+                    type="button"
+                    class="absolute top-1/2 right-1 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    onClick={() => removeUpload(item.id)}
+                    aria-label={t('assistant.removeAttachment')}
+                    title={t('assistant.removeAttachment')}
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </For>
+            <Show when={uploadingCount() > 0}>
+              <div class="flex items-center gap-1 text-[11px] text-muted-foreground">
+                <LoaderCircle class="h-3 w-3 animate-spin" />
+                <span>{t('assistant.uploading')}</span>
+              </div>
+            </Show>
+            <Show when={recording()}>
+              <div class="flex items-center gap-1 text-[11px] text-destructive">
+                <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-destructive" />
+                <span>{t('assistant.recording')}</span>
+              </div>
+            </Show>
+          </div>
+        </Show>
+        <input
+          ref={(el) => { fileInputRef = el; }}
+          type="file"
+          multiple
+          class="hidden"
+          accept="image/*,audio/*,.pdf,.txt,.md,.json,.epub,.zip,.cbz,.cbr"
+          onChange={(e) => {
+            const files = Array.from(e.currentTarget.files ?? []);
+            e.currentTarget.value = '';
+            void uploadFiles(files);
+          }}
+        />
         <div class="flex items-end gap-2 rounded-2xl border border-border/80 bg-background p-2 shadow-sm transition-shadow focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10">
+          <div class="flex shrink-0 items-center gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="h-8 w-8 rounded-full"
+              disabled={assistant.sending || uploads().length >= MAX_ATTACHMENTS}
+              onClick={() => fileInputRef?.click()}
+              aria-label={t('assistant.upload')}
+              title={t('assistant.upload')}
+            >
+              <Paperclip class="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class={cn(
+                'h-8 w-8 rounded-full',
+                recording() && 'bg-destructive/10 text-destructive hover:bg-destructive/15'
+              )}
+              disabled={assistant.sending || (!recording() && uploads().length >= MAX_ATTACHMENTS)}
+              onClick={toggleRecording}
+              aria-label={recording() ? t('assistant.recordStop') : t('assistant.recordStart')}
+              title={recording() ? t('assistant.recordStop') : t('assistant.recordStart')}
+            >
+              <Show when={recording()} fallback={<Mic class="h-4 w-4" />}>
+                <Square class="h-3.5 w-3.5" />
+              </Show>
+            </Button>
+          </div>
           <textarea
             ref={(el) => {
               textareaRef = el;
@@ -346,7 +698,7 @@ function AssistantPanelBody(props: PanelBodyProps) {
               type="button"
               size="icon"
               class="h-8 w-8 shrink-0 rounded-full"
-              disabled={input().trim().length === 0}
+              disabled={(input().trim().length === 0 && uploads().length === 0) || uploadingCount() > 0}
               onClick={() => { void send(); }}
               aria-label={t('assistant.send')}
               title={t('assistant.send')}
@@ -355,6 +707,9 @@ function AssistantPanelBody(props: PanelBodyProps) {
             </Button>
           </Show>
         </div>
+        <Show when={uploadError()}>
+          <div class="mt-1.5 text-xs text-destructive">{uploadError()}</div>
+        </Show>
         <div class="mt-2 text-center text-[11px] text-muted-foreground">{t('assistant.disclaimer')}</div>
       </div>
     </div>

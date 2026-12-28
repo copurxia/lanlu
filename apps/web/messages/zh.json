@@ -1041,7 +1041,7 @@
       "pluginsNotice": "插件源地址指向 nightly release 的下载基址，用于在线插件列表与更新检查，例如 https://github.com/copurxia/lanlup/releases/download/nightly。",
       "sourceListPlaceholder": "每行一个插件源，例如：https://github.com/copurxia/lanlup/releases/download/nightly",
       "ai": "AI 助手",
-      "aiNotice": "AI 助手设置：启用后顶栏与移动端会显示入口。API Key 留空时可使用环境变量 AI_API_KEY；保存后如需立即生效，可刷新页面或重启服务。"
+      "aiNotice": "AI 助手设置：启用后顶栏与移动端会显示入口。API Key 留空时可使用环境变量 AI_API_KEY；远程 MCP 可配置服务器地址（支持 Streamable HTTP 与 legacy HTTP+SSE，按地址自动识别/回退）与可选 Bearer 令牌（AI_MCP_TOKEN 可回退环境变量），远程工具统一以 mcp__ 开头并受 API 令牌的 mcp 权限控制；保存后如需立即生效，可刷新页面或重启服务。"
     },
     "auth": "账户安全",
     "authTitle": "账户安全",
@@ -1319,9 +1319,16 @@
     "open": "打开 AI 助手",
     "close": "关闭",
     "clear": "清空对话",
+    "newChat": "新对话",
+    "history": "历史对话",
+    "historyEmpty": "暂无历史对话",
+    "deleteConversation": "删除会话",
+    "untitledConversation": "未命名对话",
+    "messageCount": "{count} 条消息",
     "send": "发送",
     "inputPlaceholder": "输入问题，Enter 发送，Shift+Enter 换行",
     "thinking": "正在思考…",
+    "typing": "正在生成回复…",
     "emptyTitle": "有什么可以帮你？",
     "emptyHint": "我可以帮你检索和整理兰鹿里的漫画归档，也可以创建定时 AI 任务。",
     "suggestion1": "我们库里一共有多少本归档？",
@@ -1416,7 +1423,8 @@
       "lanlu_task_metrics": "任务池指标",
       "lanlu_task_rpc_select": "回应任务 RPC 选择",
       "lanlu_db_explain": "数据库 EXPLAIN 诊断",
-      "lanlu_load_tools": "加载工具分组"
+      "lanlu_load_tools": "加载工具分组",
+      "lanlu_ask_user": "询问用户"
     },
     "toolCalls": "调用工具：{tools}",
     "process": "执行过程",
@@ -1428,6 +1436,19 @@
     "stepToolCall": "第 {round} 轮 · 调用 {tool}",
     "stepFailed": "失败",
     "stepDetails": "查看返回结果",
+    "mediaTitle": "附件（{count}）",
+    "upload": "上传附件",
+    "uploading": "正在上传附件…",
+    "recordStart": "录音",
+    "recordStop": "停止录音",
+    "recording": "录音中…",
+    "recordUnsupported": "当前浏览器不支持录音",
+    "recordFailed": "无法开始录音，请检查麦克风权限",
+    "uploadFailed": "附件上传失败：{message}",
+    "tooManyAttachments": "每条消息最多 4 个附件",
+    "attachmentTooLarge": "单个附件不能超过 10MB",
+    "removeAttachment": "移除附件",
+    "choiceSelected": "已选择：{label}",
     "disclaimer": "回答由 AI 生成，请核对关键信息。"
   }
 }
