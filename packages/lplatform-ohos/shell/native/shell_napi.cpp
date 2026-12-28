@@ -4,8 +4,8 @@
 // window id (window.getWindowProperties().id) and the window rect origin as
 // the calibration seed. Only ArkTS can read those, so this module exposes
 // startFilter(winId, originX, originY) to the generated Index.ets.
-// libmain.so serves double duty: SDL dlopens it for SDL_main, and ArkTS
-// imports it for this napi module (static registration, horizonshell-style).
+// libmain.so 是 ArkTS 导入的 napi 模块（静态注册，horizonshell 风格），
+// 同时负责启动随 HAP 打包的 Cangjie 引擎。
 #include "napi/native_api.h"
 #include <dlfcn.h>
 #include <database/pasteboard/oh_pasteboard.h>
@@ -556,14 +556,14 @@ extern "C" const char* lgpu_last_error(void);
 
 extern "C" int lanlu_register_filters(int32_t window_id);
 extern "C" void lanlu_seed_origin(double x, double y);
-// P5：这些状态原本定义在 sdl_main.c（SDL 入口，已不编译）。
+// 壳状态（由 ArkTS 经 napi 读取/重置）。
 __attribute__((visibility("default"))) volatile int g_lanlu_app_exited = 0;
 __attribute__((visibility("default"))) volatile int g_lanlu_minimize_requested = 0;
 __attribute__((visibility("default"))) volatile int g_dialog_kind = 0;
 extern volatile int g_lanlu_minimize_requested;
 extern volatile int g_dialog_kind;
-typedef void (*SdlDialogCb)(void *userdata, const char * const *filelist, int filter);
-extern "C" __attribute__((visibility("default"))) SdlDialogCb g_dialog_cb = nullptr;
+typedef void (*LanluDialogCb)(void *userdata, const char * const *filelist, int filter);
+extern "C" __attribute__((visibility("default"))) LanluDialogCb g_dialog_cb = nullptr;
 extern "C" __attribute__((visibility("default"))) void *g_dialog_ud = nullptr;
 
 
@@ -572,9 +572,8 @@ extern "C" __attribute__((visibility("default"))) void *g_dialog_ud = nullptr;
 // 原生 pasteboard 线程已删除：剪贴板只走 lw_clipboard.set/get，由 ArkTS 的
 // pasteboard API 执行（更稳、且与协议同一条路径）。LANLU_NATIVE_CLIP 不再存在。
 
-// ---- P5：引擎启动（不再依赖 SDL 的 SDL_main）---------------------------------
-// 原来 libSDL3.so 的 OHOS glue 会调本库的 SDL_main，再由 sdl_main.c 起 Cangjie 引擎。
-// 现在壳层不建 SDL XComponent，改由 ArkTS 显式调用 startEngine()。
+// ---- 引擎启动（全平台统一 LWP + lgpu）-------------------------------------
+// ArkTS 在 lgpu 主 surface 就绪后显式调用 startEngine() 启动 Cangjie 引擎。
 // 引擎只能启动一次：Cangjie runtime 不支持二次 init（真机报
 // "Cangjie runtime has been initialized and don't support init again" 后 abort）。
 static std::atomic<bool> g_engine_started{false};
@@ -628,7 +627,7 @@ static void* lanlu_engine_thread(void* arg) {
     return nullptr;
 }
 
-// libmain.so 加载即启动引擎（等价于原 SDL_main 的时机，不依赖 ArkTS 调用）。
+// libmain.so 加载即可启动引擎（不依赖 ArkTS 调用）。
 // LANLU_NO_AUTOSTART=1 可关闭（调试用）。
 __attribute__((constructor)) static void lanlu_autostart_engine(void) {
     const char* off = getenv("LANLU_NO_AUTOSTART");
@@ -1010,12 +1009,9 @@ static napi_value InputProbeWanted(napi_env env, napi_callback_info info) {
 }
 
 static napi_value LgpuMainWanted(napi_env env, napi_callback_info info) {
-    // P5：默认就是我们自己的全尺寸 XComponent（L 层窗口 + lgpu 渲染）。
-    // 需要老路径时设 LANLU_SHELL_SDL=1（SDL XComponent + SDL 渲染）。
-    const char* legacy = getenv("LANLU_SHELL_SDL");
-    const bool useLegacy = (legacy != nullptr && legacy[0] == '1');
+    // 全平台统一 LWP + lgpu：始终使用全尺寸 XComponent（L 层窗口 + lgpu 渲染）。
     napi_value out;
-    napi_create_int32(env, useLegacy ? 0 : 1, &out);
+    napi_create_int32(env, 1, &out);
     return out;
 }
 
@@ -1081,17 +1077,12 @@ static napi_value StartFilter(napi_env env, napi_callback_info info) {
 }
 
 // ---- text input (IME bridge) -------------------------------------------
-// The OHOS SDL backend never emits SDL_EVENT_TEXT_INPUT, so the app cannot be
-// typed into. ArkTS attaches the system input method and forwards committed
-// text / editing commands here; we replay them as SDL events, which is exactly
-// what the cross-platform UI layer already listens for.
-/* 与 IME 提交走同一条路：把文本作为 SDL_EVENT_TEXT_INPUT 推入引擎。
+// ArkTS 接系统输入法，把提交的文本与编辑命令转发到这里，再经 LWP 协议
+// 送给引擎（与跨平台 UI 层的 TextInput 事件一致）。
+/* 与 IME 提交走同一条路：把文本经 LWP 协议推入引擎。
  * 导出为非 static，便于联调钩子（LANLU_TEST_TEXT）直接验证整条链路。 */
 extern "C" __attribute__((visibility("default"))) void lanlu_send_text(const char* s) {
     if (!s) return;
-    // SDL 会拒收直接推送的 SDL_EVENT_TEXT_INPUT（真机实测 push=0），但 USER 事件通道可用
-    // （应用的唤醒事件正是走这条路）。故把文本挂在 USER 事件上，由引擎侧翻译成 TextInput。
-    // P5：文本走文件桥（引擎侧解析成 UiEvent.TextInput）；LANLU_LWP=1 时改走协议通道
     if (lanlu_lwp_send_text(s)) return;   /* 协议是唯一入口（M6 第 1 步） */
 }
 
@@ -1110,7 +1101,7 @@ static napi_value SendText(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
-// P5：按键走文件桥（SDL 事件队列已移除）
+// 按键走 LWP 协议通道。
 
 static napi_value SendBackspace(napi_env env, napi_callback_info info) {
     push_key_name("Backspace", "");
@@ -1190,8 +1181,7 @@ static napi_value TakeMinimize(napi_env env, napi_callback_info info) {
 }
 
 // ---- file dialogs (system picker lives in ArkTS) ------------------------
-// Returns the pending dialog kind (0 none, 1 open, 2 save, 3 folder) and clears
-// it; the shell then resolves it with the platform picker.
+// Legacy 对话框轮询兼容入口（0 none, 1 open, 2 save, 3 folder）；新链路走 lw_dialog。
 static napi_value TakeFileDialog(napi_env env, napi_callback_info info) {
     napi_value out;
     const int kind = g_dialog_kind;
@@ -1205,7 +1195,7 @@ static napi_value CompleteFileDialog(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    SdlDialogCb cb = g_dialog_cb;
+    LanluDialogCb cb = g_dialog_cb;
     void *ud = g_dialog_ud;
     g_dialog_cb = nullptr;
     g_dialog_ud = nullptr;
@@ -1422,7 +1412,7 @@ extern "C" __attribute__((visibility("default"))) int lanlu_clipboard_read_to(co
 // 由 ArkTS 把一块独立 XComponent 的 surfaceId 传进来：原生侧用
 // OH_NativeWindow_CreateNativeWindowFromSurfaceId 拿到 OHNativeWindow*，
 // 再交给 lgpu（wgpu/Vulkan，走 VK_OHOS_surface）清一帧并 present。
-// 独立 XComponent 是为了不影响 SDL 正在用的主表面（过渡期两套并存）。
+// 独立 XComponent 用于 lgpu 上屏自检，不影响主表面。
 #include <native_window/external_window.h>
 
 extern "C" {

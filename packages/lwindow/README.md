@@ -11,22 +11,22 @@
 
 ### 宿主单测注意
 
-本包依赖真实系统库（vips/vlc/rocksdb/SDL3）。CI 装了 apt 依赖 + 仓库内 SDL3，直接可跑：
+本包依赖真实系统库（vlc/rocksdb 等）与仓库内构建的 LWP/lgpu 原生库。CI 装了 apt 依赖并提供原生库，直接可跑：
 
 ```bash
 export LWP_LIB_DIR="$PWD/packages/lwp/lib"
-export LGUI_SDL_LIB_DIR="$PWD/packages/cangjie-gui/sdl/.sdl3"
+export LGPU_LIB_DIR="$PWD/packages/lgpu/native/target/release"
 bash packages/lwp/native/build.sh
 (cd packages/lwindow && cjpm test)
 ```
 
-本机若缺这些库，可在 `LWP_LIB_DIR`/`LGUI_SDL_LIB_DIR` 指向的目录放**空符号 stub**
+本机若缺这些库，可在 `LWP_LIB_DIR`/`LGPU_LIB_DIR` 指向的目录放**空符号 stub**
 （不入库；只为让链接通过，运行时这些路径不会被测试用到）。
 
-### 输入源开关（过渡期）
+### 输入来源（全平台统一）
 
-`LANLU_LWP=1` 时引擎从协议通道取事件（`nextLwpEvent`），否则仍走文件桥。
-两套并存是**过渡措施**，文件桥在 M6 删除清单里；出口只有一个：都产出 `LWindowEvent`。
+引擎从 LWP 协议通道取事件（`nextLwpEvent`），文件桥已删除；所有平台都产出同一个
+`LWindowEvent`。
 
 壳侧对应要求（`docs/l-layer.md` M0-4 结论）：`liblwp_native.so` 必须以 `RTLD_GLOBAL` 加载、
 且早于引擎；壳先 `lwp_open("lanlu")` 建通道，引擎同名 `lwp_open` 拿到同一实例。

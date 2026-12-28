@@ -41,7 +41,7 @@ func runProbeIfRequested(): Unit {
 }
 
 // 剪贴板自检：LANLU_PROBE_CLIPBOARD=1 时写入一段文本再读回，结果落 $HOME/clipboard.txt。
-// 用于确认真机上 SDL 剪贴板后端（OHOS pasteboard）是否可用——复制/粘贴是阅读器的基础能力。
+// 用于确认真机上剪贴板后端（OHOS pasteboard）是否可用——复制/粘贴是阅读器的基础能力。
 public func runClipboardProbeIfRequested(): Unit {
     if ((getVariable("LANLU_PROBE_CLIPBOARD") ?? "0") != "1") {
         return
@@ -157,8 +157,9 @@ func runLwindowProbeIfRequested(): Unit {
     if ((getVariable("LANLU_PROBE_LWINDOW") ?? "0") != "1") {
         return
     }
-    // CN_UI_BACKEND=lgpu 时，窗口/surface 由 UI 后端统一创建（同一窗口不能有两个 surface）
-    if ((getVariable("CN_UI_BACKEND") ?? "sdl") == "lgpu") {
+    // 全平台统一 LWP + lgpu：窗口/surface 由 UI 后端统一创建（同一窗口不能有两个 surface），
+    // 独立探针默认关闭，仅在显式设置遗留 CN_UI_BACKEND 时保留兼容入口。
+    if ((getVariable("CN_UI_BACKEND") ?? "lgpu") == "lgpu") {
         return
     }
     let base = getVariable("HOME") ?? "."

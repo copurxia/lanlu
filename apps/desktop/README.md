@@ -28,7 +28,7 @@ lanlu-client-next 是 lanlu 服务器的原生桌面客户端，使用仓颉语�
 | libVLC 3+ | 应用内视频解码（`libvlc_ffi` 本地包依赖，Linux 包通常为 `libvlc-dev` + `vlc-plugin-base`） |
 | FFmpeg 开发库 | 内嵌字幕探测与抽取（`libavformat-dev libavcodec-dev libavutil-dev`；不调用 ffmpeg/ffprobe 命令） |
 | libass | ASS/SSA/SRT/WebVTT/mov_text 多轨字幕排版与透明 RGBA 渲染（Linux `libass-dev`，Windows MSYS2 UCRT64 `mingw-w64-ucrt-x86_64-libass`） |
-| SDL3 动态库 | 由宿主机提供（仓库不再内置 `sdl/.sdl3/`），运行时需把其目录加入 `LD_LIBRARY_PATH` |
+| lgpu / LWP | 渲染与窗口/输入平台通道（仓库内 `packages/lgpu`、`packages/lwp` + 平台壳 `packages/lplatform-wayland`；全平台统一，不再依赖额外图形运行库） |
 | libRocksDB | 设置与离线缓存存储（`rocksdb_ffi` 本地包依赖；Linux 包为 `librocksdb-dev`，Windows 为 MSYS2 UCRT64 `mingw-w64-ucrt-x86_64-rocksdb`） |
 | stdx | 以二进制依赖引入（`CANGJIE_STDX_PATH`，与根项目同款配置） |
 
@@ -36,52 +36,30 @@ lanlu-client-next 是 lanlu 服务器的原生桌面客户端，使用仓颉语�
 
 ```bash
 cd apps/desktop
-LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH cjpm build
+cjpm build
 ```
 
 ## 运行
 
 ```bash
 cd apps/desktop
-LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH \
+LD_LIBRARY_PATH=/path/to/lgpu:/path/to/lwp:$LD_LIBRARY_PATH \
     ./target/release/bin/main
 ```
 
-> 注意：`LD_LIBRARY_PATH` 需要同时包含 SDL3 动态库目录与仓颉运行时库目录
+> 注意：`LD_LIBRARY_PATH` 需要同时包含 lgpu/lwp 原生库目录与仓颉运行时库目录
 > （cjv 安装的工具链通常已在环境变量中带上运行时路径，因此上面采用 prepend 写法）。
 
 ### Wayland 会话
 
-原生 Wayland 的启动崩溃（libglycin 初始化竞态，约 1/3~1/2 概率在
-`SDL_CreateWindowAndRenderer` 阶段 SIGSEGV）根因是 libdecor 的 **GTK 插件**
-在窗口创建时初始化 GTK3。平台启动准备（Wayland 下把 `LIBDECOR_PLUGIN_DIR` 指向
-无 GTK 依赖的 **libdecor-cairo 插件**）由 `lwindow` 适配层负责，GTK 插件不再加载，
-原生 Wayland 实测 20/20 启动 0 崩溃
-（详见 `.superpowers/sdd/task-e2-report.md`）。渲染驱动优先级为
-**D3D/Metal > vulkan > opengl > software**：Windows/macOS 交给 SDL 自动选择
-（D3D11/12、Metal 本来就在内置顺序最前）；Linux 桌面会话（wayland/x11）默认
-**vulkan**（SDL3 内置顺序是 opengl 在 vulkan 之前，故需显式指定；创建失败 SDL
-自动回退 opengl → software），图片纹理走 GPU 上传；如在你的环境 GPU 路径
-异常可设 `LANLU_SOFTWARE_RENDER=1` 回退 software 渲染。
-你可通过环境变量覆盖任一环节：
-
-```bash
-# 使用系统 libdecor GTK 插件（原生装饰，若你的环境无 glycin 竞态）
-LIBDECOR_PLUGIN_DIR=/usr/lib/x86_64-linux-gnu/libdecor/plugins-1 ./target/release/bin/main
-# 强制 X11/XWayland 后端
-SDL_VIDEODRIVER=x11 ./target/release/bin/main
-# 回退 CPU 渲染（GPU 路径异常时）
-LANLU_SOFTWARE_RENDER=1 ./target/release/bin/main
-```
-
-另注：仓库不再内置 SDL3 运行库。若环境里没有可用的 libdecor-cairo 插件，
-可退回 X11/XWayland（`SDL_VIDEODRIVER=x11`）或使用系统 libdecor 配置。
+窗口、输入与显示由 LWP 平台壳（`packages/lplatform-wayland`）统一提供，渲染由 lgpu 完成；
+不再通过外部图形库创建窗口或选择渲染驱动，也不再需要额外图形运行库环境变量。
 
 ## 测试
 
 ```bash
 cd apps/desktop
-LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH cjpm test
+LD_LIBRARY_PATH=/path/to/lgpu:/path/to/lwp:$LD_LIBRARY_PATH cjpm test
 ```
 
 ### UI 自动化测试（cui_kittest）
@@ -130,7 +108,7 @@ LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH cjpm test
 GitHub Actions 工作流位于 `.github/workflows/client-next.yml`，在 `apps/desktop` 或其仓库内依赖
 （含 `packages/cangjie-gui`、`packages/cangjie-kittest`）变更时运行，也支持手动触发。CI 固定使用
 仓颉 STS 1.1.3：Linux 执行生产构建、`cui_kittest` 自测、桌面全量测试（含 UI 自动化与语义快照比对）和
-`SDL_VIDEODRIVER=dummy` 无头快照冒烟测试；Windows 执行生产构建、`rocksdb_ffi` FFI 测试并检查
+无头快照冒烟测试；Windows 执行生产构建、`rocksdb_ffi` FFI 测试并检查
 `main.exe`，不运行桌面 UI 自动化测试（D-07 不承诺 Windows GUI 自动化）。
 
 运行前需在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Variables** 中配置
@@ -144,12 +122,11 @@ rocksdb 等）由 apt（Linux）/ MSYS2（Windows）安装。这些步骤均不�
 ## 界面快照（无头环境冒烟）
 
 内置 `--snapshot` 参数（CangjieGUI DesktopApp 提供）：渲染若干帧后写出 BMP 并退出，
-配合 `SDL_VIDEODRIVER=dummy` 可在无显示环境验证界面：
+可在无显示环境验证界面：
 
 ```bash
 cd apps/desktop
-SDL_VIDEODRIVER=dummy \
-    LD_LIBRARY_PATH=/path/to/sdl3:$LD_LIBRARY_PATH \
+LD_LIBRARY_PATH=/path/to/lgpu:/path/to/lwp:$LD_LIBRARY_PATH \
     ./target/release/bin/main --snapshot /tmp/client-next.bmp
 ```
 

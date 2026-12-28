@@ -44,5 +44,5 @@ public func initialize(): Unit {
     }
 }
 
-// 桌面后端：目前无需平台准备（SDL/系统默认路径即可）。
+// 桌面后端：目前无需平台准备（lplatform-wayland 壳与系统默认路径即可）。
 func initPlatformDesktop(): Unit {}

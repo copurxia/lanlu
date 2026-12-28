@@ -3,7 +3,7 @@
 # 依赖：
 #   - cjv 工具链 sts-1.2.0-linux-x64-ohos + stdx 组件（cjv component add stdx --toolchain sts-1.2.0-linux-x64-ohos）
 #   - packages/lplatform-ohos/deps/* 的 OHOS shim 与 ohos-stubs 预编译库
-#   - packages/lpack-ohos 的 hapgen（ui=sdl3）
+#   - packages/lpack-ohos 的 hapgen（统一 LWP/lgpu 模板）
 set -euo pipefail
 # 本脚本属于 packages/lpack-ohos/tools（计划 §4.3）；app 的构建材料在
 # packages/lpack-ohos/app-profiles/<app>/。
@@ -31,7 +31,7 @@ LPLAT=$PKG/packages/lplatform-ohos
 . "$LPLAT/deps/common-ohos.sh"                 # 解析 OHOS_CLT / OHOS_SYSROOT / OHOS_RUST 等
 NATIVE=$OHOS_NATIVE_SDK
 SYSROOT=$OHOS_SYSROOT
-# 预编译材料（ohos-stubs、sdl3 prefix）：尚未迁入仓库，M0-7 收尾时改为 lpack-ohos 配置项
+# 预编译材料（ohos-stubs）：尚未迁入仓库，M0-7 收尾时改为 lpack-ohos 配置项
 RES=${CN_OHOS_RES:-/workspace/lanlu/.research-ohos}
 BUILD=${CN_OHOS_BUILD:-$LPACK/target/$APP}
 CJV_TOOLCHAINS=${CJV_TOOLCHAINS:-/workspace/.cjv/toolchains}
@@ -136,7 +136,7 @@ export LD_LIBRARY_PATH=$BASE/runtime/lib/linux_x86_64_cjnative:$OH/lib/linux_x86
 export PATH=$OH/bin:$BASE/bin:$PATH
 (cd "$BUILD" && "$OH/tools/bin/cjpm" build --target aarch64-linux-ohos --skip-script)
 
-# 4) HAP 打包（hapgen, ui=sdl3）
+# 4) HAP 打包（hapgen，统一 LWP/lgpu 平台壳）
 export DEVECO_CLI_CLT_PATH=${DEVECO_CLI_CLT_PATH:-$OHOS_CLT}
 export JAVA_HOME=${JAVA_HOME:-$OHOS_JAVA}
 [ -d "$JAVA_HOME" ] || { echo "ERROR: 找不到 JDK（设置 JAVA_HOME 或 OHOS_JAVA）" >&2; exit 1; }
@@ -144,27 +144,24 @@ export JAVA_HOME=${JAVA_HOME:-$OHOS_JAVA}
 TOOLS_BIN=${TOOLS_BIN:-/workspace/bin}
 export PATH=$JAVA_HOME/bin:$TOOLS_BIN:$PATH
 # 平台包（计划 §4.2）：工程模板与生成器在 lpack-ohos，壳源码在 lplatform-ohos。
-# 模板暂存：base + 覆盖层，再把 lplatform-ohos/shell 覆盖上去。
-# 目的：壳源码只有 lplatform-ohos 一份，lpack-ohos 的模板里不重复存放。
+# 全平台统一为 LWP + lgpu：模板只有一份，lplatform-ohos/shell 直接覆盖到暂存目录，
+# 壳源码只有 lplatform-ohos 一份，lpack-ohos 模板里不重复存放。
 STAGE=$BUILD/.hap-templates
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp -a "$LPACK/templates" "$STAGE/base"
-cp -a "$LPACK/templates_sdl3" "$STAGE/base_sdl3"
-mkdir -p "$STAGE/base_sdl3/entry/src/main/cpp" \
-         "$STAGE/base_sdl3/entry/src/main/ets/pages" \
-         "$STAGE/base_sdl3/entry/src/main/ets/entryability"
-cp -a "$LPLAT/shell/native/." "$STAGE/base_sdl3/entry/src/main/cpp/"
-cp -a "$LPLAT/shell/arkts/pages/." "$STAGE/base_sdl3/entry/src/main/ets/pages/"
-cp -a "$LPLAT/shell/arkts/entryability/." "$STAGE/base_sdl3/entry/src/main/ets/entryability/"
+mkdir -p "$STAGE/base/entry/src/main/cpp" \
+         "$STAGE/base/entry/src/main/ets/pages" \
+         "$STAGE/base/entry/src/main/ets/entryability"
+cp -a "$LPLAT/shell/native/." "$STAGE/base/entry/src/main/cpp/"
+cp -a "$LPLAT/shell/arkts/pages/." "$STAGE/base/entry/src/main/ets/pages/"
+cp -a "$LPLAT/shell/arkts/entryability/." "$STAGE/base/entry/src/main/ets/entryability/"
 export OHOS_TEMPLATES=$STAGE/base
 export OHOS_ASSETS=$LPACK/assets/default
 export OHOS_LIBCXX=$LPACK/assets/libcxx/libc++.so
-export OHOS_UI=sdl3
 # 应用元数据唯一来源（计划 §4.3）：包名/版本/API/设备/权限/querySchemes
 export OHOS_APP_PROFILE=${OHOS_APP_PROFILE:-$LPACK/app-profiles/lanlu/app.toml}
-# P5 完成态：壳与引擎都走 LWP + lgpu，不再链接/打包 SDL3；不设置 OHOS_SDL3_PREFIX，
-# hapgen 因此不会把 libSDL3.so/libSDL3_ttf.so 拷进 HAP。
+# P5 完成态：壳与引擎都走 LWP + lgpu，不链接/打包外部图形运行库。
 export OHOS_LGPU_LIB=$PKGS/lgpu/native/target/release/liblgpu_native.a
 # 壳侧 lwp_client.c 需要生成的协议头（计划 §5.1）
 export OHOS_LWP_INCLUDE=$PKG/packages/lwp/include

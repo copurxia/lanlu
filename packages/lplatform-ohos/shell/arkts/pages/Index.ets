@@ -16,7 +16,7 @@ const DOMAIN = 0x0000;
 // System layer lives here (packages/ohos), not in the engine: the window-level
 // mouse/keyboard filters need the ArkTS window id + rect, which only this page
 // can read (same arrangement as horizon-ohos' shell).
-// 键修饰键位掩码（与 LWP_KEY_MODIFIERS_*/SDL_KMOD_* 同值，引擎直接复用）。
+// 键修饰键位掩码（与 LWP_KEY_MODIFIERS_* 同值，引擎直接复用）。
 class LanluKeyMods {
   private static modPressed(event: KeyEvent, name: string): boolean {
     try {
@@ -174,17 +174,16 @@ class LanluMainXcController extends XComponentController {
 @Entry
 @Component
 struct Index {
-  // Text input: the OHOS SDL backend emits no SDL_EVENT_TEXT_INPUT, so attach
-  // the system input method and forward committed text/editing commands to the
-  // engine (libmain.so replays them as SDL events the UI layer already handles).
+  // Text input: attach the system input method and forward committed text /
+  // editing commands to the engine via libmain.so -> LWP text input.
   private imeAttached: boolean = false;
   private imeBusy: boolean = false;
   private winId: number = -1;
   // L 层渲染器上屏自检：一块独立小 XComponent，由 lgpu(wgpu) 清屏 present，
-  // 验证 "wgpu → VK_OHOS_surface → 上屏"（不影响 SDL 主表面）。
+  // 验证 "wgpu → VK_OHOS_surface → 上屏"（不影响主表面）。
   private lgpuCtl: XComponentController = new XComponentController();
   @State private lgpuTest: boolean = false;
-  // P5 预演：整窗由 lgpu 渲染（LANLU_MAIN_LGPU=1 时启用，SDL 窗口仍在下面但不再 present）
+  // 整窗由 lgpu 渲染（L 层窗口 + LWP 通道下唯一的主渲染路径）。
   @State private lgpuMain: boolean = false;
   // 输入链路自检：定时向 L 层事件桥注入合成指针事件（LANLU_PROBE_INPUT=1）
   private inputProbeTimer: number = -1;
@@ -224,9 +223,7 @@ struct Index {
   // The engine returns when the user closes the window from the app's own
   // title bar; finish the ability so no empty window is left behind.
   private win: window.Window | undefined = undefined;
-  // File dialogs: SDL's OpenHarmony backend has no picker, so the request comes
-  // here. The engine gets real sandbox paths (copied from the picked uri), which
-  // is what its file APIs expect. Save/folder are cancelled for now.
+  // File dialogs: 引擎经 LWP 请求系统 picker，由本页弹出并把沙箱路径回执给引擎。
 
   // Save dialogs: the engine writes to a sandbox path we hand it, then we copy
   // the finished file to the uri the user picked (stability poll, bounded).
@@ -906,8 +903,8 @@ struct Index {
   }
 
 
-  // 剪贴板桥（系统层）：SDL 的 OHOS 剪贴板读取在本机不可用（hasText=true 但取不到内容），
-  // 因此由 ArkTS 直接读系统剪贴板并落文件，引擎侧按需读取（见 lwindow 的剪贴板后端）。
+  // 剪贴板桥（系统层）：由 ArkTS 直接读写系统剪贴板，经 LWP 协议与引擎交换
+  //（见 lwindow 的剪贴板后端）。
   // 剪贴板读取是 user_grant 权限（ohos.permission.READ_PASTEBOARD），需要运行时申请。
   private async ensurePasteboardPermission(): Promise<void> {
     try {
@@ -1322,7 +1319,7 @@ struct Index {
   build() {
     Row() {
       Column() {
-        // P5：SDL 的 XComponent 已移除（L 层窗口 + lgpu 渲染取代它）
+        // 主窗口由下方 lgpuMain 的全尺寸 XComponent 提供
         // 抓帧探针：普通组件（不含 XComponent SURFACE），用于验证 componentSnapshot 可用性
         Text('snap-probe').id('snap_probe').width(40).height(20).opacity(0)
         Text('V').id('snap_probe_vis').width(40).height(20).backgroundColor(Color.Red)
@@ -1335,7 +1332,7 @@ struct Index {
           .id('LGPU_Main')
           .width('100%')
           .height('100%')
-          // 父容器是 Column（纵向排列），不加绝对定位会被排到 SDL XComponent 下方而不可见
+          // 父容器是 Column（纵向排列），不加绝对定位会被其它子节点挤到下方而不可见
           .position({ x: 0, y: 0 })
           .zIndex(9)
           // 滚轮/触摸板 -> lw_input.pointer_axis（窗口鼠标过滤器收不到 AXIS，只能走 ArkUI 事件）
@@ -1461,7 +1458,7 @@ struct Index {
                   shell.setMainSurface(Number(sid), sw, sh);
                   this.lgpuMainCtl.surfaceReady = true;
                   this.refreshSurfaceOrigin();
-                  // P5：引擎由壳层启动（不再经 SDL_main）
+                  // 引擎由壳层启动（LWP 协议通道 + lgpu 主 surface）
                   try { shell.startEngine(); } catch (eEn) {}
                   console.info('[LANLU-SHELL] lgpu main surfaceId=' + sid + ' ' + sw + 'x' + sh +
                     ' (windowRect ' + r.width + 'x' + r.height + ')');

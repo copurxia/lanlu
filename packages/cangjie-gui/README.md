@@ -1,16 +1,16 @@
 # 仓颉桌面 GUI 框架
 
-基于 [SDL3](https://github.com/libsdl-org) 图形接口，使用仓颉编程语言实现了一个跨平台/自渲染/声明式的桌面 GUI 框架，提供声明式界面构建、
+基于 lgpu（wgpu/Vulkan）渲染与 LWP 平台通道，使用仓颉编程语言实现了一个跨平台/自渲染/声明式的桌面 GUI 框架，提供声明式界面构建、
 状态管理、常用布局容器、常用控件、文本渲染、矢量绘制以及系统能力集成等。
 
-本项目为单一 `cui` 包（M6 起原 `lgui` 已并入 `cui`）：SDL3/SDL_ttf 的安全封装位于
-`src/base`、`src/dialogs`、`src/input`、`src/system` 等模块，其上实现自渲染、声明式 GUI 框架。
+本项目为单一 `cui` 包（M6 起原 `lgui` 已并入 `cui`）：窗口/输入/剪贴板/系统能力的平台桥接与
+渲染封装位于 `src/base`、`src/dialogs`、`src/input`、`src/system` 等模块，统一走 LWP + lgpu（全平台一致）。
 
 <img src="./images/gallery.jpg" />
 
 ## 核心能力
 
-- 基于 SDL3 实现自渲染 GUI 引擎。通过 SDL3_ttf 渲染平台字体，完整支持 UTF-8 中文文本。
+- 基于 lgpu 实现自渲染 GUI 引擎。通过 fontkit/lgpu 渲染平台字体，完整支持 UTF-8 中文文本。
 - 基于仓颉尾随 lambda、extend、prop 等特性构建声明式 UI 编码范式。
 - 提供 `VStack`、`HStack`、`ZStack`、`Grid`、`Panel`、`FlowRow`、`ScrollView`、`SplitView`、`Accordion` 等布局容器，
   以及数据驱动、只渲染视口附近的懒加载容器 `LazyColumn`、`LazyRow`、`LazyList` 与 `LazyGrid`
@@ -40,28 +40,15 @@ CangjieGUI/
 └── docs/                  # CUI 使用指南、API 与架构文档
 ```
 
-本项目依赖跨平台多媒体库 [SDL-3.4.12](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.12) 及其字体增强库 [SDL_ttf-3.2.2](https://github.com/libsdl-org/SDL_ttf/releases/tag/release-3.2.2)。运行库由宿主机提供，仓库不再内置。
+本项目全平台统一 LWP + lgpu：窗口、输入与显示由 LWP 平台壳提供，渲染由 lgpu 完成；不再依赖 SDL3/SDL3_ttf 等额外图形运行库。
 
-请打开以上超链接，在 release 板块下载对应平台的发布件并解压到宿主机目录，或用系统包管理工具安装（如 Mac 上执行 `brew install sdl3 sdl3_ttf`），或直接从 SDL 项目源码构建。
-
-依赖库配置后，可以先跑一遍单元测试，在项目目录下执行 `cjpm test`，确保所有测试用例通过。
+原生依赖就位后，可以先跑一遍单元测试，在项目目录下执行 `cjpm test`，确保所有测试用例通过。
 
 然后测试运行示例项目（对框架的端到端测试），`examples/` 下是基于 `cui` 桌面图形界面框架开发的小应用。选择您感兴趣的示例项目，在项目根目录执行 `cjpm run`，感受仓颉在桌面端的生动呈现。
 
 > [!IMPORTANT]
 >
-> 发布和部署基于 CUI 的桌面软件时，请确保 SDL 和 SDL_ttf 动态库位于仓颉可执行文件目录，或在目标平台的动态库搜索路径中，即可以作为私有资产打包或在目标平台作为公共运行时安装。
-
-> [!WARNING]
->
-> 部分 Linux 发行版上，系统 `libglib-2.0.so.0`（`SDL3_ttf` 的间接依赖）编译时链接了带版本符号的 PCRE2，而仓颉运行时中的 `libpcre2-8.so.0` 不带版本符号。链接器若优先找到运行时自带的 PCRE2，会出现大量 `undefined reference to ...@PCRE2_10.47` 链接错误。
->
-> 遇到这种情况，请在项目 `cjpm.toml` 中通过 `link-option` 显式指定系统 PCRE2：
->
-> ```toml
-> [target.x86_64-unknown-linux-gnu]
-> link-option = "/usr/lib/libpcre2-8.so"
-> ```
+> 发布和部署基于 CUI 的桌面软件时，请确保 lgpu/lwp 原生库（以及平台壳）位于仓颉可执行文件目录，或在目标平台的动态库搜索路径中。
 
 ## 快速开始
 
@@ -144,4 +131,4 @@ cjpm run
 
 ## 许可证
 
-本项目（含 `sdl` 模块与全部示例）以 [MIT 许可证](LICENSE) 发布。
+本项目（含全部示例）以 [MIT 许可证](LICENSE) 发布。

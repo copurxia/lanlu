@@ -93,13 +93,9 @@ public class DesktopApp {
         metadata!: ?AppMetadata = None,
         hints!: Array<SdlHintSetting> = [],
     ) {
-        // P5：CN_WINDOW=lgpu 时不建 SDL 窗口，改由 L 层窗口 + lgpu 后端承担
-        let useLWindow = (getVariable("CN_WINDOW") ?? "sdl") == "lgpu"
-        this.window = if (useLWindow) {
-            SdlWindow.headless(spec)
-        } else {
-            configuredWindow(spec, metadata, hints)
-        }
+        // 全平台统一 LWP + lgpu：窗口始终由 L 层窗口 + lgpu 后端承担，
+        // 不再存在按环境变量切换窗口后端的旧分支。
+        this.window = configuredWindow(spec, metadata, hints)
         this.ctx = UiContext(window.renderer, theme)
         this.ctx.displayScale = window.scale
         this.ctx.fontScale = max(0.1, fontScale)
@@ -112,7 +108,7 @@ public class DesktopApp {
         }
     }
 
-    /// 让整棵 UI 树改用替代绘制后端（P4 迁移/对照用）。传 None 恢复 SDL。
+    /// 让整棵 UI 树改用替代绘制后端（P4 迁移/对照用）。传 None 恢复默认绘制路径。
     public func useCanvasBackend(canvas: ?Canvas): Unit {
         ctx.renderer.useBackend(canvas)
     }

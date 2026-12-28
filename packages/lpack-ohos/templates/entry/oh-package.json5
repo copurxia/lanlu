@@ -6,7 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "lib__SHIM__.so": "file:./src/main/cpp/types/lib__SHIM__"
+    // 全平台统一 LWP + lgpu：平台壳 libmain.so 由 lplatform-ohos/shell 提供并随工程编译，
+    // 不再声明额外图形库等原生模块依赖。
   }
 }
-

@@ -10,7 +10,7 @@ import shell from 'libmain.so';
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
-  // P5：页面加载改由我们自己做（原来藏在 SDL 的 provideArkTSObjects 里）。
+  // 页面加载由壳层自己完成。
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
@@ -97,6 +97,6 @@ export default class EntryAbility extends UIAbility {
       const vA = p2['lanlu.env.LANLU_PROBE_AXIS'];
       AppStorage.setOrCreate<boolean>('lanluProbeAxis', vA !== undefined && vA.toString() === '1');
     } catch (eP) {}
-    // P5：不再把 ArkTS 对象交给 SDL（引擎由 shell.startEngine() 启动，窗口/输入走 L 层）
+    // 引擎由 shell.startEngine() 启动，窗口/输入统一走 L 层（LWP + lgpu）。
   }
 }

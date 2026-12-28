@@ -1,6 +1,6 @@
 package lwindow.displays
 
-// P5：显示器枚举已去 SDL。OHOS 上应用只有一块逻辑屏幕（= 窗口），
+// 全平台统一后显示器枚举走 L 层。OHOS 上应用只有一块逻辑屏幕（= 窗口），
 // 这里保留 API 形状，返回合成数据；真正的窗口尺寸由 L 层提供。
 
 import std.collection.ArrayList

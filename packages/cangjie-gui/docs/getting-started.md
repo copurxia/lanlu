@@ -3,10 +3,7 @@
 ## 环境要求
 
 - 仓颉 SDK 与 cjpm `1.0.5`。
-- Windows x86_64，或具备兼容 SDL3/SDL3_ttf 动态库的目标平台。
-- Windows 运行时需要 `SDL3.dll` 和 `SDL3_ttf.dll`。
-
-仓库内**不再内置** SDL3 运行库（`sdl/.sdl3/` 已删除）：Linux CI 用 apt 的 `libsdl3-dev`/`libsdl3-ttf-dev`，Windows CI 用 MSYS2 的 `mingw-w64-ucrt-x86_64-sdl3{,-ttf}`；本机请自行提供这两个库并把目录加进 `LGUI_SDL_LIB_DIR`。
+- 全平台统一 LWP + lgpu：窗口与渲染由 ``lwindow`` / LWP 平台壳与 lgpu 承担，不再依赖 SDL3/SDL3_ttf 动态库。
 
 ## 创建应用
 
@@ -94,7 +91,7 @@ cjpm build
 cjpm run
 ```
 
-若在 Windows 上直接运行复制后的可执行文件，请把 `SDL3.dll` 和 `SDL3_ttf.dll` 放在可执行文件
+若在 Windows 上直接运行复制后的可执行文件，请把 lgpu/lwp 等原生 DLL 放在可执行文件
 同目录。通过 `cjpm run` 启动仓库示例时，cjpm 会使用模块声明的本地动态库路径。
 
 ## 选择主题与窗口参数
@@ -123,4 +120,4 @@ app.setMinimumSize(640, 480)
 
 - 学习状态、布局和控件组合：[CUI 使用指南](user-guide.md)。
 - 查阅构造参数和方法：[CUI API 参考](api-reference.md)。
-- 学习画布、窗口和系统底层能力：[SDL 文档](../sdl/docs/README.md)。
+- 学习画布、窗口和系统底层能力：[lwindow/lgpu 架构文档](../../lwindow/README.md)。

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 复现 cui 交互审计的测试基线（无需 GPU/SDL 设备）。
+# 复现 cui 交互审计的测试基线（无需 GPU/显示设备）。
 #
-# 背景：本机没有 libvips / libSDL3 的 x86 共享库，`cjpm test` 链接期会失败。
-# 本脚本生成两个"符号齐全、恒空实现"的桩库，再用 `LIBRARY_PATH` 让 ld 找到它们；
-# 测试不涉及图片编解码与真实窗口，桩函数不会被业务逻辑调用。
+# 背景：cui 已全平台统一到 LWP + lgpu，不再链接外部图形库。
+# 本脚本只生成 libvips 的"符号齐全、恒空实现"桩库（供历史测试链接路径兜底），
+# 再用 `LIBRARY_PATH` 让 ld 找到它；测试不涉及真实窗口。
 #
 # 用法：
 #   tools/verify-cui-interactions.sh                # 测试主仓 packages/cangjie-gui
@@ -12,7 +12,7 @@
 # 可移植性：默认路径（工具链 /workspace/.cjv、桩库 /workspace/tmp、日志 /workspace/tmp）
 # 都可用环境变量覆盖——CJV / STUB / LOG / PKG_DIR，脚本内全部写作 ${VAR:-默认} 形式。
 # 基线名册见 docs/interaction-audit/test-baseline-names.txt（每条的豁免依据见 test-baseline-notes.md）：
-# 名册共 7 条 = 6 个 headless 绘制/SDL/文本度量依赖 ERROR + 1 个真实 wake 事件 FAILED
+# 名册共 7 条 = 6 个 headless 绘制/文本度量依赖 ERROR + 1 个真实 wake 事件 FAILED
 # （pushWakeEventWakesWaitingLoopFromAnotherThread）。
 # 本脚本会比对完整失败名册；只有名单与基线完全一致才返回 0，新增/消失测试失败都会报错。
 set -euo pipefail
@@ -78,32 +78,9 @@ void g_free(void *m) { (void)m; }
 void vips_concurrency_set(int n) { (void)n; }
 EOF
 
-# SDL3/TTF 符号：先给一份固定的已知清单（干净工作树/全新副本没有 target/ 可扫描时也能链接），
-# 再叠加当前 target 里实际未解析的符号（分支演进新增调用时自动兜住）。
-KNOWN_SDL="SDL_CaptureMouse SDL_ConvertSurface SDL_CreateSurfaceFrom SDL_CreateTexture SDL_CreateTextureFromSurface SDL_DestroyRenderer SDL_DestroySurface SDL_DestroyWindow SDL_GetModState SDL_GetMouseState SDL_GetPathInfo SDL_GetTextureSize SDL_GetTicks SDL_GlobDirectory SDL_Quit SDL_RenderClear SDL_RenderGeometry SDL_RenderReadPixels SDL_SetHintWithPriority SDL_SetRenderClipRect SDL_SetRenderDrawBlendMode SDL_SetRenderScale SDL_SetRenderTarget SDL_SetRenderVSync SDL_ShowMessageBox SDL_ShowOpenFileDialog SDL_ShowOpenFolderDialog SDL_ShowSaveFileDialog SDL_ShowSimpleMessageBox SDL_UpdateTexture SDL_free"
-DISCOVERED="$(cd "$PKG" && { find target -name '*.a' -print0 2>/dev/null | xargs -0 nm -uA 2>/dev/null || true; } \
-  | awk '{print $NF}' | grep -E '^(SDL_|TTF_)' || true)"
-SYMS="$( { printf '%s\n' $KNOWN_SDL; printf '%s\n' "$DISCOVERED"; } | grep -E '^(SDL_|TTF_)' | sort -u)"
-{
-  echo '#include <stdint.h>'
-  # SDL_GetModState returns uint16_t; a void stub leaves garbage in the return register and
-  # randomly injects modifier bits into keyboard tests.
-  printf '%s\n' "$SYMS" | while IFS= read -r sym; do
-    if [ "$sym" = "SDL_GetModState" ]; then
-      echo 'uint16_t SDL_GetModState(void) { return 0; }'
-    else
-      echo "void $sym(void) {}"
-    fi
-  done
-} >> "$STUB/stub.c"
-
 gcc -shared -fPIC -o "$STUB/libvips.so" "$STUB/stub.c"
-# 同一份桩也导出成 libSDL3.so / libSDL3_ttf.so：manifest 里声明的是 -lSDL3/-lSDL3_ttf
-# （图片解码已归 lcodec，不再靠 -lvips 顺带带出 SDL 符号）。
-cp -f "$STUB/libvips.so" "$STUB/libSDL3.so"
-cp -f "$STUB/libvips.so" "$STUB/libSDL3_ttf.so"
 
-echo "== 桩库：$STUB/libvips.so + libSDL3.so + libSDL3_ttf.so（$(nm -D --defined-only "$STUB/libvips.so" | wc -l) 个符号）"
+echo "== 桩库：$STUB/libvips.so（$(nm -D --defined-only "$STUB/libvips.so" | wc -l) 个符号）"
 echo "== 工程：$PKG"
 
 cd "$PKG"

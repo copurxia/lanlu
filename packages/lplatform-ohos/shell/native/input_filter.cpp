@@ -1,30 +1,29 @@
-// lanlu ohos: window-level input filter -> SDL events.
+// lanlu ohos: window-level input filter -> LWP input protocol.
 //
-// Why: on this device the XComponent DispatchMouseEvent callback (what SDL3's
-// OpenHarmony backend uses) starves for seconds at a time, and its component
-// local coordinates plus the ~70px window chrome offset shift hits when it
-// does flow (same class of bugs horizon-ohos fixed; see port/hap input.cpp).
+// Why: on this device the XComponent DispatchMouseEvent callback can starve
+// for seconds at a time, and its component-local coordinates plus the ~70px
+// window chrome offset shift hits when it does flow (same class of bugs
+// horizon-ohos fixed; see port/hap input.cpp).
 //
 // Lanes (aligned with horizon-ohos):
 //  - mouse move/buttons: OH_NativeWindowManager_RegisterMouseEventFilter,
-//    display-physical px minus the calibrated window origin -> SDL motion/
-//    button events pushed directly into SDL's event queue.
+//    display-physical px minus the calibrated window origin -> LWP pointer
+//    events (lanlu_push_input -> lwp pointer channel).
 //  - wheel: the filter's AXIS lane (phone) + the overlay node's NODE_ON_AXIS
 //    (2in1 reports wheel only there).
-//  - keys: OH_NativeWindowManager_RegisterKeyEventFilter -> SDL key events
+//  - keys: OH_NativeWindowManager_RegisterKeyEventFilter -> LWP key events
 //    (consumed while our window is active, unless an IME session owns them).
 //
-// Origin calibration: the filter gives display coordinates; SDL expects
-// window-local. Seeded from the ArkTS window rect (which includes chrome),
-// then continuously corrected by XComponent mouse events: screenX - x IS the
-// component origin on the display. Both SDL's own backend events and ours
-// reach SDL; the engine sees whichever flows, coordinates now agree.
+// Origin calibration: the filter gives display coordinates; the engine expects
+// window-local. Seeded from the ArkTS window rect, then continuously corrected
+// by XComponent mouse events: screenX - x IS the component origin on the
+// display.
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <multimodalinput/oh_axis_type.h>
 #include <multimodalinput/oh_input_manager.h>
 #include <window_manager/oh_window_event_filter.h>
 
-// L 层输入事件文件桥（定义在 shell_napi.cpp）
+// L 层输入桥（定义在 shell_napi.cpp，经 LWP 协议发送）
 extern "C" int lanlu_push_input(int action, float x, float y, int key);
 extern "C" void lanlu_lwp_resize_track(int x, int y);
 extern "C" void lanlu_lwp_resize_end(void);
@@ -151,7 +150,7 @@ static bool component_axis_active(void) {
 }
 
 extern "C" {
-// Called by sdl_main.c after SDL_Init so pushes land in a live queue.
+// ArkTS startFilter() 传入窗口矩形原点作为校准种子。
 void lanlu_seed_origin(double x, double y);
 }
 
@@ -215,11 +214,9 @@ static void lanlu_push_button(uint64_t ts, uint32_t ohos_button, bool down) {
     lanlu_push_input(down ? 11 : 12, 0.0f, 0.0f, (int)ohos_button);
 }
 
-// Continuous self-calibration: SDL's own OpenHarmony backend still delivers
-// XComponent mouse events (component-local px) through its lane. When one
-// arrives right after a filter event with no button change, the two describe
-// the same physical position, so display - local IS the origin. We sample
-// SDL's current mouse position lazily: origin = filter_display - sdl_local.
+// Continuous self-calibration: XComponent mouse events deliver component-local
+// px. When one arrives right after a filter event with no button change, the
+// two describe the same physical position, so display - local IS the origin.
 static std::atomic<int64_t> g_last_filter_ms{0};
 static std::atomic<double> g_last_filter_disp_x{0.0};
 static std::atomic<double> g_last_filter_disp_y{0.0};
@@ -296,19 +293,17 @@ static bool LanluMouseFilter(Input_MouseEvent* event) {
         action == MOUSE_ACTION_BUTTON_UP) {
         // 只观察，不投递。
         //
-        // 为什么不投递：SDL3 的 OpenHarmony 后端已经在 XComponent 的鼠标回调里发送
-        // **组件局部坐标**（SDL_openharmonyevents.c: SDL_SendMouseMotion(..., event.x, event.y)），
-        // 而窗口级过滤器拿到的是**屏幕坐标**，必须减去窗口原点才能换算；原点只能从 ArkTS
-        // 的 windowRect 种入，那个矩形**包含系统装饰**，减去后整体偏上/偏下一个装饰高度。
-        // 两条通道各推一份坐标，引擎最终用哪份取决于事件先后 —— 光标随之偏移。
-        // 结论：坐标只由 SDL 的 XComponent 通道提供，这里仅保留观测日志（便于联调核对
-        // 屏幕坐标与窗口矩形的偏差，例如装饰高度）。
+        // 为什么不投递：XComponent 的鼠标回调已经提供**组件局部坐标**，而窗口级过滤器
+        // 拿到的是**屏幕坐标**，需要减去窗口原点换算；原点只能从 ArkTS 的 windowRect
+        // 种入，那个矩形**包含系统装饰**，减去后整体偏上/偏下一个装饰高度。两条通道
+        // 各推一份坐标会与组件通道互相偏移。结论：坐标以 XComponent 通道为准，这里仅
+        // 保留观测日志（便于联调核对屏幕坐标与窗口矩形的偏差）。
         const double disp_x = (double)OH_Input_GetMouseEventDisplayX(event);
         const double disp_y = (double)OH_Input_GetMouseEventDisplayY(event);
         static std::atomic<uint64_t> g_move_log{0};
         const uint64_t ln = g_move_log.fetch_add(1) + 1;
         if (ln <= 8 || ln % 200 == 0) {
-            LOGI("filter observe act=%d disp=(%.0f,%.0f) btn=%u n=%llu (coords come from SDL XComponent lane)",
+            LOGI("filter observe act=%d disp=(%.0f,%.0f) btn=%u n=%llu (coords come from XComponent onMouse lane)",
                  (int)action, disp_x, disp_y,
                  (unsigned)OH_Input_GetMouseEventButton(event), (unsigned long long)ln);
         }

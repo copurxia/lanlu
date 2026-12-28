@@ -177,11 +177,6 @@ main(args: Array<String>): Int64 {
     let apiVer = apiLevel + ".0.0"
     let shim = pick(profile, toml, "shim-module", pkgName + "_shim")
     let engine = pkgName
-    var ui = pick(profile, toml, "ui", "xcomponent")
-    match (getVariable("OHOS_UI")) {
-        case Some(v) => if (v.size > 0) { ui = v }
-        case None => ()
-    }
     var lgpuLib = ""
     match (getVariable("OHOS_LGPU_LIB")) {
         case Some(v) => lgpuLib = v
@@ -190,11 +185,6 @@ main(args: Array<String>): Int64 {
     var lwpInclude = ""
     match (getVariable("OHOS_LWP_INCLUDE")) {
         case Some(v) => lwpInclude = v
-        case None => ()
-    }
-    var sdl3Prefix = ""
-    match (getVariable("OHOS_SDL3_PREFIX")) {
-        case Some(v) => sdl3Prefix = v
         case None => ()
     }
     var devicesRaw = pickArray(profile, toml, "device-types")
@@ -216,43 +206,14 @@ main(args: Array<String>): Int64 {
     let assetsDir = getVariable("OHOS_ASSETS").getOrThrow()
     let cangjieHome = getVariable("CANGJIE_HOME").getOrThrow()
     let libcxx = getVariable("OHOS_LIBCXX").getOrThrow()
-    let tplRootSdl3 = tplRoot + "_sdl3"
 
     gOut = "target/ohos/hap"
     sh("pkill -9 -f daemon-process-boot-script.js 2>/dev/null || true; pkill -9 -f hvigor-java-daemon.jar 2>/dev/null || true; sleep 1; rm -rf " + gOut + " 2>/dev/null || mv " + gOut + " /tmp/oldhap.$ 2>/dev/null || true")
     if (!exists(Path(gOut))) { Directory.create(Path(gOut), recursive: true) }
 
-    let baseRels = [
-        "AppScope/app.json5",
-        "AppScope/resources/base/element/string.json",
-        "AppScope/resources/base/media/layered_image.json",
-        "build-profile.json5",
-        "oh-package.json5",
-        "hvigorfile.ts",
-        "hvigor/hvigor-config.json5",
-        "entry/build-profile.json5",
-        "entry/hvigorfile.ts",
-        "entry/obfuscation-rules.txt",
-        "entry/oh-package.json5",
-        "entry/src/main/module.json5",
-        "entry/src/main/ets/entryability/EntryAbility.ets",
-        "entry/src/main/ets/entrybackupability/EntryBackupAbility.ets",
-        "entry/src/main/ets/pages/Index.ets",
-        "entry/src/main/resources/base/element/color.json",
-        "entry/src/main/resources/base/element/float.json",
-        "entry/src/main/resources/base/element/string.json",
-        "entry/src/main/resources/base/profile/backup_config.json",
-        "entry/src/main/resources/base/profile/main_pages.json",
-        "entry/src/main/resources/base/media/layered_image.json",
-        "entry/src/main/resources/dark/element/color.json",
-        "entry/src/main/cpp/napi_init.cpp",
-        "entry/src/main/cpp/CMakeLists.txt",
-        "entry/src/main/cpp/types/lib__SHIM__/Index.d.ts",
-        "entry/src/main/cpp/types/lib__SHIM__/oh-package.json5"
-    ]
-    var rels = baseRels
-    if (ui == "sdl3") {
-        rels = [
+    // 全平台统一平台壳：lplatform-ohos/shell（ArkTS + C++）由 build-ohos.sh 在模板暂存目录
+    // 里覆盖到 base 上，hapgen 只读这一份模板（全平台统一壳形态）。
+    let rels = [
         "AppScope/app.json5",
         "AppScope/resources/base/element/string.json",
         "AppScope/resources/base/media/layered_image.json",
@@ -283,16 +244,10 @@ main(args: Array<String>): Int64 {
         "entry/src/main/cpp/lwp_window.cpp",
         "entry/src/main/cpp/text_input.cpp",
         "entry/src/main/cpp/types/libmain/Index.d.ts",
-        "entry/src/main/cpp/types/libmain/oh-package.json5",
-        "entry/src/main/cpp/types/libSDL3/Index.d.ts",
-        "entry/src/main/cpp/types/libSDL3/oh-package.json5"
-        ]
-    }
+        "entry/src/main/cpp/types/libmain/oh-package.json5"
+    ]
     for (rel in rels) {
-        var srcPath = tplRoot + "/" + rel
-        if (ui == "sdl3" && exists(Path(tplRootSdl3 + "/" + rel))) {
-            srcPath = tplRootSdl3 + "/" + rel
-        }
+        let srcPath = tplRoot + "/" + rel
         var c = rd(srcPath)
         c = c.replace("__BUNDLE__", bundle)
         c = c.replace("__APP__", appName)
@@ -301,7 +256,6 @@ main(args: Array<String>): Int64 {
         c = c.replace("__VCODE__", vcode)
         c = c.replace("__API_VER__", apiVer)
         c = c.replace("__DEVICES__", devices)
-        c = c.replace("__SDL3_PREFIX__", sdl3Prefix)
         c = c.replace("__PERMISSIONS__", permJson(permissions))
         c = c.replace("__QUERY_SCHEMES__", quotedList(querySchemes))
         c = c.replace("__LGPU_LIB__", lgpuLib)
@@ -323,7 +277,7 @@ main(args: Array<String>): Int64 {
     sh("cp " + engineSo + " " + gOut + "/entry/libs/arm64-v8a/lib" + engine + ".so")
     sh("cp " + cangjieHome + "/runtime/lib/linux_ohos_aarch64_cjnative/*.so " + gOut + "/entry/libs/arm64-v8a/")
     sh("cp " + libcxx + " " + gOut + "/entry/libs/arm64-v8a/libc++.so")
-    // bundle extra shared libs (e.g. SDL3, SDL3_ttf, vips ...) into the HAP
+    // bundle extra shared libs (stubs / ffmpeg / lgpu / lwp ...) into the HAP
     match (getVariable("OHOS_EXTRA_LIBS")) {
         case Some(v) =>
             for (d in v.split(":")) {
@@ -334,9 +288,6 @@ main(args: Array<String>): Int64 {
             }
         case None => ()
     }
-    if (ui == "sdl3" && sdl3Prefix.size > 0) {
-        sh("cp -a " + sdl3Prefix + "/lib/*.so* " + gOut + "/entry/libs/arm64-v8a/ 2>/dev/null || true")
-    }
     // 打包卫生：
     // 1) 依赖库常同时存在 foo.so（链接别名）与 foo.so.N（SONAME 实体），内容相同——
     //    运行时只需要实体，别名会让 HAP 无谓翻倍。
@@ -346,11 +297,8 @@ main(args: Array<String>): Int64 {
     // 依赖库归一化到 SONAME：加载器只认 NEEDED 里的 SONAME，而 cp -a 会把链接名
     // （foo.so）和版本名（foo.so.N.M）一起带进来——同名内容重复浪费体积，还可能
     // 触发 hvigor 重复文件检查。这里对每个库只保留其 SONAME 命名的一份。
-    // 注意：不能简单删符号链接——例如 SDL3 的 SONAME 是 libSDL3.so.0，链接名
-    // libSDL3.so 并不是加载器要找的名字。
+    // 注意：不能简单删符号链接——链接名不一定等于加载器要找的 SONAME。
     sh("cd " + libs + " && sn=\$(ls *.so *.so.* 2>/dev/null); for f in \$sn; do [ -f \"\$f\" ] || continue; soname=\$(readelf -d \"\$f\" 2>/dev/null | grep SONAME | awk '{print \$NF}' | tr -d '[]' | head -1); [ -n \"\$soname\" ] || continue; if [ \"\$f\" = \"\$soname\" ]; then continue; fi; if [ ! -f \"\$soname\" ] || [ -L \"\$soname\" ]; then rm -f \"\$soname\"; cp -f \"\$f\" \"\$soname\"; fi; rm -f \"\$f\"; done")
-    // libSDL3.so.0 已无人依赖（依赖名统一为 libSDL3.so），删掉避免冗余
-    sh("if [ -f " + libs + "/libSDL3.so ]; then rm -f " + libs + "/libSDL3.so.0; fi")
     sh("rm -f " + libs + "/libcangjie-std-unittest*.so")
     match (getVariable("OHOS_STRIP")) {
         case Some(strip) =>

@@ -7,7 +7,7 @@ description = "Lanlu 平台适配层（对标 Chromium ui/ozone）：进程环�
 
 [dependencies]
 # P6 拆包：displays/剪贴板后端接口已迁至 lbase（displays 移入本包 src/displays），
-# 平台抽象层不再依赖 SDL 绑定包（计划 §4.5 目标态）。
+# 平台抽象层不依赖任何图形库绑定包（计划 §4.5 目标态）。
 lbase = { path = "../lbase" }
 lwp = { path = "../lwp" }
 # backend.lwp（计划 §4.5）：壳 surface → 渲染画布的翻译层，生产路径唯一 lgpu 消费方
@@ -15,7 +15,7 @@ lwp = { path = "../lwp" }
 lgpu = { path = "../lgpu" }
 
 # 宿主单测链接：静态依赖包的 link-option 不向上传递（同 cui/cjpm.toml 的做法）。
-# LWP_LIB_DIR 指向 liblwp_native.so。P5/P6 起窗口与渲染由 LWP/lgpu 承担，不再链接 SDL3。
+# LWP_LIB_DIR 指向 liblwp_native.so。P5/P6 起窗口与渲染由 LWP/lgpu 承担。
 # rpath：liblwp_native.so / liblgpu_native.so 是包内构建产物，不在 loader 默认路径里。
 # 只靠 -L 只能满足链接期；运行时必须靠 rpath（与 packages/lwp/cjpm.toml 同款），
 # 否则 cjpm test 的 unittest_bin 会以 exit 127 报 "cannot open shared object file"

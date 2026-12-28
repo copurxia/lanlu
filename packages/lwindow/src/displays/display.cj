@@ -1,7 +1,7 @@
 package lwindow.displays
 
 // 显示器信息（P6 自 lgui.displays 迁入：平台事实归平台层）。
-// P5 已去 SDL：OHOS 单逻辑屏（= 窗口），尺寸/缩放由 L 层窗口提供，这里返回占位信息。
+// 全平台统一：OHOS 单逻辑屏（= 窗口），尺寸/缩放由 L 层窗口提供，这里返回占位信息。
 
 import lbase.{CuiException, Rect}
 
@@ -85,7 +85,7 @@ public struct DisplayInfo {
  * Throws `CuiException` when the requested display does not exist.
  */
 public func primaryDisplayInfo(): DisplayInfo {
-    // P5：无 SDL —— OHOS 只有一块逻辑屏幕
+    // OHOS 只有一块逻辑屏幕
     displayInfo(0)
 }
 
@@ -94,7 +94,7 @@ public func primaryDisplayInfo(): DisplayInfo {
  */
 public func displayInfo(id: UInt32): DisplayInfo {
     ensureDisplayId(id)
-    // P5：无 SDL。屏幕尺寸/缩放由 L 层窗口提供；这里返回占位信息（当前无人消费）。
+    // 屏幕尺寸/缩放由 L 层窗口提供；这里返回占位信息（当前无人消费）。
     let name = "ohos"
     let geometry = DisplayGeometry(Rect(0.0, 0.0, 0.0, 0.0), Rect(0.0, 0.0, 0.0, 0.0), 1.0)
     let orientations = DisplayOrientations(DisplayOrientation.Landscape, DisplayOrientation.Landscape)
@@ -102,7 +102,7 @@ public func displayInfo(id: UInt32): DisplayInfo {
     DisplayInfo(id, name, geometry, orientations, modes)
 }
 
-// P5：原本校验 SDL 显示器 id，现在只有一块逻辑屏幕。
+// 全平台统一后只有一块逻辑屏幕，不再校验旧显示器 id。
 internal func ensureDisplayId(id: UInt32): Unit {
     if (id != 0) {
         throw CuiException("display id 不存在: ${id}")

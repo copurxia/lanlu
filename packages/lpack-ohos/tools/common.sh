@@ -32,7 +32,7 @@ export CN_BUILD
 HAP_OUT=${HAP_OUT:-$CN_BUILD/target/ohos/hap/entry/build/default/outputs/default}
 export HAP_OUT
 
-# 预编译材料（ohos-stubs、sdl3 prefix）：仍是仓外目录，M0-7 收尾时决定去向
+# 预编译材料（ohos-stubs）：仍是仓外目录，M0-7 收尾时决定去向
 RES=${CN_OHOS_RES:-/workspace/lanlu/.research-ohos}
 export RES
 

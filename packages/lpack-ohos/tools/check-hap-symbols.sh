@@ -11,7 +11,7 @@ trap 'rm -rf "$WORK"' EXIT
 unzip -o -q "$HAP" 'libs/arm64-v8a/*' -d "$WORK"
 LIBS="$WORK/libs/arm64-v8a"
 
-# P5：壳层已不依赖 SDL（窗口/输入/渲染都走 L 层），SDL_* 不再要求导出。
+# P5：壳层走 L 层（LWP + lgpu），不再要求导出任何外部图形库符号。
 SYMS="cj_app_main InitCJRuntime LoadCJLibraryWithInit"
 
 missing=0

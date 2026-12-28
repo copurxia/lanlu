@@ -46,7 +46,7 @@ link-option = "-L \"${MINGW_LIBRARY_PATH}\" -L ../../packages/libass_ffi/native 
   [target.x86_64-w64-mingw32.bin-dependencies]
     path-option = [ "${CANGJIE_STDX_PATH}" ]
 
-# --- OHOS target metadata (migration WIP; renderer -> SDL3) ---
+# --- OHOS target metadata（兜底；主来源 packages/lpack-ohos/app-profiles/lanlu/app.toml）---
 [package.metadata.ohos]
 app-name = "Lanlu"
 bundle-name = "com.lanlu.clientnext"
@@ -57,4 +57,3 @@ module-name = "entry"
 shim-module = "lanlu_client_next_shim"
 entry-ability = "EntryAbility"
 page = "pages/Index"
-ui = "xcomponent"

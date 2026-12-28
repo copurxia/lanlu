@@ -3,7 +3,7 @@ package lanlu_client_next.ui
 // P4 对照：CN_UI_BACKEND=lgpu 时，把整棵 UI 树的绘制交给 lgpu（wgpu/Vulkan）。
 //
 // 工作方式：cui.Renderer 内部有一个可选后端（Canvas）；这里造一个 LgpuCanvas 装上，
-// 于是所有图元/文本都走 lgpu，SDL 只保留事件循环与窗口管理。
+// 于是所有图元/文本都走 lgpu，窗口与事件循环统一由 LWP 承载。
 // 预览缩放：把逻辑尺寸的 UI 缩到小窗口里（LANLU_LGPU_SCALE 覆盖，默认 0.25）。
 
 import std.collection.ArrayList
@@ -399,7 +399,7 @@ public func installLgpuBackendIfRequested(apply: (Canvas) -> Unit): Bool {
     if ((getVariable("LANLU_MAIN_PROBE_FILL") ?? "0") == "1") {
         backend.setShellCanvasForceClearRed(true)
     }
-    // 纹理委派：SDL 纹理创建/更新时把 RGBA 像素送给 lgpu 后端
+    // 纹理委派：cui 纹理创建/更新时把 RGBA 像素送给 lgpu 后端
     cui.texturePixelsSink = {id, w, h, pixels => canvas.uploadTexture(id, w, h, pixels)}
     // R4：纹理关闭时真正回收 lgpu 侧纹理（显存预算生效的前提）
     cui.textureReleaseSink = {id => canvas.releaseTexture(id)}
@@ -412,10 +412,10 @@ public func installLgpuBackendIfRequested(apply: (Canvas) -> Unit): Bool {
     }
 }
 
-/// P5：用 L 层窗口 + lgpu 后端替代 SDL 窗口。
-/// 返回 null 表示未启用（CN_WINDOW != lgpu）。
+/// P5：用 L 层窗口 + lgpu 后端提供窗口（全平台统一，默认即 lgpu）。
+/// 返回 null 仅当显式指定了非 lgpu 的遗留 CN_WINDOW 值。
 public func makeHeadlessWindow(spec: WindowSpec): ?SdlWindow {
-    if ((getVariable("CN_WINDOW") ?? "sdl") != "lgpu") {
+    if ((getVariable("CN_WINDOW") ?? "lgpu") != "lgpu") {
         return None
     }
     let window = SdlWindow.headless(spec)
@@ -560,12 +560,12 @@ public func makeHeadlessWindow(spec: WindowSpec): ?SdlWindow {
 public func installHeadlessInputSource(): Unit {
     // 窗口控制：headless 下交给平台层（写命令文件，ArkTS 轮询执行）
     cui.headlessWindowCommand = Some({command => lwindow.requestWindowCommand(command)})
-    // 剪贴板：SDL 在真机读不到系统剪贴板，改走 L 层（文件通道 + ArkTS pasteboard）
+    // 剪贴板：统一走 L 层（LWP 协议 + ArkTS pasteboard）
     clipboardBackend = LWindowClipboard()
 
-    // 无 SDL 窗口：鼠标样式由 L 层负责
+    // 窗口与鼠标样式由 L 层负责
     cursorsEnabled = false
-    let windowMode = if (lwindow.lwpInputEnabled()) { "lgpu" } else { getVariable("CN_WINDOW") ?? "sdl" }
+    let windowMode = if (lwindow.lwpInputEnabled()) { "lgpu" } else { getVariable("CN_WINDOW") ?? "lgpu" }
     if (windowMode != "lgpu") {
         return
     }
@@ -898,7 +898,7 @@ class LWindowClipboard <: ClipboardBackend {
 /// 计划 §6.1 要求「单表键码」：这里先用 Linux evdev 码（与 wayland/xkb 一致），
 /// 鸿蒙侧由壳负责把 HarmonyOS keyCode 映射到同一张表；未覆盖的落到 RawScancode。
 /// evdev 键码 -> cui Key。**全仓唯一**的键码表（计划 §6.1）：壳只发 evdev，
-/// 引擎不猜字符——字符走键事件自带的 utf8。字母用大写 ASCII（与 LETTER_A=65、SDL 路径一致）。
+/// 引擎不猜字符——字符走键事件自带的 utf8。字母用大写 ASCII（与 LETTER_A=65、LWP 键位一致）。
 public func keyFromCode(code: Int32): Key {
     match (code) {
         case 1 => Key.Escape
@@ -997,7 +997,7 @@ func lwpEventToUi(ev: lwindow.LWindowEvent): UiEvent {
         case lwindow.LWindowEventType.DeleteSurrounding =>
             UiEvent.DeleteSurrounding(Int64(ev.key), Int64(ev.x))
         case lwindow.LWindowEventType.Key =>
-            // LWP 壳把修饰键快照随键事件带来；Keyboard.modifiers() 之前读 SDL_GetModState，
+            // LWP 壳把修饰键快照随键事件带来；Keyboard.modifiers() 之前读平台修饰键状态，
             // 在 LWP 路径下恒为 0，Shift+点击/Shift+Tab/Ctrl 快捷键全部失效。
             Keyboard.setPlatformModifiers(ev.modifiers)
             if (ev.pressed) { UiEvent.KeyDown(keyFromCode(ev.key), false) } else { UiEvent.KeyUp(keyFromCode(ev.key)) }

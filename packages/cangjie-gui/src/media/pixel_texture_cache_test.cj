@@ -1,13 +1,12 @@
 package cui.media
 
 import std.collection.ArrayList
-import std.env.{getVariable, setVariable}
 import cui.base.{Renderer, SdlWindow, WindowSpec}
 
 /*
  * pixel_texture_cache 的字节预算 LRU 与 streaming 复用测试。
  * 缓存是进程级单例：每个测试开头结尾都复位（clearPixelImages + 预算/回调还原），
- * 窗口类测试在 window.close() 之前先 clearPixelImages——SDL 销毁渲染器时会连带销毁
+ * 窗口类测试在 window.close() 之前先 clearPixelImages——窗口销毁渲染器时会连带销毁
  * 纹理，之后再由缓存 close 会访问已释放句柄。
  */
 
@@ -19,14 +18,6 @@ private func resetPixelCache(): Unit {
 
 private func testPixels(width: Int32, height: Int32): Array<UInt8> {
     Array<UInt8>(Int64(width) * Int64(height) * 4, repeat: 255u8)
-}
-
-// Headless CI 无显示；与 cui.desktop 的 idle_wait_test 同一做法：offscreen 驱动可建窗。
-private func ensureVideoDriver(): Unit {
-    if (getVariable("SDL_VIDEODRIVER").isNone() && getVariable("WAYLAND_DISPLAY").isNone() &&
-        getVariable("DISPLAY").isNone()) {
-        setVariable("SDL_VIDEODRIVER", "offscreen")
-    }
 }
 
 @Test
@@ -130,7 +121,6 @@ func registerFailureOnHeadlessCachesNone(): Unit {
 
 @Test
 func byteBudgetAccountsStagedAndTexturesTogether(): Unit {
-    ensureVideoDriver()
     let window = SdlWindow(WindowSpec("pixel cache budget test", 64, 64))
     try {
         resetPixelCache()
@@ -160,14 +150,13 @@ func byteBudgetAccountsStagedAndTexturesTogether(): Unit {
 
 @Test
 func streamingRegisterReusesSameTextureInstance(): Unit {
-    ensureVideoDriver()
     let window = SdlWindow(WindowSpec("pixel cache streaming test", 64, 64))
     try {
         resetPixelCache()
         let renderer = window.renderer
         registerPixelImage(renderer, "video", 4, 4, testPixels(4, 4))
         let first = pixelTexture(renderer, "video").getOrThrow()
-        // 同 key 同尺寸重复 register：SDL_UpdateTexture 原地更新，纹理实例不变——
+        // 同 key 同尺寸重复 register：lgpu 纹理原地更新，纹理实例不变——
         // 视频每帧 register 的场景不再 close+重建。
         registerPixelImage(renderer, "video", 4, 4, testPixels(4, 4))
         let second = pixelTexture(renderer, "video").getOrThrow()

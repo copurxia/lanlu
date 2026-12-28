@@ -772,7 +772,7 @@ impl State {
         (self.mods_locked & 2) != 0
     }
 
-    /// 键事件的修饰键位（LWP_KEY_MODIFIERS_*，与 SDL_KMOD_* 同值）。
+    /// 键事件的修饰键位（LWP_KEY_MODIFIERS_*，跨平台统一位定义）。
     pub fn key_modifier_mask(&self) -> u16 {
         let mut m: u16 = 0;
         if let (Some(lib), Some(st)) = (xkb::xkbcommon_option(), self.xkb_state) {

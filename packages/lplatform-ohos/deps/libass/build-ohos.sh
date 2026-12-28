@@ -10,8 +10,8 @@ SRC="$ROOT/packages/libass_ffi/native/lanlu_ass_bridge.c"
 OUT=${1:-${OHOS_STUBS:?}/liblanlu_ass_bridge.so}
 RES=${CN_OHOS_RES:-/workspace/lanlu/.research-ohos}
 FT_INC=${FREETYPE_INCLUDE_DIR:-$(_lp_first_dir \
-  "$RES/sdl3_ttf-src/external/freetype/include" \
-  "$RES/sdl3-ohos/prefix-single/include/freetype2" || true)}
+  "$OHOS_SYSROOT/usr/include/freetype2" \
+  "/usr/include/freetype2" || true)}
 if [ -z "$FT_INC" ]; then
   echo "ERROR: 找不到 FreeType 头（设置 FREETYPE_INCLUDE_DIR）" >&2
   exit 1

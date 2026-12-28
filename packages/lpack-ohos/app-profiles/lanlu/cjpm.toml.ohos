@@ -34,7 +34,6 @@ module-name = "entry"
 shim-module = "lanlu_client_next"
 entry-ability = "EntryAbility"
 page = "pages/Index"
-ui = "sdl3"
 
 [target.aarch64-linux-ohos]
 # G1 构建优化档：追加 -O2（sysroot/-B 原样保留），执行记录见 .research-local/opt/exec/G1-build.md

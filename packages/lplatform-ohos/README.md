@@ -33,8 +33,8 @@ bash packages/lpack-ohos/tools/build-ohos.sh   # 内部：交叉编译引擎 →
 
 ## 迁移状态（M0）
 
-- [x] 壳源码从仓外 `.research-ohos/packages/ohos/templates_sdl3` 迁入本包
-- [x] `sdl_main.c`（已不编译的死代码）不再迁入
+- [x] 壳源码统一迁入本包（全平台 LWP + lgpu，无历史 SDL 壳模板）
+- [x] 旧平台入口死代码已全部移除
 - [ ] `deps/`：vips / rocksdb / libvlc / fontkit / lgpu 的 `native-ohos/` 迁入
 - [ ] `selftest/`：`portcheck/ohos_selftest*.cj` 迁入并改为经 `lwp test` 接口驱动
 - [ ] M1：文件桥（`input_events.txt` 等）改为 LWP 协议通道

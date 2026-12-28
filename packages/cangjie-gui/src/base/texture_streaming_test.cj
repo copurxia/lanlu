@@ -2,22 +2,13 @@ package cui.base
 
 import lbase.CuiException
 
-import std.env.{getVariable, setVariable}
 
 /*
- * streaming 纹理（SDL_TEXTUREACCESS_STREAMING + SDL_UpdateTexture）测试。
- * 无显示环境用 offscreen 视频驱动建窗（与 cui.desktop idle_wait_test 同一做法）。
+ * streaming 纹理更新路径的输入校验测试（全平台 LWP + lgpu 无头窗口）。
  *
  * 注：原「纹理回读像素」用例依赖从未入库的 surfaceToRgbaArray 辅助函数（lgui 时代
- * 就无法编译），随 P6 的 SDL 读回路径退役一并移除；输入校验用例保留。
+ * 就无法编译），随 P6 的回读路径退役一并移除；输入校验用例保留。
  */
-
-private func ensureVideoDriver(): Unit {
-    if (getVariable("SDL_VIDEODRIVER").isNone() && getVariable("WAYLAND_DISPLAY").isNone() &&
-        getVariable("DISPLAY").isNone()) {
-        setVariable("SDL_VIDEODRIVER", "offscreen")
-    }
-}
 
 private func solidPixels(width: Int32, height: Int32, r: UInt8, g: UInt8, b: UInt8): Array<UInt8> {
     let total = Int64(width) * Int64(height)
@@ -35,7 +26,6 @@ private func solidPixels(width: Int32, height: Int32, r: UInt8, g: UInt8, b: UIn
 
 @Test
 func streamingRejectsBadInputs(): Unit {
-    ensureVideoDriver()
     let window = SdlWindow(WindowSpec("streaming guard test", 32, 32))
     try {
         let renderer = window.renderer

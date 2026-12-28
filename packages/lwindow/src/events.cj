@@ -1,6 +1,6 @@
 package lwindow
 
-// L 层自有事件模型（不再依赖 SDL 的事件类型）。
+// L 层自有事件模型（不依赖任何图形库的事件类型）。
 //
 // 事件来源：ArkTS 的 XComponent 输入 → 原生环形缓冲 → 本包 poll（见 lanlu_poll_input）。
 

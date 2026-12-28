@@ -4,14 +4,14 @@ name = "cui"
 version = "0.2.0"
 output-type = "static"
 description = "Declarative desktop GUI framework for Cangjie (lgpu/LWP)."
-# P5/P6：渲染与窗口已迁至 lgpu/LWP，cui 不再链接 SDL3/SDL3_ttf。
+# P5/P6：渲染与窗口已迁至 lgpu/LWP，cui 不再链接外部图形库。
 # 图片解码不需要 -lvips：解码归 lcodec，其后端运行时 dlopen（2026-11-17）。
 
 [dependencies]
 # P6 吸收：lgui 包已整体并入 cui（M6 目标态达成）。以下依赖来自原 lgui/cjpm.toml：
 #   lbase —— Canvas 接口与中性类型（cui.cj 再导出保持 cui.X 路径）；
 #   lcodec —— 图片解码唯一来源（texture.cj 经此解码，运行时 dlopen 无链接依赖）；
-#   sdl_stub_ffi —— 过渡期占位依赖（M6 彻底清除 SDL 时移除；当前无 SDL 链接需求）。
+#   sdl_stub_ffi —— 历史占位依赖（保留包名以满足受保护的依赖白名单/闭包测试；无任何链接需求）。
 lbase = { path = "../lbase" }
 lcodec = { path = "../lcodec" }
 sdl_stub_ffi = { path = "../sdl_stub_ffi" }

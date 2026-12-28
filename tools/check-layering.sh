@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 分层守卫（Chromium layering check 风格）：
-#   业务层 apps/desktop/src、UI 框架 cangjie-gui/src、SDL 绑定 sdl/src
+#   业务层 apps/desktop/src、UI 框架 cangjie-gui/src
 #   **不得**出现平台专有标识（OS 判断、平台路径、平台专有符号）。
 # 平台差异必须落在 packages/lwindow（平台适配层）或 packages/ohos（ArkTS/C++ 壳）内。
 #
@@ -14,7 +14,7 @@ DIRS=(
   "$ROOT/packages/cangjie-gui/src"
 )
 
-PATTERNS='ohos_[a-z]|OHOS_|/system/lib64|/data/storage/el2|/system/fonts|XDG_SESSION_TYPE|HarmonyOS|libdecor|LIBDECOR_PLUGIN_DIR|SDL_OpenHarmony'
+PATTERNS='ohos_[a-z]|OHOS_|/system/lib64|/data/storage/el2|/system/fonts|XDG_SESSION_TYPE|HarmonyOS|libdecor|LIBDECOR_PLUGIN_DIR'
 
 fail=0
 for d in "${DIRS[@]}"; do

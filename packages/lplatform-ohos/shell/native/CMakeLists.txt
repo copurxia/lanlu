@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.5.0)
 project(main)
 
-# P5 完成态：壳（libmain.so）完全不依赖 SDL。
+# 全平台统一 LWP + lgpu：壳（libmain.so）不依赖外部图形库。
 # - 窗口：ArkTS 的全尺寸 XComponent + 引擎侧 lgpu(wgpu/Vulkan) 渲染
-# - 引擎启动：ArkTS 调 shell.startEngine() → 本库启动 Cangjie 引擎（不再经 SDL_main）
-# - 输入：窗口过滤器 → 文件桥（指针/按键/文本）
+# - 引擎启动：ArkTS 调 shell.startEngine() → 本库启动 Cangjie 引擎
+# - 输入：窗口过滤器 → LWP 协议（指针/按键/文本）
 # lwp_client.cpp 需要生成的协议头（packages/lwp/include，由 tools/lwp-gen.py 产出）
 include_directories(__LWP_INCLUDE__)
 

@@ -11,8 +11,8 @@
 
 ```
 src/main.cj           hapgen：读模板 + app metadata → 生成工程 → hvigor → 签名
-templates/            鸿蒙工程骨架（AppScope、entry、hvigor 配置、module.json5）
-templates_sdl3/       覆盖层（当前壳形态）；壳的 cpp/ets 不在这里，见 lplatform-ohos/shell
+templates/            鸿蒙工程骨架（AppScope、entry、hvigor 配置、module.json5）；
+                      构建时把 lplatform-ohos/shell（LWP + lgpu）覆盖进来
 assets/default/       AppScope / entry 的图标与背景
 assets/libcxx/        OHOS 可用的 libc++.so（ABI 对齐，见 client-next-ohos-plan.md 附录 G）
 ```
@@ -29,11 +29,10 @@ hapgen 读取的环境变量：
 
 | 变量 | 含义 |
 |---|---|
-| `OHOS_TEMPLATES` | 模板根；同级 `<值>_sdl3` 为覆盖层（构建脚本在 `packages/lpack-ohos/target/<app>/.hap-templates` 里拼好） |
+| `OHOS_TEMPLATES` | 模板根（构建脚本在 `packages/lpack-ohos/target/<app>/.hap-templates` 里拼好，壳源码来自 `lplatform-ohos/shell`） |
 | `OHOS_ASSETS` | 图标资源目录 |
 | `OHOS_LIBCXX` | libc++.so 路径 |
-| `OHOS_UI` | 壳形态（当前 `sdl3`） |
-| `OHOS_EXTRA_LIBS` / `OHOS_LGPU_LIB` / `OHOS_SDL3_PREFIX` / `OHOS_STRIP` | 链接与打包参数 |
+| `OHOS_EXTRA_LIBS` / `OHOS_LGPU_LIB` / `OHOS_STRIP` | 链接与打包参数 |
 
 ## 构建 hapgen 本体
 
@@ -50,7 +49,7 @@ bash packages/lpack-ohos/tools/build-hapgen.sh
 - [x] hapgen 读 `app-profiles/<app>/app.toml`（包名/版本/API/设备/权限/querySchemes），
       缺省回退 `cjpm.toml` 元数据；模板用 `__PERMISSIONS__` / `__QUERY_SCHEMES__` 占位
 - [ ] M0 收尾：`build-ohos.sh` 改为一条 `lpack-ohos build --app lanlu` 命令；工具链路径改为配置项
-- [ ] M6：`templates_sdl3` 覆盖层随 SDL 一并删除，改为 `templates_lwp`
+- [x] M6：统一为单一 LWP/lgpu 平台模板（原 `templates_sdl3` 覆盖层与 SDL3 打包分支已删除）
 
 ## 自检（不构建）
 

@@ -1,6 +1,6 @@
 package lwindow.displays
 
-// P6 自 lgui.displays 迁入：删除了引用 P5 已去 SDL 化死辅助函数
+// P6 自 lgui.displays 迁入：删除了引用旧平台实现的死辅助函数
 // （displayModeFromRaw/displayModesFromPointers 等）的陈旧用例，保留仍有效的行为测试。
 
 @Test

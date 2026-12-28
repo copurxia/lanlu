@@ -59,7 +59,7 @@ lanlu/
 │   ├── extension/                    # 浏览器扩展（Plasmo + React）
 │   ├── mcp/                          # MCP 服务器（Rust, stdio）
 │   ├── mobile/                       # React Native 移动端
-│   ├── desktop/                      # 仓颉原生桌面客户端（CangjieGUI + SDL3）
+│   ├── desktop/                      # 仓颉原生桌面客户端（CangjieGUI + lgpu/LWP）
 │   ├── web/                          # SolidJS 2 + Vite 前端
 │   │   ├── src/
 │   │   │   ├── app/

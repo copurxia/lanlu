@@ -14,8 +14,7 @@ version-code = 1000000
 version-name = "0.1.0"
 api-level = 26
 
-# 壳形态：lplatform-ohos/shell 提供 C/C++ 与 ArkTS；模板覆盖层由 lpack-ohos 拼装
-ui = "sdl3"            # M6 后改为 "lwp"
+# 壳形态：统一由 lplatform-ohos/shell 提供 C/C++ 与 ArkTS（LWP + lgpu），模板由 lpack-ohos 拼装
 module-name = "entry"
 shim-module = "lanlu_client_next"
 entry-ability = "EntryAbility"

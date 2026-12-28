@@ -3,7 +3,7 @@ package lwindow
 // 窗口/显示相关的平台策略（对标 Chromium ozone 的 PlatformWindow 初始化决策）。
 //
 // 业务层只拿到“最终几何 + 是否已就绪”，不关心是哪个平台、用哪个渲染后端。
-// 目前收敛：窗口初始几何与缩放、桌面集成（libdecor 插件）、系统字体。（渲染驱动 hint 随 P5 删除 SDL 壳一并移除：SDL 渲染器已无运行时初始化路径。）
+// 目前收敛：窗口初始几何与缩放、桌面集成（libdecor 插件）、系统字体。
 
 import std.fs.{exists, Path}
 import lwindow.displays.{DisplayInfo, primaryDisplayInfo}
@@ -62,7 +62,7 @@ public func preferredWindowGeometry(defaultW: Int32, defaultH: Int32, pinScale!:
     }
 }
 
-// 桌面集成：历史遗留 —— 曾从仓库内 packages/cangjie-gui/sdl/libdecor-plugins 注入
+// 桌面集成：历史遗留 —— 曾从仓库内注入 libdecor 插件目录
 // LIBDECOR_PLUGIN_DIR。P6 吸收后该目录已删除（exists 分支永远不成立），且桌面壳现在走
 // lplatform-wayland 自己的 xdg-shell 路径、不链接 libdecor。保留空实现供调用方兼容，
 // 回退系统插件的行为不变。
