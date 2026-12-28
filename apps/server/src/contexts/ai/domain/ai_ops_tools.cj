@@ -63,7 +63,7 @@ public class AiOpsTools {
         let schema = "{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"description\":\"按插件类型过滤，如 Metadata / Source / Download / Login / Script，可选\"},\"namespace\":{\"type\":\"string\",\"description\":\"查看单个插件详情（按命名空间或名称匹配，含 parameters 配置 JSON），可选\"},\"enabled\":{\"type\":\"boolean\",\"description\":\"按启用状态过滤，可选\"}},\"required\":[]}"
         AiToolSpec(
             "lanlu_plugins",
-            "【管理员】列出已安装的插件（名称、命名空间、类型、版本、启用状态、配置 Schema 等）。传 namespace 可查看单个插件详情（含配置参数 JSON）。管理插件或选择刮削插件前先调用此工具。",
+            "【管理员】列出已安装的插件（名称、命名空间、类型、版本、启用状态、url_regex/source_id_regex 匹配规则、配置 Schema 等）。传 namespace 可查看单个插件详情（含配置参数 JSON）。管理插件、检查下载插件匹配规则或选择刮削插件前先调用此工具。",
             schema,
             { argumentsJson, userId => executePlugins(argumentsJson, userId) }
         )
@@ -363,6 +363,8 @@ public class AiOpsTools {
         w.writeName("description").writeValue(plugin.description)
         w.writeName("author").writeValue(plugin.author)
         w.writeName("tags").writeValue(plugin.tags)
+        w.writeName("url_regex").writeValue(plugin.url_regex)
+        w.writeName("source_id_regex").writeValue(plugin.source_id_regex)
         w.writeName("update_url").writeValue(plugin.update_url)
         w.writeName("entry").writeValue(plugin.entry)
         w.writeName("permissions")

@@ -17,7 +17,8 @@ import lanlu.contexts.recommendation.application.{RecommendationResultItem, Reco
 import lanlu.contexts.smart_filter.infrastructure.persistence.{SmartFilterDao, SmartFilterData}
 import lanlu.contexts.system.application.SystemSettingsService
 import lanlu.contexts.system.infrastructure.persistence.DatabaseMetaDao
-import lanlu.shared.utils.{JsonCodec, ReadingProgressUtils}
+import lanlu.contexts.task.infrastructure.persistence.{TaskDao, TaskData}
+import lanlu.shared.utils.{JsonCodec, ReadingProgressUtils, TaskIO}
 import cjpminfo.*
 
 /**
@@ -112,7 +113,7 @@ public class AiToolRegistry {
     }
 
     /**
-     * 只读工具集：覆盖检索、统计、归档详情、分类、标签、合集、推荐、智能筛选、在线源收藏、服务器信息与当前账号信息。
+     * 只读工具集：覆盖检索、统计、归档详情、分类、标签、合集、推荐、智能筛选、在线源收藏、服务器信息、当前账号信息与下载任务查询。
      */
     public static func readOnlyRegistry(): AiToolRegistry {
         let reg = AiToolRegistry()
@@ -127,12 +128,13 @@ public class AiToolRegistry {
         reg.register(lanluSourceLibraryTool())
         reg.register(lanluServerInfoTool())
         reg.register(lanluAccountInfoTool())
+        reg.register(lanluDownloadStatusTool())
         reg
     }
 
     /**
-     * 默认工具集：11 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 插件工具
-     * + 17 个管理/批量工具（文件资产、用户、系统设置、在线源、批量归档）。
+     * 默认工具集：12 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 插件工具
+     * + 18 个管理/批量工具（文件资产、用户、系统设置、在线源、批量归档）。
      */
     public static func defaultRegistry(): AiToolRegistry {
         let reg = readOnlyRegistry()
@@ -238,6 +240,7 @@ public class AiToolRegistry {
             "lanlu_user_reset_password",
             "lanlu_system_settings",
             "lanlu_update_system_setting",
+            "lanlu_update_system_settings",
             "lanlu_reload_system_settings",
             "lanlu_source_plugins",
             "lanlu_source_browse",
@@ -379,6 +382,18 @@ public class AiToolRegistry {
             schema,
             {
                 _, userId => executeLanluAccountInfo(userId)
+            }
+        )
+    }
+
+    private static func lanluDownloadStatusTool(): AiToolSpec {
+        let schema = #"{"type":"object","properties":{"task_id":{"type":"string","description":"下载任务 ID（download_url 或 source_download），可选；不传则列出最近的下载任务"},"status":{"type":"string","enum":["pending","running","waiting","completed","failed","stopped"],"description":"按状态过滤（列表模式），可选"},"limit":{"type":"integer","description":"列表最多返回条数，1-50，默认 10"}},"required":[]}"#
+        AiToolSpec(
+            "lanlu_download_status",
+            "【登录用户】查询下载任务（download_url / source_download）的进度、结果与日志：传 task_id 查看单个任务详情（含 output 与日志尾部）；不传则列出最近的下载任务。普通用户只能查看自己通过 AI 发起的下载任务；管理员可查看全部。用户询问「下载进度/下载完成了吗/任务进度」时使用。",
+            schema,
+            {
+                argumentsJson, userId => executeLanluDownloadStatus(argumentsJson, userId)
             }
         )
     }
@@ -1092,6 +1107,169 @@ public class AiToolRegistry {
         w.endObject()
         w.flush()
         AiToolResult.ok(String.fromUtf8(readToEnd(out)))
+    }
+
+    // ===== 下载任务查询 =====
+
+    /** 判断当前用户是否可以访问某下载任务：管理员始终可以；普通用户仅可访问自己在 AI 中发起的下载任务。 */
+    public static func canAccessDownloadTask(parametersJson: String, userId: Int64, isAdmin: Bool): Bool {
+        if (isAdmin) {
+            return true
+        }
+        if (userId <= 0) {
+            return false
+        }
+        let fields = parseObjectFields(parametersJson)
+        let owner = parseTaskPositiveInt64(fields.get("requested_by") ?? "")
+        owner > 0 && owner == userId
+    }
+
+    private static func executeLanluDownloadStatus(argumentsJson: String, userId: Int64): AiToolResult {
+        if (userId <= 0) {
+            return AiToolResult.error("需要登录后才能查询下载任务。")
+        }
+        let args = parseObjectFields(argumentsJson)
+        let isAdmin = UserDao.isAdmin(userId)
+        let idRaw = stringField(args, "task_id")
+        if (idRaw.size > 0) {
+            let id = parseTaskPositiveInt64(idRaw)
+            if (id <= 0) {
+                return AiToolResult.error("Invalid task_id: ${idRaw}")
+            }
+            let task = TaskDao.getTaskDataById(id)
+            if (task.id == 0) {
+                return AiToolResult.error("Task not found: ${id}")
+            }
+            let typeLower = task.taskType.trimAscii().toAsciiLower()
+            if (!isAdmin && (typeLower != "download_url" || !canAccessDownloadTask(task.parameters, userId, false))) {
+                return AiToolResult.error("Task not found or permission denied: ${id}")
+            }
+            if (typeLower != "download_url" && typeLower != "source_download") {
+                return AiToolResult.error("Task ${id} is not a download task (task_type=${task.taskType})")
+            }
+            let output = TaskIO.readOutput(id, maxBytes: 16 * 1024)
+            let logTail = TaskIO.readLog(id, maxBytes: 4 * 1024)
+            let out = ByteBuffer()
+            let w = JsonWriter(out)
+            w.startObject()
+            w.writeName("success").writeValue(true)
+            w.writeName("task")
+            writeDownloadTaskObject(w, task, true, output, logTail)
+            w.endObject()
+            w.flush()
+            return AiToolResult.ok(String.fromUtf8(readToEnd(out)))
+        }
+
+        var status = stringField(args, "status").toAsciiLower()
+        if (status == "all") {
+            status = ""
+        }
+        if (status.size > 0 && !isDownloadTaskStatus(status)) {
+            return AiToolResult.error("Invalid status: ${status}")
+        }
+        let limit = Int64(intField(args, "limit", 10, 1, 50))
+        let scanned = if (status.size > 0) {
+            TaskDao.getTasksWithPaginationByStatus(0, 300, status)
+        } else {
+            TaskDao.getTasksWithPagination(0, 300)
+        }
+        let selected = ArrayList<TaskData>()
+        var total: Int64 = 0
+        for (t in scanned) {
+            let typeLower = t.taskType.trimAscii().toAsciiLower()
+            if (typeLower != "download_url" && typeLower != "source_download") {
+                continue
+            }
+            if (!isAdmin) {
+                if (typeLower != "download_url" || !canAccessDownloadTask(t.parameters, userId, false)) {
+                    continue
+                }
+            }
+            total += 1
+            if (selected.size < limit) {
+                selected.add(t)
+            }
+        }
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("success").writeValue(true)
+        w.writeName("total").writeValue(total)
+        w.writeName("limit").writeValue(limit)
+        w.writeName("tasks")
+        w.startArray()
+        for (t in selected) {
+            writeDownloadTaskObject(w, t, false, "", "")
+        }
+        w.endArray()
+        w.endObject()
+        w.flush()
+        AiToolResult.ok(String.fromUtf8(readToEnd(out)))
+    }
+
+    private static func writeDownloadTaskObject(w: JsonWriter, task: TaskData, includeDetail: Bool, output: String, logTail: String): Unit {
+        let params = parseObjectFields(task.parameters)
+        w.startObject()
+        w.writeName("id").writeValue(task.id)
+        w.writeName("name").writeValue(task.name)
+        w.writeName("task_type").writeValue(task.taskType)
+        w.writeName("status").writeValue(task.status)
+        w.writeName("progress").writeValue(task.progress)
+        w.writeName("message").writeValue(task.message)
+        w.writeName("plugin_namespace").writeValue(task.pluginNamespace)
+        w.writeName("created_at").writeValue(task.createdAt)
+        w.writeName("started_at").writeValue(task.startedAt)
+        w.writeName("completed_at").writeValue(task.completedAt)
+        let url = params.get("url") ?? ""
+        if (url.size > 0) {
+            w.writeName("url").writeValue(url)
+        }
+        let categoryId = params.get("category_id") ?? ""
+        if (categoryId.size > 0) {
+            w.writeName("category_id").writeValue(categoryId)
+        }
+        let sourceId = firstNonEmptyValue([params.get("sourceId") ?? "", params.get("source_id") ?? ""])
+        if (sourceId.size > 0) {
+            w.writeName("source_id").writeValue(sourceId)
+        }
+        let kind = params.get("kind") ?? ""
+        if (kind.size > 0) {
+            w.writeName("kind").writeValue(kind)
+        }
+        if (includeDetail) {
+            let effectiveOutput = if (output.size > 0) { output } else { task.result }
+            w.writeName("output").writeValue(effectiveOutput)
+            w.writeName("log_tail").writeValue(logTail)
+            w.writeName("last_error").writeValue(task.lastError)
+        }
+        w.endObject()
+    }
+
+    private static func isDownloadTaskStatus(status: String): Bool {
+        let s = status.trimAscii().toAsciiLower()
+        s == "pending" || s == "running" || s == "waiting" || s == "completed" || s == "failed" || s == "stopped"
+    }
+
+    private static func parseTaskPositiveInt64(raw: String): Int64 {
+        let trimmed = raw.trimAscii()
+        if (trimmed.size == 0) {
+            return 0
+        }
+        try {
+            let v = Int64.parse(trimmed)
+            if (v > 0) { return v }
+        } catch (_: Exception) {}
+        0
+    }
+
+    private static func firstNonEmptyValue(values: Array<String>): String {
+        for (v in values) {
+            let trimmed = v.trimAscii()
+            if (trimmed.size > 0) {
+                return trimmed
+            }
+        }
+        ""
     }
 
     // ===== 参数与分类辅助 =====

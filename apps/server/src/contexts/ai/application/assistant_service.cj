@@ -239,10 +239,10 @@ public class AssistantService {
             prompt += "17. 多条本地归档的收藏/取消收藏/标为已读/未读/覆盖标签用 lanlu_batch_archive_action（最多 20 条，返回逐条失败原因）；批量删除用 lanlu_batch_delete_archives（管理员，先向用户说明影响并取得明确同意后 confirm=true）。\n"
         }
         if (registry.get("lanlu_users").isSome() || registry.get("lanlu_system_settings").isSome()) {
-            prompt += "18. 用户管理用 lanlu_users / lanlu_user_create / lanlu_user_update_role / lanlu_user_reset_password / lanlu_user_delete（仅管理员；删除用户与重置密码前必须先说明影响并取得明确同意，再传 confirm=true，自动生成的初始密码/新密码仅在结果中出现一次，应安全告知用户并避免复述无关内容）；系统设置用 lanlu_system_settings 查看（敏感/加密值脱敏为 ***，绝不猜测或编造明文），非敏感项用 lanlu_update_system_setting 修改（仅管理员，先说明影响并取得同意后 confirm=true），敏感项禁止经 AI 修改；lanlu_reload_system_settings 用于重载设置缓存。\n"
+            prompt += "18. 用户管理用 lanlu_users / lanlu_user_create / lanlu_user_update_role / lanlu_user_reset_password / lanlu_user_delete（仅管理员；删除用户与重置密码前必须先说明影响并取得明确同意，再传 confirm=true，自动生成的初始密码/新密码仅在结果中出现一次，应安全告知用户并避免复述无关内容）；系统设置用 lanlu_system_settings 查看（敏感/加密值脱敏为 ***，绝不猜测或编造明文，restart_required=true 表示需重启进程生效），非敏感项用 lanlu_update_system_setting 修改单个设置，多项修改优先用 lanlu_update_system_settings 批量提交（对象形式，1-30 项，先整批校验后一次写入，任一项非法则整批不写入；仅管理员，先说明影响并取得同意后 confirm=true），敏感项禁止经 AI 修改；lanlu_reload_system_settings 用于重载设置缓存。\n"
         }
         if (registry.get("lanlu_source_plugins").isSome()) {
-            prompt += "19. 在线源功能：lanlu_source_plugins 列出已安装在线源插件，lanlu_source_browse 执行 source_home/source_search/source_filters 浏览（params 为传给插件的 JSON 参数对象），lanlu_source_download 按 namespace + remote_id + 分类创建下载任务（返回 task_id，可用 lanlu_tasks 查询）；均为管理员工具，操作前确认插件已启用。\n"
+            prompt += "19. 在线源功能：lanlu_source_plugins 列出已安装在线源插件，lanlu_source_browse 执行 source_home/source_search/source_filters 浏览（params 为传给插件的 JSON 参数对象），lanlu_source_download 按 namespace + remote_id（或批量 remote_ids，最多 20 个）+ 分类创建下载任务（返回 task_id/task_ids，可用 lanlu_tasks 或 lanlu_download_status 查询）；均为管理员工具，操作前确认插件已启用。\n"
         }
         prompt += "20. 如果某项能力不在当前可用的工具分组/工具列表中，说明当前令牌权限未包含该能力，如实告知用户并建议由管理员在令牌权限中开启，不要声称系统不支持，也不要尝试绕过权限限制。\n"
         if (session.isLazy()) {
@@ -252,7 +252,7 @@ public class AssistantService {
             prompt += "22. 服务器版本/公告/归档与阅读总量用 lanlu_server_info；当前登录用户的账号资料与安全状态摘要（是否启用 TOTP、Passkey/API 令牌/会话数量）用 lanlu_account_info（绝不返回密码、密钥或令牌明文/哈希）。\n"
         }
         if (registry.get("lanlu_download_url").isSome()) {
-            prompt += "23. 从 URL 下载归档用 lanlu_download_url（需登录并指定目标分类）：调用前先向用户说明会访问外部 URL 下载文件并写入该分类，取得明确同意后传 confirm=true；返回 task_id，可用 lanlu_tasks 查询进度。\n"
+            prompt += "23. 从 URL 下载归档用 lanlu_download_url（需登录并指定目标分类，支持单个 url 或批量 urls，最多 20 个）：调用前先向用户说明会访问外部 URL 下载文件并写入该分类，取得明确同意后传 confirm=true；工具会先校验全部 URL/分类并预检匹配的 Download 插件（任一不匹配则整批不创建），返回 task_id/task_ids 与 tasks 明细；可用 lanlu_download_status（普通用户仅能查自己通过 AI 发起的下载任务）或管理员用 lanlu_tasks 查询进度。\n"
         }
         if (registry.get("lanlu_smart_filter_reorder").isSome()) {
             prompt += "24. 调整智能筛选显示顺序用 lanlu_smart_filter_reorder（仅管理员）：传 orders（每项 id 与 sort_order_num）或 ids（按期望顺序自动编号）。\n"
@@ -262,6 +262,9 @@ public class AssistantService {
         }
         if (registry.get("lanlu_db_explain").isSome()) {
             prompt += "26. 数据库计划诊断用 lanlu_db_explain（仅管理员）：仅允许单条 SELECT/WITH，自动强制 LIMIT 包裹与 5 秒超时；analyze=true 会实际执行查询，使用前先向用户说明影响。\n"
+        }
+        if (registry.get("lanlu_download_status").isSome()) {
+            prompt += "27. 查询下载任务进度与结果用 lanlu_download_status（需登录）：传 task_id 查看单个任务详情（含 output 与日志尾部），不传则列出最近下载任务；普通用户仅能访问自己通过 AI 发起的下载任务，管理员可查看全部 download_url/source_download 任务。\n"
         }
         prompt
     }

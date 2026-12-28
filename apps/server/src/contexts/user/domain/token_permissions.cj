@@ -29,7 +29,7 @@ public class TokenPermissionCatalog {
 
     public static func definitions(): Array<TokenPermissionDef> {
         [
-            TokenPermissionDef("read", "只读查询", "Read-only", "检索归档、统计、分类、标签、合集、推荐、在线源收藏列表、服务器与当前账号信息", "Search archives, stats, categories, tags, tankoubon, recommendations, source library, server and account info"),
+            TokenPermissionDef("read", "只读查询", "Read-only", "检索归档、统计、分类、标签、合集、推荐、在线源收藏列表、服务器与当前账号信息、下载任务进度", "Search archives, stats, categories, tags, tankoubon, recommendations, source library, server/account info and download task status"),
             TokenPermissionDef("write", "内容写操作", "Content writes", "收藏、阅读状态/进度、归档/合集元数据、合集成员、在线源收藏、批量内容操作与从 URL 下载", "Favorites, reading state/progress, archive/tankoubon metadata, tankoubon members, source library, batch content actions and URL downloads"),
             TokenPermissionDef("categories", "分类与筛选", "Categories & filters", "管理分类、标签与智能筛选（含排序）", "Manage categories, tags and smart filters (including ordering)"),
             TokenPermissionDef("files", "文件与资产", "Files & assets", "查看归档文件与资产管理、移除资产", "Inspect archive files and assets, remove assets"),
@@ -39,7 +39,7 @@ public class TokenPermissionCatalog {
             TokenPermissionDef("tasks", "任务与调度", "Tasks & cron", "查看/管理任务池、任务指标与系统定时任务", "Inspect/manage task pool, task metrics and system cron tasks"),
             TokenPermissionDef("ai", "AI 任务", "AI schedules", "管理当前用户的 AI 定时任务", "Manage the current user's AI scheduled tasks"),
             TokenPermissionDef("users", "用户管理", "Users", "查看/创建/改角色/重置密码/删除用户", "List/create/update role/reset password/delete users"),
-            TokenPermissionDef("system", "系统设置", "System settings", "查看/修改系统设置、重载配置与数据库 EXPLAIN 诊断", "Inspect/update system settings, reload configuration and run database EXPLAIN diagnostics")
+            TokenPermissionDef("system", "系统设置", "System settings", "查看/批量修改系统设置、重载配置与数据库 EXPLAIN 诊断", "Inspect/batch update system settings, reload configuration and run database EXPLAIN diagnostics")
         ]
     }
 
@@ -133,7 +133,7 @@ public class TokenPermissionCatalog {
     /** 工具名到权限键的映射。未知工具默认归入 system，避免新管理工具被低权限令牌意外调用。 */
     public static func toolPermission(toolName: String): String {
         match (toolName) {
-            case "lanlu_recommendations" | "lanlu_source_library" | "lanlu_smart_filters" | "lanlu_categories" | "lanlu_tags" | "lanlu_tankoubons" | "lanlu_archive_detail" | "lanlu_stats" | "lanlu_search" | "lanlu_server_info" | "lanlu_account_info" => return "read"
+            case "lanlu_recommendations" | "lanlu_source_library" | "lanlu_smart_filters" | "lanlu_categories" | "lanlu_tags" | "lanlu_tankoubons" | "lanlu_archive_detail" | "lanlu_stats" | "lanlu_search" | "lanlu_server_info" | "lanlu_account_info" | "lanlu_download_status" => return "read"
             case "lanlu_archive_files" | "lanlu_archive_assets" | "lanlu_delete_archive_asset" => return "files"
             case "lanlu_set_favorite" | "lanlu_set_read_status" | "lanlu_update_progress" | "lanlu_update_archive_metadata" | "lanlu_tankoubon_create" | "lanlu_tankoubon_update" | "lanlu_tankoubon_delete" | "lanlu_tankoubon_archives" | "lanlu_source_library_add" | "lanlu_source_library_remove" | "lanlu_delete_archive" | "lanlu_batch_archive_action" | "lanlu_batch_delete_archives" | "lanlu_download_url" => return "write"
             case "lanlu_category_create" | "lanlu_category_update" | "lanlu_category_delete" | "lanlu_scan_categories" | "lanlu_smart_filter_create" | "lanlu_smart_filter_update" | "lanlu_smart_filter_delete" | "lanlu_smart_filter_toggle" | "lanlu_smart_filter_reorder" | "lanlu_tag_create" | "lanlu_tag_update" | "lanlu_tag_delete" => return "categories"
@@ -143,7 +143,7 @@ public class TokenPermissionCatalog {
             case "lanlu_cron_tasks" | "lanlu_cron_validate" | "lanlu_cron_create" | "lanlu_cron_update" | "lanlu_cron_delete" | "lanlu_cron_set_enabled" | "lanlu_cron_trigger" | "lanlu_cron_service" | "lanlu_tasks" | "lanlu_task_cancel" | "lanlu_task_retry" | "lanlu_task_metrics" | "lanlu_task_rpc_select" => return "tasks"
             case "lanlu_ai_schedules" | "lanlu_ai_schedule_create" | "lanlu_ai_schedule_update" | "lanlu_ai_schedule_delete" | "lanlu_ai_schedule_run" | "lanlu_ai_schedule_runs" => return "ai"
             case "lanlu_users" | "lanlu_user_create" | "lanlu_user_update_role" | "lanlu_user_delete" | "lanlu_user_reset_password" => return "users"
-            case "lanlu_system_settings" | "lanlu_update_system_setting" | "lanlu_reload_system_settings" | "lanlu_db_explain" => return "system"
+            case "lanlu_system_settings" | "lanlu_update_system_setting" | "lanlu_update_system_settings" | "lanlu_reload_system_settings" | "lanlu_db_explain" => return "system"
             case _ => return "system"
         }
     }

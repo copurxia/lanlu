@@ -10,7 +10,7 @@ func aiAdminToolsRegistryAndPermissionsTest() {
         "lanlu_archive_files", "lanlu_archive_assets", "lanlu_delete_archive_asset",
         "lanlu_users", "lanlu_user_create", "lanlu_user_update_role",
         "lanlu_user_delete", "lanlu_user_reset_password",
-        "lanlu_system_settings", "lanlu_update_system_setting", "lanlu_reload_system_settings",
+        "lanlu_system_settings", "lanlu_update_system_setting", "lanlu_update_system_settings", "lanlu_reload_system_settings",
         "lanlu_source_plugins", "lanlu_source_browse", "lanlu_source_download",
         "lanlu_batch_archive_action", "lanlu_batch_delete_archives"
     ]
@@ -18,9 +18,9 @@ func aiAdminToolsRegistryAndPermissionsTest() {
         @Expect(reg.get(name).isSome(), true)
     }
     // 全部工具按权限过滤：* 保留全部
-    @Expect(reg.filteredForPermissions("*").size(), 85)
+    @Expect(reg.filteredForPermissions("*").size(), 87)
     // 各权限组数量
-    @Expect(reg.filteredForPermissions("read").size(), 11)
+    @Expect(reg.filteredForPermissions("read").size(), 12)
     @Expect(reg.filteredForPermissions("write").size(), 14)
     @Expect(reg.filteredForPermissions("categories").size(), 12)
     @Expect(reg.filteredForPermissions("files").size(), 3)
@@ -30,9 +30,9 @@ func aiAdminToolsRegistryAndPermissionsTest() {
     @Expect(reg.filteredForPermissions("tasks").size(), 13)
     @Expect(reg.filteredForPermissions("ai").size(), 6)
     @Expect(reg.filteredForPermissions("users").size(), 5)
-    @Expect(reg.filteredForPermissions("system").size(), 4)
+    @Expect(reg.filteredForPermissions("system").size(), 5)
     // 组合权限与空权限
-    @Expect(reg.filteredForPermissions("read,files").size(), 14)
+    @Expect(reg.filteredForPermissions("read,files").size(), 15)
     @Expect(reg.filteredForPermissions("").size(), 0)
     @Expect(reg.filteredForPermissions("read").get("lanlu_user_delete").isSome(), false)
     @Expect(reg.filteredForPermissions("read").get("lanlu_search").isSome(), true)
@@ -58,7 +58,7 @@ func aiAdminToolsRequireLoginOrAdminTest() {
     let adminOnly = [
         "lanlu_delete_archive_asset", "lanlu_users", "lanlu_user_create",
         "lanlu_user_update_role", "lanlu_user_delete", "lanlu_user_reset_password",
-        "lanlu_system_settings", "lanlu_update_system_setting", "lanlu_reload_system_settings",
+        "lanlu_system_settings", "lanlu_update_system_setting", "lanlu_update_system_settings", "lanlu_reload_system_settings",
         "lanlu_source_plugins", "lanlu_source_download", "lanlu_batch_delete_archives"
     ]
     for (name in adminOnly) {
@@ -80,7 +80,7 @@ func aiAdminToolsDestructiveDeclareConfirmTest() {
     let reg = AiToolRegistry.defaultRegistry()
     let destructive = [
         "lanlu_delete_archive_asset", "lanlu_user_delete", "lanlu_user_reset_password",
-        "lanlu_update_system_setting", "lanlu_batch_delete_archives"
+        "lanlu_update_system_setting", "lanlu_update_system_settings", "lanlu_batch_delete_archives"
     ]
     for (name in destructive) {
         match (reg.get(name)) {
@@ -129,7 +129,7 @@ func aiAdminToolsScheduledRegistryBlocksAdminToolsTest() {
     for (name in [
         "lanlu_delete_archive_asset", "lanlu_users", "lanlu_user_create",
         "lanlu_user_update_role", "lanlu_user_delete", "lanlu_user_reset_password",
-        "lanlu_system_settings", "lanlu_update_system_setting", "lanlu_reload_system_settings",
+        "lanlu_system_settings", "lanlu_update_system_setting", "lanlu_update_system_settings", "lanlu_reload_system_settings",
         "lanlu_source_plugins", "lanlu_source_browse", "lanlu_source_download",
         "lanlu_batch_delete_archives"
     ]) {
@@ -138,9 +138,10 @@ func aiAdminToolsScheduledRegistryBlocksAdminToolsTest() {
     // 定时任务允许写时仍保留批量内容操作与文件/资产读取
     @Expect(scheduledWrite.get("lanlu_batch_archive_action").isSome(), true)
     @Expect(scheduledWrite.get("lanlu_archive_files").isSome(), true)
+    @Expect(scheduledWrite.get("lanlu_download_status").isSome(), true)
     // 只读定时任务不包含管理与批量工具
     let scheduledRead = AiToolRegistry.scheduledRegistry(false)
     @Expect(scheduledRead.get("lanlu_archive_files").isSome(), false)
     @Expect(scheduledRead.get("lanlu_batch_archive_action").isSome(), false)
-    @Expect(scheduledRead.size(), 11)
+    @Expect(scheduledRead.size(), 12)
 }

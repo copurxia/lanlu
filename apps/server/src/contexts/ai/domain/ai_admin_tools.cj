@@ -46,6 +46,7 @@ public class AiAdminTools {
         // 系统设置
         reg.register(systemSettingsTool())
         reg.register(updateSystemSettingTool())
+        reg.register(updateSystemSettingsBatchTool())
         reg.register(reloadSystemSettingsTool())
         reg.register(dbExplainTool())
         // 在线源
@@ -143,7 +144,7 @@ public class AiAdminTools {
         let schema = "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"按设置键精确查询，可选\"},\"category\":{\"type\":\"string\",\"description\":\"按分类过滤（storage/webui/plugins/performance/server/ssl/ai），可选\"}},\"required\":[]}"
         AiToolSpec(
             "lanlu_system_settings",
-            "【管理员】查看系统设置（键、值、值类型、分类、说明）。API Key、密码、密钥等敏感或加密设置的值一律脱敏为 ***，不会返回明文。",
+            "【管理员】查看系统设置（键、值、值类型、分类、说明、是否脱敏与 restart_required）。API Key、密码、密钥等敏感或加密设置的值一律脱敏为 ***，不会返回明文；restart_required=true 表示需要重启进程后生效。",
             schema,
             { argumentsJson, userId => executeSystemSettings(argumentsJson, userId) }
         )
@@ -153,9 +154,19 @@ public class AiAdminTools {
         let schema = "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"要修改的设置键（必须是已存在的设置）\"},\"value\":{\"type\":\"string\",\"description\":\"新值（整数/布尔按设置值类型校验并规范化）\"},\"confirm\":{\"type\":\"boolean\",\"description\":\"必须为 true，表示已向用户说明修改该设置的影响并取得确认\"}},\"required\":[\"key\",\"confirm\"]}"
         AiToolSpec(
             "lanlu_update_system_setting",
-            "【管理员】修改单个非敏感系统设置。敏感/加密设置（如 AI_API_KEY）禁止通过 AI 修改，请到系统设置页面操作。修改前必须先向用户说明影响并取得明确同意，调用时传 confirm=true。",
+            "【管理员】修改单个非敏感系统设置。敏感/加密设置（如 AI_API_KEY）禁止通过 AI 修改，请到系统设置页面操作。修改前必须先向用户说明影响并取得明确同意，调用时传 confirm=true。结果中的 restart_required=true 表示需重启服务进程才生效。",
             schema,
             { argumentsJson, userId => executeUpdateSystemSetting(argumentsJson, userId) }
+        )
+    }
+
+    private static func updateSystemSettingsBatchTool(): AiToolSpec {
+        let schema = #"{"type":"object","properties":{"settings":{"type":"object","additionalProperties":{"type":"string"},"description":"要批量修改的键值对象，例如 {\"SERVER_MOTD\":\"新公告\",\"MAX_CONCURRENT_JOBS\":\"4\"}；值可为字符串、数字或布尔"},"confirm":{"type":"boolean","description":"必须为 true，表示已向用户说明批量修改这些设置的影响并取得确认"}},"required":["settings","confirm"]}"#
+        AiToolSpec(
+            "lanlu_update_system_settings",
+            "【管理员】批量修改多个非敏感系统设置（1-30 项）：先校验全部键存在、非敏感/非加密且值类型合法，任一项不合法则整批不写入；全部通过后一次提交并失效相关缓存。修改前必须先向用户说明影响并取得明确同意，调用时传 confirm=true。结果会标明需要重启进程才能生效的键（restart_required）。敏感/加密设置禁止经 AI 修改。",
+            schema,
+            { argumentsJson, userId => executeUpdateSystemSettings(argumentsJson, userId) }
         )
     }
 
@@ -200,10 +211,10 @@ public class AiAdminTools {
     }
 
     private static func sourceDownloadTool(): AiToolSpec {
-        let schema = "{\"type\":\"object\",\"properties\":{\"namespace\":{\"type\":\"string\",\"description\":\"在线源插件命名空间\"},\"remote_id\":{\"type\":\"string\",\"description\":\"在线源条目 ID\"},\"category\":{\"type\":\"string\",\"description\":\"目标分类：分类名称、catid 或内部 ID\"},\"kind\":{\"type\":\"string\",\"enum\":[\"archive\",\"tankoubon\"],\"description\":\"条目类型，默认 archive\"}},\"required\":[\"namespace\",\"remote_id\",\"category\"]}"
+        let schema = #"{"type":"object","properties":{"namespace":{"type":"string","description":"在线源插件命名空间"},"remote_id":{"type":"string","description":"单个在线源条目 ID（与 remote_ids 至少提供一个）"},"remote_ids":{"type":"array","items":{"type":"string"},"description":"批量在线源条目 ID 列表（最多 20 个，自动去重，与 remote_id 合并）"},"category":{"type":"string","description":"目标分类：分类名称、catid 或内部 ID"},"kind":{"type":"string","enum":["archive","tankoubon"],"description":"条目类型，默认 archive"}},"required":["namespace","category"]}"#
         AiToolSpec(
             "lanlu_source_download",
-            "【管理员】创建在线源归档/合集的下载任务（写入指定分类），返回 task_id；可用 lanlu_tasks 查看任务进度与结果。",
+            "【管理员】创建在线源归档/合集的下载任务（写入指定分类），支持单个 remote_id 或批量 remote_ids（最多 20 个）：先校验插件启用、分类与 kind，全部通过后逐个创建任务，返回 task_id/task_ids 与 tasks 列表；可用 lanlu_tasks 或 lanlu_download_status 查看任务进度与结果。",
             schema,
             { argumentsJson, userId => executeSourceDownload(argumentsJson, userId) }
         )
@@ -804,6 +815,7 @@ public class AiAdminTools {
             w.writeName("key").writeValue(setting.key)
             w.writeName("value").writeValue(if (masked) { "***" } else { setting.value })
             w.writeName("masked").writeValue(masked)
+            w.writeName("restart_required").writeValue(settingRequiresRestart(setting.key))
             w.writeName("value_type").writeValue(setting.valueType)
             w.writeName("category").writeValue(setting.category)
             w.writeName("description").writeValue(setting.description)
@@ -847,31 +859,11 @@ public class AiAdminTools {
             return AiToolResult.error(confirmErr)
         }
         let rawValue = (args.get("value") ?? "").trimAscii()
-        let valueType = existing.valueType.trimAscii().toAsciiLower()
-        var normalized = rawValue
-        if (valueType == "boolean") {
-            let lower = rawValue.toAsciiLower()
-            if (lower == "true" || lower == "1" || lower == "yes") {
-                normalized = "true"
-            } else if (lower == "false" || lower == "0" || lower == "no") {
-                normalized = "false"
-            } else {
-                return AiToolResult.error("设置 ${existing.key} 需要布尔值（true/false）")
-            }
-        } else if (valueType == "integer" || valueType == "long") {
-            var okNum = false
-            if (normalized.size > 0) {
-                try {
-                    let _ = Int64.parse(normalized)
-                    okNum = true
-                } catch (_: Exception) {
-                    okNum = false
-                }
-            }
-            if (!okNum) {
-                return AiToolResult.error("设置 ${existing.key} 需要整数")
-            }
+        let (okValue, normalizedOrErr) = normalizeSystemSettingValue(existing.valueType, rawValue)
+        if (!okValue) {
+            return AiToolResult.error("设置 ${existing.key} ${normalizedOrErr}")
         }
+        let normalized = normalizedOrErr
         let success = SystemSettingsService.updateSetting(existing.key, normalized)
         if (!success) {
             return AiToolResult.error("修改系统设置失败：${existing.key}")
@@ -886,6 +878,82 @@ public class AiAdminTools {
         w.writeName("key").writeValue(existing.key)
         w.writeName("value").writeValue(normalized)
         w.writeName("value_type").writeValue(existing.valueType)
+        w.writeName("restart_required").writeValue(settingRequiresRestart(existing.key))
+        w.endObject()
+        w.flush()
+        AiToolResult.ok(String.fromUtf8(readToEnd(out)))
+    }
+
+    private static func executeUpdateSystemSettings(argumentsJson: String, userId: Int64): AiToolResult {
+        let adminErr = requireAdmin(userId, "批量修改系统设置")
+        if (adminErr.size > 0) {
+            return AiToolResult.error(adminErr)
+        }
+        let args = AiToolRegistry.parseObjectFields(argumentsJson)
+        let rawSettings = AiToolRegistry.stringField(args, "settings")
+        if (rawSettings.size == 0) {
+            return AiToolResult.error("Missing required parameter: settings")
+        }
+        let pairs = parseSettingsBatch(rawSettings)
+        if (pairs.size == 0) {
+            return AiToolResult.error("settings 需要是非空 JSON 对象，例如 {\"KEY\":\"value\"}")
+        }
+        if (pairs.size > 30) {
+            return AiToolResult.error("单次最多修改 30 项设置，本次传入 ${Int64(pairs.size)} 项")
+        }
+        let confirmErr = requireConfirm(args, "批量修改系统设置")
+        if (confirmErr.size > 0) {
+            return AiToolResult.error(confirmErr)
+        }
+        // 先整批校验，任一项不合法都不写入
+        let updates = HashMap<String, String>()
+        let summaries = ArrayList<(String, String, String, String, Bool)>()
+        for ((key, rawValue) in pairs) {
+            var existing = SystemSettingData()
+            var found = false
+            match (SystemSettingsDao.getSetting(key)) {
+                case Some(s) =>
+                    existing = s
+                    found = true
+                case None => ()
+            }
+            if (!found) {
+                return AiToolResult.error("未知系统设置键：${key}（请先调用 lanlu_system_settings 查看可用的键；整批未写入）")
+            }
+            if (existing.isEncrypted || isSensitiveSettingKey(existing.key)) {
+                return AiToolResult.error("设置 ${existing.key} 属于敏感/加密项，禁止通过 AI 修改，整批未写入；请到系统设置页面操作。")
+            }
+            let (okValue, normalizedOrErr) = normalizeSystemSettingValue(existing.valueType, rawValue.trimAscii())
+            if (!okValue) {
+                return AiToolResult.error("设置 ${existing.key} ${normalizedOrErr}（整批未写入）")
+            }
+            updates[existing.key] = normalizedOrErr
+            summaries.add((existing.key, existing.value, normalizedOrErr, existing.valueType, settingRequiresRestart(existing.key)))
+        }
+        let success = SystemSettingsService.updateSettings(updates)
+        if (!success) {
+            return AiToolResult.error("批量修改系统设置失败")
+        }
+        if (updates.contains("MAX_CONCURRENT_JOBS")) {
+            TaskPoolService.getInstance().reloadMaxWorkersConfig()
+        }
+        let out = ByteBuffer()
+        let w = JsonWriter(out)
+        w.startObject()
+        w.writeName("success").writeValue(true)
+        w.writeName("updated").writeValue(Int64(summaries.size))
+        w.writeName("settings")
+        w.startArray()
+        for ((key, oldValue, newValue, valueType, restartRequired) in summaries) {
+            w.startObject()
+            w.writeName("key").writeValue(key)
+            w.writeName("old_value").writeValue(oldValue)
+            w.writeName("value").writeValue(newValue)
+            w.writeName("value_type").writeValue(valueType)
+            w.writeName("restart_required").writeValue(restartRequired)
+            w.endObject()
+        }
+        w.endArray()
         w.endObject()
         w.flush()
         AiToolResult.ok(String.fromUtf8(readToEnd(out)))
@@ -905,6 +973,50 @@ public class AiAdminTools {
         w.endObject()
         w.flush()
         AiToolResult.ok(String.fromUtf8(readToEnd(out)))
+    }
+
+    /** 解析批量设置 JSON 对象为 (key, rawValue) 列表；兼容对象字符串与已解码对象。 */
+    public static func parseSettingsBatch(raw: String): Array<(String, String)> {
+        let out = ArrayList<(String, String)>()
+        let fields = AiToolRegistry.parseObjectFields(raw)
+        for ((fieldKey, fieldValue) in fields) {
+            let key = fieldKey.trimAscii()
+            if (key.size > 0) {
+                out.add((key, fieldValue.trimAscii()))
+            }
+        }
+        out.toArray()
+    }
+
+    /** 按设置值类型规范化输入值，返回 (是否合法, 规范化值或错误说明)。 */
+    public static func normalizeSystemSettingValue(valueType: String, rawValue: String): (Bool, String) {
+        let vt = valueType.trimAscii().toAsciiLower()
+        let raw = rawValue.trimAscii()
+        if (vt == "boolean") {
+            let lower = raw.toAsciiLower()
+            if (lower == "true" || lower == "1" || lower == "yes") {
+                return (true, "true")
+            }
+            if (lower == "false" || lower == "0" || lower == "no") {
+                return (true, "false")
+            }
+            return (false, "需要布尔值（true/false）")
+        }
+        if (vt == "integer" || vt == "long") {
+            if (raw.size > 0) {
+                try {
+                    let _ = Int64.parse(raw)
+                    return (true, raw)
+                } catch (_: Exception) {}
+            }
+            return (false, "需要整数")
+        }
+        (true, raw)
+    }
+
+    /** 与 SystemSettingsService 的日志判定保持一致：这些键修改后需要重启进程生效。 */
+    public static func settingRequiresRestart(key: String): Bool {
+        key == "CACHE_PATH" || key.startsWith("ROCKSDB_")
     }
 
     private static func isSensitiveSettingKey(key: String): Bool {
@@ -1137,6 +1249,25 @@ public class AiAdminTools {
         String.fromUtf8(readToEnd(out))
     }
 
+    /** 收集单个 remote_id 与 remote_ids 列表，去重并保持顺序（供 lanlu_source_download 使用）。 */
+    public static func collectSourceRemoteIds(single: String, multiple: String): Array<String> {
+        let seen = HashSet<String>()
+        let out = ArrayList<String>()
+        let singleTrim = single.trimAscii()
+        if (singleTrim.size > 0) {
+            seen.add(singleTrim)
+            out.add(singleTrim)
+        }
+        for (raw in parseStringList(multiple)) {
+            let id = raw.trimAscii()
+            if (id.size > 0 && !seen.contains(id)) {
+                seen.add(id)
+                out.add(id)
+            }
+        }
+        out.toArray()
+    }
+
     private static func executeSourceDownload(argumentsJson: String, userId: Int64): AiToolResult {
         let adminErr = requireAdmin(userId, "创建在线源下载任务")
         if (adminErr.size > 0) {
@@ -1145,12 +1276,17 @@ public class AiAdminTools {
         let args = AiToolRegistry.parseObjectFields(argumentsJson)
         let namespace = AiToolRegistry.stringField(args, "namespace")
         let remoteId = AiToolRegistry.stringField(args, "remote_id")
+        let remoteIdsRaw = AiToolRegistry.stringField(args, "remote_ids")
+        let remoteIds = collectSourceRemoteIds(remoteId, remoteIdsRaw)
         let category = AiToolRegistry.stringField(args, "category")
         if (namespace.size == 0) {
             return AiToolResult.error("Missing required parameter: namespace")
         }
-        if (remoteId.size == 0) {
-            return AiToolResult.error("Missing required parameter: remote_id")
+        if (remoteIds.size == 0) {
+            return AiToolResult.error("Missing required parameter: remote_id（或 remote_ids）")
+        }
+        if (remoteIds.size > 20) {
+            return AiToolResult.error("单次最多下载 20 个条目，本次传入 ${Int64(remoteIds.size)} 个")
         }
         if (category.size == 0) {
             return AiToolResult.error("Missing required parameter: category（分类名称、catid 或内部 ID）")
@@ -1174,19 +1310,53 @@ public class AiAdminTools {
         if (kind != "archive" && kind != "tankoubon") {
             return AiToolResult.error("kind 仅支持 archive 或 tankoubon")
         }
-        let sourceId = "source:${namespace}:${remoteId}"
-        let taskId = SourcePluginExecutionService.downloadArchive(sourceId, categoryId, kind)
-        if (taskId <= 0) {
+        let created = ArrayList<(Int64, String)>()
+        let failed = ArrayList<String>()
+        for (remote in remoteIds) {
+            let sourceId = "source:${namespace}:${remote}"
+            let taskId = SourcePluginExecutionService.downloadArchive(sourceId, categoryId, kind)
+            if (taskId <= 0) {
+                failed.add(sourceId)
+            } else {
+                created.add((taskId, sourceId))
+            }
+        }
+        if (created.size == 0) {
             return AiToolResult.error("创建在线源下载任务失败")
         }
         let out = ByteBuffer()
         let w = JsonWriter(out)
         w.startObject()
         w.writeName("success").writeValue(true)
-        w.writeName("task_id").writeValue(taskId)
-        w.writeName("source_id").writeValue(sourceId)
+        w.writeName("created").writeValue(Int64(created.size))
         w.writeName("category_id").writeValue(categoryId)
         w.writeName("kind").writeValue(kind)
+        if (created.size == 1) {
+            let (firstTaskId, firstSourceId) = created[0]
+            w.writeName("task_id").writeValue(firstTaskId)
+            w.writeName("source_id").writeValue(firstSourceId)
+        }
+        w.writeName("task_ids").startArray()
+        for ((taskId, _) in created) {
+            w.writeValue(taskId)
+        }
+        w.endArray()
+        w.writeName("tasks").startArray()
+        for ((taskId, sourceId) in created) {
+            w.startObject()
+            w.writeName("task_id").writeValue(taskId)
+            w.writeName("source_id").writeValue(sourceId)
+            w.endObject()
+        }
+        w.endArray()
+        if (failed.size > 0) {
+            w.writeName("failed")
+            w.startArray()
+            for (sourceId in failed) {
+                w.writeValue(sourceId)
+            }
+            w.endArray()
+        }
         w.endObject()
         w.flush()
         AiToolResult.ok(String.fromUtf8(readToEnd(out)))

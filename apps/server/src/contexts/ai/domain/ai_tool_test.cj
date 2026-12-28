@@ -8,8 +8,8 @@ import std.collection.ArrayList
 @Test
 func aiToolRegistryDefaultHasSearchTest() {
     let reg = AiToolRegistry.defaultRegistry()
-    // 11 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 + 17 个管理/批量
-    @Expect(reg.size(), 85)
+    // 12 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 + 18 个管理/批量
+    @Expect(reg.size(), 87)
     @Expect(reg.get("lanlu_search").isSome())
     @Expect(reg.get("lanlu_stats").isSome())
     @Expect(reg.get("lanlu_archive_detail").isSome())
@@ -21,6 +21,7 @@ func aiToolRegistryDefaultHasSearchTest() {
     @Expect(reg.get("lanlu_source_library").isSome())
     @Expect(reg.get("lanlu_server_info").isSome())
     @Expect(reg.get("lanlu_account_info").isSome())
+    @Expect(reg.get("lanlu_download_status").isSome())
     @Expect(reg.get("lanlu_set_favorite").isSome())
     @Expect(reg.get("lanlu_set_read_status").isSome())
     @Expect(reg.get("lanlu_update_progress").isSome())
@@ -84,6 +85,7 @@ func aiToolRegistryDefaultHasSearchTest() {
     @Expect(reg.get("lanlu_user_reset_password").isSome())
     @Expect(reg.get("lanlu_system_settings").isSome())
     @Expect(reg.get("lanlu_update_system_setting").isSome())
+    @Expect(reg.get("lanlu_update_system_settings").isSome())
     @Expect(reg.get("lanlu_reload_system_settings").isSome())
     @Expect(reg.get("lanlu_source_plugins").isSome())
     @Expect(reg.get("lanlu_source_browse").isSome())
@@ -96,7 +98,7 @@ func aiToolRegistryDefaultHasSearchTest() {
     @Expect(reg.get("lanlu_task_rpc_select").isSome())
     @Expect(reg.get("lanlu_db_explain").isSome())
     @Expect(!reg.get("missing_tool").isSome())
-    @Expect(reg.list().size, 85)
+    @Expect(reg.list().size, 87)
     var hasSearch = false
     for (spec in reg.list()) {
         if (spec.name == "lanlu_search") {

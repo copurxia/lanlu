@@ -4,6 +4,7 @@ import std.collection.*
 import std.convert.*
 import std.fs.*
 import std.io.{ByteBuffer, readToEnd}
+import std.regex.*
 import std.time.DateTime
 import stdx.encoding.json.stream.*
 import lanlu.contexts.archive.domain.ArchiveModel
@@ -102,10 +103,10 @@ public class AiWriteTools {
     }
 
     private static func downloadUrlTool(): AiToolSpec {
-        let schema = "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"要下载的 http/https URL\"},\"category\":{\"type\":\"string\",\"description\":\"目标分类名称、catid 或内部 ID，必填；下载的归档会放入该分类\"},\"confirm\":{\"type\":\"boolean\",\"description\":\"必须为 true，表示已向用户说明会从该 URL 下载文件并写入指定分类、产生外部网络请求并取得确认\"}},\"required\":[\"url\",\"category\",\"confirm\"]}"
+        let schema = #"{"type":"object","properties":{"url":{"type":"string","description":"单个要下载的 http/https URL（与 urls 至少提供一个）"},"urls":{"type":"array","items":{"type":"string"},"description":"批量 URL 列表（最多 20 个，自动去重，与 url 合并）"},"category":{"type":"string","description":"目标分类名称、catid 或内部 ID，必填；下载的归档会放入该分类"},"confirm":{"type":"boolean","description":"必须为 true，表示已向用户说明会从这些 URL 下载文件并写入指定分类、产生外部网络请求并取得确认"}},"required":["category","confirm"]}"#
         AiToolSpec(
             "lanlu_download_url",
-            "【登录用户】从 URL 创建在线下载任务（download_url）：由匹配的 Download 插件下载文件并归档到指定分类，返回 task_id（可用 lanlu_tasks 查询进度）。需要已启用匹配该 URL 的 Download 插件。调用前必须先向用户说明会访问外部 URL 并写入指定分类，取得明确同意后传 confirm=true。",
+            "【登录用户】从单个或批量 URL 创建在线下载任务（download_url，最多 20 个）：会先校验所有 URL 与分类，并预检是否存在匹配的 Download 插件（只有禁用匹配插件时任务运行时会自动启用），全部通过后逐个创建任务并返回 task_id/task_ids 与每个任务的 tasks 列表；任一 URL 无匹配插件则整批不创建。需要登录用户；调用前必须先向用户说明会访问外部 URL 并写入指定分类，取得明确同意后传 confirm=true。可用 lanlu_download_status 查询进度（AI 创建的任务按用户隔离），管理员也可用 lanlu_tasks。",
             schema,
             { argumentsJson, userId => executeDownloadUrl(argumentsJson, userId) }
         )
@@ -1090,18 +1091,44 @@ public class AiWriteTools {
         AiToolResult.ok(String.fromUtf8(readToEnd(out)))
     }
 
+    /** 收集单个 url 与 urls 列表，去重并保持顺序（供 lanlu_download_url 使用，tests 可直接验证）。 */
+    public static func collectDownloadUrls(single: String, multiple: String): Array<String> {
+        let seen = HashSet<String>()
+        let out = ArrayList<String>()
+        let singleTrim = single.trimAscii()
+        if (singleTrim.size > 0) {
+            seen.add(singleTrim)
+            out.add(singleTrim)
+        }
+        for (raw in parseStringList(multiple)) {
+            let u = raw.trimAscii()
+            if (u.size > 0 && !seen.contains(u)) {
+                seen.add(u)
+                out.add(u)
+            }
+        }
+        out.toArray()
+    }
+
     private static func executeDownloadUrl(argumentsJson: String, userId: Int64): AiToolResult {
         if (userId <= 0) {
             return AiToolResult.error("需要登录后才能执行「从 URL 下载归档」。")
         }
         let args = AiToolRegistry.parseObjectFields(argumentsJson)
         let url = AiToolRegistry.stringField(args, "url")
-        if (url.size == 0) {
+        let urlsRaw = AiToolRegistry.stringField(args, "urls")
+        let urls = collectDownloadUrls(url, urlsRaw)
+        if (urls.size == 0) {
             return AiToolResult.error("Missing required parameter: url")
         }
-        let lowerUrl = url.toAsciiLower()
-        if (!(lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))) {
-            return AiToolResult.error("Invalid url: 仅支持 http:// 或 https:// 开头的 URL")
+        for (u in urls) {
+            let lowerUrl = u.toAsciiLower()
+            if (!(lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))) {
+                return AiToolResult.error("Invalid url: 仅支持 http:// 或 https:// 开头的 URL（${u}）")
+            }
+        }
+        if (urls.size > 20) {
+            return AiToolResult.error("单次最多下载 20 个 URL，本次传入 ${Int64(urls.size)} 个")
         }
         let category = AiToolRegistry.stringField(args, "category")
         if (category.size == 0) {
@@ -1125,31 +1152,108 @@ public class AiWriteTools {
             case Some(cat) => catName = cat.name
             case None => return AiToolResult.error("Category not found: " + category)
         }
-        let paramsOut = ByteBuffer()
-        let pw = JsonWriter(paramsOut)
-        pw.startObject()
-        pw.writeName("url").writeValue(url)
-        pw.writeName("category_id").writeValue(catId.toString())
-        pw.endObject()
-        pw.flush()
-        let params = String.fromUtf8(readToEnd(paramsOut))
-        let task = TaskModel.createTaskWithOptions("文件上传（在线下载）", "download_url", params, 50i32, "", "manual")
-        if (task.id <= 0) {
+        // 预检所有 URL 的下载插件匹配，任一不匹配则整批不创建任务
+        let matchedNamespaces = ArrayList<String>()
+        let matchedEnabled = ArrayList<Bool>()
+        for (u in urls) {
+            match (matchDownloadPluginForUrl(u)) {
+                case Some((namespace, enabled)) =>
+                    matchedNamespaces.add(namespace)
+                    matchedEnabled.add(enabled)
+                case None =>
+                    return AiToolResult.error("没有匹配的 Download 插件可处理 URL：${u}。请管理员先用 lanlu_plugins(type=\"Download\") 检查或安装合适的下载插件。")
+            }
+        }
+        let createdIds = ArrayList<Int64>()
+        let createdMeta = ArrayList<(Int64, String, String, Bool)>()
+        let failed = ArrayList<String>()
+        var idx = 0
+        for (u in urls) {
+            let paramsOut = ByteBuffer()
+            let pw = JsonWriter(paramsOut)
+            pw.startObject()
+            pw.writeName("url").writeValue(u)
+            pw.writeName("category_id").writeValue(catId.toString())
+            pw.writeName("requested_by").writeValue(userId)
+            pw.endObject()
+            pw.flush()
+            let params = String.fromUtf8(readToEnd(paramsOut))
+            let task = TaskModel.createTaskWithOptions("文件上传（在线下载）", "download_url", params, 50i32, "", "manual")
+            if (task.id <= 0) {
+                failed.add(u)
+            } else {
+                TaskIO.appendLog(task.id, "enqueued download_url url=" + u)
+                createdIds.add(task.id)
+                createdMeta.add((task.id, u, matchedNamespaces[idx], matchedEnabled[idx]))
+            }
+            idx += 1
+        }
+        if (createdIds.size == 0) {
             return AiToolResult.error("Failed to create download task")
         }
-        TaskIO.appendLog(task.id, "enqueued download_url url=" + url)
         TaskPoolService.getInstance().notifyTaskAvailable()
         let out = ByteBuffer()
         let w = JsonWriter(out)
         w.startObject()
         w.writeName("success").writeValue(true)
-        w.writeName("task_id").writeValue(task.id)
-        w.writeName("url").writeValue(url)
+        w.writeName("created").writeValue(Int64(createdIds.size))
         w.writeName("category_id").writeValue(catId)
         w.writeName("category_name").writeValue(catName)
+        if (createdIds.size == 1) {
+            let (onlyId, onlyUrl, _, _) = createdMeta[0]
+            w.writeName("task_id").writeValue(onlyId)
+            w.writeName("url").writeValue(onlyUrl)
+        }
+        w.writeName("task_ids").startArray()
+        for (id in createdIds) {
+            w.writeValue(id)
+        }
+        w.endArray()
+        w.writeName("tasks").startArray()
+        for ((taskId, u, pluginNamespace, pluginEnabled) in createdMeta) {
+            w.startObject()
+            w.writeName("task_id").writeValue(taskId)
+            w.writeName("url").writeValue(u)
+            w.writeName("plugin_namespace").writeValue(pluginNamespace)
+            w.writeName("plugin_enabled").writeValue(pluginEnabled)
+            w.endObject()
+        }
+        w.endArray()
+        if (failed.size > 0) {
+            w.writeName("failed")
+            w.startArray()
+            for (u in failed) {
+                w.writeValue(u)
+            }
+            w.endArray()
+        }
         w.endObject()
         w.flush()
         AiToolResult.ok(String.fromUtf8(readToEnd(out)))
+    }
+
+    /** 与 DownloadUrlTaskRunner 相同的 URL -> Download 插件匹配规则；禁用的匹配插件在任务运行时会自动启用。 */
+    private static func matchDownloadPluginForUrl(url: String): Option<(String, Bool)> {
+        let plugins = PluginTaskService.getPluginsByType("Download")
+        var disabledMatch: Option<(String, Bool)> = Option.None
+        for (plugin in plugins) {
+            if (plugin.url_regex.size == 0) {
+                continue
+            }
+            try {
+                let regex = Regex(plugin.url_regex)
+                match (regex.find(url)) {
+                    case Some(_) =>
+                        if (plugin.enabled) {
+                            return Some((plugin.namespace, true))
+                        } else if (disabledMatch.isNone()) {
+                            disabledMatch = Some((plugin.namespace, false))
+                        }
+                    case None => ()
+                }
+            } catch (_: Exception) {}
+        }
+        disabledMatch
     }
 
     // ===== 管理员：智能筛选 =====

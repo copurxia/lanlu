@@ -10,8 +10,8 @@ func aiToolSessionThresholdAndLazyLoadTest() {
     let reg = AiToolRegistry.defaultRegistry()
     let session = AiToolSession.create(reg)
     @Expect(session.isLazy(), true)
-    // 初始仅 read 11 个只读工具 + loader
-    @Expect(session.availableTools().size, 12)
+    // 初始仅 read 12 个只读工具 + loader
+    @Expect(session.availableTools().size, 13)
     @Expect(session.canExecute("lanlu_search"), true)
     @Expect(session.canExecute("lanlu_users"), false)
     @Expect(session.isLoader(AiToolSession.loaderToolName), true)
@@ -33,7 +33,7 @@ func aiToolSessionThresholdAndLazyLoadTest() {
     @Expect(session.canExecute("lanlu_users"), true)
     @Expect(session.canExecute("lanlu_user_delete"), true)
     @Expect(session.canExecute("lanlu_system_settings"), false)
-    @Expect(session.availableTools().size, 17)
+    @Expect(session.availableTools().size, 18)
     // 按具体工具名加载（单值字符串也兼容）
     let loadedTool = session.loadFromArguments("{\"tools\":\"lanlu_system_settings\"}")
     @Expect(loadedTool.isError, false)
@@ -53,7 +53,7 @@ func aiToolSessionSmallRegistryNoDeferTest() {
     let reg = AiToolRegistry.readOnlyRegistry()
     let session = AiToolSession.create(reg)
     @Expect(session.isLazy(), false)
-    @Expect(session.availableTools().size, 11)
+    @Expect(session.availableTools().size, 12)
     @Expect(session.isLoader(AiToolSession.loaderToolName), false)
     @Expect(session.canExecute("lanlu_search"), true)
     // 未启用延迟加载时不暴露 loader，调用加载器只返回提示
@@ -74,11 +74,11 @@ func aiToolSessionPermissionFilteredRegistryTest() {
     // 未启用延迟加载时所有工具已直接提供，调用加载器只返回提示
     let noop = session.loadFromArguments("{\"groups\":[\"users\"]}")
     @Expect(noop.isError, false)
-    // read + plugins + users = 29 > 16，启用延迟加载
+    // read + plugins + users = 30 > 16，启用延迟加载
     let multi = AiToolRegistry.defaultRegistry().filteredForPermissions("read,plugins,users")
     let multiSession = AiToolSession.create(multi)
     @Expect(multiSession.isLazy(), true)
-    @Expect(multiSession.availableTools().size, 12)
+    @Expect(multiSession.availableTools().size, 13)
     @Expect(multiSession.canExecute("lanlu_plugins"), false)
     let loadPlugins = multiSession.loadFromArguments("{\"groups\":[\"plugins\"]}")
     @Expect(loadPlugins.isError, false)

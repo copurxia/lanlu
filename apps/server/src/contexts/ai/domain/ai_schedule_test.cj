@@ -35,8 +35,9 @@ func aiScheduleParamsDecodeDefaultsAndAliasesTest() {
 @Test
 func aiScheduledRegistryToolFilterTest() {
     let readOnly = AiToolRegistry.scheduledRegistry(false)
-    @Expect(readOnly.size(), 11)
+    @Expect(readOnly.size(), 12)
     @Expect(readOnly.get("lanlu_search").isSome(), true)
+    @Expect(readOnly.get("lanlu_download_status").isSome(), true)
     @Expect(readOnly.get("lanlu_stats").isSome(), true)
     @Expect(!readOnly.get("lanlu_set_favorite").isSome(), true)
     @Expect(!readOnly.get("lanlu_scrape_metadata").isSome(), true)
@@ -59,5 +60,7 @@ func aiScheduledRegistryToolFilterTest() {
     @Expect(!write.get("lanlu_ai_schedule_create").isSome(), true)
     @Expect(!write.get("lanlu_ai_schedule_delete").isSome(), true)
     @Expect(!write.get("lanlu_task_cancel").isSome(), true)
+    @Expect(!write.get("lanlu_update_system_settings").isSome(), true)
+    @Expect(write.get("lanlu_download_status").isSome(), true)
     @Expect(write.size() < AiToolRegistry.defaultRegistry().size(), true)
 }

@@ -83,6 +83,7 @@ func tokenPermissionToolMappingTest() {
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_user_reset_password"), "users")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_system_settings"), "system")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_update_system_setting"), "system")
+    @Expect(TokenPermissionCatalog.toolPermission("lanlu_update_system_settings"), "system")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_reload_system_settings"), "system")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_source_plugins"), "sources")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_source_browse"), "sources")
@@ -92,6 +93,7 @@ func tokenPermissionToolMappingTest() {
     // 本轮补齐的工具
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_server_info"), "read")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_account_info"), "read")
+    @Expect(TokenPermissionCatalog.toolPermission("lanlu_download_status"), "read")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_download_url"), "write")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_smart_filter_reorder"), "categories")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_task_metrics"), "tasks")

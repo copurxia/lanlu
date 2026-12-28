@@ -1,6 +1,6 @@
 # 内置 AI 助手实施计划
 
-状态：Phase 1 已落地（2026-12-27），并已补充写操作工具、插件/定时任务/任务池/元数据刮削工具、面向用户的 AI 定时任务能力、AI 直接编写 WASIP1/WAT 插件能力，以及文件资产/用户/系统设置/在线源/批量归档管理工具、统一 API 令牌细粒度权限、工具分组展示与延迟加载机制，并补齐缺口工具（服务器/账号信息、URL 下载、智能筛选排序、任务指标、任务 RPC 选择、数据库 EXPLAIN、合集详情、分类/智能筛选禁用项查看）
+状态：Phase 1 已落地（2026-12-27），并已补充写操作工具、插件/定时任务/任务池/元数据刮削工具、面向用户的 AI 定时任务能力、AI 直接编写 WASIP1/WAT 插件能力，以及文件资产/用户/系统设置/在线源/批量归档管理工具、统一 API 令牌细粒度权限、工具分组展示与延迟加载机制，并补齐缺口工具（服务器/账号信息、URL 下载、智能筛选排序、任务指标、任务 RPC 选择、数据库 EXPLAIN、合集详情、分类/智能筛选禁用项查看），并增强系统设置批量更新与资源下载（批量 URL/在线源下载、下载插件预检、下载任务状态查询 `lanlu_download_status`）
 
 ## 1. 目标
 
@@ -41,8 +41,8 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
 
 ## 3. 工具面（只读 + 写操作）
 
-- 内置工具共 85 个（实现为 `AiToolSpec` 数据 + 通用执行闭包，直接调用服务端 DAO/服务，不经过 HTTP 回环；默认注册入口 `AiToolRegistry.defaultRegistry()`，写工具实现在 `ai_write_tools.cj`，运维与刮削工具实现在 `ai_ops_tools.cj`，AI 定时任务工具实现在 `ai_schedule_tools.cj`，WASIP1 插件工具实现在 `ai_wasip1_tools.cj`，管理与批量工具实现在 `ai_admin_tools.cj`）。
-- 只读工具（11 个）：
+- 内置工具共 87 个（实现为 `AiToolSpec` 数据 + 通用执行闭包，直接调用服务端 DAO/服务，不经过 HTTP 回环；默认注册入口 `AiToolRegistry.defaultRegistry()`，写工具实现在 `ai_write_tools.cj`，运维与刮削工具实现在 `ai_ops_tools.cj`，AI 定时任务工具实现在 `ai_schedule_tools.cj`，WASIP1 插件工具实现在 `ai_wasip1_tools.cj`，管理与批量工具实现在 `ai_admin_tools.cj`）。
+- 只读工具（12 个）：
   - `lanlu_search`：按关键词/分类/收藏/未读/未打标签/日期检索归档，支持排序与分页，返回 arcid/标题/摘要/标签与总数。
     `query` 可选，省略或传 `*`/`%`/`all`/「全部」时视为统计/浏览意图；无筛选且无关键词时总数走
     `ArchiveDao.countArchivesFast()`（索引计数），列表默认按最新返回，支撑「库里有多少本」「最近有什么」。
@@ -56,6 +56,7 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
   - `lanlu_source_library`：当前用户的在线源收藏列表与关键词筛选。
   - `lanlu_server_info`：服务器名称/公告、版本与 version_desc、归档总数、全站阅读总页数、数据库扩展启用状态（对应 `GET /api/info`）。
   - `lanlu_account_info`：当前登录用户资料与安全状态摘要（用户名、是否管理员、头像资产、创建时间、TOTP 是否启用、Passkey/有效 API 令牌/有效登录会话数量）；不返回密码、TOTP 密钥或令牌明文/哈希。
+  - `lanlu_download_status`：查询下载任务（`download_url` / `source_download`）的进度、结果与日志；传 `task_id` 返回单个任务详情（含 output 与日志尾部），不传则列出最近任务并支持 `status` 过滤（limit 1-50，默认 10）。普通用户只能看到自己通过 AI 发起（任务参数 `requested_by`）的 `download_url` 任务，管理员可查看全部；仅能查看下载类任务。
 - 写操作工具（24 个，权限与现有 HTTP 路由保持一致）：
   - 用户级（要求登录 `userId > 0`，按用户隔离；定时任务 `userId=0` 不可调用）：
     - `lanlu_set_favorite`：收藏/取消收藏本地归档、合集或在线源归档。
@@ -66,7 +67,7 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
     - `lanlu_tankoubon_delete`（需 `confirm=true`）：删除合集（不删除其中归档）。
     - `lanlu_tankoubon_archives`：合集成员 `add` / `remove`。
     - `lanlu_source_library_add` / `lanlu_source_library_remove`（移除需 `confirm=true`）：在线源收藏保存/移除。
-    - `lanlu_download_url`（需登录 + `confirm=true`）：从 http/https URL 创建 `download_url` 任务并归档到指定分类（分类名称/catid/内部 ID 均可），参数含 url 与内部 category_id；需已启用匹配该 URL 的 Download 插件，返回 task_id。
+    - `lanlu_download_url`（需登录 + `confirm=true`）：从单个 `url` 或批量 `urls`（最多 20 个，自动去重）创建 `download_url` 任务并归档到指定分类（分类名称/catid/内部 ID 均可），参数含 url、内部 category_id 与发起人 `requested_by`；创建前先校验全部 URL 与分类，并预检每个 URL 是否存在匹配的 Download 插件（匹配规则与任务运行器一致，仅匹配到禁用插件时允许创建并会在运行时自动启用），任一 URL 无匹配插件则整批不创建；返回 `created/category_id/category_name/task_ids/tasks[{task_id,url,plugin_namespace,plugin_enabled}]`，单个任务保留 `task_id/url` 字段；可用 `lanlu_download_status` 查看进度。
   - 管理员（额外校验 `UserDao.isAdmin(userId)`）：
     - `lanlu_delete_archive`（需 `confirm=true`）：删除归档 DB 记录/标签/元数据/资产并删除磁盘文件（含分卷检测）。
     - `lanlu_category_create` / `lanlu_category_update` / `lanlu_category_delete`（需 `confirm=true`） / `lanlu_scan_categories`（全量或单分类扫描任务）。
@@ -104,15 +105,15 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
   - `lanlu_plugin_wasip1_install`：先执行 build 校验，成功后写入 `<PLUGIN_PATH>/<namespace>.wasm`、通过插件安装服务注册并触发扫描，同时保存 `<namespace>.wat` 侧车源码；同名插件已存在时未传 `confirm=true` 直接拒绝并提示影响，确认后覆盖更新并保留参数。
   - `lanlu_plugin_wasip1_source`：按 namespace 或名称读取已保存的 `.wat` 源码，用于查看或继续修改 AI 编写的插件。
   - 系统提示词在存在上述工具时追加原则：用户要求简单插件时优先直接编写 WASIP1/WAT，按 guide → build（可试运行）→ install 流程执行；覆盖已有插件前必须说明影响并取得同意；可用 source 读取源码。定时 AI 任务会裁剪全部 WASIP1 插件工具。
-- 管理与批量工具（17 个，实现在 `ai_admin_tools.cj`）：
+- 管理与批量工具（18 个，实现在 `ai_admin_tools.cj`）：
   - 文件与资产（`files` 权限，读取要求登录）：`lanlu_archive_files`（列出本地归档内文件/页面与隐藏/排序/缩略图信息，支持分页与 `images_only`）、`lanlu_archive_assets`（列出归档元数据槽位资产、页面缩略图与附件，含磁盘文件是否存在）、`lanlu_delete_archive_asset`（管理员 + `confirm=true`：先解除元数据/封面/头像/标签等引用，再删除资产文件与记录）。
   - 用户与账号（`users` 权限，管理员）：`lanlu_users`（列出用户，不返回密码哈希）、`lanlu_user_create`（可自动生成初始密码并仅返回一次）、`lanlu_user_update_role`（保护最后一个管理员）、`lanlu_user_delete`（`confirm=true`，不能删除当前账号或最后管理员）、`lanlu_user_reset_password`（`confirm=true`，自动生成或指定新密码并注销该用户 session）。
-  - 系统设置（`system` 权限，管理员）：`lanlu_system_settings`（敏感/加密设置值一律脱敏为 `***`）、`lanlu_update_system_setting`（`confirm=true`，按值类型校验；敏感/加密键禁止经 AI 修改）、`lanlu_reload_system_settings`（重载设置缓存）、`lanlu_db_explain`（仅单条 SELECT/WITH，拒绝分号/注释/危险函数，强制 LIMIT 包裹与 5 秒事务超时，支持参数绑定与 analyze）。
-  - 在线源（`sources` 权限，管理员）：`lanlu_source_plugins`（列出 Source 插件）、`lanlu_source_browse`（执行 source_home/source_search/source_filters）、`lanlu_source_download`（按 namespace + remote_id + 分类创建下载任务，返回 task_id）。
+  - 系统设置（`system` 权限，管理员）：`lanlu_system_settings`（敏感/加密设置值一律脱敏为 `***`，输出 `restart_required` 标记 `CACHE_PATH`/`ROCKSDB_*` 等需重启项）、`lanlu_update_system_setting`（`confirm=true`，按值类型校验并输出 `restart_required`；敏感/加密键禁止经 AI 修改）、`lanlu_update_system_settings`（`confirm=true`，`settings` 对象批量修改 1-30 项，先对全部键做存在性/敏感性/值类型预校验，任一项失败整批不写入，通过后一次提交并刷新缓存；敏感/加密键禁止经 AI 修改，返回每项旧值/新值/值类型与 `restart_required`）、`lanlu_reload_system_settings`（重载设置缓存）、`lanlu_db_explain`（仅单条 SELECT/WITH，拒绝分号/注释/危险函数，强制 LIMIT 包裹与 5 秒事务超时，支持参数绑定与 analyze）。
+  - 在线源（`sources` 权限，管理员）：`lanlu_source_plugins`（列出 Source 插件）、`lanlu_source_browse`（执行 source_home/source_search/source_filters）、`lanlu_source_download`（支持单个 `remote_id` 或批量 `remote_ids`（最多 20 个、自动去重），按 namespace + 分类 + kind 创建下载任务，全部校验通过后逐个创建，返回 `created/category_id/kind/task_ids/tasks[{task_id,source_id}]`，单条保留 `task_id/source_id`，失败项列在 `failed`）。
   - 批量归档（`write` 权限）：`lanlu_batch_archive_action`（最多 20 条：favorite/unfavorite/read/unread/set_tags，返回逐条失败原因）、`lanlu_batch_delete_archives`（管理员 + `confirm=true`，最多 20 条：复用归档完整删除逻辑）。
 - 工具分组与延迟加载（实现在 `ai_tool_session.cj`）：
   - 分组：复用令牌权限目录的 11 个业务分组（`read/write/categories/files/sources/scrape/plugins/tasks/ai/users/system`，未知工具归 `system`），每个分组带中文标题与说明；系统提示词按分组组织工具清单，避免平铺罗列。
-  - 延迟加载：可用工具数不超过 16 个时直接暴露全部工具（如只读定时任务的 11 个工具）；超过 16 个（默认管理员会话 85 个、安全写定时任务、组合权限令牌等）自动启用延迟加载。初始仅向模型提供核心只读（`read`）组 11 个工具和元工具 `lanlu_load_tools`（参数 `groups` / `tools`，支持数组或逗号分隔，也兼容单数 `group` / `tool`）；模型按需加载分组或具体工具后，加载结果在本轮后续轮次立即可用。
+  - 延迟加载：可用工具数不超过 16 个时直接暴露全部工具（如只读定时任务的 12 个工具）；超过 16 个（默认管理员会话 87 个、安全写定时任务、组合权限令牌等）自动启用延迟加载。初始仅向模型提供核心只读（`read`）组 12 个工具和元工具 `lanlu_load_tools`（参数 `groups` / `tools`，支持数组或逗号分隔，也兼容单数 `group` / `tool`）；模型按需加载分组或具体工具后，加载结果在本轮后续轮次立即可用。
   - 权限边界：`lanlu_load_tools` 只解析已按当前令牌权限过滤后的注册表，无权分组/工具不会被加载，并返回「不存在或当前令牌无权使用」；未加载工具即使被模型直接调用也会被拒绝并提示先加载对应分组，不会绕过延迟加载或权限过滤。提示词同时列出可用分组（含各分组工具名）和已加载工具说明，并新增延迟加载使用原则。
 - 令牌权限：不新增独立 AI 令牌类型，AI 与外部客户端统一复用既有 `api` 类型令牌 + Bearer/Cookie 鉴权。`user_tokens` 由 V033 迁移新增 `permissions` 列（默认 `*` 兼容历史/会话令牌）；权限目录共 11 项（`read/write/categories/files/sources/scrape/plugins/tasks/ai/users/system`），创建 API 令牌默认全选全部权限，创建后可逐个令牌调整；AI 对话按当前请求令牌权限调用 `AiToolRegistry.filteredForPermissions` 过滤工具集，未知工具默认归入 `system` 收紧权限。API：`GET /api/auth/token-permissions`、`POST /api/auth/tokens`（支持 `permissions`，缺省全选）、`PUT /api/auth/tokens/:id/permissions`；前端 API Token 卡片支持创建时勾选（默认全选）与逐个令牌编辑权限。
 - AI 定时任务工具（6 个，面向登录用户 `userId > 0`，实现在 `ai_schedule_tools.cj`）：
@@ -133,7 +134,7 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
   - 账户安全写操作（登录/登出、令牌创建/改权限/撤销、会话列表/撤销/撤销其他设备、改密码/用户名、TOTP enroll/confirm/recovery/disable、WebAuthn/Passkey 注册/撤销、step-up 验证）：需要交互式凭据/验证码/WebAuthn 挑战，且工具执行上下文只有 userId、没有当前令牌权限与会话 ID，直接暴露存在越权与误操作风险。
   - 二进制/流式/分片接口（归档下载/分卷/页面/封面、`/api/assets/:id`、资源上传 init/chunk/cancel、标签图标/背景上传、标签导出/导入 init/chunk/complete、任务 SSE 流）：返回二进制或大对象，不适合模型上下文；上传/导入导出还涉及文件系统写入。
   - 前端交互/内部接口（`/api/recommendations/interactions` 行为埋点、`/api/admin/taskpool/:taskId/progress` 内部进度、`/api/auth/avatar/:username`、`/api/health`）：无面向 AI 的业务语义或属于基础设施健康检查。
-  - 系统设置批量更新与全量标签导出：单条设置工具已覆盖常规需求，敏感键禁止经 AI 修改；全量导出对象过大，不适合作为工具结果注入上下文。
+  - 全量标签导出：对象过大，不适合作为工具结果注入上下文。系统设置批量更新已由 `lanlu_update_system_settings` 覆盖（敏感键仍禁止经 AI 修改）。
 - 不暴露 `bash`/`write_file` 等本地工具；不按 `contracts/openapi/lanlu.v1.json` 的 119 个 path 机械生成工具。
 - 可选接 `apps/mcp`（`lanlu-mcp`）作为工具源。
 
@@ -145,7 +146,7 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
   结果输出（`TaskIO.writeOutput`）；失败写 error JSON + `TaskModel.failTask`（与 `TaskRunnerOutput.fail` 等价，
   避免 ai 上下文反向依赖 task.application）。
 - 定时运行上下文：用创建者 `userId` 执行（保留个人收藏/阅读/推荐上下文，管理员工具仍按该用户当前管理员身份校验）；
-  默认只暴露 11 个只读工具，`allowWrite=true` 时暴露安全写工具子集；系统提示词自动追加“定时任务运行上下文”，
+  默认只暴露 12 个只读工具，`allowWrite=true` 时暴露安全写工具子集；系统提示词自动追加“定时任务运行上下文”，
   说明无用户实时对话、不得执行需确认的破坏性操作。`systemPrompt` 作为附加指令拼在默认系统提示词之后。
 - 用户入口：助手对话中可直接说「每天早上 8 点生成推荐早报」等，由 `lanlu_ai_schedule_create` 落库并由 `CronService`
   按计划调度；结果通过 `lanlu_ai_schedule_runs` 查看。管理员页面 `/settings/cron` 仍可查看与管理全部定时任务。
@@ -180,7 +181,7 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
 
 - 系统设置：`system_settings_defaults.cj` 新增 AI_* 默认值；`system_settings_service.cj` 注册 8 个 `category=ai` 设置项与英文描述，`getCategories()` 增加 `ai`。
 - 依赖：`apps/server/cjpm.toml` 增加 `qwest = { path = "../../packages/qwest" }`；`tools/deps-rules.toml` 白名单已加 `qwest`（受保护路径，待 owner 审批）。路径依赖不写入 `cjpm.lock`，锁文件无漂移。
-- `contexts/ai/domain`：`AiConfig`（归一化/环境变量回退）、`AiMessage`/`AiToolCall`、`AiAttachment`、`AiToolResult`/`AiToolSpec`/`AiToolRegistry`（默认注册 11 个只读 + 24 个写操作 + 23 个运维/刮削 + 4 个 WASIP1 插件 + 6 个 AI 定时任务 + 17 个管理/批量工具，共 85 个；只读与注册表在 `ai_tool.cj`，写工具在 `ai_write_tools.cj`，运维/刮削在 `ai_ops_tools.cj`，WASIP1 插件在 `ai_wasip1_tools.cj`，AI 定时任务在 `ai_schedule_tools.cj` / `ai_schedule_params.cj`，管理与批量工具在 `ai_admin_tools.cj`）；`ai_tool_session.cj` 提供工具分组摘要（`AiToolGroupSummary`）与延迟加载会话（`AiToolSession`，阈值 16、核心 `read` 分组、`lanlu_load_tools` 元工具）；`contexts/user/domain/token_permissions.cj` 定义令牌权限目录与工具权限映射，`user_tokens.permissions` 由 V033 迁移维护，`auth_controller.cj` 提供令牌权限读取/创建/更新接口，`assistant_controller.cj` 按当前令牌权限过滤工具集。
+- `contexts/ai/domain`：`AiConfig`（归一化/环境变量回退）、`AiMessage`/`AiToolCall`、`AiAttachment`、`AiToolResult`/`AiToolSpec`/`AiToolRegistry`（默认注册 12 个只读 + 24 个写操作 + 23 个运维/刮削 + 4 个 WASIP1 插件 + 6 个 AI 定时任务 + 18 个管理/批量工具，共 87 个；只读与注册表在 `ai_tool.cj`，写工具在 `ai_write_tools.cj`，运维/刮削在 `ai_ops_tools.cj`，WASIP1 插件在 `ai_wasip1_tools.cj`，AI 定时任务在 `ai_schedule_tools.cj` / `ai_schedule_params.cj`，管理与批量工具在 `ai_admin_tools.cj`）；`ai_tool_session.cj` 提供工具分组摘要（`AiToolGroupSummary`）与延迟加载会话（`AiToolSession`，阈值 16、核心 `read` 分组、`lanlu_load_tools` 元工具）；`contexts/user/domain/token_permissions.cj` 定义令牌权限目录与工具权限映射，`user_tokens.permissions` 由 V033 迁移维护，`auth_controller.cj` 提供令牌权限读取/创建/更新接口，`assistant_controller.cj` 按当前令牌权限过滤工具集。
 - `contexts/ai/application`：`AiProvider`（OpenAI 兼容 chat/completions，非流式）、`AssistantService`（工具轮数由 `AI_MAX_TOOL_ROUNDS` 配置，默认 16、上限 50，达到上限自动追加一次无工具收尾请求；历史最多 12 条；通过进度回调输出思考/工具执行步骤；按 kind:id 去重收集工具附件并在 tool_end/done 中回传；按业务分组生成提示词，并使用 `AiToolSession` 在每轮动态提供已加载工具 + `lanlu_load_tools`，交互对话与定时任务共用）、`AiTaskRunner`。
 - `contexts/ai/interfaces/http/assistant_controller.cj` 与 `routes/api/ai.cj`：`GET /api/assistant/status`、`POST /api/assistant/chat`（登录鉴权，chat 走 `audited("assistant.chat", riskLevel: 1)`；SSE 事件为 `status → step → delta → done/error`，`step` 实时推送每轮思考、工具调用参数/结果预览，`tool_end` 与 `done` 携带 `attachments` 卡片数据）。
 - `TaskRunnerRegistry` 注册 `ai_task`，参数 `{"prompt": "...", "systemPrompt": "可选"}`，定时任务类型自动可见；执行器通过 `TaskRunnerHooks` 在根入口 `main.cj` 注入 `AiTaskRunner`，避免 task.application 反向依赖 ai.application（同时保留 ai 工具调用 `CronService`/`TaskPoolService` 的扫描能力）。
@@ -195,7 +196,7 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
 
 测试与验证：
 
-- 新增后端单测：`ai_config_test.cj`、`ai_tool_test.cj`、`ai_admin_tools_test.cj`、`ai_schedule_test.cj`、`ai_extra_tools_test.cj`（覆盖 85 个默认工具注册与全部工具参数 schema JSON 合法性、登录/管理员门控、参数校验、破坏性操作 confirm 要求、运维工具管理员门控、WASIP1 工具管理员门控与 schema、刮削参数校验、AI 定时任务参数编解码/默认只读/工具裁剪、管理与批量工具门禁/schema/权限分组过滤/定时裁剪、补充工具注册/权限分组/禁用项管理员门禁与 URL 下载参数确认）、`ai_tool_session_test.cj`（分组摘要、延迟加载阈值、初始 read 工具 + loader、按分组/工具加载、未知/无权项拒绝、权限过滤后注册表不越权）、`assistant_service_test.cj`（提示词按分组展示、延迟加载说明）、`token_permissions_test.cj`（权限目录、规范化、允许判断与工具映射）、`ai_provider_test.cj`、`wasm_wat_compiler_test.cj`、`wasm_module_inspector_test.cj`、`wasip1_plugin_service_test.cj`；`cjpm build`、`cjpm test` 全绿（126 个用例）。
+- 新增后端单测：`ai_config_test.cj`、`ai_tool_test.cj`、`ai_admin_tools_test.cj`、`ai_schedule_test.cj`、`ai_extra_tools_test.cj`（覆盖 87 个默认工具注册与全部工具参数 schema JSON 合法性、登录/管理员门控、参数校验、破坏性操作 confirm 要求、运维工具管理员门控、WASIP1 工具管理员门控与 schema、刮削参数校验、AI 定时任务参数编解码/默认只读/工具裁剪、管理与批量工具门禁/schema/权限分组过滤/定时裁剪、补充工具注册/权限分组/禁用项管理员门禁、URL 下载参数确认与批量校验、批量 URL/在线源 ID 收集去重、批量设置解析/值类型规范化/重启标记与下载任务访问控制）、`ai_tool_session_test.cj`（分组摘要、延迟加载阈值、初始 read 工具 + loader、按分组/工具加载、未知/无权项拒绝、权限过滤后注册表不越权）、`assistant_service_test.cj`（提示词按分组展示、延迟加载说明）、`token_permissions_test.cj`（权限目录、规范化、允许判断与工具映射）、`ai_provider_test.cj`、`wasm_wat_compiler_test.cj`、`wasm_module_inspector_test.cj`、`wasip1_plugin_service_test.cj`；`cjpm build`、`cjpm test` 全绿（127 个用例）。
 - 新增前端单测：`assistant-service.spec.ts`（含 `step` 事件与附件卡片解析）、`AssistantMarkdown.spec.ts`（Markdown 解析，含表格）；`pnpm typecheck`、`pnpm test`（33 文件 / 171 用例）、`pnpm lint` 全绿（0 error）。
 - 助手消息支持轻量 Markdown（段落、标题、列表、加粗、行内代码与表格），执行过程工具名使用中英文友好标签（含 `lanlu_load_tools` 与新增管理工具标签）；空态建议问题覆盖统计/推荐/分类标签等新能力。
 - `python3 -m tools.xtask lint` 通过（0 error）；`python3 -m tools.xtask test --changed` 中 `lanlu` 目标通过，其余失败为既有环境/无关工程问题（`packages/cangjie-gui` 与 `packages/cangjie-kittest` 的 SDL3 链接失败、`apps/desktop` 缺少 libavcodec 头文件），与本次改动无关。
@@ -219,9 +220,14 @@ AI 配置全部走系统设置（category=ai，默认关闭）：
   - 合集详情与成员：询问「列出合集，再把第一个合集的详情和成员告诉我」，模型调用 `lanlu_tankoubons` 列表后调用 `lanlu_tankoubons(tankoubon_id="TANK_1797595051056")`，返回合集简介/标签/资产/封面/时间字段及成员归档「月光图书馆」卡片。
   - `lanlu_download_url`、`lanlu_smart_filter_reorder`、`lanlu_task_rpc_select` 的门禁、confirm 声明、参数校验与权限分组已由 `ai_extra_tools_test.cj` 覆盖；为避免在真实数据上产生下载任务或改动现有排序/运行中任务，本轮未通过对话实际执行这些写操作。
 
+- 真实网关实测设置管理与资源下载增强（2026-12-28，重启 8080 本地服务）：
+  - 批量系统设置：`lanlu_update_system_settings(settings={"SERVER_MOTD":"...","SERVER_NAME":"..."}, confirm=true)` 一次提交两项并返回每项 old_value/value/value_type/restart_required（均 false），API 回读确认生效；随后再次批量调用恢复原值并回读确认。
+  - 原子校验：`lanlu_update_system_settings(settings={"SERVER_MOTD":"不应写入","MAX_CONCURRENT_JOBS":"not-a-number"}, confirm=true)` 返回「设置 MAX_CONCURRENT_JOBS 需要整数（整批未写入）」，回读 SERVER_MOTD 与 MAX_CONCURRENT_JOBS 均保持不变。
+  - 下载状态与批量预检：`lanlu_download_status(limit=5)` 直接可用（属于初始 read 组）并返回现有下载任务（total=1，含进度/插件/时间字段与失败消息）；`lanlu_download_url(urls=[两个 URL], category="Demo Library", confirm=true)` 在无 Download 插件时整批预检拒绝并返回「没有匹配的 Download 插件可处理 URL...」，未创建新任务。
+
 已知边界（Phase 2 待办）：
 
 - SSE 仍为「服务端拿完整回复后一次性 delta」，未做上游 token 级流式。
 - 会话未持久化（仅前端内存态，刷新即清空）；无用户配额/限流。
-- 工具已覆盖只读查询、内容/合集/分类/智能筛选/标签/在线源收藏写操作、插件/定时任务/任务池管理（含指标与 RPC 选择）、元数据刮削、AI 定时任务、文件资产、用户管理、系统设置（只读脱敏 + 非敏感写 + 数据库 EXPLAIN）、在线源浏览/下载、从 URL 下载、服务器/账号信息与批量归档操作，并支持 API 令牌细粒度权限过滤、按业务分组展示与超过 16 个工具时的延迟加载；TOTP/Passkey 凭据、账户安全写操作、二进制上传/下载、导入导出等高危面仍刻意不暴露；暂未接 MCP。
+- 工具已覆盖只读查询、内容/合集/分类/智能筛选/标签/在线源收藏写操作、插件/定时任务/任务池管理（含指标与 RPC 选择）、元数据刮削、AI 定时任务、文件资产、用户管理、系统设置（只读脱敏 + 单条/批量非敏感写 + 数据库 EXPLAIN）、在线源浏览/批量下载、从 URL 批量下载与下载状态查询、服务器/账号信息与批量归档操作，并支持 API 令牌细粒度权限过滤、按业务分组展示与超过 16 个工具时的延迟加载；TOTP/Passkey 凭据、账户安全写操作、二进制上传/下载、导入导出等高危面仍刻意不暴露；暂未接 MCP。
 - `contracts/openapi/lanlu.v1.json` 尚未重新生成以收录 `/api/assistant/*`。

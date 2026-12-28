@@ -14,6 +14,7 @@ func assistantSystemPromptGroupsToolsTest() {
     @Expect(roPrompt.contains("[可用工具]"), true)
     @Expect(roPrompt.contains("[只读查询 / read]"), true)
     @Expect(roPrompt.contains("- lanlu_search: "), true)
+    @Expect(roPrompt.contains("- lanlu_download_status: "), true)
     @Expect(roPrompt.contains("[工具加载机制"), false)
     @Expect(roPrompt.contains("21. 当前启用了工具延迟加载"), false)
 
