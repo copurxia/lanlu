@@ -259,7 +259,18 @@ func passwordFormPanel(model: AppModel, p: ServerProfile): Unit {
     let user = rememberState<String>("login.user.${p.id}", {=> p.username })
     let pass = rememberState<String>("login.pass.${p.id}", {=> "" })
     let showPass = rememberState<Bool>("login.pass.show.${p.id}", {=> false })
+    // 输入用户名 400ms 防抖后预取头像（Web login page 同款）；无头像/用户不存在回退首字母。
+    model.noteLoginAvatarInput(p.id, user.value.trimAscii())
+    let avatarName = model.loginAvatarName.value
+    let avatarKey = if (avatarName.size > 0) {
+        "avatar:${p.id}:${avatarName}"
+    } else {
+        ""
+    }
     // 原型节奏：label 紧贴自己的输入框（6px），组与组之间 16px，按钮上沿再留 6px。
+    VStack {
+        userAvatar(model, avatarKey, "", avatarName, 64.0, testId: "login.avatar")
+    }.mainAxisAlignment(MainAxisAlignment.Center).crossAxisAlignment(CrossAxisAlignment.Center).width(320.vp)
     VStack {
         Label(model.t("login.username")).fontSize(12.fp).muted().tight()
         TextField(user, key: "login-user-${p.id}", leadingIcon: IconName.User,

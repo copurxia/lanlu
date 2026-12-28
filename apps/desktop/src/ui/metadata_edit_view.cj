@@ -12,6 +12,7 @@ public func metadataEditOverlay(model: AppModel): Unit {
         maxWidth: 1080.0, maxHeightRatio: 0.92, body: {
             => metadataDialog(model)
         })
+    backdropPickerModal(model)
 }
 
 private func metadataDialog(model: AppModel): Unit {
@@ -156,7 +157,9 @@ private func dateField(model: AppModel): Unit {
 }
 
 private func metadataAssets(model: AppModel): Unit {
-    let coverId = metadataCoverId(model)
+    let coverId = model.metadataCoverAssetId.value
+    let backdropId = model.metadataBackdropAssetId.value
+    let logoId = model.metadataClearlogoAssetId.value
     let field = if (model.isLight()) {
         LANLU_L_FIELD
     } else {
@@ -165,8 +168,8 @@ private func metadataAssets(model: AppModel): Unit {
     VStack {
         ZStack {
             VStack {
-                if (coverId > 0) {
-                    remoteImage(model, "asset:${coverId}", "/api/assets/${coverId}", 760.vp, 168.vp)
+                if (backdropId > 0) {
+                    remoteImage(model, "asset:${backdropId}", "/api/assets/${backdropId}", 760.vp, 168.vp)
                 } else {
                     VStack {}.fillWidth().height(168.vp).background(field)
                 }
@@ -187,7 +190,19 @@ private func metadataAssets(model: AppModel): Unit {
                         .background(field, 12.vp)
                 }
                 Spacer()
-            }.spacing(0.0).padding(20.vp, 48.vp, 0.vp, 0.vp).fillWidth().height(216.vp)
+                VStack {
+                    if (logoId > 0) {
+                        remoteImage(model, "asset:${logoId}", "/api/assets/${logoId}", 190.vp, 56.vp,
+                            radius: 8.0)
+                    } else {
+                        Label("CLEARLOGO 标志").fontSize(10.5.fp).foregroundColor(Color.rgba(255, 255, 255, 166))
+                    }
+                }
+                    .mainAxisAlignment(MainAxisAlignment.Center)
+                    .crossAxisAlignment(CrossAxisAlignment.Center)
+                    .width(190.vp)
+                    .height(56.vp)
+            }.spacing(0.0).padding(20.vp, 48.vp, 24.vp, 0.vp).fillWidth().height(216.vp)
             MetadataAssetsChrome(model)
         }.alignment(Alignment.TopLeading).fillWidth().height(216.vp)
         Spacer().height(16.vp)
@@ -250,8 +265,10 @@ private class MetadataAssetsChrome <: Widget {
         ctx.renderer.fillRoundedRect(tag, 6.0, Color.rgba(0, 0, 0, 142))
         ctx.renderer.textCenter("BACKDROP 横幅", tag, onMedia, pointSize: 10.5)
         ctx.renderer.strokeRoundedRect(cover.inset(1.0), 12.0, Pen(width: 2.0, color: Color.rgba(255, 255, 255, 220)))
-        drawDashedLogoBorder(ctx.renderer, logo, Color.rgba(255, 255, 255, 92))
-        ctx.renderer.textCenter("CLEARLOGO 标志", logo, onMedia.withAlpha(166), pointSize: 10.5)
+        if (model.metadataClearlogoAssetId.value == 0) {
+            drawDashedLogoBorder(ctx.renderer, logo, Color.rgba(255, 255, 255, 92))
+            ctx.renderer.textCenter("CLEARLOGO 标志", logo, onMedia.withAlpha(166), pointSize: 10.5)
+        }
 
         // 三个资产热区常驻发布语义，便于读屏与 UI 自动化无需猜测坐标即可悬停。
         for (slotIdx in 0..3) {
@@ -308,7 +325,7 @@ private class MetadataAssetsChrome <: Widget {
                     let buttons = actionRects(slot)
                     for (i in 0..buttons.size) {
                         if (buttons[i].contains(x, y)) {
-                            model.todoToast(assetActionLabel(slot, i))
+                            performAssetAction(slot, i)
                             return true
                         }
                     }
@@ -435,6 +452,42 @@ private class MetadataAssetsChrome <: Widget {
         }
     }
 
+    private func performAssetAction(slot: Int64, index: Int64): Unit {
+        if (model.metadataAssetUploading.value) {
+            model.toaster.show("资源上传中，请稍候", kind: ToastKind.Info)
+            return
+        }
+        if (index == (if (slot == 0) {
+            2
+        } else {
+            1
+        })) {
+            if (slot == 0) {
+                model.metadataClearAsset("backdrop")
+            } else if (slot == 1) {
+                model.metadataClearAsset("cover")
+            } else {
+                model.metadataClearAsset("clearlogo")
+            }
+            return
+        }
+        if (slot == 0 && index == 1) {
+            model.metadataBackdropPickerOpen.value = true
+            return
+        }
+        let kind = if (slot == 0) {
+            "metadata_backdrop"
+        } else if (slot == 1) {
+            "metadata_cover"
+        } else {
+            "metadata_clearlogo"
+        }
+        let request = FileDialogs.openFile(options: FileDialogOptions(filters: [
+            FileDialogFilter("图片", "png;jpg;jpeg;webp;gif;avif")
+        ], allowMany: false))
+        model.beginAssetUpload(kind, "", request)
+    }
+
     private func drawDashedLogoBorder(renderer: Renderer, rect: Rect, color: Color): Unit {
         let pen = Pen(width: 1.0, color: color)
         let dash: Float32 = 5.0
@@ -456,20 +509,6 @@ private class MetadataAssetsChrome <: Widget {
     }
 }
 
-private func metadataCoverId(model: AppModel): Int64 {
-    if (model.metadataEditorLevel.value == 0) {
-        match (model.tank.value) {
-            case Some(t) => t.coverAssetId
-            case None => 0
-        }
-    } else {
-        match (model.metadataEditorArchiveMeta.value) {
-            case Some(m) => m.coverAssetId
-            case None => 0
-        }
-    }
-}
-
 private func pagePreview(model: AppModel): Unit {
     let pages = model.metadataEditorPages.value
     if (model.metadataEditorPageIndex < 0 || model.metadataEditorPageIndex >= pages.size) {
@@ -477,10 +516,20 @@ private func pagePreview(model: AppModel): Unit {
     }
     let page = pages[model.metadataEditorPageIndex]
     let title = pageDisplayTitle(page, model.metadataEditorPageIndex)
+    let thumbId = model.metadataThumbAssetId.value
+    let previewKey = if (thumbId > 0) {
+        "asset:${thumbId}"
+    } else {
+        pageThumbnailKey(model, page)
+    }
+    let previewUrl = if (thumbId > 0) {
+        "/api/assets/${thumbId}"
+    } else {
+        pageThumbnailUrl(model, page)
+    }
     HStack {
         ZStack {
-            remoteImage(model, pageThumbnailKey(model, page), pageThumbnailUrl(model, page), 220.vp, 138.vp,
-                radius: 10.0)
+            remoteImage(model, previewKey, previewUrl, 220.vp, 138.vp, radius: 10.0)
             Badge("P.${model.metadataEditorPageIndex + 1}", kind: BadgeKind.Info).padding(8.vp)
         }.alignment(Alignment.TopLeading).width(220.vp).height(138.vp)
         VStack {
@@ -493,11 +542,11 @@ private func pagePreview(model: AppModel): Unit {
             if (page.releaseAt.trimAscii().size > 0) {
                 Label("发布日期：${page.releaseAt.trimAscii()}").fontSize(10.fp).muted().maxLines(1)
             }
-            Label(if (page.thumbAssetId > 0) {
+            Label(if (thumbId > 0) {
                 "已使用自定义缩略图"
             } else {
                 "使用页面自动缩略图"
-            }).fontSize(11.fp).foregroundColor(if (page.thumbAssetId > 0) {
+            }).fontSize(11.fp).foregroundColor(if (thumbId > 0) {
                 Color.rgb(34, 158, 92)
             } else {
                 if (model.isLight()) {
@@ -507,9 +556,30 @@ private func pagePreview(model: AppModel): Unit {
                 }
             })
             Label("条目路径：${page.sourcePath}").fontSize(10.fp).muted().maxLines(1)
-            Button("替换缩略图", {=> model.todoToast("缩略图上传")})
-                .style(ghostStyleOf(model))
-                .testId("metadata.thumb.replace")
+            HStack {
+                Button("替换缩略图", {
+                    =>
+                        if (!model.metadataAssetUploading.value) {
+                            let request = FileDialogs.openFile(options: FileDialogOptions(filters: [
+                                FileDialogFilter("图片", "png;jpg;jpeg;webp;gif;avif")
+                            ], allowMany: false))
+                            model.beginAssetUpload("metadata_thumb", "", request)
+                        }
+                }).style(ghostStyleOf(model)).enabled(!model.metadataAssetUploading.value)
+                    .testId("metadata.thumb.replace")
+                if (thumbId > 0) {
+                    Button("清除缩略图", {=> model.metadataClearThumb()})
+                        .style(ghostStyleOf(model))
+                        .testId("metadata.thumb.clear")
+                }
+                if (model.metadataAssetUploading.value) {
+                    Spinner(14.0, if (model.isLight()) {
+                        LANLU_L_ACCENT
+                    } else {
+                        LANLU_ACCENT
+                    })
+                }
+            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
     }.spacing(14.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 }
@@ -653,18 +723,69 @@ private func pageAttachments(model: AppModel): Unit {
             Label("歌词 / 字幕 / 字体等，随页分发到阅读器").fontSize(10.fp).muted()
         }.spacing(8.vp).hug()
         Panel(flexible: false) {
-            HStack {
-                Badge("附件", kind: BadgeKind.Info)
-                VStack {
-                    Label("此页附件由服务端元数据维护").fontSize(12.fp)
-                    Label("可在上传组件接入后添加或替换文件").fontSize(10.fp).muted()
-                }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
-                IconButton(IconName.Plus, label: Some("添加附件"), style: Some(ghostStyleOf(model)), onClick: {
-                    => model.todoToast("附件上传")
-                }).testId("metadata.attachments.add")
-            }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+            VStack {
+                HStack {
+                    Badge("附件", kind: BadgeKind.Info)
+                    VStack {
+                        Label("随页附件清单").fontSize(12.fp)
+                        Label(if (model.metadataAttachments.value.size > 0) {
+                            "共 ${model.metadataAttachments.value.size} 个附件，保存后写回服务端"
+                        } else {
+                            "暂无附件，点击右侧按钮上传文件"
+                        }).fontSize(10.fp).muted()
+                    }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                    if (model.metadataAssetUploading.value) {
+                        Spinner(14.0, if (model.isLight()) {
+                            LANLU_L_ACCENT
+                        } else {
+                            LANLU_ACCENT
+                        })
+                    }
+                    IconButton(IconName.Plus, label: Some("添加附件"), style: Some(ghostStyleOf(model)), onClick: {
+                        =>
+                            if (!model.metadataAssetUploading.value) {
+                                let request = FileDialogs.openFile(options: FileDialogOptions(filters: [
+                                    FileDialogFilter("附件",
+                                        "lrc;srt;ass;ssa;vtt;sub;ttf;otf;woff;woff2;png;jpg;jpeg;webp;avif")
+                                ], allowMany: false))
+                                model.beginAssetUpload("metadata_attachment", "", request)
+                            }
+                    }).enabled(!model.metadataAssetUploading.value).testId("metadata.attachments.add")
+                }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                if (model.metadataAttachments.value.size > 0) {
+                    Divider()
+                    ForEachIndexed(model.metadataAttachments.value) {i, att =>
+                        HStack {
+                            Badge(attachmentSlotLabel(att.slot), kind: BadgeKind.Neutral)
+                            VStack {
+                                Label(if (att.name.size > 0) {
+                                    att.name
+                                } else {
+                                    "未命名附件"
+                                }).fontSize(12.fp).maxLines(1)
+                                Label("类型: ${att.kind} · 资源 #${att.assetId}").fontSize(10.fp).muted().maxLines(1)
+                            }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                            IconButton(IconName.Close, label: Some("移除附件"), style: Some(ghostStyleOf(model)),
+                                onClick: {=> model.metadataRemoveAttachment(i)}).testId("metadata.attachments.remove.${i}")
+                        }.spacing(9.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                    }
+                }
+            }.spacing(9.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
         }.fillWidth()
     }.spacing(7.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+}
+
+private func attachmentSlotLabel(slot: String): String {
+    if (slot == "lyrics") {
+        return "歌词"
+    }
+    if (slot == "subtitle") {
+        return "字幕"
+    }
+    if (slot == "font") {
+        return "字体"
+    }
+    "附件"
 }
 
 private func metadataSide(model: AppModel): Unit {
@@ -683,13 +804,6 @@ private func metadataSide(model: AppModel): Unit {
             }).fontSize(13.fp)
             Badge("${count}")
             Spacer()
-            IconButton(IconName.Plus, style: Some(ghostStyleOf(model)), onClick: {
-                => model.todoToast(if (level == 0) {
-                    "添加档案"
-                } else {
-                    "批量页编辑"
-                })
-            }).key("metadata:side-add").testId("metadata.side.add")
         }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(14.vp, 10.vp)
         Divider()
         ScrollView(key: "metadata-side-list") {
@@ -806,8 +920,51 @@ private func pageThumbnailUrl(model: AppModel, page: PageInfo): String {
     if (page.thumbAssetId > 0) {
         "/api/assets/${page.thumbAssetId}"
     } else {
-        "/api/archives/${model.metadataEditorArchiveId}/page?path=${percentEncode(page.sourcePath)}"
+        "/api/archives/${percentEncode(model.metadataEditorArchiveId)}/page?path=${percentEncode(page.sourcePath)}"
     }
+}
+
+private func backdropPickerModal(model: AppModel): Unit {
+    Modal(model.metadataBackdropPickerOpen, onDismiss: {=> model.metadataBackdropPickerOpen.value = false}, body: {
+        => VStack {
+            Label("从页面选择横幅").fontSize(15.fp)
+            Label("选择带自定义缩略图的页面作为当前横幅背景").fontSize(11.fp).muted()
+            let pages = model.metadataEditorPages.value
+            if (pages.size == 0) {
+                Label("暂无可选页面").fontSize(12.fp).muted().padding(0.vp, 12.vp)
+            } else {
+                ScrollView(key: "metadata-backdrop-pages") {
+                    VStack {
+                        ForEachIndexed(pages) {i, page =>
+                            ClickArea(onClick: {=> model.metadataChooseBackdropFromPage(i)},
+                                testId: "metadata.backdrop.page.${i}") {
+                                HStack {
+                                    remoteImage(model, pageThumbnailKey(model, page),
+                                        pageThumbnailUrl(model, page), 104.vp, 68.vp, radius: 6.0)
+                                    VStack {
+                                        Label(pageDisplayTitle(page, i)).fontSize(12.fp).maxLines(1)
+                                        Label(if (page.thumbAssetId > 0) {
+                                            "使用自定义缩略图"
+                                        } else {
+                                            "无自定义缩略图（不可选）"
+                                        }).fontSize(10.fp).muted()
+                                    }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                                    Badge("P.${i + 1}")
+                                }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                                    .padding(8.vp, 6.vp)
+                            }
+                        }
+                    }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                }.height(320.vp)
+            }
+            HStack {
+                Spacer()
+                Button("取消", {=> model.metadataBackdropPickerOpen.value = false})
+                    .style(ghostStyleOf(model))
+                    .testId("metadata.backdrop.cancel")
+            }.fillWidth()
+        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(520.vp)
+    })
 }
 
 private func metadataFooter(model: AppModel): Unit {

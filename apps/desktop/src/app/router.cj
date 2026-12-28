@@ -5,6 +5,7 @@ public enum Page {
     | Login
     | Library
     | Shelf
+    | Source
     | Detail(String)          // arcid
     | Tank(String)            // tankoubon_id
     | Reader(String, Int64)   // arcid, 起始页（1 基）
@@ -24,6 +25,10 @@ public func pageEquals(a: Page, b: Page): Bool {
         }
         case Page.Shelf => match (b) {
             case Page.Shelf => true
+            case _ => false
+        }
+        case Page.Source => match (b) {
+            case Page.Source => true
             case _ => false
         }
         case Page.Detail(x) => match (b) {

@@ -131,6 +131,7 @@ func remoteStateLines(model: AppModel): String {
         case Page.Login => "Login"
         case Page.Library => "Library"
         case Page.Shelf => "Shelf"
+        case Page.Source => "Source"
         case Page.Detail(id) => "Detail:" + id
         case Page.Tank(id) => "Tank:" + id
         case Page.Reader(id, page) => "Reader:" + id + ":" + page.toString()
@@ -669,6 +670,7 @@ public func runApp(): Int64 {
             PageTransition(model)
             uploadDrawer(app.sdlWindow, model)
             metadataEditOverlay(model)
+            cardDeleteConfirmModal(model)
             ThemeRipple(model)
             ToastLayer(model.toaster)
         }

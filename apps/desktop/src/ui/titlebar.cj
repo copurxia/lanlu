@@ -510,8 +510,8 @@ private class SearchKeys <: Widget {
     }
 }
 
-// 导航胶囊（原型 .nav-pill）：首页与书架均为真实页面；在线源尚未落地，保持禁用。
-// 选中底块用一个 0（首页）↔ 1（书架）的弹簧驱动，并在两端实际 Rect 之间插值，
+// 导航胶囊（原型 .nav-pill）：首页 / 书架 / 在线源三个真实页面。
+// 选中底块用一个 0↔1↔2 的弹簧驱动，并在相邻项实际 Rect 之间插值，
 // 因此中英文标签宽度不同也能同时平滑改变 x / width；弹簧初值取当前上下文，首帧静止。
 private class NavPill <: Widget {
     private let model: AppModel
@@ -522,11 +522,7 @@ private class NavPill <: Widget {
     public init(model: AppModel) {
         this.model = model
         this.labels = [model.t("nav.home"), model.t("nav.shelf"), model.t("nav.sources")]
-        let start: Float32 = if (model.isShelfContext()) {
-            1.0
-        } else {
-            0.0
-        }
+        let start = Float32(model.navIndex())
         this.indicatorSpring = rememberState<Spring>("titlebar:nav:indicator", {
             => Spring(start, stiffness: 260.0, damping: 28.0)
         }).value
@@ -548,18 +544,11 @@ private class NavPill <: Widget {
     public func layout(ctx: UiContext, rect: Rect): Unit {
         frame = rect
         noteTitleBarControl(rect)
-        let shelf = model.isShelfContext()
+        let active = model.navIndex()
         let ids = ["titlebar:nav:home", "titlebar:nav:shelf", "titlebar:nav:sources"]
         let testIds = ["nav.home", "nav.shelf", "nav.sources"]
         for (i in 0..labels.size) {
-            let enabled = i < 2
-            let selected = if (i == 0) {
-                !shelf
-            } else if (i == 1) {
-                shelf
-            } else {
-                false
-            }
+            let selected = active == i
             ctx.publishSemantics(
                 SemanticsNode(
                     SemanticsRole.Button,
@@ -567,13 +556,9 @@ private class NavPill <: Widget {
                     id: ids[i],
                     testId: Some(testIds[i]),
                     label: labels[i],
-                    enabled: enabled,
+                    enabled: true,
                     selected: selected,
-                    actions: if (enabled) {
-                        [SemanticsAction.Click]
-                    } else {
-                        []
-                    }
+                    actions: [SemanticsAction.Click]
                 )
             )
         }
@@ -594,17 +579,30 @@ private class NavPill <: Widget {
         ctx.renderer.strokeRoundedRect(frame.inset(0.5), frame.h / 2.0 - 0.5, Pen(width: 1.0, color: ctx
             .theme
             .panelEdge))
-        let target: Float32 = if (model.isShelfContext()) {
-            1.0
-        } else {
-            0.0
-        }
+        let maxIndex = labels.size - 1
+        let target = Float32(model.navIndex())
         // 钳制轻微的弹簧过冲，避免高亮越出首尾可选项；速度与回弹仍由 Spring 保留。
-        let position = clampF32(indicatorSpring.animate(ctx, target: target), 0.0, 1.0)
-        let home = itemRect(ctx, 0)
-        let shelf = itemRect(ctx, 1)
-        let indicator = Rect(home.x + (shelf.x - home.x) * position, home.y, home.w + (shelf.w - home.w) * position,
-            home.h)
+        let position = clampF32(indicatorSpring.animate(ctx, target: target), 0.0, Float32(maxIndex))
+        var low = Int64(position)
+        if (low >= maxIndex) {
+            low = maxIndex
+        }
+        if (low < 0) {
+            low = 0
+        }
+        let high = if (low >= maxIndex) {
+            maxIndex
+        } else {
+            low + 1
+        }
+        let t: Float32 = if (high == low) {
+            Float32(0.0)
+        } else {
+            position - Float32(low)
+        }
+        let r0 = itemRect(ctx, low)
+        let r1 = itemRect(ctx, high)
+        let indicator = Rect(r0.x + (r1.x - r0.x) * t, r0.y, r0.w + (r1.w - r0.w) * t, r0.h)
         ctx.renderer.fillRoundedRect(indicator, indicator.h / 2.0, ctx.theme.accentSoft)
 
         var x = frame.x + 3.0
@@ -612,15 +610,17 @@ private class NavPill <: Widget {
             let w = itemWidth(ctx, labels[i])
             let item = Rect(x, frame.y + 3.0, w, frame.h - 6.0)
             let th = ctx.renderer.textHeight(pointSize: 12.5)
-            if (i == 0) {
-                drawPillText(ctx, labels[i], item, th, ctx.theme.mutedText.lerp(ctx.theme.accent, 1.0 - position))
-            } else if (i == 1) {
-                drawPillText(ctx, labels[i], item, th, ctx.theme.mutedText.lerp(ctx.theme.accent, position))
+            let diff = if (position >= Float32(i)) {
+                position - Float32(i)
             } else {
-                // 禁用态：muted 再降透明度，视觉置灰。
-                let m = ctx.theme.mutedText
-                drawPillText(ctx, labels[i], item, th, m.withAlpha(110))
+                Float32(i) - position
             }
+            let emphasis: Float32 = if (diff >= Float32(1.0)) {
+                Float32(0.0)
+            } else {
+                Float32(1.0) - diff
+            }
+            drawPillText(ctx, labels[i], item, th, ctx.theme.mutedText.lerp(ctx.theme.accent, emphasis))
             x += w + 2.0
         }
     }
@@ -633,7 +633,8 @@ private class NavPill <: Widget {
     public func handle(ctx: UiContext, event: UiEvent): Bool {
         match (event) {
             case UiEvent.MouseMove(x, y) =>
-                if (itemRect(ctx, 0).contains(x, y) || itemRect(ctx, 1).contains(x, y)) {
+                if (itemRect(ctx, 0).contains(x, y) || itemRect(ctx, 1).contains(x, y) ||
+                    itemRect(ctx, 2).contains(x, y)) {
                     ctx.claimHover("titlebar:nav", CursorShape.Interactive)
                 }
             case UiEvent.MouseUp(MouseButton.Left, x, y) =>
@@ -643,6 +644,10 @@ private class NavPill <: Widget {
                 }
                 if (itemRect(ctx, 1).contains(x, y)) {
                     model.openShelf()
+                    return true
+                }
+                if (itemRect(ctx, 2).contains(x, y)) {
+                    model.openSources()
                     return true
                 }
             case _ => ()
@@ -742,12 +747,24 @@ private class UserMenuChip <: Widget {
                 ctx.theme.panelEdge
             }))
         let ax = frame.x + 4.0 + 12.0
-        ctx.renderer.fillCircle(ax, frame.centerY(), 12.0, AVATAR_BLUE)
-        let initial = initialLetter()
-        let tw = ctx.renderer.textWidth(initial, pointSize: 11.0)
-        let th = ctx.renderer.textHeight(pointSize: 11.0)
-        ctx.renderer.text(initial, ax - tw / 2.0, frame.centerY() - th * 0.3519, Color.rgb(255, 255, 255),
-            pointSize: 11.0)
+        let avatarRect = Rect(ax - 12.0, frame.centerY() - 12.0, 24.0, 24.0)
+        var drewAvatar = false
+        if (model.avatarAssetId.value > 0) {
+            match (pixelTexture(ctx.renderer, "asset:${model.avatarAssetId.value}")) {
+                case Some(tex) =>
+                    ctx.renderer.textureRoundedRect(tex, avatarRect, avatarRect, 12.0)
+                    drewAvatar = true
+                case None => ()
+            }
+        }
+        if (!drewAvatar) {
+            ctx.renderer.fillCircle(ax, frame.centerY(), 12.0, AVATAR_BLUE)
+            let initial = initialLetter()
+            let tw = ctx.renderer.textWidth(initial, pointSize: 11.0)
+            let th = ctx.renderer.textHeight(pointSize: 11.0)
+            ctx.renderer.text(initial, ax - tw / 2.0, frame.centerY() - th * 0.3519, Color.rgb(255, 255, 255),
+                pointSize: 11.0)
+        }
         let name = displayName()
         let nw = ctx.renderer.textWidth(name, pointSize: 12.0)
         let nh = ctx.renderer.textHeight(pointSize: 12.0)
@@ -1328,6 +1345,14 @@ public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -
         case _ => false
     }
     // 返回钮（原型 #btn-back）：详情/合集/设置视图显示，顶栏最左、品牌区之前。
+    // 登录后头像走 asset 管线：构建期确保已请求（State 读取同时订阅图片就绪重建）。
+    if (!onLogin && model.avatarAssetId.value > 0) {
+        let avatarId = model.avatarAssetId.value
+        let avatarKey = "asset:${avatarId}"
+        if (model.imageState(avatarKey).value == "") {
+            model.requestImage(avatarKey, "/api/assets/${avatarId}")
+        }
+    }
     let showBack = match (model.page.value) {
         case Page.Detail(_) | Page.Tank(_) | Page.Settings => true
         case _ => false
@@ -1391,6 +1416,12 @@ public func titleBarShell(model: AppModel, viewportWidth: Int32, minimize!: () -
                 NavPill(model)
             } else {
                 Spacer()
+            }
+            if (!onLogin && model.assistantStatus.value.available) {
+                GhostIconButton(GhostGlyph.Named(IconName.Sparkle), "titlebar:assistant",
+                    label: model.t("assistant.open"), testId: "titlebar.assistant") {
+                    => model.assistantTogglePanel()
+                }
             }
             ThemeToggleButton(model, "titlebar:theme")
             if (!onLogin && model.settings.username.size > 0) {

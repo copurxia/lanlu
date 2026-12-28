@@ -89,8 +89,9 @@ public func isCacheablePath(path: String): Bool {
 
 public func invalidatedResponsePrefixes(kind: String, target: String): ArrayList<String> {
     let out = ArrayList<String>()
-    let arc = "/api/archives/${target}"
-    let tank = "/api/tankoubons/${target}"
+    let encoded = percentEncode(target)
+    let arc = "/api/archives/${encoded}"
+    let tank = "/api/tankoubons/${encoded}"
     match (kind) {
         case "archive-meta" =>
             out.add("${arc}/metadata")

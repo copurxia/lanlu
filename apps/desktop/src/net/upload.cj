@@ -187,3 +187,37 @@ public func parseApiMutationResult(raw: String, valueField!: String = ""): ApiMu
     }
     result
 }
+
+// 读取裸/带 data 包络 JSON 对象的字符串字段（缺失或空返回 ""）。
+public func pluginResultText(raw: String, field: String): String {
+    uploadResultText(unwrapDataRaw(raw), field)
+}
+
+// 读取布尔字段（true / 1 / "true" 均视为 true）。
+public func pluginResultBool(raw: String, field: String): Bool {
+    let payload = unwrapDataRaw(raw)
+    if (payload.trimAscii().size == 0) {
+        return false
+    }
+    var buffer = ByteBuffer()
+    unsafe { buffer.write(payload.rawData()) }
+    let reader = JsonReader(buffer)
+    try {
+        reader.startObject()
+        while (reader.peek() != EndObject) {
+            let name = reader.readName()
+            if (name == field) {
+                let value = reader.readValueBytes()
+                return decodeRaw<Bool>(value, false) || decodeRaw<Int64>(value, 0) == 1
+            }
+            reader.skip()
+        }
+        reader.endObject()
+    } catch (_: Exception) {}
+    false
+}
+
+// success 字段兼容布尔与数字 1。
+public func pluginResultSuccess(raw: String): Bool {
+    pluginResultBool(raw, "success")
+}

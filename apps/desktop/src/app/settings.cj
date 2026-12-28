@@ -176,6 +176,8 @@ public class AppSettings {
     public var fontPath: String = ""
     // 显示语言偏好：system（跟随系统）| zh | en。
     public var languagePreference: String = LANGUAGE_SYSTEM
+    // 首页视图模式（对齐 Web HOME_VIEW_MODE_STORAGE_KEY）：category-rows | masonry | list | tweet | channel。
+    public var homeViewMode: String = "category-rows"
     // 阅读器设置默认值对齐 frontend use-reader-settings；ReaderModel 读初值并写回。
     public var readerMode: String = "single-ltr" // single-ltr | single-rtl | single-ttb | webtoon
     public var readerDoublePage: Bool = false
@@ -390,6 +392,7 @@ private func readAppearance(r: JsonReader, s: AppSettings): Unit {
             case "theme" => s.theme = decodeRaw<String>(r.readValueBytes(), "dark")
             case "font_path" => s.fontPath = decodeRaw<String>(r.readValueBytes(), "")
             case "language" => s.languagePreference = decodeRaw<String>(r.readValueBytes(), LANGUAGE_SYSTEM)
+            case "home_view_mode" => s.homeViewMode = decodeRaw<String>(r.readValueBytes(), "category-rows")
             case _ => r.skip()
         }
     }
@@ -478,6 +481,7 @@ private func normalizeLoadedSettings(s: AppSettings, validateActive!: Bool = tru
         s.theme = "dark"
     }
     s.languagePreference = normalizeLanguagePreference(s.languagePreference)
+    s.homeViewMode = normalizeHomeViewMode(s.homeViewMode)
     if (s.readerMode != "single-ltr" && s.readerMode != "single-rtl" && s.readerMode != "single-ttb" && s.readerMode !=
         "webtoon") {
         s.readerMode = "single-ltr"
@@ -610,6 +614,7 @@ private func settingsToJson(s: AppSettings): String {
     w.writeName("theme").writeValue(s.theme)
     w.writeName("font_path").writeValue(s.fontPath)
     w.writeName("language").writeValue(normalizeLanguagePreference(s.languagePreference))
+    w.writeName("home_view_mode").writeValue(normalizeHomeViewMode(s.homeViewMode))
     w.endObject()
     w.writeName("reader")
     w.startObject()
@@ -689,6 +694,14 @@ public func offlineAccountScope(profileId: String, username: String, token: Stri
 public func defaultCacheRoot(serverUrl: String): String {
     let home = getVariable("HOME") ?? "."
     "${home}/.cache/lanlu-client-next/${fnv1a64Hex(serverUrl)}"
+}
+
+// 首页视图模式归一化：与 Web lib/utils/constants.ts normalizeHomeViewMode 同集合。
+public func normalizeHomeViewMode(mode: String): String {
+    match (mode) {
+        case "category-rows" | "masonry" | "list" | "tweet" | "channel" => mode
+        case _ => "category-rows"
+    }
 }
 
 // 主题设置值 ↔ 外观页 SegmentedControl 分段索引（0=暗色 1=亮色）。

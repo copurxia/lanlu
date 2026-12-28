@@ -9,10 +9,10 @@ import lanlu_client_next.net.*
 import std.collection.{ArrayList, HashMap, HashSet}
 import std.convert.Parsable
 import std.env.getVariable
-import std.fs.{Directory, File, FileInfo, Path, exists}
+import std.fs.{Directory, File, FileInfo, OpenMode, Path, exists}
 import std.io.OutputStream
 import std.sync.Mutex
-import std.time.MonoTime
+import std.time.{DateTime, MonoTime}
 import libavformat_ffi.{ExtractedSubtitleTrack, SubtitleCancelToken, SubtitleStreamInfo, probeSubtitleStreams}
 
 // 真机诊断落盘：应用 stdout/eprintln 不会进 hilog（实测），关键诊断统一写 $HOME/img_diag.txt。
@@ -24,6 +24,7 @@ import libavformat_ffi.{ExtractedSubtitleTrack, SubtitleCancelToken, SubtitleStr
 private let IMG_DIAG_ON: Bool = (getVariable("LANLU_IMG_DIAG") ?? "0") == "1"
 private var remoteImageSeen: HashMap<String, String> = HashMap<String, String>()
 private let remoteImageSeenMutex = Mutex()
+private let imgDiagMutex = Mutex()
 
 public func noteRemoteImageSeen(_model: AppModel, key: String, state: String, url: String): Unit {
     if (!IMG_DIAG_ON) {
@@ -53,22 +54,25 @@ public func imgDiag(line: String): Unit {
         return
     }
     let home = getVariable("HOME") ?? "."
-    try {
-        let path = Path(home + "/img_diag.txt")
-        let existing = if (exists(path)) {
-            String.fromUtf8(File.readFrom(path))
-        } else {
-            ""
+    synchronized(imgDiagMutex) {
+        try {
+            let path = Path(home + "/img_diag.txt")
+            let existing = if (exists(path)) {
+                String.fromUtf8(File.readFrom(path))
+            } else {
+                ""
+            }
+            let base = if (existing.size > 262144) {
+                existing[existing.size - 131072..]
+            } else {
+                existing
+            }
+            let ts = DateTime.now().toUnixTimeStamp().toMilliseconds()
+            File.writeTo(path, (base + "[${ts}]" + line + "\n").toArray())
+        } catch (e: Exception) {
+            // 诊断写入本身失败时不能吞掉线索：落到 stderr（Windows/桌面端可见），真机 hilog 亦有概率捕获。
+            println("[img] imgDiag write failed: ${e.message}")
         }
-        let base = if (existing.size > 65536) {
-            existing[existing.size - 32768..]
-        } else {
-            existing
-        }
-        File.writeTo(path, (base + line + "\n").toArray())
-    } catch (e: Exception) {
-        // 诊断写入本身失败时不能吞掉线索：落到 stderr（Windows/桌面端可见），真机 hilog 亦有概率捕获。
-        println("[img] imgDiag write failed: ${e.message}")
     }
 }
 
@@ -109,6 +113,12 @@ private func decodeMaxDimension(key: String): Int32 {
     }
     if (key.startsWith("athumb:")) {
         return THUMB_DECODE_MAX_DIM
+    }
+    if (key.startsWith("remote:")) {
+        return ASSET_DECODE_MAX_DIM
+    }
+    if (key.startsWith("avatar:")) {
+        return ASSET_DECODE_MAX_DIM
     }
     return 0
 }
@@ -183,6 +193,103 @@ private func metadataTagsJson(raw: String): String {
     out.toString()
 }
 
+// 页面附件草稿序列化（服务端 attachments 为全量替换语义）。
+private func metadataAttachmentsJson(attachments: ArrayList<PageAttachment>): String {
+    let out = StringBuilder()
+    out.append("[")
+    var first = true
+    for (att in attachments) {
+        if (!first) {
+            out.append(",")
+        }
+        first = false
+        out.append("{\"slot\":${jsonQuote(att.slot)},\"name\":${jsonQuote(att.name)},")
+        if (att.assetId > 0) {
+            out.append("\"asset_id\":${att.assetId},")
+        }
+        if (att.path.size > 0) {
+            out.append("\"path\":${jsonQuote(att.path)},")
+        }
+        if (att.mimeType.size > 0) {
+            out.append("\"mime_type\":${jsonQuote(att.mimeType)},")
+        }
+        if (att.kind.size > 0) {
+            out.append("\"kind\":${jsonQuote(att.kind)},")
+        }
+        if (att.language.size > 0) {
+            out.append("\"language\":${jsonQuote(att.language)},")
+        }
+        out.append("\"order_index\":${att.orderIndex}}")
+    }
+    out.append("]")
+    out.toString()
+}
+
+// 批量编辑请求（对齐 Web BatchEditDialog payload）：作用范围、标题前后缀、简介
+// 追加/替换/清空、标签增删，以及可选的元数据插件（写回任务由服务端执行）。
+public class BatchEditRequest {
+    public var scope: String = "all"
+    public var updateTitle: Bool = false
+    public var titlePrefix: String = ""
+    public var titleSuffix: String = ""
+    public var updateSummary: Bool = false
+    public var summaryMode: String = "append"
+    public var summaryValue: String = ""
+    public var updateTags: Bool = false
+    public var tagsAdd: ArrayList<String> = ArrayList<String>()
+    public var tagsRemove: ArrayList<String> = ArrayList<String>()
+    public var runMetadataPlugin: Bool = false
+    public var metadataPluginNamespace: String = ""
+    public var metadataPluginParam: String = ""
+}
+
+private func batchEditNextTitle(base: String, prefix: String, suffix: String): String {
+    let next = (prefix + base + suffix).trimAscii()
+    if (next.size > 0) {
+        next
+    } else {
+        base
+    }
+}
+
+private func batchEditNextSummary(current: String, mode: String, value: String): String {
+    if (mode == "clear") {
+        return ""
+    }
+    if (mode == "replace") {
+        return value.trimAscii()
+    }
+    if (current.trimAscii().size > 0) {
+        (current + "\n" + value).trimAscii()
+    } else {
+        value.trimAscii()
+    }
+}
+
+private func batchEditMergeTags(current: ArrayList<String>, add: ArrayList<String>, remove: ArrayList<String>): ArrayList<String> {
+    let removed = HashSet<String>()
+    for (tag in remove) {
+        let trimmed = tag.trimAscii()
+        if (trimmed.size > 0) {
+            removed.add(trimmed)
+        }
+    }
+    let next = ArrayList<String>()
+    for (raw in current) {
+        let tag = raw.trimAscii()
+        if (tag.size > 0 && !removed.contains(tag)) {
+            next.add(tag)
+        }
+    }
+    for (raw in add) {
+        let tag = raw.trimAscii()
+        if (tag.size > 0 && !next.contains(tag)) {
+            next.add(tag)
+        }
+    }
+    next
+}
+
 private func metadataRootBody(title: String, description: String, tags: String, releaseAt: String): String {
     let dateField = if (releaseAt.trimAscii().size > 0) {
         ",\"release_at\":${jsonQuote(releaseAt.trimAscii())}"
@@ -191,6 +298,28 @@ private func metadataRootBody(title: String, description: String, tags: String, 
     }
     "{\"title\":${jsonQuote(title)},\"type\":0,\"description\":${jsonQuote(description)}," +
         "\"tags\":${metadataTagsJson(tags)}${dateField}}"
+}
+
+// 元数据根保存的完整请求体：附带 cover/backdrop/clearlogo 草稿（0 序列化为空串，
+// 服务端按空串清除对应资产槽位；正数按 assetId 直接绑定）。
+private func metadataAssetSlotValue(assetId: Int64): String {
+    if (assetId > 0) {
+        "${assetId}"
+    } else {
+        "\"\""
+    }
+}
+
+private func metadataRootBodyFull(title: String, description: String, tags: String, releaseAt: String,
+    coverId: Int64, backdropId: Int64, clearlogoId: Int64): String {
+    let base = metadataRootBody(title, description, tags, releaseAt)
+    let assets = ",\"assets\":[{\"key\":\"cover\",\"value\":${metadataAssetSlotValue(coverId)}}," +
+        "{\"key\":\"backdrop\",\"value\":${metadataAssetSlotValue(backdropId)}}," +
+        "{\"key\":\"clearlogo\",\"value\":${metadataAssetSlotValue(clearlogoId)}}]"
+    // 在根对象末尾（最后一个 } 之前）插入 assets 字段。
+    let trimmed = base.trimAscii()
+    let end = trimmed.size - 1
+    trimmed[0..end] + assets + "}"
 }
 
 private func parsePositiveInt(raw: String, fallback: Int64): Int64 {
@@ -214,28 +343,33 @@ private class ImageWriter <: CacheWriter {
     let owner: AppModel
     let a: LanluApi
     let key: String
-    init(owner: AppModel, a: LanluApi, key: String) {
+    let url: String
+    init(owner: AppModel, a: LanluApi, key: String, url: String) {
         this.owner = owner
         this.a = a
         this.key = key
+        this.url = url
     }
     public func writeTo(output: OutputStream): Int64 {
         let n = if (key.startsWith("asset:")) {
             a.downloadAssetTo(Int64.parse(key.removePrefix("asset:")), output)
-        } else if (key.startsWith("page:")) {
-            // page:<arcid>:<pagePath>（pagePath 本身可能含冒号，只切第一个）
-            let rest = key.removePrefix("page:")
-            let sep = rest.indexOf(":") ?? 0
-            a.downloadPageTo(rest[0..sep], rest[(sep + 1)..rest.size], output)
-        } else if (key.startsWith("thumb:")) {
-            // thumb:<arcid>:<pagePath>：与 page: 同一下载通道（原始字节），仅解码档不同。
-            let rest = key.removePrefix("thumb:")
-            let sep = rest.indexOf(":") ?? 0
-            a.downloadPageTo(rest[0..sep], rest[(sep + 1)..rest.size], output)
+        } else if (key.startsWith("page:") || key.startsWith("thumb:")) {
+            // page:/thumb: 展示 key 形如 page:<arcid>:<pagePath>，但在线源复合 arcid
+            // 本身含冒号（source:<ns>:<id>），不能从 key 反推拆分；requestImage 已带
+            // 完整站内 URL，直接按 URL 走带 Bearer 的客户端下载。
+            a.downloadRemoteTo(url, output)
         } else if (key.startsWith("athumb:")) {
             // athumb:<assetId>：资产缩略图展示 key，与 asset: 同一下载通道（原始字节），
             // 仅解码档不同（300 vs 400）。
             a.downloadAssetTo(Int64.parse(key.removePrefix("athumb:")), output)
+        } else if (key.startsWith("remote:")) {
+            // remote:<hash>：在线源外部封面，URL 由 UI 线程登记在 owner 的映射表。
+            a.downloadRemoteTo(owner.remoteImageUrlFor(key), output)
+        } else if (key.startsWith("avatar:")) {
+            // avatar:<profileId>:<username>：登录页按用户名预取头像（免登录接口）。
+            let rest = key.removePrefix("avatar:")
+            let sep = rest.indexOf(":") ?? 0
+            a.downloadAvatarByName(rest[(sep + 1)..rest.size], output)
         } else {
             throw Exception("未知图片 key: ${key}")
         }
@@ -271,6 +405,56 @@ public class ShelfDerived {
         this.visible = visible
         this.historyCount = historyCount
         this.recent = recent
+    }
+}
+
+public class AssistantStep {
+    public var kind: String = "" // "thinking" | "tool"
+    public var round: Int64 = 0
+    public var tool: String = ""
+    public var arguments: String = ""
+    public var status: String = "running" // running | done | error
+    public var resultPreview: String = ""
+}
+
+public class AssistantMessage {
+    public var id: String = ""
+    public var role: String = "" // "user" | "assistant"
+    public var content: String = ""
+    public var steps = ArrayList<AssistantStep>()
+    public var attachments = ArrayList<AssistantAttachment>()
+    public var toolCalls = ArrayList<String>()
+    public var error: String = ""
+    public var pending: Bool = false
+    public var processExpanded: Bool = false
+}
+
+// step-up 成功后要执行的高风险动作参数（数据对象，避免把闭包存进可空字段后丢失）。
+public class StepUpPendingAction {
+    public let kind: String
+    public let arg1: String
+    public let arg2: String
+    public let id: Int64
+    public init(kind: String, arg1!: String = "", arg2!: String = "", id!: Int64 = 0) {
+        this.kind = kind
+        this.arg1 = arg1
+        this.arg2 = arg2
+        this.id = id
+    }
+}
+
+// 图片队列条目：用引用类型承载 key/url，不要改回 ArrayList<(String, String)>。
+// Cangjie 1.2.0（OHOS 构建链 sts-1.2.0）在 -O2 下会错编译值类型元组的
+// ArrayList.remove(at:)：删除位置正确但返回值错位，size=1 时返回空元组；
+// 高优先级阅读页出队后 key/url 变空，页面永久停在「下载中」。桌面宿主
+// 工具链 nightly 1.3.0 不复现该问题，故从元素类型上彻底规避。
+private class QueuedImageTask {
+    let key: String
+    let url: String
+
+    init(key: String, url: String) {
+        this.key = key
+        this.url = url
     }
 }
 
@@ -430,6 +614,7 @@ public class AppModel {
     // 详情主数据与辅助区各自有显式状态，失败不再永久显示 loading，空结果也可区分。
     public let detailLoadState = State<String>("idle")
     public let detailLoadError = State<String>("")
+    private var detailMetaFromSnapshot = false
     public let detailPagesState = State<String>("idle")
     public let detailPagesError = State<String>("")
     public let detailTagTranslations = State<TagTranslationView>(TagTranslationView.empty())
@@ -455,6 +640,8 @@ public class AppModel {
     // Archive 本地下载：系统保存/目录对话框异步完成后，由 pump 在 UI 线程合并状态，
     // 实际网络与文件 IO 交给 worker，避免阻塞渲染线程。
     public let archiveDownloadDialog = State<?FileDialogRequest>(None<FileDialogRequest>)
+    // 批量编辑应用标记：弹窗按钮禁用与加载文案，worker 完成后复位。
+    public let batchEditApplying = State<Bool>(false)
     private var pendingDownloadArcids = ArrayList<String>()
     private var pendingDownloadBatch = false
 
@@ -480,6 +667,20 @@ public class AppModel {
     public var metadataEditorArchiveId: String = ""
     public var metadataEditorArchiveTitle: String = ""
     public var metadataEditorPageIndex: Int64 = 0
+    // 元数据资产草稿（cover/backdrop/clearlogo）与页草稿（缩略图/附件）。
+    public let metadataCoverAssetId = State<Int64>(0)
+    public let metadataBackdropAssetId = State<Int64>(0)
+    public let metadataClearlogoAssetId = State<Int64>(0)
+    public let metadataThumbAssetId = State<Int64>(0)
+    public let metadataAttachments = State<ArrayList<PageAttachment>>(ArrayList<PageAttachment>())
+    public let metadataBackdropPickerOpen = State<Bool>(false)
+    public let metadataAssetUploading = State<Bool>(false)
+
+    // 卡片右键菜单删除二次确认（kind: archive|tank）。
+    public let cardDeleteOpen = State<Bool>(false)
+    public let cardDeleteKind = State<String>("")
+    public let cardDeleteId = State<String>("")
+    public let cardDeleteTitle = State<String>("")
 
     // 设置页
     public let serverInfo = State<?ServerInfo>(None)
@@ -488,6 +689,8 @@ public class AppModel {
     public let isAdmin = State<Bool>(false)
     // 诊断：就绪像素纹理被预算淘汰后重新请求的次数（连续翻页抖动监控，见 pixelCacheDiagnostics）。
     public var pixelEvictRedecodeCount: Int64 = 0
+    public let diagnosticsOffline = State<String>("")
+    public let diagnosticsLoading = State<Bool>(false)
 
     // ---- 设置区扩展：各板块数据（进场加载，随 State 重建自动刷新视图） ----
     public let userStats = State<?UserStats>(None)
@@ -505,14 +708,104 @@ public class AppModel {
     public let cronStatus = State<?CronStatus>(None)
     public let cronTasks = State<ArrayList<CronTask>>(ArrayList<CronTask>())
     public let plugins = State<ArrayList<PluginItem>>(ArrayList<PluginItem>())
+    // 插件商店目录与插件参数配置（配置弹窗加载）。
+    public let pluginCatalog = State<ArrayList<PluginCatalogSource>>(ArrayList<PluginCatalogSource>())
+    public let pluginCatalogLoading = State<Bool>(false)
+    public let pluginCatalogError = State<String>("")
+    public let pluginConfigNs = State<String>("")
+    public let pluginConfigParams = State<ArrayList<PluginParam>>(ArrayList<PluginParam>())
+    public let pluginConfigLoading = State<Bool>(false)
+    public let pluginConfigError = State<String>("")
+    // 配置弹窗表单草稿：参数名 → 字符串值（bool/int/array 均以文本承载）。
+    public let pluginConfigValues = State<HashMap<String, String>>(HashMap<String, String>())
+    // 标签页数据版本：上传图标/背景或保存标签后推进，驱动 tagsPage 按当前筛选重拉。
+    public let tagsVersion = State<Int64>(0)
+    // 通用资源上传（标签图标/背景、插件 wasm、元数据资产）文件选择与忙碌标记。
+    public let assetUploadDialog = State<?FileDialogRequest>(None<FileDialogRequest>)
+    public let assetUploading = State<Bool>(false)
+    public let tagExportDialog = State<?FileDialogRequest>(None<FileDialogRequest>)
+    public let tagImportDialog = State<?FileDialogRequest>(None<FileDialogRequest>)
+    private var assetUploadKind: String = ""
+    private var assetUploadTarget: String = ""
     public let sessions = State<ArrayList<SessionItem>>(ArrayList<SessionItem>())
     public let apiTokens = State<ArrayList<TokenItem>>(ArrayList<TokenItem>())
     public let passkeys = State<ArrayList<PasskeyItem>>(ArrayList<PasskeyItem>())
     public let totpStatus = State<?TotpStatus>(None)
+    public let tokenPermissions = State<ArrayList<TokenPermissionDef>>(ArrayList<TokenPermissionDef>())
+    public let totpEnrollment = State<?TotpEnrollment>(None)
+    public let totpRecoveryCodes = State<ArrayList<String>>(ArrayList<String>())
+    // 二次认证（step-up）弹窗状态：高风险操作先完成身份确认再继续。
+    public let stepUpOpen = State<Bool>(false)
+    public let stepUpPurpose = State<String>("")
+    public let stepUpMethods = State<ArrayList<String>>(ArrayList<String>())
+    public let stepUpLoading = State<Bool>(false)
+    public let stepUpSubmitting = State<Bool>(false)
+    public let stepUpError = State<String>("")
+    private let stepUpPendingKind = State<String>("")
+    private let stepUpPendingArg1 = State<String>("")
+    private let stepUpPendingArg2 = State<String>("")
+    private let stepUpPendingId = State<Int64>(0)
+    // 公共智能筛选与首页视图模式（对齐 Web AppSidebarNav / HomeViewMenu）。
+    public let publicSmartFilters = State<ArrayList<SmartFilterItem>>(ArrayList<SmartFilterItem>())
+    public let homeViewMode: State<String>
+    // 当前登录账号资料（对齐 Web AuthProfileCard / UserMenu 头像）：来自 login/me 响应。
+    public let accountUserId = State<Int64>(0)
+    public let avatarAssetId = State<Int64>(0)
+    // 登录页头像预取（Web 输入用户名防抖 400ms 后取 /api/auth/avatar/:username）。
+    public let loginAvatarName = State<String>("")
+    private var loginAvatarPendingProfile = ""
+    private var loginAvatarPendingName = ""
+    private var loginAvatarDueMs: Int64 = -1
+
+    // ---- 在线源（对齐 Web /source：插件浏览/搜索/过滤/分页/多选批量加入分类 + 来源库）----
+    public let sourcePlugins = State<ArrayList<SourcePlugin>>(ArrayList<SourcePlugin>())
+    public let sourcePluginsLoading = State<Bool>(false)
+    public let sourcePluginsLoaded = State<Bool>(false)
+    public let sourcePluginIndex = State<Int64>(0)
+    public let sourceItems = State<ArrayList<SourceItem>>(ArrayList<SourceItem>())
+    public let sourceLoading = State<Bool>(false)
+    public let sourceLoaded = State<Bool>(false)
+    public let sourceError = State<String>("")
+    public let sourceSearchText = State<String>("")
+    public let sourcePage = State<Int64>(1)
+    public let sourceHasNext = State<Bool>(false)
+    public let sourceFilters = State<ArrayList<SourceFilter>>(ArrayList<SourceFilter>())
+    public let sourceFilterValues = State<HashMap<String, String>>(HashMap<String, String>())
+    public let sourceSelectionMode = State<Bool>(false)
+    public let sourceSelected = State<HashSet<String>>(HashSet<String>())
+    public let sourceDialogOpen = State<Bool>(false)
+    public let sourceDialogItems = State<ArrayList<SourceItem>>(ArrayList<SourceItem>())
+    public let sourceDialogCategoryId = State<Int64>(0)
+    public let sourceSubmitting = State<Bool>(false)
+    public let sourceLibraryItems = State<ArrayList<SourceLibraryItem>>(ArrayList<SourceLibraryItem>())
+    private var sourceRequestId: Int64 = 0
+    private var sourceLibraryRequestSeq: Int64 = 0
+    private var sourceLibraryRefreshPending = false
+    private var detailReturnToSource = false
+    private let sourceItemSnapshots = HashMap<String, SourceItem>()
+    private let sourceSnapshotOrder = ArrayList<String>()
+    private let sourceMetaSnapshots = HashMap<String, ArchiveMeta>()
+    private let sourceMetaOrder = ArrayList<String>()
+
+    // ---- AI 助手（对齐 Web AssistantContext/AssistantPanel）----
+    public let assistantStatus = State<AssistantStatus>(AssistantStatus())
+    public let assistantOpen = State<Bool>(false)
+    public let assistantMessages = State<ArrayList<AssistantMessage>>(ArrayList<AssistantMessage>())
+    public let assistantSending = State<Bool>(false)
+    public let assistantError = State<String>("")
+    public let assistantInput = State<String>("")
+    private var assistantSequence: Int64 = 0
+    private let assistantStreamMutex = Mutex()
+    private var assistantStreamGen: Int64 = 0
+    private var assistantStreamCancel = false
+    private var assistantStreamingId = ""
 
     // 图片：key → 状态（""=未开始/"loading"=在途/"error"=失败/"ready"=像素已就绪）
     public let imageStates = HashMap<String, State<String>>()
     private let imageMutex = Mutex()
+    // 远程封面映射：remote:<fnv1a64Hex(url)> → url（工作线程 ImageWriter 按 key 取地址）。
+    private let remoteImageMutex = Mutex()
+    private let remoteImageUrls = HashMap<String, String>()
     private let persistSettings: (AppSettings) -> Unit
 
     public init(s: AppSettings, persistSettings!: (AppSettings) -> Unit = {
@@ -521,6 +814,7 @@ public class AppModel {
         settings = s
         this.offlineCachePrewarm = offlineCachePrewarm
         language = State<String>(resolveLanguage(s.languagePreference))
+        homeViewMode = State<String>(normalizeHomeViewMode(s.homeViewMode))
         this.persistSettings = persistSettings
         reader = ReaderModel(s)
         readerShowInfo = State<Bool>(s.readerShowInfo)
@@ -563,6 +857,7 @@ public class AppModel {
         // 只预取图片页：audio/video/html 页不经图片管线展示（reader_stage/webtoon/侧栏
         // 均按同款条件过滤），预取只会拿到 4xx/5xx 或不可解码字节，且 error 态会被
         // requestImage 重复入队形成重试风暴（音频档案每翻一页全部曲目重试）。
+        // 阅读页预取取高优先级：换算前就排队的缩略图/封面不能把即将翻到的页拖在后面。
         reader.onPrefetch = {
             _, indices => for (i in indices) {
                 match (reader.pageAt(i)) {
@@ -570,7 +865,8 @@ public class AppModel {
                         if (p.pageType == "image" || p.pageType == "") {
                             let a2 = reader.arcidOfReal(i)
                             let pid = p.id
-                            requestImage("page:${a2}:${pid}", "/api/archives/${a2}/page?path=${percentEncode(pid)}")
+                            requestImage("page:${a2}:${pid}", "/api/archives/${percentEncode(a2)}/page?path=${percentEncode(pid)}",
+                                highPriority: true)
                         }
                     case None => ()
                 }
@@ -777,9 +1073,74 @@ public class AppModel {
         metadataEditorArchiveMeta.value = None
         metadataEditorPages.value = ArchivePageView.empty()
         metadataEditorLevel.value = 0
+        metadataThumbAssetId.value = 0
+        metadataAttachments.value = ArrayList<PageAttachment>()
+        metadataBackdropPickerOpen.value = false
         loadTankEditorDraft()
         metadataEditorOpen.value = true
         loadMetadataEditorPlugins()
+    }
+
+    // 卡片右键菜单「编辑」：不经过详情页，先按 id 拉取元数据/页表草稿再填充编辑器
+    // （对齐 Web BaseMediaCardEditController 的行为）。
+    public func openArchiveMetadataEditorFromCard(arcid: String, title: String): Unit {
+        metadataEditorTankId = ""
+        metadataEditorTankTitle = ""
+        metadataEditorArchiveId = arcid
+        metadataEditorArchiveTitle = title
+        metadataEditorArchiveMeta.value = None<ArchiveMeta>
+        metadataEditorPages.value = ArchivePageView.empty(arcid: arcid)
+        metadataEditorLevel.value = 1
+        metadataTitle.value = title
+        metadataDescription.value = ""
+        metadataTags.value = ""
+        metadataReleaseAt.value = ""
+        metadataOrderIndex.value = ""
+        metadataVolumeNo.value = ""
+        metadataHiddenInFiles.value = false
+        metadataCoverAssetId.value = 0
+        metadataBackdropAssetId.value = 0
+        metadataClearlogoAssetId.value = 0
+        metadataThumbAssetId.value = 0
+        metadataAttachments.value = ArrayList<PageAttachment>()
+        metadataBackdropPickerOpen.value = false
+        metadataEditorDirty.value = false
+        metadataPluginPreview.value = false
+        metadataEditorOpen.value = true
+        loadMetadataEditorPlugins()
+        let a = api ?? return
+        let lang = language.value
+        let _ = worker.submitTagged("editmeta:${arcid}", lang, {=> a.metadata(arcid, lang: lang)})
+        let _ = worker.submit("editfiles:${arcid}", {=> a.files(arcid)})
+    }
+
+    public func openTankMetadataEditorFromCard(tankid: String, title: String): Unit {
+        metadataEditorTankId = tankid
+        metadataEditorTankTitle = title
+        metadataEditorArchiveId = ""
+        metadataEditorArchiveMeta.value = None<ArchiveMeta>
+        metadataEditorPages.value = ArchivePageView.empty()
+        metadataEditorLevel.value = 0
+        metadataTitle.value = title
+        metadataDescription.value = ""
+        metadataTags.value = ""
+        metadataReleaseAt.value = ""
+        metadataOrderIndex.value = ""
+        metadataVolumeNo.value = ""
+        metadataHiddenInFiles.value = false
+        metadataCoverAssetId.value = 0
+        metadataBackdropAssetId.value = 0
+        metadataClearlogoAssetId.value = 0
+        metadataThumbAssetId.value = 0
+        metadataAttachments.value = ArrayList<PageAttachment>()
+        metadataBackdropPickerOpen.value = false
+        metadataEditorDirty.value = false
+        metadataPluginPreview.value = false
+        metadataEditorOpen.value = true
+        loadMetadataEditorPlugins()
+        let a = api ?? return
+        let lang = language.value
+        let _ = worker.submitTagged("tankedit:${tankid}", lang, {=> a.getTankoubon(tankid, lang: lang)})
     }
 
     public func editTankMember(item: SearchItem, volumeNo: Int64): Unit {
@@ -795,6 +1156,12 @@ public class AppModel {
         metadataReleaseAt.value = ""
         metadataVolumeNo.value = "${volumeNo}"
         metadataOrderIndex.value = ""
+        let draftMeta = metaFromSearchItem(item)
+        metadataCoverAssetId.value = draftMeta.coverAssetId
+        metadataBackdropAssetId.value = draftMeta.backdropAssetId
+        metadataClearlogoAssetId.value = draftMeta.clearlogoAssetId
+        metadataThumbAssetId.value = 0
+        metadataAttachments.value = ArrayList<PageAttachment>()
         metadataEditorDirty.value = false
         metadataPluginPreview.value = false
         let a = api ?? return
@@ -821,6 +1188,12 @@ public class AppModel {
         metadataReleaseAt.value = p.releaseAt
         metadataOrderIndex.value = "${if (p.orderIndex > 0) { p.orderIndex } else { index + 1 }}"
         metadataHiddenInFiles.value = p.hiddenInFiles
+        metadataThumbAssetId.value = p.thumbAssetId
+        let copied = ArrayList<PageAttachment>()
+        for (att in p.attachments) {
+            copied.add(att)
+        }
+        metadataAttachments.value = copied
         metadataEditorDirty.value = false
         metadataPluginPreview.value = false
     }
@@ -907,11 +1280,15 @@ public class AppModel {
         if (level == 0) {
             target = metadataEditorTankId
             kind = "tank"
-            body = metadataRootBody(title, metadataDescription.value, metadataTags.value, metadataReleaseAt.value)
+            body = metadataRootBodyFull(title, metadataDescription.value, metadataTags.value,
+                metadataReleaseAt.value, metadataCoverAssetId.value, metadataBackdropAssetId.value,
+                metadataClearlogoAssetId.value)
         } else if (level == 1) {
             target = metadataEditorArchiveId
             kind = "archive"
-            body = metadataRootBody(title, metadataDescription.value, metadataTags.value, metadataReleaseAt.value)
+            body = metadataRootBodyFull(title, metadataDescription.value, metadataTags.value,
+                metadataReleaseAt.value, metadataCoverAssetId.value, metadataBackdropAssetId.value,
+                metadataClearlogoAssetId.value)
         } else {
             target = metadataEditorArchiveId
             kind = "page"
@@ -922,11 +1299,17 @@ public class AppModel {
             }
             let p = list[pageIndex]
             let order = parsePositiveInt(metadataOrderIndex.value, pageIndex + 1)
+            let thumbField = if (metadataThumbAssetId.value > 0) {
+                ",\"thumb\":\"${metadataThumbAssetId.value}\""
+            } else {
+                ""
+            }
             body = "{\"pages\":[{\"page_number\":${pageIndex + 1}," +
                 "\"entry_path\":${jsonQuote(p.sourcePath)},\"title\":${jsonQuote(title)}," +
                 "\"description\":${jsonQuote(metadataDescription.value)}," +
                 "\"release_at\":${jsonQuote(metadataReleaseAt.value.trimAscii())},\"order_index\":${order}," +
-                "\"hidden_in_files\":${metadataHiddenInFiles.value}}]}"
+                "\"hidden_in_files\":${metadataHiddenInFiles.value}${thumbField}," +
+                "\"attachments\":${metadataAttachmentsJson(metadataAttachments.value)}}]}"
         }
         if (target.size == 0) {
             return
@@ -959,7 +1342,13 @@ public class AppModel {
                 metadataDescription.value = t.description
                 metadataTags.value = joinTags(t.tags)
                 metadataReleaseAt.value = ""
-            case None => ()
+                metadataCoverAssetId.value = t.coverAssetId
+                metadataBackdropAssetId.value = t.backdropAssetId
+                metadataClearlogoAssetId.value = t.clearlogoAssetId
+            case None =>
+                metadataCoverAssetId.value = 0
+                metadataBackdropAssetId.value = 0
+                metadataClearlogoAssetId.value = 0
         }
         metadataVolumeNo.value = ""
         metadataOrderIndex.value = ""
@@ -979,11 +1368,17 @@ public class AppModel {
                 } else {
                     ""
                 }
+                metadataCoverAssetId.value = m.coverAssetId
+                metadataBackdropAssetId.value = m.backdropAssetId
+                metadataClearlogoAssetId.value = m.clearlogoAssetId
             case None =>
                 metadataTitle.value = metadataEditorArchiveTitle
                 metadataDescription.value = ""
                 metadataTags.value = ""
                 metadataReleaseAt.value = ""
+                metadataCoverAssetId.value = 0
+                metadataBackdropAssetId.value = 0
+                metadataClearlogoAssetId.value = 0
         }
         metadataOrderIndex.value = ""
         metadataEditorDirty.value = false
@@ -1058,6 +1453,10 @@ public class AppModel {
         totpChallengeId.value = ""
         deleteConfirmId.value = ""
         loginError.value = ""
+        loginAvatarName.value = ""
+        loginAvatarPendingProfile = ""
+        loginAvatarPendingName = ""
+        loginAvatarDueMs = -1
         match (settings.profileById(id)) {
             case Some(p) =>
                 if (p.token.size > 0) {
@@ -1101,6 +1500,50 @@ public class AppModel {
     // 登录选中服务器。TotpRequired 不视为失败：任务内捕获后把 challengeId 放在元组第 4 位
     // 回传（worker 的 error 通道只有 String，带不了 challengeId），dispatch 据此切 TOTP 表单。
     private var pendingLoginUsername = ""
+
+    // 登录页用户名输入 → 400ms 防抖后预取头像（对齐 Web login page）。视图每次构建调用，
+    // 变更计时器由 pump/nextPumpTimerMs 驱动，不依赖额外定时线程。
+    public func noteLoginAvatarInput(profileId: String, username: String): Unit {
+        let name = username.trimAscii()
+        if (name.size == 0) {
+            loginAvatarPendingProfile = ""
+            loginAvatarPendingName = ""
+            loginAvatarDueMs = -1
+            if (loginAvatarName.value.size > 0) {
+                loginAvatarName.value = ""
+            }
+            return
+        }
+        if (name == loginAvatarName.value || (profileId == loginAvatarPendingProfile && name == loginAvatarPendingName)) {
+            return
+        }
+        loginAvatarPendingProfile = profileId
+        loginAvatarPendingName = name
+        loginAvatarDueMs = reader.clock() + 400
+    }
+
+    private func pollLoginAvatarDebounce(): Unit {
+        if (loginAvatarDueMs < 0) {
+            return
+        }
+        if (reader.clock() < loginAvatarDueMs) {
+            return
+        }
+        let pid = loginAvatarPendingProfile
+        let name = loginAvatarPendingName
+        loginAvatarPendingProfile = ""
+        loginAvatarPendingName = ""
+        loginAvatarDueMs = -1
+        let onLogin = match (page.value) {
+            case Page.Login => true
+            case _ => false
+        }
+        if (!onLogin || pid.size == 0 || name.size == 0) {
+            return
+        }
+        loginAvatarName.value = name
+        requestImage("avatar:${pid}:${name}", "/api/auth/avatar/${percentEncode(name)}")
+    }
 
     public func loginSelected(user: String, pass: String): Unit {
         let p = match (selectedProfile()) {
@@ -1245,10 +1688,45 @@ public class AppModel {
         )
     }
 
+    // 同步 login/me 返回的账号资料并请求头像图片（key 与封面同走 asset 管线）。
+    private func applyAccountIdentity(d: LoginData): Unit {
+        isAdmin.value = d.isAdmin
+        if (d.userId > 0) {
+            accountUserId.value = d.userId
+        }
+        avatarAssetId.value = d.avatarAssetId
+        if (d.avatarAssetId > 0) {
+            requestImage("asset:${d.avatarAssetId}", "/api/assets/${d.avatarAssetId}")
+        }
+    }
+
     // 登出：清 active profile 的 token（服务器条目保留）并复位图片/纹理缓存——
     // 换账号重新登录可能落到另一台服务器，旧服务器的 staged/纹理残留会导致串图
     //（与换服登录同款清理，顺序：先路径纹理、后像素纹理（纹理→staged），见 clearCache）。
     public func logout(): Unit {
+        // 撤销服务端当前会话（对齐 Web AuthService.logout）。用独立客户端在后台执行，
+        // 不阻塞 UI 退出，也不受随后旧 API 连接池关闭影响；失败/离线不阻断本地登出。
+        let oldToken = match (settings.activeProfile()) {
+            case Some(p) => p.token
+            case None => settings.token
+        }
+        let oldBase = match (settings.activeProfile()) {
+            case Some(p) => p.baseUrl
+            case None => settings.serverUrl
+        }
+        if (oldToken.size > 0 && oldBase.size > 0) {
+            let revokeApi = LanluApi(oldBase, connectTimeout: Some(Duration.second * 2))
+            revokeApi.setToken(oldToken)
+            let _ = spawn {
+                try {
+                    revokeApi.logout()
+                } catch (_: Exception) {
+                    ()
+                } finally {
+                    revokeApi.close()
+                }
+            }
+        }
         match (settings.activeProfile()) {
             case Some(p) => p.token = ""
             case None => ()
@@ -1260,6 +1738,13 @@ public class AppModel {
             imageStates.clear()
         }
         isAdmin.value = false
+        accountUserId.value = 0
+        avatarAssetId.value = 0
+        loginAvatarName.value = ""
+        loginAvatarPendingProfile = ""
+        loginAvatarPendingName = ""
+        loginAvatarDueMs = -1
+        assistantResetSession()
         // 会话终止后旧 API 实例（含连接池与 Bearer token）必须丢弃，
         // 否则全局 401 登出后模型仍持有一个已失效的客户端。
         match (api) {
@@ -1324,12 +1809,25 @@ public class AppModel {
     public func openHome(): Unit {
         exitSelection()
         clearAutocomplete()
+        detailReturnToShelf = false
+        detailReturnToSource = false
         navigate(Page.Library)
+    }
+
+    public func openSources(): Unit {
+        exitSelection()
+        clearAutocomplete()
+        sourceExitSelection()
+        detailReturnToShelf = false
+        detailReturnToSource = false
+        navigate(Page.Source)
+        ensureSourcePageLoaded()
     }
 
     public func openShelf(): Unit {
         exitSelection()
         clearAutocomplete()
+        detailReturnToSource = false
         navigate(Page.Shelf)
         if (shelfTab.value == 0) {
             if (!shelfFavoritesLoaded) {
@@ -1343,8 +1841,31 @@ public class AppModel {
     public func isShelfContext(): Bool {
         match (page.value) {
             case Page.Shelf => true
+            case Page.Source => false
             case Page.Detail(_) | Page.Tank(_) | Page.Reader(_, _) => detailReturnToShelf
             case _ => false
+        }
+    }
+
+    private func setDetailOrigin(fromShelf: Bool, fromSource: Bool): Unit {
+        detailReturnToShelf = fromShelf
+        detailReturnToSource = fromSource
+    }
+
+    // 顶栏导航选中项：0 首页 / 1 书架 / 2 在线源。
+    public func navIndex(): Int64 {
+        match (page.value) {
+            case Page.Shelf => 1
+            case Page.Source => 2
+            case Page.Detail(_) | Page.Tank(_) | Page.Reader(_, _) =>
+                if (detailReturnToShelf) {
+                    1
+                } else if (detailReturnToSource) {
+                    2
+                } else {
+                    0
+                }
+            case _ => 0
         }
     }
 
@@ -1354,6 +1875,8 @@ public class AppModel {
             case Page.Detail(_) | Page.Tank(_) =>
                 if (detailReturnToShelf) {
                     openShelf()
+                } else if (detailReturnToSource) {
+                    openSources()
                 } else {
                     openHome()
                 }
@@ -1485,6 +2008,8 @@ public class AppModel {
 
     // 改名请求在途时暂存目标用户名：act.cred 成功后用它同步本地会话并落盘。
     private var pendingCredUsername = ""
+    // 改密成功后服务端会撤销全部会话，act.cred 到货时按 Web 行为登出回登录页。
+    private var pendingCredLogout = false
 
     // 浏览行分批加载（启动风暴缓解）：先行行立即提交，分类行按批补发，
     // 每批最多 ROW_BATCH_SIZE 个在途，前一批落盘（成功/失败都算）后补下一批，
@@ -1496,6 +2021,12 @@ public class AppModel {
     public func isBrowseMode(): Bool {
         !browseExited && query.filter.size == 0 && !favOnly.value && !newOnly.value && !untaggedOnly.value &&
             dateFrom.value.size == 0 && dateTo.value.size == 0 && categoryIndex.value == 0
+    }
+
+    // 首页落地态只有「分类行」模式展示横排行；其余视图模式（masonry/list/tweet/channel）
+    // 按 Web resolveHomeViewSurface 走档案结果流（同 searchContent 渲染与分页）。
+    public func showsCategoryRows(): Bool {
+        isBrowseMode() && homeViewMode.value == "category-rows"
     }
 
     // 标题栏筛选钮入口：每次打开都以当前已应用条件重建草稿，确保取消后再次打开不残留。
@@ -1544,7 +2075,7 @@ public class AppModel {
         query.dateTo = ""
         advancedFilterOpen.value = false
         browseExited = false
-        if (isBrowseMode()) {
+        if (showsCategoryRows()) {
             if (tankGroupingChanged) {
                 for (r in browseRows.value) {
                     r.requested = false
@@ -1564,7 +2095,7 @@ public class AppModel {
     // 合集聚合开关变更：结果集规格变了——搜索/过滤模式立即重查；浏览模式各行按新规格
     // 重取（requested 复位后 loadBrowseRows 会对未请求行重新提交任务）。
     public func applyTankGroupChange(): Unit {
-        if (isBrowseMode()) {
+        if (showsCategoryRows()) {
             for (r in browseRows.value) {
                 r.requested = false
             }
@@ -1578,7 +2109,7 @@ public class AppModel {
     // （resume 行仍按最近阅读倒序、random 行仍随机，见 submitRowTask）；搜索/过滤模式
     // 立即回第 1 页查询。
     public func applyFilters(): Unit {
-        if (isBrowseMode()) {
+        if (showsCategoryRows()) {
             for (r in browseRows.value) {
                 r.requested = false
             }
@@ -1701,6 +2232,554 @@ public class AppModel {
         let _ = worker.submit("categories", {=> a.categories()})
     }
 
+
+    // ==================== 在线源与来源库 ====================
+
+    public func selectedSourcePlugin(): String {
+        let ps = sourcePlugins.value
+        let idx = sourcePluginIndex.value
+        if (idx < 0 || idx >= ps.size) {
+            return ""
+        }
+        ps[idx].namespace
+    }
+
+    public func ensureSourcePageLoaded(): Unit {
+        if (api.isNone()) {
+            return
+        }
+        if (!sourcePluginsLoaded.value && !sourcePluginsLoading.value) {
+            loadSourcePlugins()
+            return
+        }
+        if (sourcePluginsLoaded.value && !sourceLoaded.value && !sourceLoading.value) {
+            if (selectedSourcePlugin().size > 0 && sourceFilters.value.size == 0) {
+                loadSourceFilters(selectedSourcePlugin())
+            }
+            if (selectedSourcePlugin().size > 0) {
+                browseSource(1)
+            }
+        }
+    }
+
+    public func loadSourcePlugins(): Unit {
+        let a = api ?? return
+        if (sourcePluginsLoading.value) {
+            return
+        }
+        sourcePluginsLoading.value = true
+        let _ = worker.submit("source:plugins", {=> a.sourcePlugins()})
+    }
+
+    private func sourceEnterPlugin(ns: String): Unit {
+        sourceSearchText.value = ""
+        sourcePage.value = 1
+        sourceHasNext.value = false
+        sourceItems.value = ArrayList<SourceItem>()
+        sourceError.value = ""
+        sourceLoaded.value = false
+        sourceSelectionMode.value = false
+        sourceSelected.value = HashSet<String>()
+        sourceFilterValues.value = HashMap<String, String>()
+        sourceFilters.value = ArrayList<SourceFilter>()
+        loadSourceFilters(ns)
+        browseSource(1)
+    }
+
+    public func sourceSelectPlugin(index: Int64): Unit {
+        let ps = sourcePlugins.value
+        if (index < 0 || index >= ps.size || index == sourcePluginIndex.value) {
+            return
+        }
+        sourcePluginIndex.value = index
+        sourceEnterPlugin(ps[index].namespace)
+    }
+
+    private func loadSourceFilters(ns: String): Unit {
+        let a = api ?? return
+        let _ = worker.submit("source:filters:${ns}", {=> a.sourceFilters(ns)})
+    }
+
+    private func sourceFilterValue(key: String): String {
+        match (sourceFilterValues.value.get(key)) {
+            case Some(v) => v
+            case None => ""
+        }
+    }
+
+    private func sourceBrowseParamsJson(includeQuery: Bool, page: Int64): String {
+        let sb = StringBuilder()
+        sb.append("{\"page\":${page}")
+        if (includeQuery) {
+            sb.append(",\"query\":${jsonQuote(sourceSearchText.value.trimAscii())}")
+        }
+        sb.append(",\"sort\":\"date\"")
+        for ((k, v) in sourceFilterValues.value) {
+            if (v.size > 0) {
+                sb.append(",${jsonQuote(k)}:${jsonQuote(v)}")
+            }
+        }
+        sb.append("}")
+        sb.toString()
+    }
+
+    public func browseSource(page: Int64): Unit {
+        let a = api ?? return
+        let ns = selectedSourcePlugin()
+        if (ns.size == 0) {
+            return
+        }
+        let query = sourceSearchText.value.trimAscii()
+        let params = sourceBrowseParamsJson(query.size > 0, page)
+        sourceRequestId += 1
+        let reqId = sourceRequestId
+        sourcePage.value = page
+        sourceLoading.value = true
+        sourceLoaded.value = true
+        sourceError.value = ""
+        let _ = worker.submitBulk(
+            "source:browse:${reqId}",
+            language.value,
+            {
+                =>
+                    let res = if (query.size > 0) {
+                        a.sourceSearch(ns, params)
+                    } else {
+                        a.sourceHome(ns, params)
+                    }
+                    (reqId, page, res)
+            }
+        )
+    }
+
+    public func sourceSubmitSearch(): Unit {
+        browseSource(1)
+    }
+
+    public func sourceRefresh(): Unit {
+        browseSource(sourcePage.value)
+    }
+
+    public func sourcePrevPage(): Unit {
+        if (sourcePage.value > 1) {
+            browseSource(sourcePage.value - 1)
+        }
+    }
+
+    public func sourceNextPage(): Unit {
+        if (sourceHasNext.value) {
+            browseSource(sourcePage.value + 1)
+        }
+    }
+
+    public func setSourceFilterValue(key: String, value: String): Unit {
+        let next = HashMap<String, String>()
+        for ((k, v) in sourceFilterValues.value) {
+            next[k] = v
+        }
+        if (value.size == 0) {
+            if (next.contains(key)) {
+                next.remove(key)
+            }
+        } else {
+            next[key] = value
+        }
+        sourceFilterValues.value = next
+        browseSource(1)
+    }
+
+    public func toggleSourceMultiFilter(key: String, optionValue: String): Unit {
+        let current = sourceFilterValue(key)
+        let values = ArrayList<String>()
+        if (current.size > 0) {
+            for (part in current.split(",")) {
+                let t = part.trimAscii()
+                if (t.size > 0) {
+                    values.add(t)
+                }
+            }
+        }
+        let nextValues = ArrayList<String>()
+        var existed = false
+        for (v in values) {
+            if (v == optionValue) {
+                existed = true
+            } else {
+                nextValues.add(v)
+            }
+        }
+        if (!existed) {
+            nextValues.add(optionValue)
+        }
+        setSourceFilterValue(key, joinStringList(nextValues))
+    }
+
+    public func toggleSourceFlagFilter(key: String): Unit {
+        let current = sourceFilterValue(key)
+        setSourceFilterValue(key, if (current == "1") {
+            ""
+        } else {
+            "1"
+        })
+    }
+
+    public func setSourceRangeFilter(key: String, minValue: String, maxValue: String): Unit {
+        let minText = minValue.trimAscii()
+        let maxText = maxValue.trimAscii()
+        if (minText.size == 0 && maxText.size == 0) {
+            setSourceFilterValue(key, "")
+        } else {
+            setSourceFilterValue(key, "${minText},${maxText}")
+        }
+    }
+
+    public func clearSourceFilters(): Unit {
+        if (sourceFilterValues.value.size == 0) {
+            return
+        }
+        sourceFilterValues.value = HashMap<String, String>()
+        browseSource(1)
+    }
+
+    public func sourceItemKey(item: SourceItem): String {
+        "${item.sourceNamespace}:${item.remoteId}"
+    }
+
+    public func sourceEnterSelection(): Unit {
+        if (sourceItems.value.size == 0) {
+            return
+        }
+        sourceSelectionMode.value = true
+        sourceSelected.value = HashSet<String>()
+    }
+
+    public func sourceExitSelection(): Unit {
+        sourceSelectionMode.value = false
+        sourceSelected.value = HashSet<String>()
+    }
+
+    public func sourceToggleSelected(key: String): Unit {
+        if (sourceSelected.value.contains(key)) {
+            sourceSelected.value.remove(key)
+        } else {
+            sourceSelected.value.add(key)
+        }
+        sourceSelected.value = sourceSelected.value
+    }
+
+    public func sourceSelectAll(): Unit {
+        let next = HashSet<String>()
+        for (item in sourceItems.value) {
+            next.add(sourceItemKey(item))
+        }
+        sourceSelected.value = next
+    }
+
+    public func sourceSelectedCount(): Int64 {
+        sourceSelected.value.size
+    }
+
+    public func sourceIsSelected(key: String): Bool {
+        sourceSelected.value.contains(key)
+    }
+
+    public func sourceOpenAddDialog(item: SourceItem): Unit {
+        let list = ArrayList<SourceItem>()
+        list.add(item)
+        sourceOpenAddItems(list)
+    }
+
+    public func sourceOpenBatchAdd(): Unit {
+        let selected = sourceSelected.value
+        let targets = ArrayList<SourceItem>()
+        for (item in sourceItems.value) {
+            if (selected.contains(sourceItemKey(item))) {
+                targets.add(item)
+            }
+        }
+        if (targets.size == 0) {
+            return
+        }
+        sourceOpenAddItems(targets)
+    }
+
+    // 详情页（在线源档案）「添加到分类」：从 ArchiveMeta 构造来源条目并复用分类选择弹窗。
+    public func sourceOpenAddForMeta(meta: ArchiveMeta): Unit {
+        let ns = sourceNamespace(meta.arcid)
+        let remote = sourceRemoteId(meta.arcid)
+        if (ns.size == 0 || remote.size == 0) {
+            showError("无效的在线源条目")
+            return
+        }
+        let item = SourceItem()
+        item.sourceNamespace = ns
+        item.remoteId = remote
+        item.kind = "archive"
+        item.title = meta.title
+        item.description = meta.description
+        item.tagsCsv = joinStringList(meta.tags)
+        item.cover = if (meta.coverUrl.trimAscii().size > 0) {
+            meta.coverUrl.trimAscii()
+        } else if (meta.coverAssetId > 0) {
+            "/api/assets/${meta.coverAssetId}"
+        } else {
+            ""
+        }
+        item.pageCount = meta.pagecount
+        let list = ArrayList<SourceItem>()
+        list.add(item)
+        sourceOpenAddItems(list)
+    }
+
+    // 合集详情（在线源合集）「添加到分类」：以 tankoubon 记录加入来源库。
+    public func sourceOpenAddForTank(t: TankoubonInfo): Unit {
+        let ns = sourceNamespace(t.id)
+        let remote = sourceRemoteId(t.id)
+        if (ns.size == 0 || remote.size == 0) {
+            showError("无效的在线源条目")
+            return
+        }
+        let item = SourceItem()
+        item.sourceNamespace = ns
+        item.remoteId = remote
+        item.kind = "tankoubon"
+        item.title = t.name
+        item.description = t.description
+        item.tagsCsv = joinStringList(t.tags)
+        item.cover = if (t.coverUrl.trimAscii().size > 0) {
+            t.coverUrl.trimAscii()
+        } else if (t.coverAssetId > 0) {
+            "/api/assets/${t.coverAssetId}"
+        } else {
+            ""
+        }
+        item.pageCount = t.totalPages
+        let list = ArrayList<SourceItem>()
+        list.add(item)
+        sourceOpenAddItems(list)
+    }
+
+    private func sourceOpenAddItems(targets: ArrayList<SourceItem>): Unit {
+        if (sourceSubmitting.value || targets.size == 0) {
+            return
+        }
+        sourceDialogItems.value = targets
+        sourceDialogCategoryId.value = 0
+        sourceDialogOpen.value = true
+        if (categories.value.size == 0) {
+            loadCategories()
+        }
+        if (categories.value.size == 1) {
+            sourceDialogCategoryId.value = categories.value[0].id
+        }
+        if (targets.size == 1) {
+            let sourceId = targets[0].sourceId()
+            match (api) {
+                case Some(a) => let _ = worker.submit("source:libget:${sourceId}", {=> a.sourceLibraryList()})
+                case None => ()
+            }
+        }
+    }
+
+    private func sourceLibraryTagsJson(tagsCsv: String): String {
+        let tags = sourceTagsList(tagsCsv)
+        let sb = StringBuilder()
+        sb.append("[")
+        for (i in 0..tags.size) {
+            if (i > 0) {
+                sb.append(",")
+            }
+            sb.append(jsonQuote(tags[i]))
+        }
+        sb.append("]")
+        sb.toString()
+    }
+
+    private func sourceLibraryUpsertBody(item: SourceItem, categoryId: Int64): String {
+        "{\"source_namespace\":${jsonQuote(item.sourceNamespace)},\"remote_id\":${jsonQuote(item.remoteId)}," +
+            "\"kind\":${jsonQuote(item.kind)},\"category_id\":${categoryId}," +
+            "\"title\":${jsonQuote(item.displayTitle())},\"description\":${jsonQuote(item.displaySummary())}," +
+            "\"tags\":${sourceLibraryTagsJson(item.tagsCsv)},\"cover\":${jsonQuote(item.cover.trimAscii())}," +
+            "\"page_count\":${item.pageCount}}"
+    }
+
+    public func sourceConfirmAdd(categoryId: Int64): Unit {
+        if (sourceSubmitting.value || categoryId <= 0) {
+            return
+        }
+        let targets = sourceDialogItems.value
+        if (targets.size == 0) {
+            return
+        }
+        let a = api ?? return
+        let bodies = ArrayList<String>()
+        for (item in targets) {
+            bodies.add(sourceLibraryUpsertBody(item, categoryId))
+        }
+        let singleTitle = if (targets.size == 1) {
+            targets[0].displayTitle()
+        } else {
+            ""
+        }
+        sourceSubmitting.value = true
+        let _ = worker.submit(
+            "source:library:add",
+            {
+                =>
+                    var ok: Int64 = 0
+                    var lastError = ""
+                    for (body in bodies) {
+                        try {
+                            let _ = a.sourceLibraryUpsert(body)
+                            ok++
+                        } catch (e: Exception) {
+                            if (lastError.size == 0) {
+                                lastError = e.message
+                            }
+                        }
+                    }
+                    (ok, bodies.size, lastError, singleTitle)
+            }
+        )
+    }
+
+    public func closeSourceDialog(): Unit {
+        if (!sourceSubmitting.value) {
+            sourceDialogOpen.value = false
+            sourceDialogItems.value = ArrayList<SourceItem>()
+        }
+    }
+
+    public func loadSourceLibrary(): Unit {
+        let a = api ?? return
+        sourceLibraryRequestSeq += 1
+        let seq = sourceLibraryRequestSeq
+        let _ = worker.submit("source:library:${seq}", {=> a.sourceLibraryList()})
+    }
+
+    private func sourceCategoryIdByCatid(catid: String): Int64 {
+        for (c in categories.value) {
+            if (c.catid == catid) {
+                return c.id
+            }
+        }
+        0
+    }
+
+    private func sourceArchivesForCategory(categoryId: Int64): ArrayList<SearchItem> {
+        let out = ArrayList<SearchItem>()
+        if (categoryId <= 0) {
+            return out
+        }
+        for (item in sourceLibraryItems.value) {
+            if (item.kind == "archive" && item.categoryId == categoryId) {
+                out.add(item.toSearchItem())
+            }
+        }
+        out
+    }
+
+    private func sourceMergeAllowedBase(): Bool {
+        !favOnly.value && !newOnly.value && !untaggedOnly.value && dateFrom.value.size == 0 &&
+            dateTo.value.size == 0
+    }
+
+    private func sourceMergeAllowedForSearch(): Bool {
+        sourceMergeAllowedBase() && query.filter.trimAscii().size == 0 && selectedCategoryId().size > 0
+    }
+
+    // 合并来源库条目到普通列表视图：来源条目总是置顶（对齐 Web），同时剔除基列表里
+    // 旧的 source: 条目（来源库变更后重新合并时不残留已移动/删除项）。
+    private func mergeSourceItems(base: SearchItemView, adds: ArrayList<SearchItem>, limit!: Int64 = 0): SearchItemView {
+        if (adds.size == 0) {
+            var hasSource = false
+            for (it in base) {
+                if (it.arcid.startsWith("source:")) {
+                    hasSource = true
+                    break
+                }
+            }
+            if (!hasSource) {
+                return base
+            }
+        }
+        let seen = HashSet<String>()
+        var out = ArrayList<SearchItem>()
+        for (a in adds) {
+            if (!seen.contains(a.arcid)) {
+                seen.add(a.arcid)
+                out.add(a)
+            }
+        }
+        for (it in base) {
+            if (!it.arcid.startsWith("source:") && !seen.contains(it.arcid)) {
+                seen.add(it.arcid)
+                out.add(it)
+            }
+        }
+        if (limit > 0 && out.size > limit) {
+            let cut = ArrayList<SearchItem>()
+            var i: Int64 = 0
+            while (i < limit) {
+                cut.add(out[i])
+                i++
+            }
+            out = cut
+        }
+        SearchItemView.memory("source-merged", language.value, out)
+    }
+
+    private func sourceMergedRowItems(row: BrowseRow, base: SearchItemView): SearchItemView {
+        if (!sourceMergeAllowedBase()) {
+            return mergeSourceItems(base, ArrayList<SearchItem>())
+        }
+        let categoryId = sourceCategoryIdByCatid(row.catid)
+        if (categoryId <= 0) {
+            return mergeSourceItems(base, ArrayList<SearchItem>())
+        }
+        return mergeSourceItems(base, sourceArchivesForCategory(categoryId), limit: BROWSE_ROW_SIZE)
+    }
+
+    private func mergeSourceLibraryIntoViews(): Unit {
+        var rowsChanged = false
+        for (row in browseRows.value) {
+            if (row.loading) {
+                continue
+            }
+            if (row.key == "resume" || row.key == "random" || !sourceMergeAllowedBase()) {
+                continue
+            }
+            let categoryId = sourceCategoryIdByCatid(row.catid)
+            if (categoryId <= 0) {
+                continue
+            }
+            row.items = mergeSourceItems(row.items, sourceArchivesForCategory(categoryId), limit: BROWSE_ROW_SIZE)
+            rowsChanged = true
+        }
+        if (rowsChanged) {
+            browseRows.value = browseRows.value
+        }
+        if (!isBrowseMode() && currentPage.value == 1 && sourceMergeAllowedForSearch()) {
+            let categoryId = sourceCategoryIdByCatid(selectedCategoryId())
+            if (categoryId > 0) {
+                items.value = mergeSourceItems(items.value, sourceArchivesForCategory(categoryId))
+            }
+        }
+    }
+
+    public func sourceLibraryRemove(sourceId: String): Unit {
+        let a = api ?? return
+        if (sourceId.trimAscii().size == 0) {
+            return
+        }
+        let _ = worker.submit(
+            "source:library:remove",
+            {
+                => a.sourceLibraryRemove(sourceId)
+            }
+        )
+    }
+
     // ---- 上传抽屉 ----
 
     public func openUploadDrawer(): Unit {
@@ -1763,6 +2842,389 @@ public class AppModel {
             }
             case None => ()
         }
+    }
+
+    // ---- 通用资源上传（元数据资产/缩略图/附件、标签图标/背景、插件 wasm）----
+
+    public func beginAssetUpload(kind: String, target: String, request: FileDialogRequest): Unit {
+        assetUploadKind = kind
+        assetUploadTarget = target
+        assetUploadDialog.value = Some(request)
+    }
+
+    private func pollAssetUploadDialog(): Unit {
+        match (assetUploadDialog.value) {
+            case Some(request) => match (request.result()) {
+                case FileDialogResult.FileDialogPending => ()
+                case FileDialogResult.FileDialogCanceled => assetUploadDialog.value = None<FileDialogRequest>
+                case FileDialogResult.FileDialogFailed(message) =>
+                    assetUploadDialog.value = None<FileDialogRequest>
+                    showError(if (message.size > 0) {
+                        "打开文件选择器失败：${message}"
+                    } else {
+                        "打开文件选择器失败"
+                    })
+                case FileDialogResult.FileDialogSelected(paths, _) =>
+                    assetUploadDialog.value = None<FileDialogRequest>
+                    if (paths.size > 0) {
+                        let kind = assetUploadKind
+                        let target = assetUploadTarget
+                        startAssetUpload(kind, target, paths[0])
+                    }
+            }
+            case None => ()
+        }
+    }
+
+    public func beginTagExportSelection(request: FileDialogRequest): Unit {
+        tagExportDialog.value = Some(request)
+    }
+
+    public func beginTagImportSelection(request: FileDialogRequest): Unit {
+        tagImportDialog.value = Some(request)
+    }
+
+    private func pollTagExportDialog(): Unit {
+        match (tagExportDialog.value) {
+            case Some(request) => match (request.result()) {
+                case FileDialogResult.FileDialogPending => ()
+                case FileDialogResult.FileDialogCanceled => tagExportDialog.value = None<FileDialogRequest>
+                case FileDialogResult.FileDialogFailed(message) =>
+                    tagExportDialog.value = None<FileDialogRequest>
+                    showError(if (message.size > 0) {
+                        "打开保存位置失败：${message}"
+                    } else {
+                        "打开保存位置失败"
+                    })
+                case FileDialogResult.FileDialogSelected(paths, _) =>
+                    tagExportDialog.value = None<FileDialogRequest>
+                    if (paths.size > 0) {
+                        let a = api ?? return
+                        let targetPath = paths[0]
+                        let _ = worker.submit("tags.export", {
+                            =>
+                                let raw = a.exportTagsRaw()
+                                try (file = File(Path(targetPath), OpenMode.Write)) {
+                                    let _ = file.write(raw.toArray())
+                                }
+                                "标签已导出"
+                        })
+                    }
+            }
+            case None => ()
+        }
+    }
+
+    private func pollTagImportDialog(): Unit {
+        match (tagImportDialog.value) {
+            case Some(request) => match (request.result()) {
+                case FileDialogResult.FileDialogPending => ()
+                case FileDialogResult.FileDialogCanceled => tagImportDialog.value = None<FileDialogRequest>
+                case FileDialogResult.FileDialogFailed(message) =>
+                    tagImportDialog.value = None<FileDialogRequest>
+                    showError(if (message.size > 0) {
+                        "打开导入文件失败：${message}"
+                    } else {
+                        "打开导入文件失败"
+                    })
+                case FileDialogResult.FileDialogSelected(paths, _) =>
+                    tagImportDialog.value = None<FileDialogRequest>
+                    if (paths.size > 0) {
+                        let a = api ?? return
+                        let sourcePath = paths[0]
+                        let _ = worker.submit("tags.import", {=> a.importTagsFile(sourcePath)})
+                    }
+            }
+            case None => ()
+        }
+    }
+
+    private func assetUploadContentType(path: String): String {
+        let lower = path.toAsciiLower()
+        if (lower.endsWith(".png")) {
+            return "image/png"
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg"
+        }
+        if (lower.endsWith(".webp")) {
+            return "image/webp"
+        }
+        if (lower.endsWith(".avif")) {
+            return "image/avif"
+        }
+        if (lower.endsWith(".gif")) {
+            return "image/gif"
+        }
+        if (lower.endsWith(".wasm")) {
+            return "application/wasm"
+        }
+        "application/octet-stream"
+    }
+
+    private func startAssetUpload(kind: String, target: String, path: String): Unit {
+        let a = api ?? return
+        if (assetUploading.value) {
+            toaster.show("已有资源上传任务进行中，请稍候", kind: ToastKind.Info)
+            return
+        }
+        let targetType = if (kind.startsWith("metadata_")) {
+            "metadata_asset"
+        } else {
+            kind
+        }
+        let contentType = assetUploadContentType(path)
+        assetUploading.value = true
+        metadataAssetUploading.value = kind.startsWith("metadata_")
+        let _ = worker.submit("asset.upload:${kind}:${target}", {
+            => (path, a.uploadTarget(path, targetType, target, true, contentType, {_, _, _ => ()}))
+        })
+    }
+
+    private func addMetadataAttachmentAsset(assetId: Int64, fileName: String): Unit {
+        let lower = fileName.toAsciiLower()
+        var slot = "attachment"
+        var kind = ""
+        match (lower.lastIndexOf(".")) {
+            case Some(i) => kind = lower[(i + 1)..lower.size]
+            case None => ()
+        }
+        if (kind == "lrc") {
+            slot = "lyrics"
+        } else if (kind == "srt" || kind == "ass" || kind == "ssa" || kind == "vtt" || kind == "sub") {
+            slot = "subtitle"
+        }
+        let list = ArrayList<PageAttachment>()
+        for (a in metadataAttachments.value) {
+            list.add(a)
+        }
+        let att = PageAttachment()
+        att.slot = slot
+        att.name = fileName
+        att.assetId = assetId
+        att.kind = kind
+        att.orderIndex = list.size
+        list.add(att)
+        metadataAttachments.value = list
+    }
+
+    public func metadataClearAsset(slot: String): Unit {
+        if (slot == "cover") {
+            metadataCoverAssetId.value = 0
+        } else if (slot == "backdrop") {
+            metadataBackdropAssetId.value = 0
+        } else if (slot == "clearlogo") {
+            metadataClearlogoAssetId.value = 0
+        }
+        metadataEditorDirty.value = true
+    }
+
+    public func metadataChooseBackdropFromPage(index: Int64): Unit {
+        let list = metadataEditorPages.value
+        if (index < 0 || index >= list.size) {
+            return
+        }
+        let p = list[index]
+        if (p.thumbAssetId <= 0) {
+            toaster.show("该页面暂无可用缩略图", kind: ToastKind.Warning)
+            return
+        }
+        metadataBackdropAssetId.value = p.thumbAssetId
+        metadataEditorDirty.value = true
+        metadataBackdropPickerOpen.value = false
+    }
+
+    public func metadataClearThumb(): Unit {
+        metadataThumbAssetId.value = 0
+        let list = metadataEditorPages.value
+        if (metadataEditorPageIndex >= 0 && metadataEditorPageIndex < list.size) {
+            match (list.itemAt(metadataEditorPageIndex)) {
+                case Some(p) =>
+                    p.thumbAssetId = 0
+                    list.invalidateRank(metadataEditorPageIndex)
+                    metadataEditorPages.value = list
+                case None => ()
+            }
+        }
+        metadataEditorDirty.value = true
+    }
+
+    public func metadataRemoveAttachment(index: Int64): Unit {
+        let list = ArrayList<PageAttachment>()
+        var i = 0
+        for (att in metadataAttachments.value) {
+            if (i != index) {
+                list.add(att)
+            }
+            i += 1
+        }
+        metadataAttachments.value = list
+        metadataEditorDirty.value = true
+    }
+
+    // ---- 插件商店目录 / 更新 / 参数配置 ----
+
+    public func loadPluginCatalog(): Unit {
+        let a = api ?? return
+        pluginCatalogLoading.value = true
+        pluginCatalogError.value = ""
+        let _ = worker.submit("plugin.catalog", {=> a.pluginCatalog()})
+    }
+
+    public func actPluginInstallUrl(url: String): Unit {
+        let trimmed = url.trimAscii()
+        if (trimmed.size == 0) {
+            toaster.show("请输入插件地址", kind: ToastKind.Warning)
+            return
+        }
+        let a = api ?? return
+        let _ = worker.submit("act.plugin.install", {=> a.installPlugin(trimmed)})
+    }
+
+    public func actPluginCheckUpdate(ns: String): Unit {
+        let a = api ?? return
+        let _ = worker.submit("plugin.check:${ns}", {=> a.checkPluginUpdate(ns)})
+    }
+
+    public func actPluginUpdate(ns: String): Unit {
+        let a = api ?? return
+        let _ = worker.submit("act.plugin.update", {=> a.updatePlugin(ns)})
+    }
+
+    public func loadPluginConfig(ns: String): Unit {
+        let a = api ?? return
+        // 注意：仓颉 1.1.3 中把函数形参直接赋给 State<String>.value 会被优化掉（revision 不变），
+        // 先落局部副本再写 State，确保配置弹窗能读到当前命名空间。
+        let nsCopy: String = ns
+        pluginConfigNs.value = nsCopy
+        pluginConfigParams.value = ArrayList<PluginParam>()
+        pluginConfigValues.value = HashMap<String, String>()
+        pluginConfigLoading.value = true
+        pluginConfigError.value = ""
+        let _ = worker.submit("plugin.config:${ns}", {=> a.pluginParams(ns)})
+    }
+
+    public func pluginConfigValue(name: String, fallback: String): String {
+        match (pluginConfigValues.value.get(name)) {
+            case Some(v) => v
+            case None => fallback
+        }
+    }
+
+    public func setPluginConfigValue(name: String, value: String): Unit {
+        let m = HashMap<String, String>()
+        for ((k, v) in pluginConfigValues.value) {
+            m.add(k, v)
+        }
+        m.add(name, value)
+        pluginConfigValues.value = m
+    }
+
+    // 按 Web PluginConfigDialog 规则把 schema + 表单值序列化为 parameters 数组。
+    public func buildPluginConfigBody(): String {
+        let parts = ArrayList<String>()
+        for (p in pluginConfigParams.value) {
+            let fallback = if (p.value.size > 0) {
+                p.value
+            } else {
+                p.defaultValue
+            }
+            let raw = pluginConfigValue(p.name, fallback)
+            let typeName = p.`type`.toAsciiLower()
+            let valueJson = if (typeName == "bool") {
+                let norm = raw.trimAscii().toAsciiLower()
+                if (norm == "true" || norm == "1" || norm == "yes" || norm == "on") {
+                    "true"
+                } else {
+                    "false"
+                }
+            } else if (typeName == "int") {
+                let norm = raw.trimAscii()
+                try {
+                    let n = Int64.parse(norm)
+                    "${n}"
+                } catch (_: Exception) {
+                    "0"
+                }
+            } else if (typeName == "array") {
+                let items = ArrayList<String>()
+                let trimmed = raw.trimAscii()
+                let source = if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.size >= 2) {
+                    trimmed[1..trimmed.size - 1]
+                } else {
+                    trimmed
+                }
+                for (part in source.split(",")) {
+                    let item = part.trimAscii().trimStart('"').trimEnd('"')
+                    if (item.size > 0) {
+                        items.add(jsonQuote(item))
+                    }
+                }
+                "[${String.join(items.toArray(), delimiter: ",")}]"
+            } else {
+                jsonQuote(raw)
+            }
+            parts.add("{\"name\":${jsonQuote(p.name)},\"type\":${jsonQuote(p.`type`)},\"desc\":${jsonQuote(p.desc)},\"default_value\":${jsonQuote(p.defaultValue)},\"value\":${valueJson}}")
+        }
+        "{\"parameters\":[${String.join(parts.toArray(), delimiter: ",")}]}"
+    }
+
+    public func actPluginInstallUrls(urls: ArrayList<String>): Unit {
+        if (urls.size == 0) {
+            return
+        }
+        let a = api ?? return
+        let copied = ArrayList<String>()
+        for (u in urls) {
+            copied.add(u)
+        }
+        let _ = worker.submit(
+            "act.plugin.install.batch",
+            {
+                =>
+                    var msg = "插件安装成功"
+                    for (u in copied) {
+                        msg = a.installPlugin(u)
+                    }
+                    msg
+            }
+        )
+    }
+
+    public func actPluginCheckAll(): Unit {
+        let a = api ?? return
+        let targets = ArrayList<String>()
+        for (p in plugins.value) {
+            if (p.installed && p.updateUrl.trimAscii().size > 0) {
+                targets.add(p.namespace)
+            }
+        }
+        if (targets.size == 0) {
+            toaster.show("没有配置更新地址的已安装插件", kind: ToastKind.Info)
+            return
+        }
+        let _ = worker.submit(
+            "plugin.checkall",
+            {
+                =>
+                    var updates = 0
+                    var latest = 0
+                    var failed = 0
+                    for (ns in targets) {
+                        try {
+                            let msg = a.checkPluginUpdate(ns)
+                            if (msg.startsWith("发现新版本")) {
+                                updates += 1
+                            } else {
+                                latest += 1
+                            }
+                        } catch (_: Exception) {
+                            failed += 1
+                        }
+                    }
+                    "检查完成：发现更新 ${updates} 个，已是最新 ${latest} 个，失败 ${failed} 个"
+            }
+        )
     }
 
     public func addUploadPath(path: String): Unit {
@@ -2060,6 +3522,14 @@ public class AppModel {
     // （新到档案行已按用户要求移除，随机推荐之下直接接分类行）。
     // 已存在的行原样保留（随机行不因分类列表到达而重洗）；仅对未请求过的行提交任务，
     // 任务名按行唯一（row:resume / row:random / row:<catid>），worker 对在途同名任务去重。
+    // 登录/会话恢复后的书库初始化：分类行始终预载，首页保存为非分类行视图时补拉档案流首屏。
+    public func loadLibraryInitial(): Unit {
+        loadBrowseRows()
+        if (isBrowseMode() && homeViewMode.value != "category-rows") {
+            submitSearch(1)
+        }
+    }
+
     public func loadBrowseRows(): Unit {
         if (api.isNone()) {
             return
@@ -2251,7 +3721,7 @@ public class AppModel {
 
     // 工具条「刷新」：按当前模式刷新——浏览模式重载全部行，搜索/过滤模式重查当前页。
     public func refreshLibrary(): Unit {
-        if (isBrowseMode()) {
+        if (showsCategoryRows()) {
             for (r in browseRows.value) {
                 submitRowTask(r)
             }
@@ -2510,8 +3980,8 @@ public class AppModel {
     // ArrayList，只往高优先级队列尾部追加；同优先级保持 FIFO。requestImage 与 pump
     // 都在 UI 线程运行，计数无需加锁。
     private var activeImages: Int64 = 0
-    private var imageQueueHi = ArrayList<(String, String)>() // (key, url) 高优先级
-    private var imageQueueLo = ArrayList<(String, String)>() // (key, url) 普通优先级
+    private var imageQueueHi = ArrayList<QueuedImageTask>() // 高优先级
+    private var imageQueueLo = ArrayList<QueuedImageTask>() // 普通优先级
 
     // ── LANLU_PERF=1 打点（性能评估，默认关闭零开销）──
     // imgPerfT0：key 首次 requestImage 的时刻（UI 线程独占，无需锁），dispatch 到货时
@@ -2611,10 +4081,18 @@ public class AppModel {
     // thumb:<arcid>:<pagePath>（300px 缩略图档）。
     // highPriority：当前可见的关键图（阅读当前页）置 true，滚屏封面/预取用默认 false。
     public func requestImage(key: String, url: String, highPriority!: Bool = false): Unit {
-        let st = imageState(key)
-        if (st.value == "loading" || st.value == "ready") {
+        if (key.size == 0) {
             return
         }
+        if (key.startsWith("remote:")) {
+            rememberRemoteImage(key, url)
+        }
+        let st = imageState(key)
+        if (st.value == "loading" || st.value == "ready") {
+            imgDiag("[img] request-skip key=${key} state=${st.value} hi=${highPriority}")
+            return
+        }
+        imgDiag("[img] request key=${key} hi=${highPriority} active=${activeImages} qhi=${imageQueueHi.size} qlo=${imageQueueLo.size}")
         st.value = "loading"
         // LANLU_PERF 打点：记录首次请求时刻（e2e 起点；重试不覆盖，保留用户最早等待点）。
         if (SubtitlePerf.enabled() && !imgPerfT0.contains(key)) {
@@ -2623,9 +4101,9 @@ public class AppModel {
         if (activeImages >= 8) {
             // 按优先级进各自 FIFO：高优先级始终先于低优先级补位（P2.8，无整队列复制）。
             if (highPriority) {
-                imageQueueHi.add((key, url))
+                imageQueueHi.add(QueuedImageTask(key, url))
             } else {
-                imageQueueLo.add((key, url))
+                imageQueueLo.add(QueuedImageTask(key, url))
             }
             return
         }
@@ -2649,7 +4127,7 @@ public class AppModel {
         }
         var i: Int64 = 0
         while (i < imageQueueHi.size) {
-            if (imageQueueHi[i][0] == key) {
+            if (imageQueueHi[i].key == key) {
                 let _ = imageQueueHi.remove(at: i)
                 imageState(key).value = ""
                 imageResetEpoch++
@@ -2659,7 +4137,7 @@ public class AppModel {
         }
         i = 0
         while (i < imageQueueLo.size) {
-            if (imageQueueLo[i][0] == key) {
+            if (imageQueueLo[i].key == key) {
                 let _ = imageQueueLo.remove(at: i)
                 imageState(key).value = ""
                 imageResetEpoch++
@@ -2669,12 +4147,57 @@ public class AppModel {
         }
     }
 
-    // url 目前不参与下载（地址由 key 约定推导，经 LanluApi 带 Bearer）；
-    // 保留参数是为与队列条目/requestImage 签名对齐，便于将来按 url 直取。
+    // 打开阅读器前清掉详情页缩略图等排队中的 thumb:/athumb: 请求：长档案详情会一次
+    // 排入大量 thumb:，若不清理会占满补位队列拖慢阅读页。已开始/在途任务保留完成
+    //（结果落盘/解码缓存无害）；回到详情页时组件重建会经 requestImage 重新排队。
+    private func cancelQueuedPageThumbnails(): Unit {
+        var i = imageQueueHi.size - 1
+        while (i >= 0) {
+            let k = imageQueueHi[i].key
+            if (k.startsWith("thumb:") || k.startsWith("athumb:")) {
+                let _ = imageQueueHi.remove(at: i)
+                imageState(k).value = ""
+                imageResetEpoch++
+            }
+            i--
+        }
+        i = imageQueueLo.size - 1
+        while (i >= 0) {
+            let k = imageQueueLo[i].key
+            if (k.startsWith("thumb:") || k.startsWith("athumb:")) {
+                let _ = imageQueueLo.remove(at: i)
+                imageState(k).value = ""
+                imageResetEpoch++
+            }
+            i--
+        }
+    }
+
+    // url 为 requestImage 已解析好的下载地址（站内相对路径带 Bearer；remote: 为绝对 URL
+    // 走 externalClient），随队列条目原样保存，不再从含冒号的 key 反推拆分。
     private func startImageTask(key: String, url: String): Unit {
-        let _ = url
-        let a = match (api) {
-            case Some(x) => x
+        // avatar:<profileId>:<username> 是登录页免登录头像预览：按 profileId 建临时匿名 API，
+        // 下载完成后必须 finally close，避免每次输入用户名泄漏连接池。
+        var resolved: ?(LanluApi, Bool) = None
+        if (key.startsWith("avatar:")) {
+            let rest = key.removePrefix("avatar:")
+            match (rest.indexOf(":")) {
+                case Some(sep) =>
+                    match (settings.profileById(rest[0..sep])) {
+                        case Some(prof) =>
+                            resolved = Some((LanluApi(prof.baseUrl, connectTimeout: Some(Duration.second * 2)), true))
+                        case None => ()
+                    }
+                case None => ()
+            }
+        } else {
+            match (api) {
+                case Some(x) => resolved = Some((x, false))
+                case None => ()
+            }
+        }
+        let (a, ownsApi) = match (resolved) {
+            case Some(v) => v
             case None =>
                 imageState(key).value = "error"
                 return
@@ -2682,11 +4205,16 @@ public class AppModel {
         // 防御：page:/thumb: 畸形 key（pagePath 缺分隔符）直接置 error 返回，
         // 避免切出空 arcid 发出必然 404 的请求（key 由内部生成，正常不会触发）。
         if ((key.startsWith("page:") && key.removePrefix("page:").indexOf(":").isNone()) || (key.startsWith("thumb:") &&
-            key.removePrefix("thumb:").indexOf(":").isNone())) {
+            key.removePrefix("thumb:").indexOf(":").isNone()) || (key.startsWith("avatar:") &&
+            key.removePrefix("avatar:").indexOf(":").isNone())) {
+            if (ownsApi) {
+                a.close()
+            }
             imageState(key).value = "error"
             return
         }
         activeImages++
+        imgDiag("[img] start key=${key} active=${activeImages}")
         // LANLU_PERF 打点：requestImage → 实际开跑的排队等待（并发上限 8 的排队成本）。
         if (SubtitlePerf.enabled()) {
             match (imgPerfT0.get(key)) {
@@ -2707,14 +4235,17 @@ public class AppModel {
             "imgdl:${key}",
             {
                 =>
+                    try {
                     // 下载写入器：流式把原始字节写入缓存临时文件（固定缓冲，不随
                     // 图片大小增长）；返回本次落盘字节数（#10 周期 sweep 的写入触发计数）。
-                    let writer = ImageWriter(this, a, key)
+                    let writer = ImageWriter(this, a, key, url)
                     // 缓存原始字节（工作线程上流式落盘，按原始资源 key 去重/共用：thumb
                     // 与 page 共享同一份原始页面文件）
                     let rawKey = rawKeyFor(key)
                     let dlT0 = MonoTime.now()
+                    imgDiag("[img] dl-begin key=${key} raw=${rawKey}")
                     let path = c.ensureCached(rawKey, writer)
+                    imgDiag("[img] dl-cached key=${key} path=${path}")
                     // LANLU_PERF 打点：下载+落盘（命中磁盘缓存时≈0）。
                     if (SubtitlePerf.enabled()) {
                         let dlUs = (MonoTime.now() - dlT0).toMicroseconds()
@@ -2724,13 +4255,16 @@ public class AppModel {
                     // 下载完成 → 提交解码阶段（解码池；队列满则阻塞下载线程产生背压）。
                     // 解码阶段使用 "img:" 命名空间（与下载阶段 "imgdl:" 分开），inflight
                     // 不冲突；UI dispatch 按 "img:" 正常处理解码结果。
+                    imgDiag("[img] dl-submit-decode key=${key}")
                     let ok = worker.submitDecode(
                         "img:${key}",
                         {
                             =>
+                                imgDiag("[img] dec-begin key=${key}")
                                 // 协作式取消点：下载完成但图片已不可见（状态被复位/取消）时
                                 // 保留磁盘缓存并跳过解码（省 CPU；重新可见时再解码）。
                                 if (!isImageWanted(key)) {
+                                    imgDiag("[img] dec-skip key=${key} state=${imageState(key).value}")
                                     return (key, Option<NativeDecodedImage>.None)
                                 }
                                 // vips 按展示 key 档位缩小解码原生 RGBA；纹理创建留给 UI 线程
@@ -2752,9 +4286,10 @@ public class AppModel {
                                 }
                                 // 封面圆角在工作线程内完成（原生内存直改 alpha，避免 UI dispatch
                                 // 遍历整张封面像素）；阅读页（page:/thumb:）不处理。
-                                if (key.startsWith("asset:")) {
+                                if (key.startsWith("asset:") || key.startsWith("remote:")) {
                                     roundCoverAlphaNative(d)
                                 }
+                                imgDiag("[img] dec-done key=${key} ${d.width}x${d.height}")
                                 return (key, Some(d))
                         }
                     )
@@ -2762,13 +4297,22 @@ public class AppModel {
                         throw Exception("解码任务提交失败: ${key}")
                     }
                     return true
+                    } finally {
+                        if (ownsApi) {
+                            a.close()
+                        }
+                    }
             }
         )
         // 同名任务在途时 submit 去重返回 false：回滚并发计数，否则旧任务只减一次导致额度泄漏。
         // 状态保持 loading，由在途任务完成时经 dispatch/finishImageTask 正常设置，
         // 因此 retryImage 打到在途 key 也无害（无需额外短路）。
+        imgDiag("[img] submit-dl key=${key} ok=${submitted} active=${activeImages}")
         if (!submitted) {
             activeImages--
+            if (ownsApi) {
+                a.close()
+            }
         }
     }
 
@@ -2778,18 +4322,174 @@ public class AppModel {
         if (activeImages < 0) {
             activeImages = 0
         }
+        imgDiag("[img] finish active=${activeImages} qhi=${imageQueueHi.size} qlo=${imageQueueLo.size}")
         if (imageQueueHi.size > 0) {
-            let (k, u) = imageQueueHi.remove(at: 0)
-            startImageTask(k, u)
+            let next = imageQueueHi.remove(at: 0)
+            startImageTask(next.key, next.url)
         } else if (imageQueueLo.size > 0) {
-            let (k, u) = imageQueueLo.remove(at: 0)
-            startImageTask(k, u)
+            let next = imageQueueLo.remove(at: 0)
+            startImageTask(next.key, next.url)
         }
     }
 
     public func retryImage(key: String, url: String): Unit {
         imageState(key).value = ""
         requestImage(key, url)
+    }
+
+    // 远程封面 key 派生（UI 线程调用；hash 保证 key 只含 ASCII 安全字符，可作磁盘缓存名）。
+    public func remoteImageKey(url: String): String {
+        "remote:${fnv1a64Hex(url.trimAscii())}"
+    }
+
+    private func rememberRemoteImage(key: String, url: String): Unit {
+        synchronized(remoteImageMutex) {
+            remoteImageUrls[key] = url.trimAscii()
+        }
+    }
+
+    public func remoteImageUrlFor(key: String): String {
+        synchronized(remoteImageMutex) {
+            match (remoteImageUrls.get(key)) {
+                case Some(url) => url
+                case None => ""
+            }
+        }
+    }
+
+    // ---- 在线源快照（对齐 Web source-snapshot-cache：列表条目/已取元数据在会话内缓存，
+    // 进入 source 详情先展示快照，后台刷新失败时保留快照而不落错误态）----
+
+    private func cloneArchiveMeta(m: ArchiveMeta): ArchiveMeta {
+        let c = ArchiveMeta()
+        c.arcid = m.arcid
+        c.title = m.title
+        c.description = m.description
+        c.archivetype = m.archivetype
+        c.filename = m.filename
+        c.relativePath = m.relativePath
+        c.thumbnailHash = m.thumbnailHash
+        for (t in m.tags) {
+            c.tags.add(t)
+        }
+        for (cap in m.capabilities) {
+            c.capabilities.add(cap)
+        }
+        c.coverAssetId = m.coverAssetId
+        c.coverUrl = m.coverUrl
+        c.backdropAssetId = m.backdropAssetId
+        c.clearlogoAssetId = m.clearlogoAssetId
+        c.pagecount = m.pagecount
+        c.progress = m.progress
+        c.size = m.size
+        c.isnew = m.isnew
+        c.isfavorite = m.isfavorite
+        c.release_at = m.release_at
+        c.created_at = m.created_at
+        c.updated_at = m.updated_at
+        c.lastreadtime = m.lastreadtime
+        c
+    }
+
+    private func rememberSourceSnapshot(item: SourceItem): Unit {
+        if (item.sourceNamespace.size == 0 || item.remoteId.size == 0) {
+            return
+        }
+        let id = item.sourceId()
+        if (!sourceItemSnapshots.contains(id)) {
+            sourceSnapshotOrder.add(id)
+        }
+        sourceItemSnapshots[id] = item
+        if (sourceSnapshotOrder.size > 120) {
+            let drop = sourceSnapshotOrder.size - 120
+            var i: Int64 = 0
+            while (i < drop) {
+                let oldest = sourceSnapshotOrder[0]
+                sourceSnapshotOrder.remove(at: 0)
+                sourceItemSnapshots.remove(oldest)
+                i += 1
+            }
+        }
+    }
+
+    private func rememberSourceMetaSnapshot(arcid: String, m: ArchiveMeta): Unit {
+        if (sourceNamespace(arcid).size == 0 || m.arcid.size == 0) {
+            return
+        }
+        if (!sourceMetaSnapshots.contains(arcid)) {
+            sourceMetaOrder.add(arcid)
+        }
+        sourceMetaSnapshots[arcid] = cloneArchiveMeta(m)
+        if (sourceMetaOrder.size > 80) {
+            let drop = sourceMetaOrder.size - 80
+            var i: Int64 = 0
+            while (i < drop) {
+                let oldest = sourceMetaOrder[0]
+                sourceMetaOrder.remove(at: 0)
+                sourceMetaSnapshots.remove(oldest)
+                i += 1
+            }
+        }
+    }
+
+    private func rememberSourceLibrarySnapshots(items: ArrayList<SourceLibraryItem>): Unit {
+        for (it in items) {
+            if (it.sourceNamespace.size == 0 || it.remoteId.size == 0) {
+                continue
+            }
+            let id = "source:${it.sourceNamespace}:${it.remoteId}"
+            if (sourceItemSnapshots.contains(id)) {
+                continue
+            }
+            let item = SourceItem()
+            item.sourceNamespace = it.sourceNamespace
+            item.remoteId = it.remoteId
+            item.kind = it.kind
+            item.title = it.title
+            item.description = it.description
+            item.tagsCsv = it.tagsCsv
+            item.cover = it.cover
+            item.pageCount = it.pageCount
+            rememberSourceSnapshot(item)
+        }
+    }
+
+    private func metadataFromSourceItem(item: SourceItem): ArchiveMeta {
+        let m = ArchiveMeta()
+        m.arcid = item.sourceId()
+        m.title = item.displayTitle()
+        m.description = item.displaySummary()
+        let rawTags = item.tagsCsv.trimAscii()
+        if (rawTags.size > 0) {
+            for (t in rawTags.split(",")) {
+                let trimmed = t.trimAscii()
+                if (trimmed.size > 0) {
+                    m.tags.add(trimmed)
+                }
+            }
+        }
+        m.coverUrl = item.cover.trimAscii()
+        m.pagecount = item.pageCount
+        m.archivetype = "image"
+        m.progress = 0
+        m.isnew = true
+        m.isfavorite = false
+        m
+    }
+
+    private func sourceDetailSnapshot(arcid: String): ?ArchiveMeta {
+        if (sourceNamespace(arcid).size == 0) {
+            return None
+        }
+        match (sourceMetaSnapshots.get(arcid)) {
+            case Some(m) => return Some(cloneArchiveMeta(m))
+            case None => ()
+        }
+        match (sourceItemSnapshots.get(arcid)) {
+            case Some(item) => return Some(metadataFromSourceItem(item))
+            case None => ()
+        }
+        None
     }
 
     // ---- 详情/阅读（Task 9/10 的视图调用）----
@@ -2800,10 +4500,11 @@ public class AppModel {
         recommendedArchiveOriginSeedId = ""
         recommendedArchiveOriginId = ""
         match (page.value) {
-            case Page.Shelf => detailReturnToShelf = true
+            case Page.Shelf => setDetailOrigin(true, false)
+            case Page.Source => setDetailOrigin(false, true)
             // 详情层级内继续跳转或阅读器返回时保留最初来源。
             case Page.Detail(_) | Page.Tank(_) | Page.Reader(_, _) => ()
-            case _ => detailReturnToShelf = false
+            case _ => setDetailOrigin(false, false)
         }
         // 离开阅读器（典型路径就是 Esc/← 详情）前把进度尾巴发掉（去重丢尾教训）；
         // 无 pending 时为空操作。
@@ -2818,17 +4519,39 @@ public class AppModel {
             language: language.value)
         detailLoadState.value = "loading"
         detailLoadError.value = ""
+        detailMetaFromSnapshot = false
         detailPagesState.value = "loading"
         detailPagesError.value = ""
         navigate(Page.Detail(arcid))
+        // source 详情先用快照立即呈现，后台仍刷新元数据；失败时保留快照（对齐 Web）。
+        match (sourceDetailSnapshot(arcid)) {
+            case Some(s) =>
+                meta.value = Some(s)
+                detailLoadState.value = "ready"
+                detailMetaFromSnapshot = true
+                syncSearchItemFromMeta(s)
+                let snapBackdrop = if (s.backdropAssetId > 0) {
+                    s.backdropAssetId
+                } else {
+                    s.coverAssetId
+                }
+                if (snapBackdrop > 0) {
+                    requestBackdrop(arcid, snapBackdrop)
+                } else if (s.coverUrl.trimAscii().size > 0) {
+                    requestRemoteBackdrop(arcid, s.coverUrl)
+                }
+            case None => ()
+        }
         // 没有可用服务器时**不要**让详情页停在"加载中"：直接落到错误态，
         // 用户能看到原因并返回（此前是 `?? return`，页面永久转圈 —— 真机复现）。
         let a = match (api) {
             case Some(x) => x
             case None =>
                 let msg = t("login.noServersDetail")
-                detailLoadState.value = "error"
-                detailLoadError.value = msg
+                if (!detailMetaFromSnapshot) {
+                    detailLoadState.value = "error"
+                    detailLoadError.value = msg
+                }
                 detailPagesState.value = "error"
                 detailPagesError.value = msg
                 return
@@ -2837,11 +4560,14 @@ public class AppModel {
         let _ = worker.submitTagged("meta:${arcid}", lang, {=> a.metadata(arcid, lang: lang)})
         // 辅助卡片数据（页面预览/所属合集/相关推荐）：失败静默，卡片无数据即隐藏。
         let _ = worker.submit("dfiles:${arcid}", {=> a.files(arcid)})
-        let _ = worker.submitTagged("ptanks:${arcid}", lang, {=> a.listArchiveTankoubons(arcid, lang: lang)})
-        let _ = worker.submitTagged("related:${arcid}", lang, {=> a.relatedArchives(arcid, 12, lang: lang)})
-        let _ = worker.submitTagged("tagtranslations:archive:${arcid}", lang, {
-            => a.tagTranslations(lang, arcid: arcid)
-        })
+        // 在线源档案没有站内合集归属/相关推荐/标签翻译，跳过这些无效请求（对齐 Web）。
+        if (sourceNamespace(arcid).size == 0) {
+            let _ = worker.submitTagged("ptanks:${arcid}", lang, {=> a.listArchiveTankoubons(arcid, lang: lang)})
+            let _ = worker.submitTagged("related:${arcid}", lang, {=> a.relatedArchives(arcid, 12, lang: lang)})
+            let _ = worker.submitTagged("tagtranslations:archive:${arcid}", lang, {
+                => a.tagTranslations(lang, arcid: arcid)
+            })
+        }
     }
 
     public func retryDetail(arcid: String): Unit {
@@ -2851,9 +4577,10 @@ public class AppModel {
     // 打开合集详情：元数据 + 成员档案 + 相关合集三路并发。
     public func openTank(tankid: String): Unit {
         match (page.value) {
-            case Page.Shelf => detailReturnToShelf = true
+            case Page.Shelf => setDetailOrigin(true, false)
+            case Page.Source => setDetailOrigin(false, true)
             case Page.Detail(_) | Page.Tank(_) | Page.Reader(_, _) => ()
-            case _ => detailReturnToShelf = false
+            case _ => setDetailOrigin(false, false)
         }
         tank.value = None
         tankMembers.value = SearchItemView.empty(queryKey: "tank-members:${tankid}", language: language.value)
@@ -2886,12 +4613,15 @@ public class AppModel {
         q.pageSize = 256
         q.lang = lang
         let _ = worker.submitBulk("tankmembers:${tankid}", lang, {=> a.searchAll(q)})
-        let _ = worker.submitTagged("tankrelated:${tankid}", lang, {
-            => a.relatedTankoubons(tankid, 12, lang: lang)
-        })
-        let _ = worker.submitTagged("tagtranslations:tank:${tankid}", lang, {
-            => a.tagTranslations(lang, tankid: tankid)
-        })
+        // 在线源合集没有站内相关合集/标签翻译，跳过无效请求。
+        if (sourceNamespace(tankid).size == 0) {
+            let _ = worker.submitTagged("tankrelated:${tankid}", lang, {
+                => a.relatedTankoubons(tankid, 12, lang: lang)
+            })
+            let _ = worker.submitTagged("tagtranslations:tank:${tankid}", lang, {
+                => a.tagTranslations(lang, tankid: tankid)
+            })
+        }
     }
 
     public func retryTank(tankid: String): Unit {
@@ -2911,9 +4641,11 @@ public class AppModel {
         q.pageSize = 256
         q.lang = lang
         let _ = worker.submitBulk("tankmembers:${tankid}", lang, {=> a.searchAll(q)})
-        let _ = worker.submitTagged("tankrelated:${tankid}", lang, {
-            => a.relatedTankoubons(tankid, 12, lang: lang)
-        })
+        if (sourceNamespace(tankid).size == 0) {
+            let _ = worker.submitTagged("tankrelated:${tankid}", lang, {
+                => a.relatedTankoubons(tankid, 12, lang: lang)
+            })
+        }
     }
 
     // 合集主操作：从首个成员档案开始阅读（按钮在无成员时禁用，不会空调用）。
@@ -2938,11 +4670,42 @@ public class AppModel {
                 =>
                     // 与普通封面共享 asset:<id> 原始缓存文件（只分别执行普通解码或高斯
                     // 模糊解码），避免同一封面产生两份磁盘缓存。
-                    let writer = ImageWriter(this, a, "asset:${assetId}")
+                    let writer = ImageWriter(this, a, "asset:${assetId}", "/api/assets/${assetId}")
                     let rawKey = "asset:${assetId}"
                     let path = c.ensureCached(rawKey, writer)
                     let d = decodeBackdrop(path, 256)
                     return (imgKey, d)
+            }
+        )
+    }
+
+
+    // 在线源封面 backdrop：远程封面经无鉴权外部客户端下载后做模糊解码（与资产封面
+    // 同一条缓存管线，rawKey 复用 remote:<hash> 磁盘缓存）。
+    private func requestRemoteBackdrop(arcid: String, coverUrl: String): Unit {
+        let url = coverUrl.trimAscii()
+        if (url.size == 0) {
+            return
+        }
+        let imgKey = "backdrop:${arcid}"
+        let state = imageState(imgKey)
+        if (state.value == "loading" || state.value == "ready") {
+            return
+        }
+        let a = api ?? return
+        state.value = "loading"
+        let remoteKey = remoteImageKey(url)
+        rememberRemoteImage(remoteKey, url)
+        let keyCopy = remoteKey
+        let c = cache()
+        let _ = worker.submit(
+            imgKey,
+            {
+                =>
+                    let writer = ImageWriter(this, a, keyCopy, url)
+                    let path = c.ensureCached(keyCopy, writer)
+                    let d = decodeBackdrop(path, 256)
+                    (imgKey, d)
             }
         )
     }
@@ -2962,7 +4725,7 @@ public class AppModel {
             {
                 =>
                     // 与普通封面共享 asset:<id> 原始缓存文件，只解码档/模糊参数不同。
-                    let writer = ImageWriter(this, a, "asset:${assetId}")
+                    let writer = ImageWriter(this, a, "asset:${assetId}", "/api/assets/${assetId}")
                     let rawKey = "asset:${assetId}"
                     let path = c.ensureCached(rawKey, writer)
                     let d = decodeBackdrop(path, 320, blurSigma: 14.0)
@@ -2982,15 +4745,18 @@ public class AppModel {
             recommendedArchiveOriginId = ""
         }
         match (page.value) {
-            case Page.Shelf => detailReturnToShelf = true
+            case Page.Shelf => setDetailOrigin(true, false)
+            case Page.Source => setDetailOrigin(false, true)
             case _ => ()
         }
         playback.stop() // 换档案/重进阅读器：停掉上一媒体（旧进程不得泄漏）
+        cancelQueuedPageThumbnails()
         lastLane = Book // 与 reader.open 的 activeLane=Book 复位对齐
         readerArcid = arcid
         pages.value = ArchivePageView.empty(arcid: arcid)
         // 顶栏标题/收藏态随档案切换：清掉上一档案的元数据，避免迟到结果显示错档案。
         meta.value = None
+        detailMetaFromSnapshot = false
         // 无缝续读状态复位：候选/在途标记/解析缓存不跨档案（reader.open 内重置流）。
         appendInFlight = false
         appendResolvedFrom = ""
@@ -3101,6 +4867,7 @@ public class AppModel {
     private var lastPrefetchKeys = HashSet<String>()
 
     // 预取当前页前后各 2 页（经图片管线，并发上限由 requestImage 保证）。
+    // 阅读页取高优先级：用户很快会翻到，不能排在详情缩略图/封面等普通图之后。
     // 只预取图片页（同 reader.onPrefetch 接线处的守卫）：audio/video/html 页
     // 不经图片管线展示，预取必然 4xx/5xx 或解码失败，且 error 态不挡 requestImage
     // 重复入队——音频档案里这会让每页翻页都重试全部曲目（重试风暴）。
@@ -3116,7 +4883,8 @@ public class AppModel {
                     let pid = p.id
                     let key = "page:${readerArcid}:${pid}"
                     next.add(key)
-                    requestImage(key, "/api/archives/${readerArcid}/page?path=${percentEncode(pid)}")
+                    requestImage(key, "/api/archives/${percentEncode(readerArcid)}/page?path=${percentEncode(pid)}",
+                        highPriority: true)
                 }
             }
         }
@@ -3386,7 +5154,7 @@ public class AppModel {
             case Audio(i) => match (reader.pageAt(i)) {
                 case Some(p) =>
                     let arc = reader.arcidOfReal(i)
-                    let url = "${activeBaseUrl()}/api/archives/${arc}/page?path=${percentEncode(p.sourcePath)}"
+                    let url = "${activeBaseUrl()}/api/archives/${percentEncode(arc)}/page?path=${percentEncode(p.sourcePath)}"
                     let token = match (settings.activeProfile()) {
                         case Some(profile) => profile.token
                         case None => match (selectedProfile()) {
@@ -3415,7 +5183,7 @@ public class AppModel {
                 case Some(p) =>
                     let arc = reader.arcidOfReal(i)
                     let path = p.sourcePath
-                    let url = "${activeBaseUrl()}/api/archives/${arc}/page?path=${percentEncode(path)}"
+                    let url = "${activeBaseUrl()}/api/archives/${percentEncode(arc)}/page?path=${percentEncode(path)}"
                     let token = match (settings.activeProfile()) {
                         case Some(profile) => profile.token
                         case None => match (selectedProfile()) {
@@ -3528,10 +5296,12 @@ public class AppModel {
         let a = api ?? return
         let lang = language.value
         refreshMeta(arcid)
-        let _ = worker.submitTagged("ptanks:${arcid}", lang, {=> a.listArchiveTankoubons(arcid, lang: lang)})
-        let _ = worker.submitTagged("related:${arcid}", lang, {
-            => a.relatedArchives(arcid, 12, lang: lang)
-        })
+        if (sourceNamespace(arcid).size == 0) {
+            let _ = worker.submitTagged("ptanks:${arcid}", lang, {=> a.listArchiveTankoubons(arcid, lang: lang)})
+            let _ = worker.submitTagged("related:${arcid}", lang, {
+                => a.relatedArchives(arcid, 12, lang: lang)
+            })
+        }
     }
 
     public func toggleFavorite(arcid: String, fav: Bool): Unit {
@@ -3735,6 +5505,89 @@ public class AppModel {
     }
 
     public func toggleIsNew(arcid: String, isNew: Bool): Unit {
+        // 与 toggleFavoriteOnCard 一致：先乐观更新已加载投影中的同档案条目，再发请求；
+        // 卡片右键菜单/批量栏/详情页共用，无需等待服务端重拉即可翻转「新/已读」标签。
+        var found = false
+        if (items.value.size > 0) {
+            for (it in items.value) {
+                if (it.arcid == arcid) {
+                    it.isnew = isNew
+                    let _ = items.value.persist(it)
+                    found = true
+                    break
+                }
+            }
+        }
+        for (row in browseRows.value) {
+            if (row.items.size == 0) {
+                continue
+            }
+            for (it in row.items) {
+                if (it.arcid == arcid) {
+                    it.isnew = isNew
+                    let _ = row.items.persist(it)
+                    found = true
+                    break
+                }
+            }
+        }
+        if (tankMembers.value.size > 0) {
+            for (it in tankMembers.value) {
+                if (it.arcid == arcid) {
+                    it.isnew = isNew
+                    let _ = tankMembers.value.persist(it)
+                    found = true
+                    break
+                }
+            }
+        }
+        if (shelfFavorites.value.size > 0) {
+            for (it in shelfFavorites.value) {
+                if (it.arcid == arcid) {
+                    it.isnew = isNew
+                    let _ = shelfFavorites.value.persist(it)
+                    found = true
+                    break
+                }
+            }
+        }
+        if (shelfHistory.value.size > 0) {
+            for (it in shelfHistory.value) {
+                if (it.arcid == arcid) {
+                    it.isnew = isNew
+                    let _ = shelfHistory.value.persist(it)
+                    found = true
+                    break
+                }
+            }
+        }
+        if (relatedItems.value.size > 0) {
+            for (it in relatedItems.value) {
+                if (it.arcid == arcid) {
+                    it.isnew = isNew
+                    let _ = relatedItems.value.persist(it)
+                    found = true
+                    break
+                }
+            }
+        }
+        match (meta.value) {
+            case Some(m) =>
+                if (m.arcid == arcid) {
+                    m.isnew = isNew
+                    meta.value = Some(m)
+                    found = true
+                }
+            case None => ()
+        }
+        if (found) {
+            items.value = items.value
+            browseRows.value = browseRows.value
+            tankMembers.value = tankMembers.value
+            shelfFavorites.value = shelfFavorites.value
+            shelfHistory.value = shelfHistory.value
+            relatedItems.value = relatedItems.value
+        }
         let a = api ?? return
         let _ = worker.submit(
             "isnew:${arcid}",
@@ -3866,49 +5719,127 @@ public class AppModel {
         )
     }
 
-    public func batchEditTankMembers(arcids: ArrayList<String>, addTagsRaw: String, removeTagsRaw: String,
-        summaryAppend: String): Unit {
+    // 批量编辑（对齐 Web BatchEditDialog / useHomeSelection.applyBatchEdit）：
+    // 按 scope 选择档案/合集；标题前后缀、简介追加/替换/清空、标签增删、可选元数据插件。
+    // 逐条读取现有元数据后合并写回（服务端 patch 语义为省略字段保持原值，这里显式回写
+    // 现有资产槽位避免丢失封面/背景/logo）。单条失败不打断整批，返回成功/总数。
+    public func applyBatchEdit(arcids: ArrayList<String>, tankIds: ArrayList<String>, req: BatchEditRequest): Unit {
+        if (batchEditApplying.value) {
+            return
+        }
+        if (!req.updateTitle && !req.updateSummary && !req.updateTags && !req.runMetadataPlugin) {
+            showError("请至少选择一个修改字段")
+            return
+        }
+        let pluginNs = req.metadataPluginNamespace.trimAscii()
+        if (req.runMetadataPlugin && pluginNs.size == 0) {
+            showError("请选择元数据插件")
+            return
+        }
+        let applyToArchives = req.scope != "tankoubon"
+        let applyToTanks = req.scope != "archive"
+        let archives: ArrayList<String> = if (applyToArchives) {
+            arcids
+        } else {
+            ArrayList<String>()
+        }
+        let tanks: ArrayList<String> = if (applyToTanks) {
+            tankIds
+        } else {
+            ArrayList<String>()
+        }
+        if (archives.size == 0 && tanks.size == 0) {
+            return
+        }
         let a = api ?? return
-        let members = tankMembers.value
-        let addTags = splitTags(addTagsRaw)
-        let removeTags = splitTags(removeTagsRaw)
-        let summary = summaryAppend.trimAscii()
+        batchEditApplying.value = true
         let _ = worker.submit(
             "batch.edit",
             {
                 =>
                     var ok: Int64 = 0
-                    for (id in arcids) {
-                        for (item in members) {
-                            if (item.arcid != id) {
-                                continue
-                            }
-                            let tags = ArrayList<String>()
-                            for (existing in splitTags(item.tagsCsv)) {
-                                if (!removeTags.contains(existing)) {
-                                    tags.add(existing)
-                                }
-                            }
-                            for (added in addTags) {
-                                if (!tags.contains(added)) {
-                                    tags.add(added)
-                                }
-                            }
-                            let desc = if (summary.size == 0) {
-                                item.description
-                            } else if (item.description.trimAscii().size == 0) {
-                                summary
-                            } else {
-                                "${item.description}\n${summary}"
-                            }
+                    var total: Int64 = 0
+                    for (id in archives) {
+                        total += 1
+                        var success = true
+                        if (req.updateTitle || req.updateSummary || req.updateTags) {
                             try {
+                                let meta = a.metadata(id)
+                                let title = if (req.updateTitle) {
+                                    batchEditNextTitle(meta.title, req.titlePrefix, req.titleSuffix)
+                                } else {
+                                    meta.title
+                                }
+                                let desc = if (req.updateSummary) {
+                                    batchEditNextSummary(meta.description, req.summaryMode, req.summaryValue)
+                                } else {
+                                    meta.description
+                                }
+                                let tags = if (req.updateTags) {
+                                    batchEditMergeTags(meta.tags, req.tagsAdd, req.tagsRemove)
+                                } else {
+                                    meta.tags
+                                }
+                                let joined = String.join(tags.toArray(), delimiter: ",")
                                 a.updateArchiveMetadata(id,
-                                    metadataRootBody(item.title, desc, String.join(tags.toArray(), delimiter: ","), ""))
-                                ok += 1
-                            } catch (_: Exception) {}
+                                    metadataRootBodyFull(title, desc, joined, "", meta.coverAssetId,
+                                        meta.backdropAssetId, meta.clearlogoAssetId))
+                            } catch (_: Exception) {
+                                success = false
+                            }
+                        }
+                        if (success && req.runMetadataPlugin) {
+                            try {
+                                let _ = a.runMetadataPlugin("archive", id, pluginNs, req.metadataPluginParam)
+                            } catch (_: Exception) {
+                                success = false
+                            }
+                        }
+                        if (success) {
+                            ok += 1
                         }
                     }
-                    return (ok, arcids.size)
+                    for (id in tanks) {
+                        total += 1
+                        var success = true
+                        if (req.updateTitle || req.updateSummary || req.updateTags) {
+                            try {
+                                let info = a.getTankoubon(id)
+                                let title = if (req.updateTitle) {
+                                    batchEditNextTitle(info.name, req.titlePrefix, req.titleSuffix)
+                                } else {
+                                    info.name
+                                }
+                                let desc = if (req.updateSummary) {
+                                    batchEditNextSummary(info.description, req.summaryMode, req.summaryValue)
+                                } else {
+                                    info.description
+                                }
+                                let tags = if (req.updateTags) {
+                                    batchEditMergeTags(info.tags, req.tagsAdd, req.tagsRemove)
+                                } else {
+                                    info.tags
+                                }
+                                let joined = String.join(tags.toArray(), delimiter: ",")
+                                a.updateTankoubonMetadata(id,
+                                    metadataRootBodyFull(title, desc, joined, "", info.coverAssetId,
+                                        info.backdropAssetId, info.clearlogoAssetId))
+                            } catch (_: Exception) {
+                                success = false
+                            }
+                        }
+                        if (success && req.runMetadataPlugin) {
+                            try {
+                                let _ = a.runMetadataPlugin("tankoubon", id, pluginNs, req.metadataPluginParam)
+                            } catch (_: Exception) {
+                                success = false
+                            }
+                        }
+                        if (success) {
+                            ok += 1
+                        }
+                    }
+                    return (ok, total)
             }
         )
     }
@@ -4021,6 +5952,28 @@ public class AppModel {
                     return arcid
             }
         )
+    }
+
+    // 卡片右键菜单删除：请求确认（弹窗在应用外壳渲染），确认后按类型调用删除接口。
+    public func requestCardDelete(kind: String, id: String, title: String): Unit {
+        cardDeleteKind.value = kind
+        cardDeleteId.value = id
+        cardDeleteTitle.value = title
+        cardDeleteOpen.value = true
+    }
+
+    public func confirmCardDelete(): Unit {
+        let kind = cardDeleteKind.value
+        let id = cardDeleteId.value
+        cardDeleteOpen.value = false
+        if (id.size == 0) {
+            return
+        }
+        if (kind == "tank") {
+            deleteCurrentTank(id)
+        } else {
+            deleteArchive(id)
+        }
     }
 
     // 删除合集：成功后 toast、若仍在该合集详情页则退回书库，并刷新列表（dispatch 处理）。
@@ -4341,6 +6294,23 @@ public class AppModel {
         cacheInfo.value = t("cache.size", params: [("size", "${bytes / 1048576}")])
     }
 
+    // 诊断页离线缓存概览：RocksDB 扫描放工作线程，完成后回填 State。
+    public func loadDiagnostics(): Unit {
+        diagnosticsLoading.value = true
+        let _ = worker.submit(
+            "diag.offline",
+            {
+                =>
+                    match (offlineCache) {
+                        case Some(c) =>
+                            let d = c.diagnostics()
+                            "schema 版本 ${d.schemaVersion} · 响应缓存 ${d.respCount} · 进度缓存 ${d.progressCount} · 离线资源 ${d.objectCount}"
+                        case None => "未启用（当前仅使用在线请求缓存）"
+                    }
+            }
+        )
+    }
+
     // 清图片缓存：磁盘目录 + cui 纹理缓存（路径纹理 + 像素纹理）+ imageStates 三处一起复位。
     // 注意命名：cui 有全局 clearImageCache()（路径纹理缓存），model 方法起名 clearCache 避免遮蔽歧义。
     public func clearCache(): Unit {
@@ -4374,6 +6344,9 @@ public class AppModel {
      */
     public func nextPumpTimerMs(): ?Int64 {
         var best: ?Int64 = None
+        if (loginAvatarDueMs >= 0) {
+            best = earliestTimer(best, loginAvatarDueMs - reader.clock())
+        }
         let onReaderPage = match (page.value) {
             case Page.Reader(_, _) => true
             case _ => false
@@ -4404,7 +6377,11 @@ public class AppModel {
 
     public func pump(): Unit {
         reader.tick() // 进度防抖周期驱动：窗口到点补发 pending 尾巴
+        pollLoginAvatarDebounce()
         pollUploadFileDialog()
+        pollAssetUploadDialog()
+        pollTagExportDialog()
+        pollTagImportDialog()
         pollArchiveDownloadDialog()
         maybeSweepCache() // 磁盘缓存周期 sweep 判定（#10，判定本身零 I/O）
 
@@ -4500,6 +6477,9 @@ public class AppModel {
                 continue
             }
             let dispatchT0 = MonoTime.now()
+            if (r.name.startsWith("img:") || r.name.startsWith("imgdl:")) {
+                imgDiag("[img] result name=${r.name} err=${r.error.size}")
+            }
             dispatch(r)
             // LANLU_PERF 打点：按结果名前缀分桶的 dispatch 成本（定位 pump p99 尖刺归属：
             // 图片类 img:/imgdl:、章节文件 files:、行/分类/会话/元数据各自独立桶，其余归 other）。
@@ -4543,6 +6523,43 @@ public class AppModel {
     }
 
     private func handleError(r: ApiResult): Unit {
+        if (r.name == "batch.edit") {
+            batchEditApplying.value = false
+        }
+        // 二次认证：弹窗内联展示错误（验证码/密码错误不触发全局登出）。
+        if (r.name == "stepup.options") {
+            stepUpLoading.value = false
+            stepUpError.value = r.error
+            if (r.status == 401) {
+                logout()
+            }
+            return
+        }
+        if (r.name == "stepup.verify") {
+            stepUpSubmitting.value = false
+            stepUpError.value = r.error
+            // 二次认证 401 通常是密码/验证码错误（仅弹窗内联提示）；
+            // 仅当服务端明确是会话失效时才退出登录。
+            if (r.status == 401 && r.error.contains("失效")) {
+                logout()
+            }
+            return
+        }
+        if (r.name == "act.totp.start" || r.name == "act.totp.confirm") {
+            showError(r.error)
+            return
+        }
+        // 服务端要求二次认证（step-up 未授权）：提示先完成身份确认，不清会话。
+        if (r.status == 428) {
+            showError("该操作需要二次身份验证，请重新操作并完成身份验证")
+            return
+        }
+        // 助手状态查询失败按不可用处理（不触发全局登出/提示）。
+        if (r.name == "assistant.status") {
+            assistantStatus.value = AssistantStatus()
+            assistantOpen.value = false
+            return
+        }
         // 书架两路错误在页面内联呈现；普通网络失败不再叠一层 toast。
         if (r.name == "shelf:favorites" || r.name == "shelf:history") {
             if (r.name == "shelf:favorites") {
@@ -4666,6 +6683,54 @@ public class AppModel {
         if (r.name.startsWith("lyrics:")) {
             return
         }
+        if (r.name == "diag.offline") {
+            diagnosticsLoading.value = false
+            diagnosticsOffline.value = "读取失败：${r.error}"
+            return
+        }
+        if (r.name == "tags.export" || r.name == "tags.import") {
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
+        if (r.name.startsWith("asset.upload:")) {
+            assetUploading.value = false
+            metadataAssetUploading.value = false
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
+        if (r.name == "plugin.catalog") {
+            pluginCatalogLoading.value = false
+            pluginCatalogError.value = r.error
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
+        if (r.name.startsWith("plugin.config:")) {
+            pluginConfigLoading.value = false
+            let ns = r.name.removePrefix("plugin.config:")
+            if (ns == pluginConfigNs.value) {
+                pluginConfigError.value = r.error
+            }
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            return
+        }
+        if (r.name.startsWith("plugin.check")) {
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
         if (r.name.startsWith("editsave:")) {
             metadataEditorSaving.value = false
             showError(r.error)
@@ -4677,6 +6742,24 @@ public class AppModel {
             return
         }
         if (r.name.startsWith("meta:")) {
+            let arcid = r.name.removePrefix("meta:")
+            let current = match (page.value) {
+                case Page.Detail(cur) => arcid == cur
+                case Page.Reader(cur, _) => arcid == cur
+                case _ => false
+            }
+            if (!current) {
+                if (r.error.contains("失效") || r.error.contains("401")) {
+                    logout()
+                }
+                return
+            }
+            if (detailMetaFromSnapshot && meta.value.isSome()) {
+                if (r.error.contains("失效") || r.error.contains("401")) {
+                    logout()
+                }
+                return
+            }
             detailLoadState.value = "error"
             detailLoadError.value = r.error
             if (r.error.contains("失效") || r.error.contains("401")) {
@@ -4685,6 +6768,17 @@ public class AppModel {
             return
         }
         if (r.name.startsWith("tankmeta:")) {
+            let tankid = r.name.removePrefix("tankmeta:")
+            let current = match (page.value) {
+                case Page.Tank(cur) => tankid == cur
+                case _ => false
+            }
+            if (!current) {
+                if (r.error.contains("失效") || r.error.contains("401")) {
+                    logout()
+                }
+                return
+            }
             tankLoadState.value = "error"
             tankLoadError.value = r.error
             if (r.error.contains("失效") || r.error.contains("401")) {
@@ -4719,6 +6813,63 @@ public class AppModel {
         }
         if (r.name.startsWith("archive-download:")) {
             showError(r.error)
+            return
+        }
+        if (r.name == "source:plugins") {
+            sourcePluginsLoading.value = false
+            sourcePluginsLoaded.value = true
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
+        if (r.name.startsWith("source:filters:")) {
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            return
+        }
+        if (r.name.startsWith("source:browse:")) {
+            let reqId = try {
+                Int64.parse(r.name.removePrefix("source:browse:"))
+            } catch (_: Exception) {
+                -1
+            }
+            if (reqId == sourceRequestId) {
+                sourceLoading.value = false
+                sourceItems.value = ArrayList<SourceItem>()
+                sourceHasNext.value = false
+                sourceError.value = "加载在线源内容失败，请稍后重试"
+                showError(r.error)
+            }
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            return
+        }
+        if (r.name == "source:library:add") {
+            sourceSubmitting.value = false
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
+        if (r.name == "source:library:remove") {
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            showError(r.error)
+            return
+        }
+        if (r.name.startsWith("source:library:")) {
+            if (r.error.contains("失效") || r.error.contains("401")) {
+                logout()
+            }
+            return
+        }
+        if (r.name.startsWith("source:libget:")) {
             return
         }
         if (r.name.startsWith("source-download:")) {
@@ -4940,10 +7091,13 @@ public class AppModel {
                         synchronized(imageMutex) {
                             imageStates.clear()
                         }
-                        isAdmin.value = d.isAdmin
+                        settings.username = d.username
+                        applyAccountIdentity(d)
                         navigate(Page.Library)
                         loadCategories()
-                        loadBrowseRows()
+                        loadLibraryInitial()
+                        loadSourceLibrary()
+                        loadAssistantStatus()
                         // 登录成功：服务端已恢复，补报该服务器的离线阅读进度。
                         match (settings.profileById(sid)) {
                             case Some(prof) => flushOfflineProgress(prof)
@@ -4977,14 +7131,25 @@ public class AppModel {
                     persistSettings(settings)
                 case None => ()
             }
-            // me() 返回同 LoginData 结构：同步管理员标记（控制设置页「服务器」分组显隐）。
+            // me() 返回同 LoginData 结构：同步管理员标记与账号资料（头像/ID）。
             match (r.payload) {
-                case Some(p) => isAdmin.value = (p as LoginData).getOrThrow().isAdmin
+                case Some(p) =>
+                    let d = (p as LoginData).getOrThrow()
+                    applyAccountIdentity(d)
+                    if (d.username.size > 0) {
+                        settings.username = d.username
+                        match (settings.activeProfile()) {
+                            case Some(prof) => prof.username = d.username
+                            case None => ()
+                        }
+                    }
                 case None => ()
             }
             navigate(Page.Library)
             loadCategories()
-            loadBrowseRows()
+            loadLibraryInitial()
+            loadSourceLibrary()
+            loadAssistantStatus()
             // LANLU_PERF 打点：会话恢复端到端（tryResumeSession→me 到货）。
             if (SubtitlePerf.enabled()) {
                 SubtitlePerf.spanEnd("session_resume")
@@ -5013,6 +7178,12 @@ public class AppModel {
                     items.value = sp.items
                     recordsTotal.value = sp.recordsTotal
                     currentPage.value = sp.page
+                    if (sp.page == 1 && sourceMergeAllowedForSearch()) {
+                        let cid = sourceCategoryIdByCatid(selectedCategoryId())
+                        if (cid > 0) {
+                            items.value = mergeSourceItems(items.value, sourceArchivesForCategory(cid))
+                        }
+                    }
                 case None => ()
             }
         } else if (name == "shelf:favorites") {
@@ -5108,12 +7279,214 @@ public class AppModel {
         } else if (name == "set.security") {
             match (r.payload) {
                 case Some(p) =>
-                    let (se, tk, pk, tp) = (p as (ArrayList<SessionItem>, ArrayList<TokenItem>, ArrayList<PasskeyItem>, 
-                        TotpStatus)).getOrThrow()
+                    let (se, tk, pk, tp, perm) = (p as (ArrayList<SessionItem>, ArrayList<TokenItem>, ArrayList<PasskeyItem>, 
+                        TotpStatus, ArrayList<TokenPermissionDef>)).getOrThrow()
                     sessions.value = se
                     apiTokens.value = tk
                     passkeys.value = pk
                     totpStatus.value = tp
+                    tokenPermissions.value = perm
+                case None => ()
+            }
+        } else if (name == "lib.smartfilters") {
+            match (r.payload) {
+                case Some(p) =>
+                    let all = (p as ArrayList<SmartFilterItem>).getOrThrow()
+                    let enabled = ArrayList<SmartFilterItem>()
+                    for (f in all) {
+                        if (f.enabled) {
+                            enabled.add(f)
+                        }
+                    }
+                    publicSmartFilters.value = enabled
+                case None => ()
+            }
+        } else if (name == "stepup.options") {
+            stepUpLoading.value = false
+            match (r.payload) {
+                case Some(p) => stepUpMethods.value = (p as ArrayList<String>).getOrThrow()
+                case None => ()
+            }
+        } else if (name == "stepup.verify") {
+            stepUpSubmitting.value = false
+            stepUpOpen.value = false
+            stepUpError.value = ""
+            let kind = stepUpPendingKind.value
+            let a1 = stepUpPendingArg1.value
+            let a2 = stepUpPendingArg2.value
+            let aid = stepUpPendingId.value
+            stepUpPendingKind.value = ""
+            stepUpPendingArg1.value = ""
+            stepUpPendingArg2.value = ""
+            stepUpPendingId.value = 0
+            if (kind == "change.credentials") {
+                actChangeCredentials(a1, a2)
+            } else if (kind == "reset.user.password") {
+                actResetUserPassword(aid, a1)
+            } else if (kind == "totp.regen") {
+                actTotpRegenerate(a1)
+            } else if (kind == "totp.enroll.start") {
+                actTotpEnrollStart(a1)
+            } else if (kind == "totp.disable") {
+                actTotpDisable()
+            } else if (kind == "passkey.revoke") {
+                actRevokePasskey(aid)
+            }
+        } else if (name == "act.totp.start") {
+            match (r.payload) {
+                case Some(p) =>
+                    totpEnrollment.value = Some((p as TotpEnrollment).getOrThrow())
+                    totpRecoveryCodes.value = ArrayList<String>()
+                    toaster.show("已生成绑定密钥，请录入验证码完成启用", kind: ToastKind.Success)
+                case None => ()
+            }
+        } else if (name == "act.totp.confirm") {
+            match (r.payload) {
+                case Some(p) =>
+                    totpRecoveryCodes.value = (p as ArrayList<String>).getOrThrow()
+                    totpEnrollment.value = None
+                    toaster.show("双重验证已启用，请妥善保存恢复码", kind: ToastKind.Success)
+                    loadAuthSecurity()
+                case None => ()
+            }
+        } else if (name == "act.totp.regen") {
+            match (r.payload) {
+                case Some(p) =>
+                    totpRecoveryCodes.value = (p as ArrayList<String>).getOrThrow()
+                    toaster.show("新的恢复码已生成", kind: ToastKind.Success)
+                    loadAuthSecurity()
+                case None => ()
+            }
+        } else if (name == "diag.offline") {
+            diagnosticsLoading.value = false
+            match (r.payload) {
+                case Some(p) => diagnosticsOffline.value = (p as String).getOrThrow()
+                case None => ()
+            }
+        } else if (name == "tags.export") {
+            match (r.payload) {
+                case Some(p) => toaster.show((p as String).getOrThrow(), kind: ToastKind.Success)
+                case None => ()
+            }
+        } else if (name == "tags.import") {
+            match (r.payload) {
+                case Some(p) => toaster.show((p as String).getOrThrow(), kind: ToastKind.Success)
+                case None => ()
+            }
+            tagsVersion.value += 1
+        } else if (name.startsWith("asset.upload:")) {
+            assetUploading.value = false
+            metadataAssetUploading.value = false
+            let rest = name.removePrefix("asset.upload:")
+            let sep = match (rest.indexOf(":")) {
+                case Some(i) => i
+                case None => rest.size
+            }
+            let kind = rest[0..sep]
+            match (r.payload) {
+                case Some(p) =>
+                    let pair = (p as (String, String)).getOrThrow()
+                    let path = pair[0]
+                    let raw = pair[1]
+                    if (kind.startsWith("metadata_")) {
+                        let assetId = uploadResultTaskId(unwrapDataRaw(raw), "assetId")
+                        if (assetId <= 0) {
+                            showError("上传失败：服务器未返回资源 ID")
+                        } else {
+                            if (kind == "metadata_cover") {
+                                metadataCoverAssetId.value = assetId
+                            } else if (kind == "metadata_backdrop") {
+                                metadataBackdropAssetId.value = assetId
+                            } else if (kind == "metadata_clearlogo") {
+                                metadataClearlogoAssetId.value = assetId
+                            } else if (kind == "metadata_thumb") {
+                                metadataThumbAssetId.value = assetId
+                                let plist = metadataEditorPages.value
+                                if (metadataEditorPageIndex >= 0 && metadataEditorPageIndex < plist.size) {
+                                    match (plist.itemAt(metadataEditorPageIndex)) {
+                                        case Some(page) =>
+                                            page.thumbAssetId = assetId
+                                            plist.invalidateRank(metadataEditorPageIndex)
+                                            metadataEditorPages.value = plist
+                                        case None => ()
+                                    }
+                                }
+                            } else if (kind == "metadata_attachment") {
+                                addMetadataAttachmentAsset(assetId, Path(path).fileName)
+                            }
+                            metadataEditorDirty.value = true
+                            toaster.show("资源上传成功", kind: ToastKind.Success)
+                        }
+                    } else if (kind == "user_avatar") {
+                        let nested = unwrapDataRaw(raw)
+                        let avatarId = if (uploadResultTaskId(nested, "avatarAssetId") > 0) {
+                            uploadResultTaskId(nested, "avatarAssetId")
+                        } else {
+                            uploadResultTaskId(nested, "assetId")
+                        }
+                        if (avatarId <= 0) {
+                            showError("上传失败：服务器未返回头像资源 ID")
+                        } else {
+                            avatarAssetId.value = avatarId
+                            requestImage("asset:${avatarId}", "/api/assets/${avatarId}")
+                            toaster.show("头像已更新", kind: ToastKind.Success)
+                        }
+                    } else if (kind == "tag_icon" || kind == "tag_background") {
+                        toaster.show(if (kind == "tag_icon") {
+                            "标签图标已更新"
+                        } else {
+                            "标签背景已更新"
+                        }, kind: ToastKind.Success)
+                        tagsVersion.value += 1
+                        loadTagNamespaces()
+                    } else if (kind == "plugin") {
+                        let err = pluginResultText(raw, "error")
+                        let msg = pluginResultText(raw, "message")
+                        if (err.size > 0 && !pluginResultSuccess(raw)) {
+                            showError(err)
+                        } else {
+                            toaster.show(if (msg.size > 0) {
+                                msg
+                            } else {
+                                "插件上传成功"
+                            }, kind: ToastKind.Success)
+                            loadPlugins()
+                        }
+                    }
+                case None => ()
+            }
+        } else if (name == "plugin.catalog") {
+            pluginCatalogLoading.value = false
+            pluginCatalogError.value = ""
+            match (r.payload) {
+                case Some(p) => pluginCatalog.value = (p as ArrayList<PluginCatalogSource>).getOrThrow()
+                case None => ()
+            }
+        } else if (name.startsWith("plugin.config:")) {
+            pluginConfigLoading.value = false
+            let ns = name.removePrefix("plugin.config:")
+            if (ns == pluginConfigNs.value) {
+                pluginConfigError.value = ""
+                match (r.payload) {
+                    case Some(p) =>
+                        let params = (p as ArrayList<PluginParam>).getOrThrow()
+                        pluginConfigParams.value = params
+                        let initial = HashMap<String, String>()
+                        for (param in params) {
+                            initial.add(param.name, param.value)
+                        }
+                        pluginConfigValues.value = initial
+                    case None => ()
+                }
+            }
+        } else if (name.startsWith("plugin.check:")) {
+            match (r.payload) {
+                case Some(p) => toaster.show((p as String).getOrThrow(), kind: ToastKind.Info)
+                case None => ()
+            }
+        } else if (name == "plugin.checkall") {
+            match (r.payload) {
+                case Some(p) => toaster.show((p as String).getOrThrow(), kind: ToastKind.Info)
                 case None => ()
             }
         } else if (name.startsWith("act.")) {
@@ -5128,9 +7501,11 @@ public class AppModel {
                 loadSysSettings()
             } else if (name.startsWith("act.cat")) {
                 loadAdminCategories()
-            }
-                // act.tag 只 toast，不在此 reload（避免清空筛选条件），由视图侧确认回调触发按当前筛选重拉。
-                else if (name.startsWith("act.filter")) {
+            } else if (name.startsWith("act.tag")) {
+                // 标签保存后推进版本号，由 tagsPage 按当前筛选重拉（避免丢失筛选条件）。
+                tagsVersion.value += 1
+                loadTagNamespaces()
+            } else if (name.startsWith("act.filter")) {
                 loadSmartFilters()
             } else if (name.startsWith("act.cron")) {
                 loadCron()
@@ -5148,7 +7523,35 @@ public class AppModel {
                     persistSettings(settings)
                     pendingCredUsername = ""
                 }
-                loadAuthSecurity()
+                if (name == "act.cred" && pendingCredLogout) {
+                    // 改密后服务端已撤销全部会话（对齐 Web 改密成功后 logout）。
+                    pendingCredLogout = false
+                    logout()
+                } else {
+                    loadAuthSecurity()
+                }
+            }
+        } else if (name == "assistant.status") {
+            match (r.payload) {
+                case Some(p) =>
+                    let st = (p as AssistantStatus).getOrThrow()
+                    assistantStatus.value = st
+                    if (!st.available) {
+                        assistantOpen.value = false
+                    }
+                case None => ()
+            }
+        } else if (name == "assistant:event") {
+            match (r.payload) {
+                case Some(p) =>
+                    let (gen, kind, data) = (p as (Int64, String, String)).getOrThrow()
+                    let active = synchronized(assistantStreamMutex) {
+                        !assistantStreamCancel && assistantStreamGen == gen
+                    }
+                    if (active) {
+                        handleAssistantEvent(kind, data)
+                    }
+                case None => ()
             }
         } else if (name == "categories") {
             match (r.payload) {
@@ -5164,7 +7567,8 @@ public class AppModel {
             for (row in browseRows.value) {
                 if (row.key == key) {
                     match (r.payload) {
-                        case Some(p) => row.items = (p as SearchPage).getOrThrow().items
+                        case Some(p) =>
+                            row.items = sourceMergedRowItems(row, (p as SearchPage).getOrThrow().items)
                         case None => ()
                     }
                     row.loading = false
@@ -5205,6 +7609,8 @@ public class AppModel {
                         case Page.Detail(cur) =>
                             if (arcid == cur) {
                                 let m = (p as ArchiveMeta).getOrThrow()
+                                detailMetaFromSnapshot = false
+                                rememberSourceMetaSnapshot(arcid, m)
                                 meta.value = Some(m)
                                 detailLoadState.value = "ready"
                                 detailLoadError.value = ""
@@ -5218,6 +7624,8 @@ public class AppModel {
                                 }
                                 if (backdropAsset > 0) {
                                     requestBackdrop(arcid, backdropAsset)
+                                } else if (m.coverUrl.trimAscii().size > 0) {
+                                    requestRemoteBackdrop(arcid, m.coverUrl)
                                 }
                             }
                         // 阅读器顶栏只要标题/收藏态，不请求 backdrop；
@@ -5225,6 +7633,7 @@ public class AppModel {
                         case Page.Reader(cur, _) =>
                             if (arcid == cur) {
                                 let m = (p as ArchiveMeta).getOrThrow()
+                                rememberSourceMetaSnapshot(arcid, m)
                                 meta.value = Some(m)
                                 syncSearchItemFromMeta(m)
                                 reader.setSegmentTitle(arcid, m.title)
@@ -5241,6 +7650,24 @@ public class AppModel {
                         let m = (p as ArchiveMeta).getOrThrow()
                         metadataEditorArchiveMeta.value = Some(m)
                         loadArchiveEditorDraft()
+                    }
+                case None => ()
+            }
+        } else if (name.startsWith("tankedit:")) {
+            match (r.payload) {
+                case Some(p) =>
+                    let tankid = name.removePrefix("tankedit:")
+                    if (metadataEditorOpen.value && metadataEditorLevel.value == 0 && metadataEditorTankId == tankid) {
+                        let t = (p as TankoubonInfo).getOrThrow()
+                        metadataEditorTankTitle = t.name
+                        if (!metadataEditorDirty.value) {
+                            metadataTitle.value = t.name
+                            metadataDescription.value = t.description
+                            metadataTags.value = joinTags(t.tags)
+                            metadataCoverAssetId.value = t.coverAssetId
+                            metadataBackdropAssetId.value = t.backdropAssetId
+                            metadataClearlogoAssetId.value = t.clearlogoAssetId
+                        }
                     }
                 case None => ()
             }
@@ -5293,6 +7720,8 @@ public class AppModel {
                     let a = api ?? return
                     let _ = worker.submit("dfiles:${arcid}", {=> a.files(arcid)})
                 case Page.Tank(tankid) => openTank(tankid)
+                case Page.Library => refreshLibrary()
+                case Page.Shelf => refreshShelf()
                 case _ => ()
             }
         } else if (name.startsWith("metadata-plugin:")) {
@@ -5364,6 +7793,8 @@ public class AppModel {
                                 }
                                 if (backdropAsset > 0) {
                                     requestBackdrop("tank:${tankid}", backdropAsset)
+                                } else if (t.coverUrl.trimAscii().size > 0) {
+                                    requestRemoteBackdrop("tank:${tankid}", t.coverUrl)
                                 }
                             }
                         case _ => ()
@@ -5537,10 +7968,16 @@ public class AppModel {
                 case _ => refreshLibrary()
             }
         } else if (name == "batch.edit") {
+            batchEditApplying.value = false
             match (r.payload) {
                 case Some(p) =>
                     let (ok, total) = (p as (Int64, Int64)).getOrThrow()
-                    toaster.show("已更新元数据 ${ok}/${total}", kind: ToastKind.Success)
+                    toaster.show("已更新元数据 ${ok}/${total}",
+                        kind: if (ok == total) {
+                            ToastKind.Success
+                        } else {
+                            ToastKind.Warning
+                        })
                 case None => ()
             }
             match (page.value) {
@@ -5555,6 +7992,144 @@ public class AppModel {
                     // 用户选择的位置），不是用户可见路径；只展示结果数量与"所选位置"。
                     toaster.show("已下载 ${ok}/${total} 到所选位置", kind: ToastKind.Success)
                 case None => ()
+            }
+        } else if (name == "source:plugins") {
+            sourcePluginsLoading.value = false
+            sourcePluginsLoaded.value = true
+            sourcePluginIndex.value = 0
+            let enabled = ArrayList<SourcePlugin>()
+            match (r.payload) {
+                case Some(p) =>
+                    let all = (p as ArrayList<SourcePlugin>).getOrThrow()
+                    for (pl in all) {
+                        if (pl.enabled) {
+                            enabled.add(pl)
+                        }
+                    }
+                case None => ()
+            }
+            sourcePlugins.value = enabled
+            if (enabled.size > 0) {
+                sourceEnterPlugin(enabled[0].namespace)
+            } else {
+                sourceItems.value = ArrayList<SourceItem>()
+                sourceFilters.value = ArrayList<SourceFilter>()
+                sourceFilterValues.value = HashMap<String, String>()
+                sourceLoaded.value = false
+                sourceLoading.value = false
+                sourceHasNext.value = false
+            }
+        } else if (name.startsWith("source:filters:")) {
+            let ns = name.removePrefix("source:filters:")
+            if (ns == selectedSourcePlugin()) {
+                match (r.payload) {
+                    case Some(p) =>
+                        let res = (p as SourceFilterResult).getOrThrow()
+                        sourceFilters.value = if (res.success) {
+                            res.filters
+                        } else {
+                            ArrayList<SourceFilter>()
+                        }
+                    case None => ()
+                }
+            }
+        } else if (name.startsWith("source:browse:")) {
+            match (r.payload) {
+                case Some(p) =>
+                    let (reqId, page, res) = (p as (Int64, Int64, SourceBrowsePage)).getOrThrow()
+                    if (reqId == sourceRequestId) {
+                        sourceLoading.value = false
+                        sourcePage.value = page
+                        if (res.success) {
+                            sourceItems.value = res.items
+                            sourceHasNext.value = res.hasNext
+                            sourceError.value = ""
+                            for (item in res.items) {
+                                rememberSourceSnapshot(item)
+                            }
+                        } else {
+                            sourceItems.value = ArrayList<SourceItem>()
+                            sourceHasNext.value = false
+                            sourceError.value = "加载在线源内容失败，请稍后重试"
+                            if (res.error.size > 0) {
+                                showError(res.error)
+                            }
+                        }
+                    }
+                case None => ()
+            }
+        } else if (name == "source:library:add") {
+            sourceSubmitting.value = false
+            match (r.payload) {
+                case Some(p) =>
+                    let (ok, total, lastError, singleTitle) = (p as (Int64, Int64, String, String)).getOrThrow()
+                    if (ok > 0) {
+                        if (total == 1) {
+                            toaster.show("\"${singleTitle}\" 已添加到分类", kind: ToastKind.Success)
+                        } else {
+                            toaster.show("已添加 ${ok} 个在线条目到分类", kind: ToastKind.Success)
+                        }
+                    }
+                    if (ok < total) {
+                        let msg = if (lastError.size > 0) {
+                            lastError
+                        } else {
+                            "${total - ok} 个条目添加失败"
+                        }
+                        toaster.show(msg, kind: ToastKind.Error)
+                    }
+                    if (ok > 0) {
+                        for (item in sourceDialogItems.value) {
+                            rememberSourceSnapshot(item)
+                        }
+                        sourceDialogOpen.value = false
+                        sourceDialogItems.value = ArrayList<SourceItem>()
+                        sourceExitSelection()
+                        sourceLibraryRefreshPending = true
+                        loadSourceLibrary()
+                    }
+                case None => ()
+            }
+        } else if (name == "source:library:remove") {
+            toaster.show("已从分类移除", kind: ToastKind.Success)
+            sourceLibraryRefreshPending = true
+            loadSourceLibrary()
+        } else if (name.startsWith("source:libget:")) {
+            let sid = name.removePrefix("source:libget:")
+            match (r.payload) {
+                case Some(p) =>
+                    if (sourceDialogOpen.value && sourceDialogItems.value.size == 1 &&
+                        sourceDialogItems.value[0].sourceId() == sid) {
+                        let list = (p as ArrayList<SourceLibraryItem>).getOrThrow()
+                        for (it in list) {
+                            if (it.normalizedSourceId() == sid) {
+                                sourceDialogCategoryId.value = it.categoryId
+                                break
+                            }
+                        }
+                    }
+                case None => ()
+            }
+        } else if (name.startsWith("source:library:")) {
+            let seqText = name.removePrefix("source:library:")
+            let seq = try {
+                Int64.parse(seqText)
+            } catch (_: Exception) {
+                -1
+            }
+            if (seq == sourceLibraryRequestSeq) {
+                match (r.payload) {
+                    case Some(p) =>
+                        let list = (p as ArrayList<SourceLibraryItem>).getOrThrow()
+                        rememberSourceLibrarySnapshots(list)
+                        sourceLibraryItems.value = list
+                    case None => ()
+                }
+                mergeSourceLibraryIntoViews()
+                if (sourceLibraryRefreshPending) {
+                    sourceLibraryRefreshPending = false
+                    refreshLibrary()
+                }
             }
         } else if (name.startsWith("source-download:")) {
             toaster.show("source 下载任务已创建", kind: ToastKind.Success)
@@ -5592,6 +8167,7 @@ public class AppModel {
                     // 载荷 (String, ?NativeDecodedImage)：None = 下载完成但已不可见，跳过解码
                     // 的结果（静默，状态保持当前值，重新可见时会再次入队）。
                     let (k, d) = (p as (String, ?NativeDecodedImage)).getOrThrow()
+                    imgDiag("[img] img-ok key=${k} has=${d.isSome()}")
                     match (d) {
                         case Some(img) =>
                             // 像素已在工作线程解好（圆角也已就地完成）；这里只登记 staged
@@ -5961,12 +8537,96 @@ public class AppModel {
         let _ = worker.submit("set.plugins", {=> a.plugins()})
     }
 
-    // 账户安全四路数据打包一路返回（dispatch 解包写四个 State）。
+    // 账户安全五路数据打包一路返回（dispatch 解包写五个 State）。
     public func loadAuthSecurity(): Unit {
         let a = api ?? return
         let _ = worker.submit("set.security", {
-            => (a.listSessions(), a.listTokens(), a.listPasskeys(), a.totpStatus())
+            => (a.listSessions(), a.listTokens(), a.listPasskeys(), a.totpStatus(), a.tokenPermissions())
         })
+    }
+
+    // 公共智能筛选（书库侧栏）：失败静默，不阻塞浏览。
+    public func loadPublicSmartFilters(): Unit {
+        let a = api ?? return
+        let _ = worker.submit("lib.smartfilters", {=> a.publicSmartFilters()})
+    }
+
+    // 首页视图模式切换：写 State + 持久化（对齐 Web HomeViewMenu）。
+    public func setHomeViewMode(mode: String): Unit {
+        let normalized = normalizeHomeViewMode(mode)
+        if (homeViewMode.value == normalized) {
+            return
+        }
+        let wasCategoryRows = showsCategoryRows()
+        homeViewMode.value = normalized
+        settings.homeViewMode = normalized
+        persistSettings(settings)
+        // 首页落地态从分类行切到档案流时立即拉第一页；反向切回直接复用已加载的分类行，
+        // 其余流式布局间切换复用同一批 items（对齐 Web 视图切换复用首屏的行为）。
+        if (isBrowseMode() && wasCategoryRows && normalized != "category-rows") {
+            submitSearch(1)
+        }
+    }
+
+    // 应用公共智能筛选（对齐 Web buildSmartFilterHref）：写入全部查询条件并进入结果网格。
+    public func applySmartFilter(f: SmartFilterItem): Unit {
+        clearAutocomplete()
+        searchText.value = f.query
+        query.filter = f.query.trimAscii()
+        favOnly.value = false
+        newOnly.value = f.newonly
+        untaggedOnly.value = f.untaggedonly
+        dateFrom.value = resolveSmartFilterDate(f.dateFrom)
+        dateTo.value = resolveSmartFilterDate(f.dateTo)
+        categoryIndex.value = 0
+        // 对齐 Web：智能筛选固定 groupby_tanks=true（桌面 tankGroupIndex 0 = 开）。
+        tankGroupIndex.value = 0
+        let rawSort = f.sortBy.trimAscii()
+        // 对齐 Web normalizeSearchSortBy：服务端旧字段 date_added 归一为 created_at。
+        let sb = if (rawSort == "date_added") {
+            "created_at"
+        } else {
+            rawSort
+        }
+        // 空/_default 时 Web 不传 sortby，回到默认排序（created_at），不能沿用上次排序。
+        sortIndex.value = 1
+        if (sb.size > 0 && sb != "_default") {
+            var found = -1
+            for (i in 0..SEARCH_SORT_FIELDS.size) {
+                if (SEARCH_SORT_FIELDS[i] == sb) {
+                    found = i
+                    break
+                }
+            }
+            if (found >= 0) {
+                sortIndex.value = found
+            }
+        }
+        orderIndex.value = if (f.sortOrder.trimAscii() == "asc") {
+            0
+        } else {
+            1
+        }
+        // 智能筛选条件为空时保持首页落地态（同 Web href="?groupby_tanks=true"）；
+        // 有 q/newonly/untagged/date 时 isBrowseMode 自然为 false。
+        browseExited = false
+        applyFilters()
+    }
+
+    // 相对天数（如 "-7"/"0"）转 yyyy-MM-dd；其余原样返回。
+    private func resolveSmartFilterDate(value: String): String {
+        let raw = value.trimAscii()
+        if (raw.size == 0) {
+            return ""
+        }
+        try {
+            let days = Int64.parse(raw)
+            let target = DateTime.fromUnixTimeStamp(Duration.second * (DateTime.now().toUnixTimeStamp().toSeconds() +
+                days * 86400))
+            return target.format("yyyy-MM-dd")
+        } catch (_: Exception) {
+            return raw
+        }
     }
 
     // ==================== 设置区扩展：写操作 ====================
@@ -6413,6 +9073,73 @@ public class AppModel {
         )
     }
 
+    // ---- 二次认证（step-up，对齐 Web StepUpDialog）----
+    // 高风险动作先打开弹窗完成身份确认，验证成功后再执行 pending 动作。
+    public func requestStepUp(purpose: String, action: StepUpPendingAction): Unit {
+        let a = api ?? return
+        let pendingKind = action.kind
+        let pendingArg1 = action.arg1
+        let pendingArg2 = action.arg2
+        let pendingId = action.id
+        stepUpPendingKind.value = pendingKind
+        stepUpPendingArg1.value = pendingArg1
+        stepUpPendingArg2.value = pendingArg2
+        stepUpPendingId.value = pendingId
+        stepUpPurpose.value = purpose
+        stepUpError.value = ""
+        stepUpMethods.value = ArrayList<String>()
+        stepUpLoading.value = true
+        stepUpSubmitting.value = false
+        stepUpOpen.value = true
+        let _ = worker.submit("stepup.options", {=> a.stepUpOptions()})
+    }
+
+    public func cancelStepUp(): Unit {
+        stepUpPendingKind.value = ""
+        stepUpPendingArg1.value = ""
+        stepUpPendingArg2.value = ""
+        stepUpPendingId.value = 0
+        stepUpOpen.value = false
+        stepUpLoading.value = false
+        stepUpSubmitting.value = false
+        stepUpError.value = ""
+    }
+
+    public func submitStepUpPassword(password: String): Unit {
+        let a = api ?? return
+        let trimmed = password.trimAscii()
+        if (trimmed.size == 0) {
+            stepUpError.value = "请输入当前密码"
+            return
+        }
+        stepUpError.value = ""
+        stepUpSubmitting.value = true
+        let _ = worker.submit("stepup.verify", {
+            =>
+                a.stepUpVerifyPassword(password);
+                "ok"
+        })
+    }
+
+    public func submitStepUpTotp(code: String, recoveryCode: String): Unit {
+        let a = api ?? return
+        let codeText = code.trimAscii()
+        let recoveryText = recoveryCode.trimAscii()
+        if (codeText.size == 0) {
+            if (recoveryText.size == 0) {
+                stepUpError.value = "请输入验证码或恢复码"
+                return
+            }
+        }
+        stepUpError.value = ""
+        stepUpSubmitting.value = true
+        let _ = worker.submit("stepup.verify", {
+            =>
+                a.stepUpVerifyTotp(codeText, recoveryText);
+                "ok"
+        })
+    }
+
     // ---- 账户安全 ----
     public func actChangeCredentials(username: String, password: String): Unit {
         let a = api ?? return
@@ -6430,6 +9157,7 @@ public class AppModel {
                     }
                     if (password.size > 0) {
                         a.changePassword(password)
+                        pendingCredLogout = true
                     }
                     ""
             }
@@ -6447,14 +9175,28 @@ public class AppModel {
             }
         )
     }
-    public func actTotpRegenerate(): Unit {
+    // TOTP 绑定第一步：服务端返回 challengeId/secret/otpauthUri，前端展示手动密钥与 URI。
+    public func actTotpEnrollStart(name: String): Unit {
+        let a = api ?? return
+        let _ = worker.submit("act.totp.start", {=> a.totpEnrollStart(name.trimAscii())})
+    }
+    // TOTP 绑定第二步：提交验证码，服务端返回一次性恢复码。
+    public func actTotpEnrollConfirm(challengeId: String, code: String, name: String): Unit {
+        let a = api ?? return
+        let _ = worker.submit("act.totp.confirm", {=> a.totpEnrollConfirm(challengeId, code.trimAscii(), name.trimAscii())})
+    }
+    public func actTotpRegenerate(code: String): Unit {
+        let a = api ?? return
+        let _ = worker.submit("act.totp.regen", {=> a.totpRegenerate(code.trimAscii())})
+    }
+    public func actUpdateTokenPermissions(id: Int64, permissions: ArrayList<String>): Unit {
         let a = api ?? return
         let _ = submitAct(
-            "act.totp.regen",
-            "新的恢复码已生成",
+            "act.token.perms",
+            "Token 权限已更新",
             {
                 =>
-                    a.totpRegenerate();
+                    a.updateTokenPermissions(id, permissions);
                     ""
             }
         )
@@ -6494,6 +9236,32 @@ public class AppModel {
             }
         )
     }
+    public func actCreateTokenWithPermissions(name: String, permissions: ArrayList<String>): Unit {
+        let a = api ?? return
+        let defs = tokenPermissions.value
+        var allSelected = defs.size > 0 && permissions.size == defs.size
+        if (allSelected) {
+            for (d in defs) {
+                if (!permissions.contains(d.key)) {
+                    allSelected = false
+                }
+            }
+        }
+        // 对齐 Web AuthTokensCard：全选时省略 permissions（服务端默认全部权限）。
+        let payload: ?ArrayList<String> = if (allSelected) {
+            None
+        } else {
+            Some(permissions)
+        }
+        let _ = worker.submit(
+            "act.token.create",
+            {
+                =>
+                    let t = a.createToken(name, permissions: payload)
+                    "Token已创建: ${t.token}（仅显示一次）"
+            }
+        )
+    }
     public func actRevokeToken(id: Int64): Unit {
         let a = api ?? return
         let _ = submitAct(
@@ -6517,6 +9285,362 @@ public class AppModel {
                     ""
             }
         )
+    }
+
+    // ==================== AI 助手 ====================
+
+    public func loadAssistantStatus(): Unit {
+        let a = api ?? return
+        let _ = worker.submit("assistant.status", {=> a.assistantStatus()})
+    }
+
+    public func assistantOpenPanel(): Unit {
+        if (assistantStatus.value.available) {
+            assistantOpen.value = true
+        }
+    }
+
+    public func assistantClosePanel(): Unit {
+        assistantOpen.value = false
+    }
+
+    public func assistantTogglePanel(): Unit {
+        if (assistantOpen.value) {
+            assistantOpen.value = false
+        } else {
+            assistantOpenPanel()
+        }
+    }
+
+    public func assistantSetInput(text: String): Unit {
+        // 先落局部副本再写 State，规避形参直接赋值被优化掉的问题。
+        let textCopy: String = text
+        assistantInput.value = textCopy
+    }
+
+    public func assistantToggleProcess(id: String): Unit {
+        let list = assistantMessages.value
+        for (m in list) {
+            if (m.id == id) {
+                m.processExpanded = !m.processExpanded
+            }
+        }
+        assistantMessages.value = list
+    }
+
+    private func assistantPublish(): Unit {
+        let list = assistantMessages.value
+        assistantMessages.value = list
+    }
+
+    private func assistantFindIndex(id: String): Int64 {
+        let list = assistantMessages.value
+        for (i in 0..list.size) {
+            if (list[i].id == id) {
+                return i
+            }
+        }
+        -1
+    }
+
+    private func assistantCurrentId(): String {
+        synchronized(assistantStreamMutex) {
+            return assistantStreamingId
+        }
+    }
+
+    private func settleAssistantSteps(msg: AssistantMessage, status: String): Unit {
+        for (s in msg.steps) {
+            if (s.status == "running") {
+                s.status = status
+            }
+        }
+    }
+
+    private func mergeAssistantAttachments(msg: AssistantMessage, incoming: ArrayList<AssistantAttachment>): Unit {
+        for (item in incoming) {
+            var exists = false
+            for (existing in msg.attachments) {
+                if (existing.kind == item.kind && existing.id == item.id) {
+                    exists = true
+                    break
+                }
+            }
+            if (!exists) {
+                msg.attachments.add(item)
+            }
+        }
+    }
+
+    private func assistantApplyStep(msg: AssistantMessage, ev: AssistantStepEvent): Unit {
+        if (ev.stage == "thinking") {
+            let step = AssistantStep()
+            step.kind = "thinking"
+            step.round = ev.round
+            step.status = "running"
+            msg.steps.add(step)
+        } else if (ev.stage == "tool_start") {
+            for (s in msg.steps) {
+                if (s.kind == "thinking" && s.status == "running") {
+                    s.status = "done"
+                }
+            }
+            let step = AssistantStep()
+            step.kind = "tool"
+            step.round = ev.round
+            step.tool = ev.tool
+            step.arguments = ev.arguments
+            step.status = "running"
+            msg.steps.add(step)
+        } else if (ev.stage == "tool_end") {
+            var matched = false
+            var i = msg.steps.size - 1
+            while (i >= 0) {
+                let s = msg.steps[i]
+                if (s.kind == "tool" && s.round == ev.round && s.tool == ev.tool && s.status == "running") {
+                    s.status = if (ev.ok) {
+                        "done"
+                    } else {
+                        "error"
+                    }
+                    s.resultPreview = ev.resultPreview
+                    matched = true
+                    break
+                }
+                i -= 1
+            }
+            if (!matched) {
+                for (s in msg.steps) {
+                    if (s.kind == "thinking" && s.status == "running") {
+                        s.status = "done"
+                    }
+                }
+                let step = AssistantStep()
+                step.kind = "tool"
+                step.round = ev.round
+                step.tool = ev.tool
+                step.arguments = ev.arguments
+                step.status = if (ev.ok) {
+                    "done"
+                } else {
+                    "error"
+                }
+                step.resultPreview = ev.resultPreview
+                msg.steps.add(step)
+            }
+        }
+        mergeAssistantAttachments(msg, ev.attachments)
+    }
+
+    private func handleAssistantEvent(kind: String, data: String): Unit {
+        let id = assistantCurrentId()
+        if (id.size == 0) {
+            return
+        }
+        let idx = assistantFindIndex(id)
+        if (idx < 0) {
+            return
+        }
+        let list = assistantMessages.value
+        let msg = list[idx]
+        if (kind == "step") {
+            assistantApplyStep(msg, parseAssistantStepEvent(data))
+            assistantPublish()
+        } else if (kind == "delta") {
+            let chunk = parseAssistantMessageEvent(data, "content", data)
+            msg.content += chunk
+            settleAssistantSteps(msg, "done")
+            assistantPublish()
+        } else if (kind == "done") {
+            let ev = parseAssistantDoneEvent(data)
+            msg.toolCalls = ev.toolCalls
+            mergeAssistantAttachments(msg, ev.attachments)
+            msg.pending = false
+            settleAssistantSteps(msg, "done")
+            assistantPublish()
+        } else if (kind == "error") {
+            let message = parseAssistantMessageEvent(data, "message", "AI request failed")
+            msg.error = message
+            msg.pending = false
+            settleAssistantSteps(msg, "error")
+            assistantError.value = message
+            assistantSending.value = false
+            assistantPublish()
+        } else if (kind == "transport_error") {
+            msg.error = data
+            msg.pending = false
+            settleAssistantSteps(msg, "error")
+            assistantError.value = data
+            assistantSending.value = false
+            assistantPublish()
+        } else if (kind == "stream_end") {
+            if (msg.pending) {
+                msg.pending = false
+                settleAssistantSteps(msg, "done")
+                assistantPublish()
+            }
+            assistantSending.value = false
+        }
+    }
+
+    private func assistantStreamLoop(a: LanluApi, body: String, gen: Int64): Unit {
+        try {
+            a.streamAssistantChat(body, {event, data => postAssistantEvent(gen, event, data)})
+        } catch (e: Exception) {
+            if (!isAssistantStreamCancelled(gen)) {
+                worker.post("assistant:event", Some((gen, "transport_error", e.message)))
+            }
+        }
+        if (!isAssistantStreamCancelled(gen)) {
+            worker.post("assistant:event", Some((gen, "stream_end", "")))
+        }
+    }
+
+    private func postAssistantEvent(gen: Int64, event: String, data: String): Bool {
+        if (isAssistantStreamCancelled(gen)) {
+            return false
+        }
+        worker.post("assistant:event", Some((gen, event, data)))
+        true
+    }
+
+    private func isAssistantStreamCancelled(gen: Int64): Bool {
+        synchronized(assistantStreamMutex) {
+            assistantStreamCancel || assistantStreamGen != gen
+        }
+    }
+
+    private func assistantHistoryJson(): String {
+        let list = assistantMessages.value
+        let indices = ArrayList<Int64>()
+        for (i in 0..list.size) {
+            let m = list[i]
+            if (!m.pending && m.error.size == 0 && (m.role == "user" || m.role == "assistant") &&
+                m.content.trimAscii().size > 0) {
+                indices.add(i)
+            }
+        }
+        let start = if (indices.size > 12) {
+            indices.size - 12
+        } else {
+            0
+        }
+        let out = StringBuilder()
+        out.append("[")
+        var first = true
+        var k = start
+        while (k < indices.size) {
+            let m = list[indices[k]]
+            if (!first) {
+                out.append(",")
+            }
+            first = false
+            out.append("{\"role\":")
+            out.append(jsonQuote(m.role))
+            out.append(",\"content\":")
+            out.append(jsonQuote(m.content))
+            out.append("}")
+            k += 1
+        }
+        out.append("]")
+        out.toString()
+    }
+
+    private func assistantPageContext(): String {
+        let path = match (page.value) {
+            case Page.Library => "/"
+            case Page.Shelf => "/shelf"
+            case Page.Source => "/source"
+            case Page.Detail(id) => "/archive?id=" + percentEncode(id)
+            case Page.Tank(id) => "/tankoubon?id=" + percentEncode(id)
+            case Page.Settings => "/settings"
+            case Page.Reader(id, _) => "/reader?id=" + percentEncode(id)
+            case Page.Login => "/login"
+        }
+        if (path == "/") {
+            ""
+        } else {
+            "当前页面路径: " + path
+        }
+    }
+
+    public func assistantSend(): Unit {
+        let text = assistantInput.value.trimAscii()
+        if (text.size == 0 || assistantSending.value || !assistantStatus.value.available) {
+            return
+        }
+        let a = api ?? return
+        assistantInput.value = ""
+        let history = assistantHistoryJson()
+        let pageContext = assistantPageContext()
+        let body = "{\"message\":" + jsonQuote(text) + ",\"pageContext\":" + jsonQuote(pageContext) +
+            ",\"history\":" + history + "}"
+        assistantSequence += 1
+        let seq = assistantSequence
+        let userMsg = AssistantMessage()
+        userMsg.id = "user-${seq}"
+        userMsg.role = "user"
+        userMsg.content = text
+        let assistantMsg = AssistantMessage()
+        assistantMsg.id = "assistant-${seq}"
+        assistantMsg.role = "assistant"
+        assistantMsg.pending = true
+        let list = assistantMessages.value
+        list.add(userMsg)
+        list.add(assistantMsg)
+        assistantMessages.value = list
+        assistantSending.value = true
+        assistantError.value = ""
+        let gen = synchronized(assistantStreamMutex) {
+            assistantStreamCancel = true
+            assistantStreamGen += 1
+            assistantStreamCancel = false
+            assistantStreamingId = assistantMsg.id
+            assistantStreamGen
+        }
+        let _ = spawn {
+            assistantStreamLoop(a, body, gen)
+        }
+    }
+
+    public func assistantCancel(): Unit {
+        synchronized(assistantStreamMutex) {
+            assistantStreamCancel = true
+            assistantStreamGen += 1
+            assistantStreamingId = ""
+        }
+        assistantSending.value = false
+        let list = assistantMessages.value
+        let next = ArrayList<AssistantMessage>()
+        for (m in list) {
+            if (m.pending && m.content.trimAscii().size == 0) {
+                continue
+            }
+            if (m.pending) {
+                m.pending = false
+                settleAssistantSteps(m, "done")
+            }
+            next.add(m)
+        }
+        assistantMessages.value = next
+    }
+
+    public func assistantClearMessages(): Unit {
+        synchronized(assistantStreamMutex) {
+            assistantStreamCancel = true
+            assistantStreamGen += 1
+            assistantStreamingId = ""
+        }
+        assistantSending.value = false
+        assistantError.value = ""
+        assistantMessages.value = ArrayList<AssistantMessage>()
+    }
+
+    public func assistantResetSession(): Unit {
+        assistantClearMessages()
+        assistantOpen.value = false
+        assistantInput.value = ""
+        assistantStatus.value = AssistantStatus()
     }
 
     // 统计信息词云点击：携标签回书库搜索（对齐 frontend 词云跳 /?q= 的行为）。

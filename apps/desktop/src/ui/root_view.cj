@@ -9,6 +9,7 @@ public func appRoot(model: AppModel): Unit {
         case Page.Login => loginView(model)
         case Page.Library => libraryView(model)
         case Page.Shelf => shelfView(model)
+        case Page.Source => sourceView(model)
         case Page.Detail(_) => detailView(model)
         case Page.Tank(_) => tankView(model)
         case Page.Reader(_, _) => readerView(model)
@@ -37,6 +38,8 @@ public func appShellWith(model: AppModel, viewportWidth: Float32, minimize: () -
         PageTransition(model)
         uploadDrawerShell(model)
         metadataEditOverlay(model)
+        cardDeleteConfirmModal(model)
+        assistantOverlay(model)
         ThemeRipple(model)
         ToastLayer(model.toaster)
     }

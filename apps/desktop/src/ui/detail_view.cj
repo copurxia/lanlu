@@ -392,8 +392,14 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
     let compactActions = model.windowWidth.value >= DETAIL_COMPACT_ACTIONS_MIN_WIDTH
     let download: () -> Unit = {=> beginArchiveDownload(model, m)}
     let toggleRead: () -> Unit = {=> model.toggleIsNew(m.arcid, !m.isnew)}
+    let addCategory: () -> Unit = {=> model.sourceOpenAddForMeta(m)}
     let moreActions = ArrayList<DetailMenuAction>()
     let overflowActions = ArrayList<DetailMenuAction>()
+    if (isSource) {
+        let addCatAction = DetailMenuAction(model.t("detail.addToCategory"), addCategory)
+        moreActions.add(addCatAction)
+        overflowActions.add(addCatAction)
+    }
     moreActions.add(DetailMenuAction(model.t("detail.download"), download, enabled: !isSource || model.isAdmin.value))
     if (!isSource) {
         moreActions.add(DetailMenuAction(if (m.isfavorite) {
@@ -437,6 +443,10 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
                     => model.toggleFavorite(m.arcid, !m.isfavorite)
                 }
             }
+            if (isSource) {
+                GhostIconButton(GhostGlyph.AddTank, "detail:addcat", size: 28.0, label: model.t("detail.addToCategory"),
+                    testId: "detail.addCategory", onClick: addCategory)
+            }
             if (!isSource || model.isAdmin.value) {
                 GhostIconButton(GhostGlyph.Download, "detail:download", size: 28.0, label: model.t("detail.download"),
                     testId: "detail.download", onClick: download)
@@ -476,6 +486,10 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
                     }, testId: "detail.fav") {
                     => model.toggleFavorite(m.arcid, !m.isfavorite)
                 }
+            }
+            if (isSource) {
+                GhostIconButton(GhostGlyph.AddTank, "detail:addcat", size: 28.0, label: model.t("detail.addToCategory"),
+                    testId: "detail.addCategory", onClick: addCategory)
             }
             if (!isSource || model.isAdmin.value) {
                 GhostIconButton(GhostGlyph.Download, "detail:download", size: 28.0, label: model.t("detail.download"),
@@ -559,11 +573,13 @@ private func archiveDetailBody(model: AppModel, m: ArchiveMeta): Unit {
 
     let backdropKey = if (m.coverAssetId > 0) {
         "backdrop:${m.arcid}"
+    } else if (m.coverUrl.trimAscii().size > 0) {
+        "backdrop:${m.arcid}"
     } else {
         ""
     }
     detailSkeleton(model, backdropKey, hero, m.coverAssetId, actionIcons, mainCards.toArray(), sideCards.toArray(),
-        tank: false)
+        tank: false, coverUrl: m.coverUrl)
     // 弹窗与页面同根兄弟挂载（Modal 零尺寸，不占布局，同 settings_view 惯例）。
     addToTankDialog(model, addTankOpen, m.arcid)
     confirmModal(model, delOpen, model.t("detail.deleteArchiveTitle"),
@@ -588,7 +604,9 @@ public func tankView(model: AppModel): Unit {
 private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
     // 选择态归属守卫：selectionMode 与书库页共用一套，进入本合集详情时发现选择是在
     // 别处（书库/其他合集/档案详情）进入的即退出，避免把外部选择态带进成员区。
-    if (model.selectionMode.value && detailSelectionOwner != t.id) {
+    // 在线源合集成员为远端只读条目，始终不进入多选态。
+    let tankSource = sourceNamespace(t.id).size > 0
+    if (model.selectionMode.value && (tankSource || detailSelectionOwner != t.id)) {
         model.exitSelection()
         detailSelectionOwner = ""
     }
@@ -596,10 +614,7 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
     let addOpen = rememberState<Bool>("tank.addOpen:${t.id}", {=> false})
     let removeOpen = rememberState<Bool>("tank.removeOpen:${t.id}", {=> false})
     let batchDelOpen = rememberState<Bool>("tank.batchDelOpen:${t.id}", {=> false})
-    let batchEditOpen = rememberState<Bool>("tank.batchEditOpen:${t.id}", {=> false})
-    let batchAddTags = rememberState<String>("tank.batchAddTags:${t.id}", {=> ""})
-    let batchRemoveTags = rememberState<String>("tank.batchRemoveTags:${t.id}", {=> ""})
-    let batchSummary = rememberState<String>("tank.batchSummary:${t.id}", {=> ""})
+    let batchForm = rememberBatchEditForm("tank:${t.id}")
     let members = model.tankMembers.value
     let pct = tankReadPct(t)
     let hero = DetailHeroData()
@@ -611,13 +626,30 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
     hero.progressText = model.t("detail.readPercent", params: [("percent", "${pct}")])
     hero.summary = oneLineSummary(t.description)
     hero.tags = t.tags
-    hero.primaryLabel = "添加档案"
-    hero.primaryEnabled = true
-    hero.onPrimary = {=> addOpen.value = true}
+    hero.primaryLabel = if (tankSource) {
+        model.t("detail.startReading")
+    } else {
+        "添加档案"
+    }
+    hero.primaryEnabled = if (tankSource) {
+        members.size > 0
+    } else {
+        true
+    }
+    hero.onPrimary = {
+        => if (tankSource) {
+            model.startTankReading()
+        } else {
+            addOpen.value = true
+        }
+    }
     let wideActions = model.windowWidth.value >= DETAIL_INLINE_ACTIONS_MIN_WIDTH
     let compactActions = model.windowWidth.value >= DETAIL_COMPACT_ACTIONS_MIN_WIDTH
-    let tankSource = sourceNamespace(t.id).size > 0
+    let addCategory: () -> Unit = {=> model.sourceOpenAddForTank(t)}
     let moreActions = ArrayList<DetailMenuAction>()
+    if (tankSource) {
+        moreActions.add(DetailMenuAction(model.t("detail.addToCategory"), addCategory))
+    }
     if (!tankSource) {
         moreActions.add(
             DetailMenuAction(if (t.isfavorite) {
@@ -633,6 +665,10 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
 
     let actionIcons: () -> Unit = {
         => if (wideActions || compactActions) {
+            if (tankSource) {
+                GhostIconButton(GhostGlyph.AddTank, "tank:addcat", size: 28.0, label: model.t("detail.addToCategory"),
+                    testId: "tank.addCategory", onClick: addCategory)
+            }
             if (!tankSource) {
                 GhostIconButton(GhostGlyph.Heart, "tank:fav", size: 28.0, active: t.isfavorite,
                     label: if (t.isfavorite) {
@@ -703,8 +739,10 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
             } else if (members.size == 0) {
                 VStack {
                     Label("这个合集还没有档案").fontSize(13.fp)
-                    Label("添加档案后即可阅读、排序和执行批量操作。 ").fontSize(11.fp).muted()
-                    Button("添加档案", {=> addOpen.value = true}).role(ButtonRole.Primary).testId("tank.empty.add")
+                    if (!tankSource) {
+                        Label("添加档案后即可阅读、排序和执行批量操作。 ").fontSize(11.fp).muted()
+                        Button("添加档案", {=> addOpen.value = true}).role(ButtonRole.Primary).testId("tank.empty.add")
+                    }
                 }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(12.vp)
             } else {
                 let shown = filteredMembers(model, filterMemo)
@@ -713,14 +751,14 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
                 } else if (model.tankMemberViewIndex.value == 1) {
                     memberListContent(model, shown, onEnterMemberSelection, {
                         id => model.removeTankMembers(t.id, oneArcid(id))
-                    })
+                    }, readOnly: tankSource)
                 } else {
                     memberGridContent(model, shown, onEnterMemberSelection, {
                         id => model.removeTankMembers(t.id, oneArcid(id))
-                    })
+                    }, readOnly: tankSource)
                 }
-                if (model.selectionMode.value) {
-                    tankMemberBatchBar(model, members, removeOpen, batchDelOpen, batchEditOpen)
+                if (model.selectionMode.value && !tankSource) {
+                    tankMemberBatchBar(model, members, removeOpen, batchDelOpen, batchForm)
                 }
             }
         }
@@ -752,43 +790,48 @@ private func tankDetailBody(model: AppModel, t: TankoubonInfo): Unit {
 
     let backdropKey = if (t.coverAssetId > 0) {
         "backdrop:tank:${t.id}"
+    } else if (t.coverUrl.trimAscii().size > 0) {
+        "backdrop:tank:${t.id}"
     } else {
         ""
     }
     detailSkeleton(model, backdropKey, hero, t.coverAssetId, actionIcons, mainCards.toArray(), sideCards.toArray(),
-        tank: true)
+        tank: true, coverUrl: t.coverUrl)
     // 弹窗与页面同根兄弟挂载（Modal 零尺寸，不占布局）。
-    tankAddArchivesDialog(model, addOpen, t.id)
-    confirmModal(model, delOpen, model.t("detail.deleteCollectionTitle"),
-        model.t("detail.deleteCollectionDetail", params: [("title", t.name)]), model.t("detail.delete"), {
-            => model.deleteCurrentTank(t.id)
-        })
-    confirmModal(
-        model,
-        removeOpen,
-        model.t("detail.removeTitle"),
-        model.t("detail.removeDetail", params: [("count", "${model.selectedCount()}")]),
-        model.t("detail.remove"),
-        {
-            =>
-                model.removeTankMembers(t.id, selectedArcidList(model))
-                model.exitSelection()
-                detailSelectionOwner = ""
-        }
-    )
-    confirmModal(
-        model,
-        batchDelOpen,
-        model.t("detail.deleteSelectedTitle"),
-        model.t("detail.deleteSelectedDetail", params: [("count", "${model.selectedCount()}")]),
-        model.t("detail.delete"),
-        {
-            =>
-                model.batchDelete(selectedArcidList(model), ArrayList<String>())
-                detailSelectionOwner = ""
-        }
-    )
-    batchMemberEditModal(model, batchEditOpen, batchAddTags, batchRemoveTags, batchSummary)
+    // 在线源合集为只读镜像：不挂载添加成员/删除/移除/批量编辑弹窗。
+    if (!tankSource) {
+        tankAddArchivesDialog(model, addOpen, t.id)
+        confirmModal(model, delOpen, model.t("detail.deleteCollectionTitle"),
+            model.t("detail.deleteCollectionDetail", params: [("title", t.name)]), model.t("detail.delete"), {
+                => model.deleteCurrentTank(t.id)
+            })
+        confirmModal(
+            model,
+            removeOpen,
+            model.t("detail.removeTitle"),
+            model.t("detail.removeDetail", params: [("count", "${model.selectedCount()}")]),
+            model.t("detail.remove"),
+            {
+                =>
+                    model.removeTankMembers(t.id, selectedArcidList(model))
+                    model.exitSelection()
+                    detailSelectionOwner = ""
+            }
+        )
+        confirmModal(
+            model,
+            batchDelOpen,
+            model.t("detail.deleteSelectedTitle"),
+            model.t("detail.deleteSelectedDetail", params: [("count", "${model.selectedCount()}")]),
+            model.t("detail.delete"),
+            {
+                =>
+                    model.batchDelete(selectedArcidList(model), ArrayList<String>())
+                    detailSelectionOwner = ""
+            }
+        )
+        batchEditDialog(model, batchForm, "tank:${t.id}")
+    }
 }
 
 // ---- 合集成员多选批量栏 ----
@@ -811,7 +854,7 @@ private func oneArcid(id: String): ArrayList<String> {
 // 选择模式批量操作栏：已选计数 + 收藏/取消收藏/从合集移除/删除/退出。
 // 移除/删除为 destructive 动作，先落确认框（open 状态由 tankDetailBody 持有）。
 private func tankMemberBatchBar(model: AppModel, members: SearchItemView, removeOpen: State<Bool>,
-    batchDelOpen: State<Bool>, batchEditOpen: State<Bool>): Unit {
+    batchDelOpen: State<Bool>, batchForm: BatchEditForm): Unit {
     let elev = if (model.isLight()) {
         LANLU_L_PANEL
     } else {
@@ -845,7 +888,10 @@ private func tankMemberBatchBar(model: AppModel, members: SearchItemView, remove
                     model.beginBatchArchiveDownloadSelection(request, selected)
             }
         ).style(ghostStyleOf(model))
-        Button("批量编辑", {=> batchEditOpen.value = true}).style(ghostStyleOf(model)).testId("tank.batch.edit")
+        Button("批量编辑", {
+            =>
+                openBatchEditForm(model, batchForm, selected, ArrayList<String>())
+        }).style(ghostStyleOf(model)).enabled(selected.size > 0).testId("tank.batch.edit")
         Button(model.t("detail.removeFromCollection"), {=> removeOpen.value = true})
             .style(ghostStyleOf(model))
             .testId("tank.batch.remove")
@@ -885,38 +931,6 @@ private func selectedAll(model: AppModel, members: SearchItemView, predicate: (S
         }
     }
     found == model.selectedCount()
-}
-
-private func batchMemberEditModal(model: AppModel, open: State<Bool>, addTags: State<String>, removeTags: State<String>,
-    summary: State<String>): Unit {
-    Modal(open, onDismiss: {=> open.value = false}, body: {
-        => VStack {
-            Label("批量编辑 ${model.selectedCount()} 个档案").fontSize(15.fp)
-            Label("只应用填写的增量；标签使用逗号分隔。 ").fontSize(11.fp).muted().wrap()
-            Label("添加标签").fontSize(11.fp).muted()
-            TextField(addTags, key: "tank.batch-edit.add-tags").fillWidth()
-            Label("移除标签").fontSize(11.fp).muted()
-            TextField(removeTags, key: "tank.batch-edit.remove-tags").fillWidth()
-            Label("追加简介").fontSize(11.fp).muted()
-            TextField(summary, key: "tank.batch-edit.summary").fillWidth()
-            HStack {
-                Spacer()
-                Button("取消", {=> open.value = false}).style(ghostStyleOf(model)).testId("tank.batch.cancel")
-                Button(
-                    "应用",
-                    {
-                        =>
-                            model.batchEditTankMembers(selectedArcidList(model), addTags.value, removeTags.value,
-                                summary.value)
-                            open.value = false
-                            addTags.value = ""
-                            removeTags.value = ""
-                            summary.value = ""
-                    }
-                ).role(ButtonRole.Primary).testId("tank.batch.apply")
-            }.spacing(8.vp).hug().fillWidth()
-        }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(430.vp)
-    })
 }
 
 // 已读完计数 memo（rememberState 跨帧保留）：结果仅在成员代次变化时重算。
@@ -1140,6 +1154,10 @@ private func tankInfoRows(model: AppModel, t: TankoubonInfo): Array<(String, Str
     rows.add((model.t("detail.name"), t.name))
     rows.add((model.t("detail.archiveCount"), "${t.archiveCount}"))
     rows.add((model.t("detail.totalPages"), "${t.totalPages}"))
+    let ns = sourceNamespace(t.id)
+    if (ns.size > 0) {
+        rows.add((model.t("detail.source"), model.t("detail.pluginSource", params: [("name", ns)])))
+    }
     rows.add((model.t("detail.cover"), if (t.coverAssetId > 0) {
             model.t("detail.custom")
         } else {

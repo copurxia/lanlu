@@ -9,11 +9,14 @@ public class ApiResult {
     public let payload: ?Any
     public let error: String
     public let tag: String
-    public init(name: String, payload: ?Any, error: String, tag!: String = "") {
+    // 失败时的 HTTP 状态码（0 = 非 HTTP/未知），供 428 step-up 等分支精确判定。
+    public let status: UInt16
+    public init(name: String, payload: ?Any, error: String, tag!: String = "", status!: UInt16 = 0) {
         this.name = name
         this.payload = payload
         this.error = error
         this.tag = tag
+        this.status = status
     }
 }
 
@@ -97,6 +100,8 @@ public class ApiWorker {
             let item = queue.remove()
             let r = try {
                 ApiResult(item.name, Some(item.job()), "", tag: item.tag)
+            } catch (e: ApiException) {
+                ApiResult(item.name, None, e.message, tag: item.tag, status: e.status)
             } catch (e: Exception) {
                 ApiResult(item.name, None, e.message, tag: item.tag)
             }

@@ -14,6 +14,39 @@ public class ApiException <: Exception {
     }
 }
 
+// 非 2xx 响应体优先取服务端包络的 message/error（对齐 Web extractApiError），
+// 避免界面直接显示整段 JSON；纯文本错误体原样保留，无法解析时回退 fallback。
+private func apiErrorText(raw: String, fallback: String): String {
+    let trimmed = raw.trimAscii()
+    if (trimmed.size == 0) {
+        return fallback
+    }
+    let parsed = parseAssistantErrorBody(trimmed, "")
+    if (parsed.size > 0) {
+        return parsed
+    }
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+        return trimmed
+    }
+    fallback
+}
+
+// 二次认证失败的服务端文案本地化：401 既可能是密码/验证码错误，也可能是会话失效。
+private func stepUpErrorMessage(raw: String, fallback: String): String {
+    let msg = apiErrorText(raw, fallback)
+    let lower = msg.toAsciiLower()
+    if (lower.contains("invalid totp") || lower.contains("invalid recovery")) {
+        return "验证码或恢复码错误"
+    }
+    if (lower.contains("current password is invalid")) {
+        return "当前密码错误"
+    }
+    if (lower.contains("current session is invalid")) {
+        return "登录状态已失效，请重新登录"
+    }
+    msg
+}
+
 public class TotpRequired <: Exception {
     public let challengeId: String
     public init(challengeId: String) {
@@ -41,6 +74,9 @@ class TokenStore {
 public class LanluApi {
     private let client: Client
     private let uploadClient: Client
+    // 外部图片客户端：无 baseUrl、无鉴权 interceptor（在线源封面为第三方绝对 URL，
+    // 不能携带本站 Bearer token，对齐 Web <img> 直接加载语义）。
+    private let externalClient: Client
     private let store = TokenStore()
     private let base: String
     // TCP connect 超时（qwest 原生支持，不再需要看门狗）：None = 不设（默认行为不变）。
@@ -116,6 +152,14 @@ public class LanluApi {
             ub = ub.connectTimeout(t)
         }
         uploadClient = ub.build()
+        var eb = ClientBuilder()
+            .readTimeout(readTimeout)
+            .poolMaxIdlePerHost(4)
+            .redirect(5)
+        if (let Some(t) <- connectTimeout) {
+            eb = eb.connectTimeout(t)
+        }
+        externalClient = eb.build()
     }
 
     public func setToken(token: String): Unit {
@@ -128,6 +172,7 @@ public class LanluApi {
     public func close(): Unit {
         client.close()
         uploadClient.close()
+        externalClient.close()
     }
 
     // 未读完响应体的异常分支必须 close（qwest 中未读尽的连接既不回池也不关闭），
@@ -138,7 +183,10 @@ public class LanluApi {
             throw ApiException(401, "登录状态已失效，请重新登录")
         }
         if (!resp.isSuccess()) {
-            throw ApiException(resp.status, resp.text())
+            let status = resp.status
+            let raw = resp.text()
+            resp.close()
+            throw ApiException(status, apiErrorText(raw, "HTTP ${status}"))
         }
         parseEnvelope(resp.text())
     }
@@ -151,11 +199,14 @@ public class LanluApi {
         if (!resp.isSuccess()) {
             // 页面/媒体接口的服务端错误体包含归档路径、条目读取等具体原因。保留它，
             // 否则播放层只能显示无诊断价值的 “HTTP 500”。
-            let detail = resp.text().trimAscii()
-            throw ApiException(resp.status, if (detail.size > 0) {
-                "HTTP ${resp.status}: ${detail}"
+            let status = resp.status
+            let raw = resp.text()
+            resp.close()
+            let detail = apiErrorText(raw, "")
+            throw ApiException(status, if (detail.size > 0) {
+                "HTTP ${status}: ${detail}"
             } else {
-                "HTTP ${resp.status}"
+                "HTTP ${status}"
             })
         }
         resp.bytes()
@@ -168,7 +219,10 @@ public class LanluApi {
             throw ApiException(401, "登录状态已失效，请重新登录")
         }
         if (!resp.isSuccess()) {
-            throw ApiException(resp.status, resp.text())
+            let status = resp.status
+            let raw = resp.text()
+            resp.close()
+            throw ApiException(status, apiErrorText(raw, "HTTP ${status}"))
         }
         resp.text()
     }
@@ -208,7 +262,10 @@ public class LanluApi {
                 throw ApiException(401, "登录状态已失效，请重新登录")
             }
             if (!resp.isSuccess()) {
-                throw ApiException(resp.status, resp.text())
+                let status = resp.status
+                let raw = resp.text()
+                resp.close()
+                throw ApiException(status, apiErrorText(raw, "HTTP ${status}"))
             }
             let body = resp.text()
             try {
@@ -423,7 +480,7 @@ public class LanluApi {
         } else {
             ""
         }
-        parseArchiveMeta(checkedBodyCached("/api/archives/${arcid}/metadata${suffix}"))
+        parseArchiveMeta(checkedBodyCached("/api/archives/${percentEncode(arcid)}/metadata${suffix}"))
     }
 
     public func updateArchiveMetadata(arcid: String, body: String): Unit {
@@ -432,7 +489,7 @@ public class LanluApi {
     }
 
     public func files(arcid: String): ArchivePageView {
-        let pages = parsePages(checkedBodyCached("/api/archives/${arcid}/files"))
+        let pages = parsePages(checkedBodyCached("/api/archives/${percentEncode(arcid)}/files"))
         match (offlineCache) {
             case Some(cache) => match (cache.storePages(serverHash, accountScope, arcid, pages)) {
                 case Some(view) => return view
@@ -454,9 +511,29 @@ public class LanluApi {
         downloadChecked(client.get("/api/assets/${assetId}").send(), output)
     }
 
+    // 按用户名下载头像（免登录接口，登录页输入用户名后预览）。
+    public func downloadAvatarByName(username: String, output: OutputStream): Int64 {
+        downloadChecked(client.get("/api/auth/avatar/${percentEncode(username)}").send(), output)
+    }
+
     // 流式下载阅读页原始字节到 output（同 downloadAssetTo 语义）。
     public func downloadPageTo(arcid: String, pagePath: String, output: OutputStream): Int64 {
         downloadChecked(client.get(pageUrl(arcid, pagePath)).send(), output)
+    }
+
+    // 在线源封面/远程图片：绝对 http(s) URL 走无鉴权外部客户端；相对 /api/... 走
+    // 带 Bearer 的站内客户端。
+    public func downloadRemoteTo(url: String, output: OutputStream): Int64 {
+        let trimmed = url.trimAscii()
+        if (trimmed.size == 0) {
+            throw Exception("空的远程图片地址")
+        }
+        let external = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        if (external) {
+            downloadChecked(externalClient.get(trimmed).send(), output)
+        } else {
+            downloadChecked(client.get(trimmed).send(), output)
+        }
     }
 
     public func archiveDownloadParts(arcid: String): ArrayList<ArchiveDownloadPart> {
@@ -522,6 +599,81 @@ public class LanluApi {
             }
         }
         parts.size
+    }
+
+
+    // ==================== 在线源（source plugins / source library） ====================
+
+    public func sourcePlugins(): ArrayList<SourcePlugin> {
+        parseSourcePlugins(checkedBody(client.get("/api/admin/source-plugins").send()))
+    }
+
+    // 在线源浏览 action（source_home / source_search / source_filters）直连执行；
+    // 返回原始响应体由 parseSourceBrowse/parseSourceFilters 解析（插件错误也在 200 内）。
+    public func sourceAction(namespace: String, action: String, paramsJson: String): String {
+        let path = "/api/admin/source-plugins/${percentEncode(namespace)}/action/${percentEncode(action)}"
+        checkedBody(client.post(path).json(paramsJson).send())
+    }
+
+    public func sourceFilters(namespace: String): SourceFilterResult {
+        parseSourceFilters(sourceAction(namespace, "source_filters", "{}"))
+    }
+
+    public func sourceHome(namespace: String, paramsJson: String): SourceBrowsePage {
+        parseSourceBrowse(sourceAction(namespace, "source_home", paramsJson))
+    }
+
+    public func sourceSearch(namespace: String, paramsJson: String): SourceBrowsePage {
+        parseSourceBrowse(sourceAction(namespace, "source_search", paramsJson))
+    }
+
+    public func sourceLibraryList(categoryId!: String = ""): ArrayList<SourceLibraryItem> {
+        let trimmed = categoryId.trimAscii()
+        let path = if (trimmed.size > 0 && trimmed.toAsciiLower() != "all") {
+            "/api/source-library?category_id=${percentEncode(trimmed)}"
+        } else {
+            "/api/source-library"
+        }
+        parseSourceLibraryList(checkedBody(client.get(path).send()))
+    }
+
+    public func sourceLibraryGet(sourceId: String): ?SourceLibraryItem {
+        if (sourceId.trimAscii().size == 0) {
+            return None
+        }
+        let list = parseSourceLibraryList(
+            checkedBody(client.get("/api/source-library?source_id=${percentEncode(sourceId)}").send()))
+        if (list.size > 0) {
+            Some(list[0])
+        } else {
+            None
+        }
+    }
+
+    public func sourceLibraryUpsert(body: String): ?SourceLibraryItem {
+        let raw = checkedBody(client.post("/api/source-library").json(body).send())
+        let result = parseSourceApiResult(raw)
+        if (!result.success) {
+            throw ApiException(400, if (result.error.size > 0) {
+                result.error
+            } else {
+                "添加到分类失败"
+            })
+        }
+        parseSourceLibraryItem(raw)
+    }
+
+    public func sourceLibraryRemove(sourceId: String): Unit {
+        let raw = checkedBody(
+            client.delete("/api/source-library?source_id=${percentEncode(sourceId)}").send())
+        let result = parseSourceApiResult(raw)
+        if (!result.success) {
+            throw ApiException(400, if (result.error.size > 0) {
+                result.error
+            } else {
+                "从分类移除失败"
+            })
+        }
     }
 
     public func downloadSourceArchive(namespace: String, remoteId: String, categoryId: Int64): Unit {
@@ -609,7 +761,12 @@ public class LanluApi {
         } else {
             ""
         }
-        parseTankoubon(checkedBodyCached("/api/tankoubons/${id}/metadata${suffix}"))
+        let body = checkedBodyCached("/api/tankoubons/${percentEncode(id)}/metadata${suffix}")
+        let info = parseTankoubon(body)
+        if (info.id.trimAscii().size == 0) {
+            throw Exception(apiErrorText(body, "Tankoubon not found"))
+        }
+        info
     }
 
     public func updateTankoubonMetadata(id: String, body: String): Unit {
@@ -652,7 +809,7 @@ public class LanluApi {
 
     // 档案所属合集：GET /api/archives/:id/tankoubons，响应形态同合集列表。
     public func listArchiveTankoubons(arcid: String, lang!: String = ""): TankoubonView {
-        let base = "/api/archives/${arcid}/tankoubons"
+        let base = "/api/archives/${percentEncode(arcid)}/tankoubons"
         let path = if (lang.size > 0) {
             "${base}?lang=${percentEncode(lang)}"
         } else {
@@ -737,12 +894,12 @@ public class LanluApi {
         "/api/assets/${assetId}"
     }
     public func pageUrl(arcid: String, pagePath: String): String {
-        "/api/archives/${arcid}/page?path=${percentEncode(pagePath)}"
+        "/api/archives/${percentEncode(arcid)}/page?path=${percentEncode(pagePath)}"
     }
 
     public func setProgress(arcid: String, page: Int64): Unit {
         try {
-            let _ = checked(client.put("/api/archives/${arcid}/progress/${page}").body("").send())
+            let _ = checked(client.put("/api/archives/${percentEncode(arcid)}/progress/${page}").body("").send())
         } catch (e: ApiException) {
             throw e
         } catch (_: Exception) {
@@ -759,27 +916,27 @@ public class LanluApi {
 
     public func setFavorite(arcid: String, fav: Bool): Unit {
         if (fav) {
-            let _ = checked(client.put("/api/archives/${arcid}/favorite").body("").send())
+            let _ = checked(client.put("/api/archives/${percentEncode(arcid)}/favorite").body("").send())
         } else {
-            let _ = checked(client.delete("/api/archives/${arcid}/favorite").send())
+            let _ = checked(client.delete("/api/archives/${percentEncode(arcid)}/favorite").send())
         }
         invalidateResponses("archive-favorite", arcid)
     }
 
     public func setTankFavorite(tankid: String, fav: Bool): Unit {
         if (fav) {
-            let _ = checked(client.put("/api/tankoubons/${tankid}/favorite").body("").send())
+            let _ = checked(client.put("/api/tankoubons/${percentEncode(tankid)}/favorite").body("").send())
         } else {
-            let _ = checked(client.delete("/api/tankoubons/${tankid}/favorite").send())
+            let _ = checked(client.delete("/api/tankoubons/${percentEncode(tankid)}/favorite").send())
         }
         invalidateResponses("tank-favorite", tankid)
     }
 
     public func setIsNew(arcid: String, isNew: Bool): Unit {
         if (isNew) {
-            let _ = checked(client.put("/api/archives/${arcid}/isnew").body("").send())
+            let _ = checked(client.put("/api/archives/${percentEncode(arcid)}/isnew").body("").send())
         } else {
-            let _ = checked(client.delete("/api/archives/${arcid}/isnew").send())
+            let _ = checked(client.delete("/api/archives/${percentEncode(arcid)}/isnew").send())
         }
         invalidateResponses("archive-new", arcid)
     }
@@ -1027,16 +1184,72 @@ public class LanluApi {
         parseTagSuggestions(checkedBody(client.get(url).send()))
     }
 
+    // 登出时撤销当前服务端会话（服务端 logout 允许 optionalUser，token 失效也返回 200）。
+    public func logout(): Unit {
+        let _ = checked(client.post("/api/auth/logout").json("{}").send())
+    }
+
+    public func stepUpOptions(): ArrayList<String> {
+        parseStepUpMethods(checkedBody(client.get("/api/auth/step-up/options").send()))
+    }
+
+    // 二次认证 401 表示密码/验证码错误（不是会话失效）：按服务端 message 抛错，
+    // 由 step-up 弹窗内联展示并允许重试。
+    private func stepUpChecked(resp: Response, fallback: String): Unit {
+        if (resp.isSuccess()) {
+            let _ = resp.text()
+            return
+        }
+        let status = resp.status
+        let raw = resp.text()
+        resp.close()
+        throw ApiException(status, stepUpErrorMessage(raw, fallback))
+    }
+
+    public func stepUpVerifyPassword(password: String): Unit {
+        let body = "{\"password\":${jsonQuote(password)}}"
+        stepUpChecked(client.post("/api/auth/step-up/password").json(body).send(), "当前密码错误")
+    }
+
+    public func stepUpVerifyTotp(code: String, recoveryCode: String): Unit {
+        let body = "{\"code\":${jsonQuote(code)},\"recoveryCode\":${jsonQuote(recoveryCode)}}"
+        stepUpChecked(client.post("/api/auth/step-up/totp").json(body).send(), "验证码或恢复码错误")
+    }
+
+    public func tokenPermissions(): ArrayList<TokenPermissionDef> {
+        parseTokenPermissions(checkedBody(client.get("/api/auth/token-permissions").send()))
+    }
+
+    public func publicSmartFilters(): ArrayList<SmartFilterItem> {
+        parseSmartFilterList(checkedBodyCached("/api/smart_filters"))
+    }
+
     public func totpStatus(): TotpStatus {
         parseTotpStatus(checkedBody(client.get("/api/auth/totp/status").send()))
+    }
+
+    public func totpEnrollStart(name: String): TotpEnrollment {
+        let body = "{\"name\":${jsonQuote(name)}}"
+        parseTotpEnrollment(checked(client.post("/api/auth/totp/enroll/start").json(body).send()).dataRaw)
+    }
+
+    public func totpEnrollConfirm(challengeId: String, code: String, name: String): ArrayList<String> {
+        let body = "{\"challengeId\":${jsonQuote(challengeId)},\"code\":${jsonQuote(code)}," +
+            "\"name\":${jsonQuote(name)}}"
+        // 服务端 data 形态为 {"recoveryCodes":[...]}（contract_metadata SCHEMA_RECOVERY_CODES），
+        // 不能直接按数组解析 dataRaw，否则恢复码列表恒为空。
+        let respBody = checkedBody(client.post("/api/auth/totp/enroll/confirm").json(body).send())
+        parseStringArray(dataArrayRaw(respBody, "recoveryCodes"))
     }
 
     public func totpDisable(): Unit {
         let _ = checked(client.delete("/api/auth/totp").send())
     }
 
-    public func totpRegenerate(): ArrayList<String> {
-        parseStringArray(checked(client.post("/api/auth/totp/recovery-codes/regenerate").json("{}").send()).dataRaw)
+    public func totpRegenerate(code: String): ArrayList<String> {
+        let body = "{\"code\":${jsonQuote(code)}}"
+        let respBody = checkedBody(client.post("/api/auth/totp/recovery-codes/regenerate").json(body).send())
+        parseStringArray(dataArrayRaw(respBody, "recoveryCodes"))
     }
 
     public func listSessions(): ArrayList<SessionItem> {
@@ -1056,10 +1269,36 @@ public class LanluApi {
     }
 
     // 创建成功时响应 data 为单个 TokenView 对象，含一次性明文 token（仅此一次可见）。
-    public func createToken(name: String): TokenItem {
-        let body = "{\"name\":${jsonQuote(name)}}"
+    // permissions=None 时服务端按全部权限创建；传入空数组表示显式零权限。
+    public func createToken(name: String, permissions!: ?ArrayList<String> = None): TokenItem {
+        var body = "{\"name\":${jsonQuote(name)}"
+        if (let Some(perms) <- permissions) {
+            var arr = "["
+            for (i in 0..perms.size) {
+                if (i > 0) {
+                    arr += ","
+                }
+                arr += jsonQuote(perms[i])
+            }
+            arr += "]"
+            body += ",\"permissions\":${arr}"
+        }
+        body += "}"
         let env = checked(client.post("/api/auth/tokens").json(body).send())
         parseCreatedToken("{\"data\":${env.dataRaw}}")
+    }
+
+    public func updateTokenPermissions(id: Int64, permissions: ArrayList<String>): Unit {
+        var arr = "["
+        for (i in 0..permissions.size) {
+            if (i > 0) {
+                arr += ","
+            }
+            arr += jsonQuote(permissions[i])
+        }
+        arr += "]"
+        let body = "{\"permissions\":${arr}}"
+        let _ = checked(client.put("/api/auth/tokens/${id}/permissions").json(body).send())
     }
 
     public func revokeToken(id: Int64): Unit {
@@ -1075,11 +1314,11 @@ public class LanluApi {
     }
 
     public func changeUsername(username: String): Unit {
-        let _ = checked(client.post("/api/auth/username").json("{\"username\":${jsonQuote(username)}}").send())
+        let _ = checked(client.post("/api/auth/username").json("{\"newUsername\":${jsonQuote(username)}}").send())
     }
 
     public func changePassword(newPassword: String): Unit {
-        let _ = checked(client.post("/api/auth/password").json("{\"password\":${jsonQuote(newPassword)}}").send())
+        let _ = checked(client.post("/api/auth/password").json("{\"newPassword\":${jsonQuote(newPassword)}}").send())
     }
 
     // ==================== 设置区扩展：用户管理（admin） ====================
@@ -1365,6 +1604,263 @@ public class LanluApi {
             // SSE 流不读完，关闭响应即丢弃连接（不回池）；resp.close() 幂等。
             resp.close()
         }
+    }
+
+    // ==================== AI 助手 ====================
+
+    public func assistantStatus(): AssistantStatus {
+        parseAssistantStatus(checkedBody(client.get("/api/assistant/status").send()))
+    }
+
+    // POST /api/assistant/chat 的 SSE 流：逐帧回调 (event, data)，返回 false 提前结束。
+    // 401/403/400 等错误响应先解析 body 中的 message/error 再抛 ApiException。
+    public func streamAssistantChat(body: String, onEvent: (String, String) -> Bool): Unit {
+        let resp = client.request(Method.POST, "/api/assistant/chat")
+            .header("Accept", "text/event-stream")
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+        if (resp.status == 401) {
+            let raw = resp.text()
+            resp.close()
+            throw ApiException(401, parseAssistantErrorBody(raw, "登录状态已失效，请重新登录"))
+        }
+        if (!resp.isSuccess()) {
+            let raw = resp.text()
+            let msg = parseAssistantErrorBody(raw, "HTTP ${resp.status}")
+            resp.close()
+            throw ApiException(resp.status, msg)
+        }
+        let stream = resp.stream()
+        try {
+            readSseStream(stream, {
+                event, data => if (event.size == 0 || event == "message") {
+                    onEvent(event, data)
+                } else {
+                    onEvent(event, data)
+                }
+            })
+        } finally {
+            resp.close()
+        }
+    }
+
+    // ==================== 标签导出 / 导入 ====================
+
+    public func exportTagsRaw(): String {
+        unwrapDataRaw(checkedBody(client.get("/api/admin/tags/export").send()))
+    }
+
+    public func importTagsFile(path: String): String {
+        let filePath = Path(path)
+        let info = FileInfo(filePath)
+        let fileSize = Int64(info.size)
+        if (fileSize <= 0) {
+            throw IllegalArgumentException("导入文件不能为空")
+        }
+        let initResp = uploadClient.post("/api/admin/tags/import/init").json("{}").send()
+        if (!initResp.isSuccess()) {
+            let raw = initResp.text()
+            let msg = parseAssistantErrorBody(raw, "创建标签导入任务失败")
+            initResp.close()
+            throw ApiException(initResp.status, msg)
+        }
+        let initEnv = checked(initResp)
+        let job = uploadResultTaskId(initEnv.dataRaw, "job")
+        if (job <= 0) {
+            throw ApiException(0, "服务器未返回导入任务 ID")
+        }
+        var chunkSize = uploadResultTaskId(initEnv.dataRaw, "chunk_size")
+        if (chunkSize <= 0) {
+            chunkSize = 1536 * 1024
+        }
+        let totalChunks = (fileSize + chunkSize - 1) / chunkSize
+        try (file = File(filePath, OpenMode.Read)) {
+            var idx: Int64 = 0
+            while (idx < totalChunks) {
+                let offset = idx * chunkSize
+                let expected = min(chunkSize, fileSize - offset)
+                let chunk = Array<UInt8>(expected, repeat: 0)
+                let n = file.read(chunk)
+                if (n != expected) {
+                    throw ApiException(0, "读取标签导入文件失败")
+                }
+                let resp = uploadClient
+                    .request(Method.PUT,
+                        "/api/admin/tags/import/chunk?job=${job}&chunkIndex=${idx}&totalChunks=${totalChunks}")
+                    .header("Content-Type", "application/octet-stream")
+                    .body(chunk)
+                    .send()
+                if (!resp.isSuccess()) {
+                    let raw = resp.text()
+                    resp.close()
+                    throw ApiException(resp.status, if (raw.size > 0) { raw } else { "分片 ${idx} 上传失败" })
+                }
+                resp.close()
+                idx += 1
+            }
+        }
+        let completeResp = uploadClient
+            .post("/api/admin/tags/import/complete?job=${job}&totalChunks=${totalChunks}")
+            .json("{}")
+            .send()
+        if (!completeResp.isSuccess()) {
+            let raw = completeResp.text()
+            let msg = parseAssistantErrorBody(raw, "完成标签导入失败")
+            completeResp.close()
+            throw ApiException(completeResp.status, msg)
+        }
+        let completeEnv = checked(completeResp)
+        let msg = pluginResultText("{\"data\":${completeEnv.dataRaw}}", "message")
+        if (msg.size > 0) {
+            msg
+        } else {
+            "标签导入任务已提交（#${job}）"
+        }
+    }
+
+    // ==================== 插件目录 / 安装 / 更新 ====================
+
+    public func pluginCatalog(): ArrayList<PluginCatalogSource> {
+        parsePluginCatalog(checkedBody(client.get("/api/admin/plugins/catalog").send()))
+    }
+
+    public func installPlugin(url: String): String {
+        let body = "{\"url\":${jsonQuote(url.trimAscii())}}"
+        let raw = checkedBody(client.post("/api/admin/plugins/install").json(body).send())
+        let msg = pluginResultText(raw, "message")
+        if (msg.size > 0) {
+            msg
+        } else if (pluginResultSuccess(raw)) {
+            "插件安装成功"
+        } else {
+            let err = pluginResultText(raw, "error")
+            if (err.size > 0) {
+                throw ApiException(0, err)
+            }
+            "插件安装成功"
+        }
+    }
+
+    public func checkPluginUpdate(ns: String, force!: Bool = false): String {
+        let body = if (force) {
+            "{\"force\":\"true\"}"
+        } else {
+            "{}"
+        }
+        let raw = checkedBody(client.post("/api/admin/plugins/${percentEncode(ns)}/check_update").json(body).send())
+        let hasUpdate = pluginResultBool(raw, "has_update")
+        let newVersion = pluginResultText(raw, "new_version")
+        if (hasUpdate) {
+            if (newVersion.size > 0) {
+                "发现新版本 ${newVersion}"
+            } else {
+                "发现新版本"
+            }
+        } else {
+            let reason = pluginResultText(raw, "reason")
+            if (reason.size > 0) {
+                "已是最新版本（${reason}）"
+            } else {
+                "已是最新版本"
+            }
+        }
+    }
+
+    public func updatePlugin(ns: String, force!: Bool = false): String {
+        let body = if (force) {
+            "{\"force\":\"true\"}"
+        } else {
+            "{}"
+        }
+        let raw = checkedBody(client.post("/api/admin/plugins/${percentEncode(ns)}/update").json(body).send())
+        let msg = pluginResultText(raw, "message")
+        if (msg.size > 0) {
+            msg
+        } else if (pluginResultSuccess(raw)) {
+            "插件更新成功"
+        } else {
+            let err = pluginResultText(raw, "error")
+            if (err.size > 0) {
+                throw ApiException(0, err)
+            }
+            "插件更新成功"
+        }
+    }
+
+    // ==================== 通用分块上传（metadata_asset / plugin / tag_icon ...） ====================
+
+    // 复用 archive 分块协议：init → 等 running → 分片 PUT → 等 process → 等 consume。
+    // 返回最终 consume（或 process）任务的 result 字符串（调用方按 targetType 解析）。
+    public func uploadTarget(
+        path: String,
+        targetType: String,
+        targetId: String,
+        overwrite: Bool,
+        contentType: String,
+        onUpdate: (String, Int64, String) -> Unit
+    ): String {
+        let filePath = Path(path)
+        let info = FileInfo(filePath)
+        let fileSize = Int64(info.size)
+        let filename = filePath.fileName
+        if (fileSize <= 0) {
+            throw IllegalArgumentException("文件不能为空")
+        }
+        let totalChunks = (fileSize + ARCHIVE_UPLOAD_CHUNK_SIZE - 1) / ARCHIVE_UPLOAD_CHUNK_SIZE
+        let body = "{\"filename\":${jsonQuote(filename)},\"file_checksum\":\"\"," +
+            "\"filesize\":${fileSize},\"chunk_size\":${ARCHIVE_UPLOAD_CHUNK_SIZE}," +
+            "\"total_chunks\":${totalChunks},\"title\":\"\",\"tags\":\"\",\"summary\":\"\"," +
+            "\"category_id\":\"\",\"overwrite\":${if (overwrite) { "true" } else { "false" }}," +
+            "\"target_type\":${jsonQuote(targetType)},\"target_id\":${jsonQuote(targetId)}," +
+            "\"content_type\":${jsonQuote(contentType)}}"
+        let initResponse = uploadClient.post("/api/assets/upload/init").json(body).send()
+        if (!initResponse.isSuccess()) {
+            let raw = initResponse.text()
+            let msg = parseAssistantErrorBody(raw, "上传初始化失败（HTTP ${initResponse.status}）")
+            initResponse.close()
+            throw ApiException(initResponse.status, msg)
+        }
+        let initEnvelope = checked(initResponse)
+        let taskId = uploadResultTaskId(initEnvelope.dataRaw, "taskId")
+        if (taskId <= 0) {
+            throw ApiException(0, "服务器未返回上传任务 ID")
+        }
+        onUpdate("queued", 0, "等待上传任务调度")
+        waitForUploadReady(taskId, onUpdate)
+        onUpdate("uploading", 0, "正在上传")
+        try (file = File(filePath, OpenMode.Read)) {
+            var chunkIndex: Int64 = 0
+            while (chunkIndex < totalChunks) {
+                let offset = chunkIndex * ARCHIVE_UPLOAD_CHUNK_SIZE
+                let expectedSize = min(ARCHIVE_UPLOAD_CHUNK_SIZE, fileSize - offset)
+                let chunk = Array<UInt8>(expectedSize, repeat: 0)
+                let bytesRead = file.read(chunk)
+                if (bytesRead != expectedSize) {
+                    throw Exception("读取分片失败：期望 ${expectedSize} 字节，实际 ${bytesRead} 字节")
+                }
+                uploadArchiveChunk(taskId, chunkIndex, totalChunks, chunk)
+                chunkIndex += 1
+                onUpdate("uploading", min(100, chunkIndex * 100 / totalChunks),
+                    "已上传 ${chunkIndex}/${totalChunks} 个分片")
+            }
+        }
+        onUpdate("processing", 100, "服务器正在处理上传")
+        let uploadTask = waitForTerminalTask(taskId, onUpdate)
+        ensureUploadTaskCompleted(uploadTask)
+        let processTaskId = uploadResultTaskId(uploadTask.result, "process_task_id")
+        var processTask = uploadTask
+        if (processTaskId > 0) {
+            processTask = waitForTerminalTask(processTaskId, onUpdate)
+            ensureUploadTaskCompleted(processTask)
+        }
+        let consumeTaskId = uploadResultTaskId(processTask.result, "consume_task_id")
+        if (consumeTaskId > 0) {
+            let consumeTask = waitForTerminalTask(consumeTaskId, onUpdate)
+            ensureUploadTaskCompleted(consumeTask)
+            return consumeTask.result
+        }
+        return processTask.result
     }
 }
 

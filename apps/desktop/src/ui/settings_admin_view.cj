@@ -2,8 +2,8 @@ package lanlu_client_next.ui
 
 import cui.*
 import lanlu_client_next.app.*
-import lanlu_client_next.net.{SysSetting, TaskRecord, PluginItem, AdminUserItem, CronTask, ServerInfo, jsonQuote}
-import std.collection.ArrayList
+import lanlu_client_next.net.{SysSetting, TaskRecord, PluginItem, AdminUserItem, CronTask, ServerInfo, PluginCatalogEntry, PluginCatalogSource, PluginParam, jsonQuote}
+import std.collection.{ArrayList, HashMap, HashSet}
 
 // 设置区·系统管理板块（用户/系统/任务记录/定时任务/插件/统计信息）。
 // 各页面先占位，由对应 Task 就地充实。
@@ -121,8 +121,10 @@ func usersPage(model: AppModel): Unit {
                 Button("取消", {=> resetOpen.value = false}).style(ghostStyleOf(model))
                 Button("重置密码", {
                     => if (resetPw.value.size >= 6) {
+                        let targetId = resetId.value
+                        let pw = resetPw.value
                         resetOpen.value = false
-                        model.actResetUserPassword(resetId.value, resetPw.value)
+                        model.requestStepUp("重置用户密码", StepUpPendingAction("reset.user.password", arg1: pw, id: targetId))
                     }
                 }).role(ButtonRole.Primary).testId("settings.users.resetConfirm")
             }.spacing(8.vp).fillWidth()
@@ -791,15 +793,26 @@ func pluginsPage(model: AppModel): Unit {
 
     // 类型筛选（原型 ftabs：全部/元数据/下载/登录/脚本/在线源）。
     let tab = rememberState<Int64>("plugins.tab", {=> 0})
+    let installOpen = rememberState<Bool>("plugins.installOpen", {=> false})
+    let installTab = rememberState<Int64>("plugins.installTab", {=> 0})
+    let installUrl = rememberState<String>("plugins.installUrl", {=> ""})
     HStack {
         SegmentedControl(["全部", "元数据", "下载", "登录", "脚本", "在线源"],
             tab.project(get: {v => v}, set: {_, v => v})).testId("settings.plugins.tabs")
         Spacer()
-        // 安装插件（wasm 上传/URL）首版走 todoToast（YAGNI，计划评审已确认）。
-        Button("安装插件", {=> model.todoToast("安装插件（wasm 上传/URL）")})
+        Button("检查更新", {=> model.actPluginCheckAll()})
+            .style(ghostStyleOf(model))
+            .testId("settings.plugins.checkAll")
+        Button("安装插件", {
+            =>
+                installOpen.value = true
+                installTab.value = 0
+                installUrl.value = ""
+                model.loadPluginCatalog()
+        })
             .role(ButtonRole.Primary)
             .testId("settings.plugins.install")
-    }.crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+    }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
 
     let delNs = rememberState<String>("plugins.delNs", {=> ""})
     let delOpen = rememberState<Bool>("plugins.delOpen", {=> false})
@@ -838,6 +851,7 @@ func pluginsPage(model: AppModel): Unit {
         => model.actPluginDelete(delNs.value)
     })
     pluginConfigModal(model, cfgNs, cfgOpen)
+    pluginInstallModal(model, installOpen, installTab, installUrl)
 }
 
 // 按 cols 切成若干行（三列分行布局用；与分类页 chunkCats 同款做法）。
@@ -911,6 +925,14 @@ private func pluginCard(model: AppModel, p: PluginItem, delNs: State<String>, de
                         delOpen.value = true
                 }
             ).role(ButtonRole.Danger).testId("plugin.delete.${p.namespace}")
+            if (p.installed && p.updateUrl.trimAscii().size > 0) {
+                Button("检查更新", {=> model.actPluginCheckUpdate(p.namespace)})
+                    .style(ghostStyleOf(model))
+                    .testId("plugin.check.${p.namespace}")
+                Button("更新", {=> model.actPluginUpdate(p.namespace)})
+                    .style(ghostStyleOf(model))
+                    .testId("plugin.update.${p.namespace}")
+            }
             Spacer()
             // 应用字体无 emoji 字形，按钮用文字「配置」。
             Button(
@@ -919,6 +941,7 @@ private func pluginCard(model: AppModel, p: PluginItem, delNs: State<String>, de
                     =>
                         cfgNs.value = p.namespace
                         cfgOpen.value = true
+                        model.loadPluginConfig(p.namespace)
                 }
             ).style(ghostStyleOf(model)).enabled(p.installed && p.hasSchema).testId("plugin.config.${p.namespace}")
         }.crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
@@ -931,23 +954,442 @@ private func pluginCard(model: AppModel, p: PluginItem, delNs: State<String>, de
         .fillWidth()
 }
 
-// 配置弹窗：首版收敛为说明性弹窗——参数 Schema 运行时按插件动态生成，
-// 完整表单（string/int/bool/array 同系统设置页 sysSettingRow 模式）留待后续迭代。
+private class CatalogCandidate {
+    let entry: PluginCatalogEntry
+    let sourceUrl: String
+
+    init(entry: PluginCatalogEntry, sourceUrl: String) {
+        this.entry = entry
+        this.sourceUrl = sourceUrl
+    }
+}
+
+private func catalogAsset(entry: PluginCatalogEntry): String {
+    if (entry.asset.trimAscii().size > 0) {
+        return entry.asset.trimAscii()
+    }
+    let base = entry.plugin.trimAscii()
+    if (base.size > 0) {
+        if (base.toAsciiLower().endsWith(".wasm")) {
+            return base
+        }
+        return "${base}.wasm"
+    }
+    entry.artifact.trimAscii()
+}
+
+private func catalogNamespace(entry: PluginCatalogEntry): String {
+    let declared = entry.namespace.trimAscii().toAsciiLower()
+    if (declared.size > 0) {
+        return declared
+    }
+    let base = if (entry.plugin.trimAscii().size > 0) {
+        entry.plugin.trimAscii()
+    } else if (entry.name.trimAscii().size > 0) {
+        entry.name.trimAscii()
+    } else {
+        entry.artifact.trimAscii()
+    }
+    let lower = base.toAsciiLower()
+    if (lower.endsWith("-wasip1.wasm")) {
+        return lower[0..lower.size - 12]
+    }
+    if (lower.endsWith("-wasip1")) {
+        return lower[0..lower.size - 7]
+    }
+    lower
+}
+
+private func catalogEntryName(entry: PluginCatalogEntry): String {
+    if (entry.name.trimAscii().size > 0) {
+        return entry.name.trimAscii()
+    }
+    let ns = catalogNamespace(entry)
+    if (ns.size > 0) {
+        return ns
+    }
+    catalogAsset(entry)
+}
+
+private func catalogRichness(entry: PluginCatalogEntry): Int64 {
+    var score: Int64 = 0
+    if (entry.namespace.trimAscii().size > 0) { score += 1 }
+    if (entry.name.trimAscii().size > 0) { score += 1 }
+    if (entry.description.trimAscii().size > 0) { score += 1 }
+    if (entry.icon.trimAscii().size > 0) { score += 1 }
+    if (entry.pre.size > 0) { score += 1 }
+    score
+}
+
+private func mergedCatalog(sources: ArrayList<PluginCatalogSource>): ArrayList<CatalogCandidate> {
+    let merged = ArrayList<CatalogCandidate>()
+    for (s in sources) {
+        if (!s.ok) {
+            continue
+        }
+        for (p in s.plugins) {
+            let key = catalogAsset(p).toAsciiLower()
+            if (key.size == 0) {
+                continue
+            }
+            var found: Int64 = -1
+            for (i in 0..merged.size) {
+                if (catalogAsset(merged[i].entry).toAsciiLower() == key) {
+                    found = i
+                    break
+                }
+            }
+            if (found < 0) {
+                merged.add(CatalogCandidate(p, s.url))
+            } else if (catalogRichness(p) > catalogRichness(merged[found].entry)) {
+                merged[found] = CatalogCandidate(p, s.url)
+            }
+        }
+    }
+    merged
+}
+
+private func formatPluginSize(bytes: Int64): String {
+    if (bytes <= 0) {
+        return ""
+    }
+    let kb = (bytes + 1023) / 1024
+    if (kb >= 1024) {
+        let rounded = (kb * 10 + 512) / 1024
+        return "${rounded / 10}.${rounded % 10} MB"
+    }
+    "${kb} KB"
+}
+
+private func catalogCollectDeps(cur: PluginCatalogEntry, byNs: HashMap<String, CatalogCandidate>,
+    installed: HashSet<String>, visited: HashSet<String>, urls: ArrayList<String>, missing: ArrayList<String>,
+    depth: Int64): Unit {
+    if (depth > 5) {
+        return
+    }
+    let selfNs = catalogNamespace(cur)
+    for (raw in cur.pre) {
+        let ns = raw.trimAscii().toAsciiLower()
+        if (ns.size == 0 || ns == selfNs || visited.contains(ns) || installed.contains(ns)) {
+            continue
+        }
+        match (byNs.get(ns)) {
+            case Some(dep) =>
+                visited.add(ns)
+                catalogCollectDeps(dep.entry, byNs, installed, visited, urls, missing, depth + 1)
+                let asset = catalogAsset(dep.entry)
+                if (asset.size > 0 && dep.sourceUrl.size > 0) {
+                    urls.add("${dep.sourceUrl}/${asset}")
+                }
+            case None => if (!missing.contains(ns)) {
+                missing.add(ns)
+            }
+        }
+    }
+}
+
+private func catalogInstallUrl(entry: PluginCatalogEntry, sourceUrl: String, merged: ArrayList<CatalogCandidate>,
+    model: AppModel): Unit {
+    let asset = catalogAsset(entry)
+    if (asset.size == 0 || sourceUrl.size == 0) {
+        model.showError("插件目录条目缺少可安装的资源地址")
+        return
+    }
+    let installed = HashSet<String>()
+    for (p in model.plugins.value) {
+        if (p.installed) {
+            installed.add(p.namespace.trimAscii().toAsciiLower())
+        }
+    }
+    let byNs = HashMap<String, CatalogCandidate>()
+    for (c in merged) {
+        let ns = catalogNamespace(c.entry)
+        if (ns.size > 0 && !byNs.contains(ns)) {
+            byNs.add(ns, c)
+        }
+    }
+    let urls = ArrayList<String>()
+    let missing = ArrayList<String>()
+    let visited = HashSet<String>()
+    catalogCollectDeps(entry, byNs, installed, visited, urls, missing, 0)
+    if (missing.size > 0) {
+        model.showError("缺少依赖插件：${String.join(missing.toArray(), delimiter: ", ")}")
+        return
+    }
+    urls.add("${sourceUrl}/${asset}")
+    model.actPluginInstallUrls(urls)
+}
+
+// 插件配置弹窗：按插件 schema 动态渲染 string/int/bool/array 表单。
 private func pluginConfigModal(model: AppModel, cfgNs: State<String>, cfgOpen: State<Bool>): Unit {
-    Modal(cfgOpen, body: {
+    Modal(cfgOpen, onDismiss: {=> cfgOpen.value = false}, body: {
         => VStack {
-            Label("配置插件 · ${cfgNs.value}").fontSize(15.fp)
-            Label("参数加载与编辑走系统设置同款表单（string/int 输入、bool 开关、array 逗号分隔）")
-                .fontSize(11.fp)
-                .muted()
-                .wrap()
+            HStack {
+                Label("配置插件 · ${cfgNs.value}").fontSize(15.fp)
+                Spacer()
+                IconButton(IconName.Close, label: Some("关闭"), style: Some(ghostStyleOf(model)), onClick: {
+                    => cfgOpen.value = false
+                }).testId("plugin.config.close")
+            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
+            if (model.pluginConfigLoading.value) {
+                HStack {
+                    Spinner(16.0, if (model.isLight()) { LANLU_L_ACCENT } else { LANLU_ACCENT })
+                    Label("正在加载插件参数…").fontSize(12.fp).muted()
+                }.spacing(8.vp).hug()
+            } else if (model.pluginConfigError.value.size > 0) {
+                Label("加载插件参数失败：${model.pluginConfigError.value}").fontSize(12.fp)
+                    .foregroundColor(LANLU_DANGER)
+                    .wrap()
+                Button("重试", {=> model.loadPluginConfig(cfgNs.value)}).style(ghostStyleOf(model))
+            } else if (model.pluginConfigParams.value.size == 0) {
+                Label("该插件没有可配置的参数").fontSize(12.fp).muted()
+            } else {
+                ScrollView(key: "plugin-config-form") {
+                    VStack {
+                        ForEachIndexed(model.pluginConfigParams.value) {i, param =>
+                            pluginParamField(model, i, param)
+                        }
+                    }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                }.height(380.vp)
+            }
             HStack {
                 Spacer()
                 Button("取消", {=> cfgOpen.value = false}).style(ghostStyleOf(model))
-                Button("关闭", {=> cfgOpen.value = false}).role(ButtonRole.Primary).testId("plugin.config.close")
+                    .testId("plugin.config.cancel")
+                Button("保存", {
+                    =>
+                        if (model.pluginConfigParams.value.size > 0) {
+                            model.actPluginSaveConfig(cfgNs.value, model.buildPluginConfigBody())
+                        }
+                        cfgOpen.value = false
+                }).role(ButtonRole.Primary)
+                    .enabled(model.pluginConfigParams.value.size > 0 && !model.pluginConfigLoading.value)
+                    .testId("plugin.config.save")
             }.spacing(8.vp).fillWidth()
-        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(440.vp)
+        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(540.vp)
     })
+}
+
+private func pluginParamField(model: AppModel, index: Int64, param: PluginParam): Unit {
+    let fallback = if (param.value.size > 0) {
+        param.value
+    } else {
+        param.defaultValue
+    }
+    let current = model.pluginConfigValue(param.name, fallback)
+    let st = rememberState<String>("plugin.cfg.${model.pluginConfigNs.value}.${index}.${param.name}.${fallback}",
+        {=> current})
+    let typeName = param.`type`.toAsciiLower()
+    let labelText = if (param.desc.trimAscii().size > 0) {
+        param.desc.trimAscii()
+    } else {
+        param.name
+    }
+    VStack {
+        HStack {
+            Label(labelText).fontSize(11.fp).muted()
+            pill(model, param.`type`, PillTone.Gray)
+            if (param.defaultValue.size > 0) {
+                Label("默认: ${param.defaultValue}").fontSize(10.fp).muted().maxLines(1)
+            }
+        }.spacing(7.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
+        if (typeName == "bool") {
+            Switch("", st.project(
+                get: {v => v.trimAscii().toAsciiLower() == "true" || v == "1"},
+                set: {
+                    _, v =>
+                        let next = if (v) { "true" } else { "false" }
+                        model.setPluginConfigValue(param.name, next)
+                        next
+                }
+            )).testId("plugin.param.${index}")
+        } else {
+            TextField(st.project(
+                get: {v => v},
+                set: {
+                    _, v =>
+                        model.setPluginConfigValue(param.name, v)
+                        v
+                }
+            ), key: "plugin.param.${index}", label: Some(labelText)).fillWidth().testId("plugin.param.${index}")
+            if (typeName == "array") {
+                Label("多个值用逗号分隔").fontSize(10.fp).muted()
+            }
+        }
+    }.spacing(5.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+}
+
+// 插件安装弹窗：插件商店目录 + 自定义 URL/本地上传。
+private func pluginInstallModal(model: AppModel, installOpen: State<Bool>, installTab: State<Int64>,
+    installUrl: State<String>): Unit {
+    Modal(installOpen, onDismiss: {=> installOpen.value = false}, body: {
+        => VStack {
+            HStack {
+                Label("安装插件").fontSize(15.fp)
+                Spacer()
+                IconButton(IconName.Close, label: Some("关闭"), style: Some(ghostStyleOf(model)), onClick: {
+                    => installOpen.value = false
+                }).testId("settings.plugins.install.close")
+            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
+            SegmentedControl(["插件商店", "自定义安装"],
+                installTab.project(get: {v => v}, set: {_, v => v})).testId("settings.plugins.install.tabs")
+            if (installTab.value == 0) {
+                pluginStoreBody(model, installOpen)
+            } else {
+                pluginCustomInstallBody(model, installOpen, installUrl)
+            }
+        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(720.vp)
+    })
+}
+
+private func pluginNamespaceInstalled(model: AppModel, ns: String): Bool {
+    for (p in model.plugins.value) {
+        if (p.installed && p.namespace.trimAscii().toAsciiLower() == ns) {
+            return true
+        }
+    }
+    false
+}
+
+private func catalogEntryMeta(entry: PluginCatalogEntry, ns: String): String {
+    var out = "命名空间: ${ns}"
+    let author = entry.author.trimAscii()
+    if (author.size > 0) {
+        out += " · 作者: ${author}"
+    }
+    let size = formatPluginSize(entry.sizeBytes)
+    if (size.size > 0) {
+        out += " · ${size}"
+    }
+    out
+}
+
+private func pluginStoreBody(model: AppModel, installOpen: State<Bool>): Unit {
+    let sources = model.pluginCatalog.value
+    let failed = ArrayList<PluginCatalogSource>()
+    var okCount: Int64 = 0
+    for (s in sources) {
+        if (s.ok) {
+            okCount += 1
+        } else {
+            failed.add(s)
+        }
+    }
+    let merged = mergedCatalog(sources)
+    let sourceSummary = if (okCount > 0) {
+        "来源：${okCount} 个可用"
+    } else {
+        "暂无可用插件商店来源"
+    }
+    let failedSuffix = if (failed.size > 0) {
+        "（${failed.size} 个失败）"
+    } else {
+        ""
+    }
+    HStack {
+        Label(sourceSummary + failedSuffix).fontSize(11.fp).muted().maxLines(1).flex()
+        Button("刷新", {=> model.loadPluginCatalog()})
+            .style(ghostStyleOf(model))
+            .enabled(!model.pluginCatalogLoading.value)
+            .testId("settings.plugins.catalog.refresh")
+    }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).fillWidth()
+    if (failed.size > 0 && !model.pluginCatalogLoading.value) {
+        VStack {
+            ForEach(failed, key: {s: PluginCatalogSource => s.url}) {s =>
+                Label("${s.url}: ${if (s.error.size > 0) { s.error } else { "failed" }}")
+                    .fontSize(10.fp).muted().maxLines(1)
+            }
+        }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+    }
+    if (model.pluginCatalogError.value.size > 0) {
+        Label(model.pluginCatalogError.value).fontSize(11.fp).foregroundColor(LANLU_DANGER).wrap()
+    }
+    if (model.pluginCatalogLoading.value) {
+        HStack {
+            Spinner(16.0, if (model.isLight()) { LANLU_L_ACCENT } else { LANLU_ACCENT })
+            Label("正在加载插件商店目录…").fontSize(12.fp).muted()
+        }.spacing(8.vp).hug().padding(0.vp, 24.vp)
+    } else if (merged.size == 0) {
+        Label("插件商店暂无可安装插件").fontSize(12.fp).muted().padding(0.vp, 24.vp)
+    } else {
+        ScrollView(key: "plugin-store-list") {
+            VStack {
+                ForEach(merged, key: {c: CatalogCandidate => "${c.sourceUrl}|${catalogAsset(c.entry).toAsciiLower()}"}) {c =>
+                    let entry = c.entry
+                    let ns = catalogNamespace(entry)
+                    let isInstalled = pluginNamespaceInstalled(model, ns)
+                    HStack {
+                        VStack {
+                            HStack {
+                                Label(catalogEntryName(entry)).fontSize(13.fp).maxLines(1)
+                                if (entry.version.trimAscii().size > 0) {
+                                    pill(model, "v${entry.version.trimAscii()}", PillTone.Outline)
+                                }
+                                if (entry.pluginType.trimAscii().size > 0) {
+                                    pill(model, entry.pluginType.trimAscii(), PillTone.Blue)
+                                }
+                            }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
+                            Label(catalogEntryMeta(entry, ns)).fontSize(10.fp).muted().maxLines(1)
+                            if (entry.description.trimAscii().size > 0) {
+                                Label(entry.description.trimAscii()).fontSize(11.fp).muted().maxLines(2)
+                            }
+                        }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                        if (isInstalled) {
+                            pill(model, "已安装", PillTone.Green)
+                        } else {
+                            Button("安装", {=>
+                                catalogInstallUrl(entry, c.sourceUrl, merged, model)
+                            }).role(ButtonRole.Primary).testId("settings.plugins.catalog.install.${ns}")
+                        }
+                    }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                        .padding(10.vp, 8.vp)
+                }
+            }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+        }.height(400.vp)
+    }
+}
+
+private func pluginCustomInstallBody(model: AppModel, installOpen: State<Bool>, installUrl: State<String>): Unit {
+    VStack {
+        Label("从 URL 安装").fontSize(12.fp)
+        Label("请输入可直接下载的 .wasm 插件文件地址").fontSize(10.fp).muted()
+        TextField(installUrl, key: "settings.plugins.installUrl", label: Some("插件地址"))
+            .fillWidth()
+            .testId("settings.plugins.installUrl")
+        HStack {
+            Button("从 URL 安装", {
+                =>
+                    let url = installUrl.value.trimAscii()
+                    if (url.size == 0) {
+                        model.showError("请输入插件地址")
+                    } else if (!url.toAsciiLower().endsWith(".wasm")) {
+                        model.showError("插件地址必须指向 .wasm 文件")
+                    } else {
+                        model.actPluginInstallUrl(url)
+                        installOpen.value = false
+                    }
+            }).role(ButtonRole.Primary).testId("settings.plugins.installUrl.submit")
+        }.hug()
+        Divider()
+        Label("上传本地插件").fontSize(12.fp)
+        Label("选择本地 .wasm 插件文件上传安装").fontSize(10.fp).muted()
+        HStack {
+            Button("选择 .wasm 文件", {
+                =>
+                    if (!model.assetUploading.value) {
+                        let request = FileDialogs.openFile(options: FileDialogOptions(filters: [
+                            FileDialogFilter("WebAssembly 插件", "wasm")
+                        ], allowMany: false))
+                        model.beginAssetUpload("plugin", "", request)
+                    }
+            }).style(ghostStyleOf(model)).enabled(!model.assetUploading.value)
+                .testId("settings.plugins.installFile")
+            if (model.assetUploading.value) {
+                Spinner(14.0, if (model.isLight()) { LANLU_L_ACCENT } else { LANLU_ACCENT })
+                Label("正在上传插件…").fontSize(11.fp).muted()
+            }
+        }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
+    }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
 }
 
 func statsPage(model: AppModel): Unit {

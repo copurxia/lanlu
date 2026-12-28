@@ -3,7 +3,7 @@ package lanlu_client_next.ui
 import cui.*
 import fontkit_ffi.systemFonts
 import lanlu_client_next.app.*
-import lanlu_client_next.net.{SearchItem, SearchItemView, TrendPoint, PasskeyItem, SessionItem, TokenItem}
+import lanlu_client_next.net.{SearchItem, SearchItemView, TrendPoint, PasskeyItem, SessionItem, TokenItem, TokenPermissionDef}
 import std.collection.ArrayList
 
 // 设置页（原型 settings-redesign.html）：左 224vp 分类导航 + 右侧内容页。
@@ -45,7 +45,8 @@ public func settingsView(model: AppModel): Unit {
             let content = VStack {
                 match (section.value) {
                     case 0 => overviewPage(model, logoutOpen)
-                    case 1 => authPage(model)
+                    case 1 => authPage(model, logoutOpen)
+                    case 5 => diagnosticsPage(model)
                     case 2 => appearancePage(model)
                     case 3 => languagePage(model)
                     case 4 => cachePage(model)
@@ -59,8 +60,7 @@ public func settingsView(model: AppModel): Unit {
                     case 13 => pluginsPage(model)
                     case 14 => statsPage(model)
                     case 15 => aboutPage(model)
-                    // 诊断仍为占位页。
-                    case _ => placeholderPage(model, sectionName(model, section.value))
+                    case _ => placeholderPage(model, "")
                 }
             }.spacing(16.vp).crossAxisAlignment(CrossAxisAlignment.Start)
             content.fillWidth().padding(22.vp, 26.vp, 22.vp, 48.vp)
@@ -68,6 +68,114 @@ public func settingsView(model: AppModel): Unit {
     }.spacing(0.0)
     // Modal 不占布局空间（measure 返回零），作为兄弟节点挂在页面根部（同 login_view）。
     logoutConfirmModal(model, logoutOpen)
+    stepUpDialog(model)
+}
+
+// 二次认证弹窗（对齐 Web StepUpDialog）：高风险操作前确认当前密码 / TOTP / 恢复码。
+// 原生桌面端无 WebAuthn 能力，若服务端列出 passkey 方式仅提示不可用。
+private func stepUpDialog(model: AppModel): Unit {
+    let method = rememberState<Int64>("stepup.method", {=> 0}) // 0=password 1=totp
+    let totpMode = rememberState<Int64>("stepup.totpMode", {=> 0}) // 0=code 1=recovery
+    let password = rememberState<String>("stepup.password", {=> ""})
+    let code = rememberState<String>("stepup.code", {=> ""})
+    let recovery = rememberState<String>("stepup.recovery", {=> ""})
+    // 每次打开都回到密码方式并清空上一次输入。
+    let openGen = rememberState<Int64>("stepup.openGen", {=> 0})
+    let lastOpen = rememberState<Bool>("stepup.wasOpen", {=> false})
+    if (model.stepUpOpen.value && !lastOpen.value) {
+        method.value = 0
+        totpMode.value = 0
+        password.value = ""
+        code.value = ""
+        recovery.value = ""
+        openGen.value += 1
+    }
+    // State 同值赋值也会推进 revision：只在开关变化时写，否则空闲帧永不收敛。
+    if (lastOpen.value != model.stepUpOpen.value) {
+        lastOpen.value = model.stepUpOpen.value
+    }
+    Modal(model.stepUpOpen, onDismiss: {=> model.cancelStepUp()}, body: {
+        => VStack {
+            Label("二次认证").fontSize(15.fp)
+            Label(if (model.stepUpPurpose.value.size > 0) {
+                model.stepUpPurpose.value
+            } else {
+                "这是高风险操作，请先完成一次身份确认。"
+            }).fontSize(12.fp).muted().wrap()
+            if (model.stepUpLoading.value) {
+                Label("正在获取验证方式…").fontSize(12.fp).muted()
+            } else {
+                let methods = model.stepUpMethods.value
+                let hasTotp = methods.contains("totp")
+                let hasPasskey = methods.contains("passkey")
+                if (hasTotp) {
+                    HStack {
+                        Button("密码", {=> method.value = 0})
+                            .style(if (method.value == 0) {
+                                SurfaceStyle(LANLU_ACCENT, radius: 8.0)
+                            } else {
+                                ghostStyleOf(model)
+                            })
+                            .testId("stepup.method.password")
+                        Button("TOTP", {=> method.value = 1})
+                            .style(if (method.value == 1) {
+                                SurfaceStyle(LANLU_ACCENT, radius: 8.0)
+                            } else {
+                                ghostStyleOf(model)
+                            })
+                            .testId("stepup.method.totp")
+                    }.spacing(8.vp).hug()
+                }
+                if (method.value == 0 || !hasTotp) {
+                    formField("当前密码", password, "请输入当前密码", masked: true)
+                } else {
+                    HStack {
+                        Button("验证码", {=> totpMode.value = 0})
+                            .style(if (totpMode.value == 0) {
+                                SurfaceStyle(LANLU_ACCENT, radius: 8.0)
+                            } else {
+                                ghostStyleOf(model)
+                            })
+                            .testId("stepup.totp.mode.code")
+                        Button("恢复码", {=> totpMode.value = 1})
+                            .style(if (totpMode.value == 1) {
+                                SurfaceStyle(LANLU_ACCENT, radius: 8.0)
+                            } else {
+                                ghostStyleOf(model)
+                            })
+                            .testId("stepup.totp.mode.recovery")
+                    }.spacing(8.vp).hug()
+                    if (totpMode.value == 0) {
+                        formField("TOTP 验证码", code, "6 位验证码")
+                    } else {
+                        formField("恢复码", recovery, "输入一个未使用的恢复码")
+                    }
+                }
+                if (hasPasskey) {
+                    Label("Passkey 二次认证在当前平台不可用，请使用密码或 TOTP。")
+                        .fontSize(11.fp).muted().wrap().testId("stepup.passkey.unavailable")
+                }
+                if (model.stepUpError.value.size > 0) {
+                    Label(model.stepUpError.value).fontSize(12.fp).foregroundColor(LANLU_DANGER).wrap()
+                        .testId("stepup.error")
+                }
+                HStack {
+                    Spacer()
+                    Button("取消", {=> model.cancelStepUp()}).style(ghostStyleOf(model)).testId("stepup.cancel")
+                    Button("确认", {
+                        =>
+                            if (method.value == 0 || !hasTotp) {
+                                model.submitStepUpPassword(password.value)
+                            } else if (totpMode.value == 0) {
+                                model.submitStepUpTotp(code.value, "")
+                            } else {
+                                model.submitStepUpTotp("", recovery.value)
+                            }
+                    }).role(ButtonRole.Primary).enabled(!model.stepUpSubmitting.value).testId("stepup.confirm")
+                }.spacing(8.vp).fillWidth()
+            }
+        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Start).width(360.vp)
+    })
 }
 
 private func sectionName(model: AppModel, i: Int64): String {
@@ -237,12 +345,12 @@ private func settingRowBody(model: AppModel, label: String, desc: String, icon: 
     }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).fillWidth().padding(0.vp, 4.vp)
 }
 
-// 占位页（语言/诊断：客户端无对应能力，导航保留入口）。
+// 兜底占位页（未知板块索引时保留稳定出口）。
 func placeholderPage(model: AppModel, name: String): Unit {
     pageHeader(name, "")
     VStack {
-        Label("${name}设置暂未实现").fontSize(14.fp)
-        Label("将在后续版本提供").fontSize(12.fp).muted()
+        Label("该设置板块暂不可用").fontSize(14.fp)
+        Label("请从左侧导航选择其他板块").fontSize(12.fp).muted()
     }
         .spacing(8.vp)
         .mainAxisAlignment(MainAxisAlignment.Center)
@@ -713,6 +821,69 @@ private func cachePage(model: AppModel): Unit {
     }
 }
 
+private func diagnosticsPage(model: AppModel): Unit {
+    let loaded = rememberState<Bool>("diagnostics.loaded", {=> false})
+    if (!loaded.value) {
+        loaded.value = true
+        model.refreshCacheInfo()
+        model.loadDiagnostics()
+        model.loadServerInfo()
+    }
+    pageHeader(model.t("settings.diagnostics"), "客户端运行状态与缓存诊断信息")
+    let serverName = match (model.serverInfo.value) {
+        case Some(info) => if (info.name.size > 0) { info.name } else { "-" }
+        case None => "加载中…"
+    }
+    let serverVersion = match (model.serverInfo.value) {
+        case Some(info) => if (info.versionDesc.size > 0) {
+            info.versionDesc
+        } else {
+            "${info.versionName} ${info.version}"
+        }
+        case None => "-"
+    }
+    detailCard(model, "客户端状态") {
+        settingRow(model, "客户端版本", "当前桌面客户端构建") {
+            Label("v0.1.0 · CangjieGUI").fontSize(12.fp).muted()
+        }
+        settingRow(model, "服务器地址", model.settings.serverUrl) {
+            Label(serverName).fontSize(12.fp).muted()
+        }
+        settingRow(model, "服务器版本", "") {
+            Label(serverVersion).fontSize(12.fp).muted()
+        }
+        settingRow(model, "当前用户", if (model.isAdmin.value) { "管理员会话" } else { "普通会话" }) {
+            Label(model.settings.username).fontSize(12.fp).muted()
+        }
+    }
+    detailCard(model, "缓存诊断") {
+        settingRow(model, "图片缓存占用", model.cacheInfo.value) {
+            Button("刷新", {
+                =>
+                    model.refreshCacheInfo()
+                    model.loadDiagnostics()
+            }).style(ghostStyleOf(model)).testId("settings.diagnostics.refresh")
+        }
+        settingRow(model, "已跟踪图片资源", "图片状态表当前条目数") {
+            Label("${model.imageStates.size}").fontSize(12.fp).muted()
+        }
+        settingRow(model, "纹理淘汰重解码次数", "像素纹理被预算淘汰后重新解码的累计次数") {
+            Label("${model.pixelEvictRedecodeCount}").fontSize(12.fp).muted().testId("settings.diagnostics.evictCount")
+        }
+        settingRow(model, "离线缓存", if (model.diagnosticsLoading.value) { "正在读取…" } else { model.diagnosticsOffline.value }) {
+            if (model.diagnosticsLoading.value) {
+                Spinner(14.0, if (model.isLight()) { LANLU_L_ACCENT } else { LANLU_ACCENT })
+            } else {
+                Label("").fontSize(12.fp).muted()
+            }
+        }
+    }
+    detailCard(model, "排查说明") {
+        Label("诊断信息用于定位图片加载、离线缓存与服务器连接问题。清空缓存可在「缓存」板块执行。")
+            .fontSize(12.fp).muted().wrap().tight()
+    }
+}
+
 private func aboutPage(model: AppModel): Unit {
     let muted = if (model.isLight()) {
         LANLU_L_MUTED
@@ -722,21 +893,27 @@ private func aboutPage(model: AppModel): Unit {
     pageHeader(model.t("settings.about"), model.t("about.subtitle"))
     detailCard(model, model.t("about.client")) {
         Label("v0.1.0 · CangjieGUI").fontSize(12.fp).muted()
-        // 链接类入口暂无对应能力，点击走统一「暂未实现」toast（同书库惯例）。
-        ClickArea(onClick: {=> model.todoToast(model.t("about.project"))}, label: model.t("about.project"),
-            testId: "settings.about.project") {
-            settingRowIcon(model, model.t("about.project"), "", GhostGlyph.Home) {
+        // 桌面端未接内置浏览器：项目主页/许可信息复制到剪贴板并提示。
+        ClickArea(onClick: {
+            =>
+                Clipboard.setText("https://github.com/copurxia/lanlu")
+                model.toaster.show("已复制项目主页地址到剪贴板", kind: ToastKind.Success)
+        }, label: model.t("about.project"), testId: "settings.about.project") {
+            settingRowIcon(model, model.t("about.project"), "https://github.com/copurxia/lanlu", GhostGlyph.Home) {
                 Icon(IconName.ChevronRight, size: 13.vp, color: muted)
             }
         }
-        ClickArea(onClick: {=> model.todoToast(model.t("about.licenses"))}, label: model.t("about.licenses"),
-            testId: "settings.about.licenses") {
-            settingRowIcon(model, model.t("about.licenses"), "", GhostGlyph.Pages) {
+        ClickArea(onClick: {
+            =>
+                Clipboard.setText("BSD 3-Clause License · https://github.com/copurxia/lanlu/blob/main/LICENSE")
+                model.toaster.show("已复制开源许可信息到剪贴板", kind: ToastKind.Success)
+        }, label: model.t("about.licenses"), testId: "settings.about.licenses") {
+            settingRowIcon(model, model.t("about.licenses"), "BSD 3-Clause License", GhostGlyph.Pages) {
                 Icon(IconName.ChevronRight, size: 13.vp, color: muted)
             }
         }
-        ClickArea(onClick: {=> model.todoToast(model.t("about.checkUpdates"))}, label: model.t("about.checkUpdates"),
-            testId: "settings.about.checkUpdates") {
+        ClickArea(onClick: {=> model.toaster.show(model.t("about.latest"), kind: ToastKind.Info)},
+            label: model.t("about.checkUpdates"), testId: "settings.about.checkUpdates") {
             settingRowIcon(model, model.t("about.checkUpdates"), model.t("about.latest"),
                 GhostGlyph.Named(IconName.Refresh)) {
                 Icon(IconName.ChevronRight, size: 13.vp, color: muted)
@@ -872,9 +1049,9 @@ func switchBindKeyed(key: String, v0: Bool, onSet: (Bool) -> Unit): Bindable<Boo
 }
 
 // ---- 账户安全（原型 settings-redesign.html 账户区：当前用户/凭据/TOTP/Passkey/会话/API Token） ----
-// TOTP 注册（扫码绑定）与 Passkey 注册依赖二维码展示/平台 WebAuthn，桌面端首版不实现，
-// 客户端只做状态展示与关闭/删除（YAGNI，TOTP 未启用态显示提示文案）。
-private func authPage(model: AppModel): Unit {
+// TOTP 绑定以手动密钥/otpauth URI 展示（桌面无二维码库），输入认证器验证码完成启用；
+// Passkey 注册/登录依赖平台 WebAuthn，原生桌面端以不可用提示替代，仅保留列表与删除。
+private func authPage(model: AppModel, logoutOpen: State<Bool>): Unit {
     // 进场加载一次（rememberState 随页面卸载清除，每次进入重拉，同概览页）。
     let loaded = rememberState<Bool>("auth.loaded", {=> false})
     if (!loaded.value) {
@@ -883,18 +1060,31 @@ private func authPage(model: AppModel): Unit {
     }
     pageHeader("账户安全", "管理您的账户信息、密码和登录设备")
 
-    // ---- 当前用户卡（原型 acct-card：头像 + 徽章 + 操作） ----
+    // ---- 当前用户卡（原型 acct-card：头像 + 徽章 + 操作；头像上传对齐 Web AuthProfileCard） ----
+    let avatarId = model.avatarAssetId.value
+    let avatarKey = if (avatarId > 0) {
+        "asset:${avatarId}"
+    } else {
+        ""
+    }
+    let avatarUrl = if (avatarId > 0) {
+        "/api/assets/${avatarId}"
+    } else {
+        ""
+    }
+    let uid = model.accountUserId.value
+    let idText = if (uid > 0 && avatarId > 0) {
+        "ID: ${uid} • avatar #${avatarId}"
+    } else if (uid > 0) {
+        "ID: ${uid}"
+    } else if (avatarId > 0) {
+        "ID: - • avatar #${avatarId}"
+    } else {
+        "ID: -"
+    }
     detailCard(model, "当前用户") {
         HStack {
-            VStack {
-                Label(avatarHead(model.settings.username)).fontSize(20.fp).foregroundColor(Color.rgb(255, 255, 255))
-            }
-                .mainAxisAlignment(MainAxisAlignment.Center)
-                .crossAxisAlignment(CrossAxisAlignment.Center)
-                .flexible(false)
-                .width(48.vp)
-                .height(48.vp)
-                .background(Color.rgb(0x3B, 0x55, 0x7D), 24.vp)
+            userAvatar(model, avatarKey, avatarUrl, model.settings.username, 48.0, testId: "settings.auth.avatar")
             VStack {
                 HStack {
                     Label(model.settings.username).fontSize(15.fp)
@@ -902,9 +1092,23 @@ private func authPage(model: AppModel): Unit {
                         pill(model, "管理员", PillTone.Accent)
                     }
                 }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center)
+                Label(idText).fontSize(11.fp).muted().maxLines(1)
                 Label(model.settings.serverUrl).fontSize(11.fp).muted().maxLines(1)
             }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
-        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug()
+            Button(if (model.assetUploading.value) {
+                "上传中…"
+            } else {
+                "更换头像"
+            }, {
+                =>
+                    if (!model.assetUploading.value) {
+                        let request = FileDialogs.openFile(options: FileDialogOptions(filters: [
+                            FileDialogFilter("图片", "png;jpg;jpeg;webp;gif;avif")
+                        ], allowMany: false))
+                        model.beginAssetUpload("user_avatar", "", request)
+                    }
+            }).style(ghostStyleOf(model)).enabled(!model.assetUploading.value).testId("settings.auth.avatar.change")
+        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
     }
 
     // ---- 修改凭据（原型卡片 1） ----
@@ -923,16 +1127,25 @@ private func authPage(model: AppModel): Unit {
                             return
                         }
                         if (credPw.value.size == 0 || credPw.value.size >= 6) {
-                            model.actChangeCredentials(credName.value.trimAscii(), credPw.value)
+                            let name = credName.value.trimAscii()
+                            let pw = credPw.value
                             credPw.value = ""
+                            if (pw.size > 0) {
+                                // 修改密码需二次认证（对齐 Web AuthCredentialsForm）。
+                                model.requestStepUp("修改登录密码", StepUpPendingAction("change.credentials", arg1: name, arg2: pw))
+                            } else {
+                                model.actChangeCredentials(name, "")
+                            }
                         }
                 }
             ).role(ButtonRole.Primary).testId("settings.auth.saveCred")
         }.hug().padding(0.vp, 12.vp, 0.vp, 0.vp)
     }
 
-    // ---- 双重验证（原型卡片 2：状态行 + 恢复码 + 关闭） ----
+    // ---- 双重验证（状态 + 绑定 / 恢复码重新生成 / 关闭；服务端步骤均需 step-up） ----
     let totpOffOpen = rememberState<Bool>("auth.totpOffOpen", {=> false})
+    let totpName = rememberState<String>("auth.totpName", {=> "桌面端认证器"})
+    let totpCode = rememberState<String>("auth.totpCode", {=> ""})
     detailCard(model, "双重验证") {
         match (model.totpStatus.value) {
             case Some(tp) =>
@@ -943,8 +1156,18 @@ private func authPage(model: AppModel): Unit {
                             .style(ghostStyleOf(model))
                             .testId("settings.auth.totp.refresh")
                     }
+                    formField("TOTP 验证码", totpCode, "重新生成恢复码前输入当前验证码")
                     settingRow(model, "恢复码", "重新生成后，旧恢复码将全部失效") {
-                        Button("重新生成恢复码", {=> model.actTotpRegenerate()})
+                        Button("重新生成恢复码", {
+                            =>
+                                if (totpCode.value.trimAscii().size == 0) {
+                                    model.showError("请输入当前 TOTP 验证码")
+                                } else {
+                                    let code = totpCode.value.trimAscii()
+                                    totpCode.value = ""
+                                    model.requestStepUp("重新生成恢复码", StepUpPendingAction("totp.regen", arg1: code))
+                                }
+                        })
                             .style(ghostStyleOf(model))
                             .testId("settings.auth.totp.regen")
                     }
@@ -954,19 +1177,68 @@ private func authPage(model: AppModel): Unit {
                             .testId("settings.auth.totp.disable")
                     }
                 } else {
-                    settingRow(model, "双重验证未启用", "TOTP 绑定需扫码，请在 Web 前端或移动端的账户安全页完成设置") {
-                        Label("").fontSize(12.fp).muted()
+                    match (model.totpEnrollment.value) {
+                        case Some(enr) =>
+                            settingRow(model, "绑定双重验证",
+                                "在认证器应用输入下方密钥或打开 otpauth URI，再输入生成的验证码完成启用") {
+                                Label("待确认").fontSize(12.fp).muted()
+                            }
+                            VStack {
+                                Label("手动密钥: ${enr.manualEntryKey}").fontSize(12.fp).testId(
+                                    "settings.auth.totp.secret")
+                                Label("otpauth URI: ${enr.otpauthUri}").fontSize(11.fp).muted().wrap()
+                                    .testId("settings.auth.totp.uri")
+                                Label("账号: ${enr.accountName} · 发行方: ${enr.issuer}").fontSize(11.fp).muted()
+                            }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
+                            formField("绑定验证码", totpCode, "输入认证器当前 6 位验证码")
+                            HStack {
+                                Button("确认绑定", {
+                                    =>
+                                        if (totpCode.value.trimAscii().size == 0) {
+                                            model.showError("请输入 TOTP 验证码")
+                                        } else {
+                                            model.actTotpEnrollConfirm(enr.challengeId, totpCode.value.trimAscii(),
+                                                totpName.value)
+                                            totpCode.value = ""
+                                        }
+                                }).role(ButtonRole.Primary).testId("settings.auth.totp.confirm")
+                                Button("取消", {=> model.totpEnrollment.value = None}).style(ghostStyleOf(model))
+                                    .testId("settings.auth.totp.enroll.cancel")
+                            }.spacing(8.vp).hug()
+                        case None =>
+                            settingRow(model, "双重验证未启用", "生成绑定密钥并在认证器应用录入验证码即可启用 TOTP") {
+                                Label("").fontSize(12.fp).muted()
+                            }
+                            formField("认证器名称", totpName, "例如：桌面端认证器")
+                            HStack {
+                                Button("开始绑定", {
+                                    =>
+                                        let name = totpName.value.trimAscii()
+                                        model.requestStepUp("绑定双重验证", StepUpPendingAction("totp.enroll.start", arg1: name))
+                                }).role(ButtonRole.Primary).testId("settings.auth.totp.enroll.start")
+                            }.hug()
                     }
                 }
             case None => pageLoading(model, "加载中…")
         }
+        let codes = model.totpRecoveryCodes.value
+        if (codes.size > 0) {
+            VStack {
+                Label("恢复码（仅显示本次，请妥善保存）").fontSize(13.fp).testId("settings.auth.totp.recoveryCodesTitle")
+                for (c in codes) {
+                    Label(c).fontSize(12.fp).testId("settings.auth.totp.recoveryCode")
+                }
+            }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(16.vp, 8.vp, 0.vp, 0.vp)
+        }
     }
     confirmModal(model, totpOffOpen, "关闭双重验证？", "关闭后账号将仅受密码保护，安全性会降低。", "关闭", {
-        => model.actTotpDisable()
+        => model.requestStepUp("关闭双重验证", StepUpPendingAction("totp.disable"))
     })
 
-    // ---- Passkey（原型卡片 3：列表 + 删除；注册走平台 WebAuthn，桌面端占位） ----
+    // ---- Passkey（列表 + 删除；注册/登录依赖平台 WebAuthn，原生桌面端不可用） ----
     detailCard(model, "Passkey 管理") {
+        Label("当前平台不支持 Passkey 注册与登录（原生桌面端暂无 WebAuthn 能力），可在 Web 端完成注册或管理。")
+            .fontSize(11.fp).muted().wrap().testId("settings.auth.passkey.unavailable")
         let list = model.passkeys.value
         if (list.size == 0) {
             Label("暂无 Passkey").fontSize(12.fp).muted()
@@ -992,7 +1264,7 @@ private func authPage(model: AppModel): Unit {
                         .muted()
                         .maxLines(1)
                 }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
-                Button("删除", {=> model.actRevokePasskey(pk.id)})
+                Button("删除", {=> model.requestStepUp("删除 Passkey", StepUpPendingAction("passkey.revoke", id: pk.id))})
                     .role(ButtonRole.Danger)
                     .testId("settings.auth.passkey.delete.${pk.id}")
             }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().padding(0.vp, 6.vp)
@@ -1037,8 +1309,8 @@ private func authPage(model: AppModel): Unit {
                         .maxLines(1)
                 }.spacing(3.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
                 if (s.current) {
-                    // 登出当前设备等同退出登录，首版走统一占位 toast（同书库惯例）。
-                    Button("登出", {=> model.todoToast("登出当前设备")})
+                    // 登出当前设备等同退出登录，复用统一确认弹窗。
+                    Button("登出", {=> logoutOpen.value = true})
                         .role(ButtonRole.Danger)
                         .testId("settings.auth.session.logout.${s.id}")
                 } else {
@@ -1054,8 +1326,18 @@ private func authPage(model: AppModel): Unit {
             => model.actRevokeOtherSessions()
         })
 
-    // ---- API Token（原型卡片 5：创建 + 列表 + 删除） ----
+    // ---- API Token（创建可选权限 + 列表 + 编辑权限 + 删除，对齐 Web AuthTokensCard） ----
     let tokenName = rememberState<String>("auth.tokenName", {=> ""})
+    let defs = model.tokenPermissions.value
+    var keyBuilder = ""
+    for (d in defs) {
+        keyBuilder += d.key + ","
+    }
+    let permSig = keyBuilder
+    let newTokenPerms = rememberState<ArrayList<String>>("auth.token.perms.${permSig}",
+        {=> allTokenPermissionKeys(model)})
+    let editingId = rememberState<Int64>("auth.token.editingId", {=> -1})
+    let editingPerms = rememberState<ArrayList<String>>("auth.token.editingPerms", {=> ArrayList<String>()})
     detailCard(model, "API Token 管理") {
         HStack {
             // cui TextField 无 placeholder 具名参数，沿用 formField 的叠层占位做法。
@@ -1070,30 +1352,188 @@ private func authPage(model: AppModel): Unit {
             }.flex()
             Button("创建Token", {
                 => if (tokenName.value.trimAscii().size > 0) {
-                    model.actCreateToken(tokenName.value.trimAscii())
+                    let perms = newTokenPerms.value
+                    model.actCreateTokenWithPermissions(tokenName.value.trimAscii(), perms)
                     tokenName.value = ""
                 }
             }).role(ButtonRole.Primary).testId("settings.auth.token.create")
         }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center)
+        if (defs.size > 0) {
+            VStack {
+                Label("新 Token 权限（不选则零权限；留空时默认全选）").fontSize(12.fp).muted()
+                tokenPermissionChecklist(model, defs, newTokenPerms.value, "new", { key =>
+                    newTokenPerms.value = togglePermissionKey(newTokenPerms.value, key)
+                })
+            }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+        }
         let list = model.apiTokens.value
         if (list.size == 0) {
             Label("暂无API Token").fontSize(12.fp).muted()
         }
         ForEach(list, key: {t: TokenItem => "${t.id}"}) {
-            t => HStack {
-                Label(if (t.name.size > 0) {
-                    t.name
-                } else {
-                    "未命名Token"
-                }).fontSize(13.fp)
-                if (t.prefix.size > 0) {
-                    pill(model, t.prefix, PillTone.Outline)
+            t => VStack {
+                HStack {
+                    Label(if (t.name.size > 0) {
+                        t.name
+                    } else {
+                        "未命名Token"
+                    }).fontSize(13.fp)
+                    if (t.prefix.size > 0) {
+                        pill(model, t.prefix, PillTone.Outline)
+                    }
+                    Spacer()
+                    Button(if (editingId.value == t.id) {
+                        "取消"
+                    } else {
+                        "编辑权限"
+                    }, {
+                        =>
+                            if (editingId.value == t.id) {
+                                editingId.value = -1
+                            } else {
+                                editingId.value = t.id
+                                editingPerms.value = cloneStringList(if (t.hasPermissions) {
+                                    t.permissions
+                                } else {
+                                    allTokenPermissionKeys(model)
+                                })
+                            }
+                    }).style(ghostStyleOf(model)).testId("settings.auth.token.edit.${t.id}")
+                    Button("删除", {=> model.actRevokeToken(t.id)})
+                        .role(ButtonRole.Danger)
+                        .testId("settings.auth.token.delete.${t.id}")
+                }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                Label("权限: ${tokenPermissionsLabel(model, t)}").fontSize(11.fp).muted().maxLines(2)
+                if (editingId.value == t.id) {
+                    VStack {
+                        HStack {
+                            Button("全选", {=> editingPerms.value = allTokenPermissionKeys(model)})
+                                .style(ghostStyleOf(model)).testId("settings.auth.token.perm.all")
+                            Button("清空", {=> editingPerms.value = ArrayList<String>()})
+                                .style(ghostStyleOf(model)).testId("settings.auth.token.perm.clear")
+                        }.spacing(8.vp).hug()
+                        if (defs.size > 0) {
+                            tokenPermissionChecklist(model, defs, editingPerms.value, "edit", { key =>
+                                editingPerms.value = togglePermissionKey(editingPerms.value, key)
+                            })
+                        } else {
+                            Label("正在加载权限列表…").fontSize(11.fp).muted()
+                        }
+                        HStack {
+                            Spacer()
+                            Button("取消", {=> editingId.value = -1}).style(ghostStyleOf(model))
+                                .testId("settings.auth.token.perm.cancel")
+                            Button("保存权限", {
+                                =>
+                                    model.actUpdateTokenPermissions(t.id, editingPerms.value)
+                                    editingId.value = -1
+                            }).role(ButtonRole.Primary).testId("settings.auth.token.perm.save.${t.id}")
+                        }.spacing(8.vp).fillWidth()
+                    }.spacing(6.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                        .padding(12.vp, 8.vp, 0.vp, 0.vp)
                 }
-                Spacer()
-                Button("删除", {=> model.actRevokeToken(t.id)})
-                    .role(ButtonRole.Danger)
-                    .testId("settings.auth.token.delete.${t.id}")
-            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth().padding(0.vp, 6.vp)
+            }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth().padding(0.vp, 6.vp)
         }
+    }
+}
+
+private func cloneStringList(src: ArrayList<String>): ArrayList<String> {
+    let out = ArrayList<String>()
+    for (s in src) {
+        out.add(s)
+    }
+    out
+}
+
+private func allTokenPermissionKeys(model: AppModel): ArrayList<String> {
+    let out = ArrayList<String>()
+    for (d in model.tokenPermissions.value) {
+        out.add(d.key)
+    }
+    out
+}
+
+private func togglePermissionKey(current: ArrayList<String>, key: String): ArrayList<String> {
+    let out = ArrayList<String>()
+    var removed = false
+    for (k in current) {
+        if (k == key) {
+            removed = true
+        } else {
+            out.add(k)
+        }
+    }
+    if (!removed) {
+        out.add(key)
+    }
+    out
+}
+
+private func permissionLabelOf(model: AppModel, d: TokenPermissionDef): String {
+    if (model.language.value == "en" && d.labelEn.size > 0) {
+        d.labelEn
+    } else {
+        d.label
+    }
+}
+
+private func permissionDescOf(model: AppModel, d: TokenPermissionDef): String {
+    if (model.language.value == "en" && d.descriptionEn.size > 0) {
+        d.descriptionEn
+    } else {
+        d.description
+    }
+}
+
+private func tokenPermissionChecklist(model: AppModel, defs: ArrayList<TokenPermissionDef>, selected: ArrayList<String>,
+    prefix: String, onToggle: (String) -> Unit): Unit {
+    VStack {
+        for (d in defs) {
+            let active = selected.contains(d.key)
+            HStack {
+                Button(if (active) {
+                    "已选"
+                } else {
+                    "未选"
+                }, {=> onToggle(d.key)})
+                    .style(if (active) {
+                        SurfaceStyle(LANLU_ACCENT, radius: 8.0)
+                    } else {
+                        ghostStyleOf(model)
+                    })
+                    .testId("settings.auth.token.perm.${prefix}.${d.key}")
+                Label(permissionLabelOf(model, d)).fontSize(12.fp).width(96.vp)
+                Label(permissionDescOf(model, d)).fontSize(10.fp).muted().maxLines(1).flex()
+            }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+        }
+    }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+}
+
+private func tokenPermissionsLabel(model: AppModel, t: TokenItem): String {
+    let defs = model.tokenPermissions.value
+    let keys = if (t.hasPermissions) {
+        t.permissions
+    } else {
+        allTokenPermissionKeys(model)
+    }
+    let parts = ArrayList<String>()
+    for (k in keys) {
+        var found = ""
+        for (d in defs) {
+            if (d.key == k) {
+                found = permissionLabelOf(model, d)
+                break
+            }
+        }
+        parts.add(if (found.size > 0) {
+            found
+        } else {
+            k
+        })
+    }
+    if (parts.size == 0) {
+        "无权限"
+    } else {
+        String.join(parts.toArray(), delimiter: "、")
     }
 }

@@ -384,7 +384,7 @@ func readerPageKey(arcid: String, pid: String): String {
 }
 
 func readerPageUrl(arcid: String, pid: String): String {
-    "/api/archives/${arcid}/page?path=${percentEncode(pid)}"
+    "/api/archives/${percentEncode(arcid)}/page?path=${percentEncode(pid)}"
 }
 
 // 带 alpha 的纹理绘制：纹理跨 widget 共享（pixel_texture_cache），setAlpha 后必须复原 255。

@@ -3,7 +3,7 @@ package lanlu_client_next.ui
 import cui.*
 import lanlu_client_next.app.*
 import lanlu_client_next.net.{ArchivePageView, SearchItem, SearchItemProjectionView, SearchItemView, TankoubonInfo, 
-    TankoubonView, PageInfo, percentEncode}
+    TankoubonView, PageInfo, percentEncode, sourceNamespace}
 import std.collection.{ArrayList, HashMap, HashSet}
 import std.env.getVariable
 import std.math.{cos, sin}
@@ -1028,6 +1028,38 @@ private func imagePlaceholder(model: AppModel, w: Length, h: Length, text: Strin
         .background(field, radius)
 }
 
+// 圆形用户头像：图片就绪后圆形裁切显示，否则蓝底首字母占位。key 形如
+// asset:<id>（登录后头像资产）或 avatar:<profileId>:<username>（登录页免登录预览）。
+public func userAvatar(model: AppModel, key: String, url: String, name: String, size: Float32,
+    testId!: String = ""): Unit {
+    if (key.size > 0) {
+        let st = model.imageState(key)
+        if (st.value == "") {
+            model.requestImage(key, url)
+        }
+        if (st.value == "ready") {
+            VStack {
+                PixelImageView(key, Length(size, LengthUnit.Vp), Length(size, LengthUnit.Vp), fit: ImageFit.Cover)
+                    .rounded(size / 2.0)
+            }.width(Length(size, LengthUnit.Vp)).height(Length(size, LengthUnit.Vp)).testId(testId)
+            return
+        }
+    }
+    VStack {
+        Label(firstChar(name)).fontSize(if (size >= 56.0) {
+            20.fp
+        } else {
+            15.fp
+        }).foregroundColor(Color.rgb(255, 255, 255))
+    }
+        .mainAxisAlignment(MainAxisAlignment.Center)
+        .crossAxisAlignment(CrossAxisAlignment.Center)
+        .width(Length(size, LengthUnit.Vp))
+        .height(Length(size, LengthUnit.Vp))
+        .background(Color.rgb(0x4A, 0x6F, 0xA5), Length(size * 0.5, LengthUnit.Vp))
+        .testId(testId)
+}
+
 // 远程图片：三态（占位/错误可点击重试/成品）。key 形如 asset:42、page:arc:path。
 // 首次构建（状态 ""）时经 model.requestImage 发起加载（并发上限由 model 保证）。
 // zoom >1 时成品图绕中心放大并裁回框内（卡片 hover 缩放动画用；占位/错误态不缩放）。
@@ -1580,9 +1612,13 @@ public class TankCardItem {
     public var description: String = ""
     public var tagsCsv: String = ""
     public var coverAssetId: Int64 = 0
+    public var coverUrl: String = ""
     public var archiveCount: Int64 = 0
     public var readPct: Int64 = 0 // 0..100
     public var isfavorite: Bool = false
+    // 合集首个成员档案 id（TankoubonInfo.coverArcid / SearchItem.firstArchiveId）：
+    // 右键菜单「开始阅读」直接跳该档案，无需先进入合集详情拉成员。
+    public var firstArcid: String = ""
 }
 
 // 聚合合辑条目判定（groupby_tanks 响应的 type=="tankoubon"；普通档案 arcid 非空、itemType 为空）。
@@ -1609,9 +1645,11 @@ public func searchItemCard(model: AppModel, item: SearchItem, coverW: Float32, i
         t.description = item.description
         t.tagsCsv = item.tagsCsv
         t.coverAssetId = item.coverAssetId
+        t.coverUrl = item.coverUrl
         t.archiveCount = item.archiveCount
         t.readPct = progressPct(item.pagecount, item.progress)
         t.isfavorite = item.isfavorite
+        t.firstArcid = item.firstArchiveId
         tankCard(model, t, coverW, index: index)
     } else {
         archiveCard(model, item, coverW, index: index)
@@ -1622,28 +1660,145 @@ public func searchItemCard(model: AppModel, item: SearchItem, coverW: Float32, i
 // （HoverLift 推进 Spring、PixelImageView.zoom 绕中心放大裁回框内，CoverBorder 切 accent）；
 // 右上 NEW 红 pill；悬浮层提供标签/简介/详情/收藏操作；底部 3vp 进度条；
 // 封面下标题 1 行截断 + meta 行 muted。
+// 卡片/列表行右键菜单（对齐 Web HomeMediaItemMenu）：多选、开始阅读、下载、标为已读/未读、
+// 收藏、编辑、删除。选择模式下菜单为空（ContextMenu 不拦截右键）；源命名空间条目
+// 不提供编辑，下载按源/管理员规则启用。
+func cardContextMenuItems(model: AppModel, id: String, title: String, tank: Bool, isNew: Bool, isFav: Bool,
+    pagecount: Int64, progress: Int64, firstArcid: String, isSource: Bool): Array<MenuItem> {
+    let items = ArrayList<MenuItem>()
+    if (model.selectionMode.value) {
+        return items.toArray()
+    }
+    items.add(MenuItem(model.t("source.select"), {=> model.enterSelection(id)}))
+    if (tank) {
+        if (firstArcid.size > 0) {
+            items.add(MenuItem(model.t("detail.startReading"), {=> model.openReader(firstArcid, 1)}))
+        }
+    } else {
+        let startPage = if (progress <= 0 || (pagecount > 0 && progress >= pagecount)) {
+            1
+        } else {
+            progress + 1
+        }
+        items.add(MenuItem(model.t("detail.startReading"), {=> model.openReader(id, startPage)}))
+        items.add(MenuItem(model.t("detail.download"), {=> beginCardArchiveDownload(model, id, isSource)},
+            enabled: !isSource || model.isAdmin.value))
+        items.add(MenuItem(if (isNew) {
+            "标为已读"
+        } else {
+            "标为未读"
+        }, {=> model.toggleIsNew(id, !isNew)}))
+    }
+    let favAction: () -> Unit = if (tank) {
+        {=> model.toggleTankFavoriteOnCard(id)}
+    } else {
+        {=> model.toggleFavoriteOnCard(id)}
+    }
+    items.add(MenuItem(if (isFav) {
+        model.t("detail.unfavorite")
+    } else {
+        model.t("detail.favorite")
+    }, favAction))
+    items.add(MenuItem.separator())
+    if (!isSource) {
+        let editAction: () -> Unit = if (tank) {
+            {=> model.openTankMetadataEditorFromCard(id, title)}
+        } else {
+            {=> model.openArchiveMetadataEditorFromCard(id, title)}
+        }
+        items.add(MenuItem("编辑", editAction))
+    }
+    if (model.isAdmin.value) {
+        let kind = if (tank) {
+            "tank"
+        } else {
+            "archive"
+        }
+        items.add(MenuItem(model.t("detail.delete"), {=> model.requestCardDelete(kind, id, title)}))
+    }
+    items.toArray()
+}
+
+func beginCardArchiveDownload(model: AppModel, arcid: String, isSource: Bool): Unit {
+    if (isSource) {
+        model.startSourceArchiveDownload(arcid)
+        return
+    }
+    let request = FileDialogs.saveFile(options: FileDialogOptions(defaultLocation: Some(arcid)))
+    model.beginArchiveDownloadSelection(request, arcid)
+}
+
+// SearchItem 形态行（列表/推文/频道视图）复用同一菜单。
+func itemContextMenuItems(model: AppModel, item: SearchItem): Array<MenuItem> {
+    if (isTankItem(item)) {
+        cardContextMenuItems(model, item.tankoubonId, item.title, true, item.isnew, item.isfavorite, 0, item.progress,
+            item.firstArchiveId, sourceNamespace(item.tankoubonId).size > 0)
+    } else {
+        cardContextMenuItems(model, item.arcid, item.title, false, item.isnew, item.isfavorite, item.pagecount,
+            item.progress, "", sourceNamespace(item.arcid).size > 0)
+    }
+}
+
+// 卡片右键菜单删除确认弹窗（任意页面共用；挂应用外壳根级）。
+public func cardDeleteConfirmModal(model: AppModel): Unit {
+    let kind = model.cardDeleteKind.value
+    let tank = kind == "tank"
+    let title = if (tank) {
+        model.t("detail.deleteCollectionTitle")
+    } else {
+        model.t("detail.deleteArchiveTitle")
+    }
+    let desc = if (tank) {
+        model.t("detail.deleteCollectionDetail", params: [("title", model.cardDeleteTitle.value)])
+    } else {
+        model.t("detail.deleteArchiveDetail", params: [("title", model.cardDeleteTitle.value)])
+    }
+    confirmModal(model, model.cardDeleteOpen, title, desc, model.t("detail.delete"), {
+        => model.confirmCardDelete()
+    })
+}
+
 public func archiveCard(model: AppModel, item: SearchItem, coverW: Float32, index!: Int64 = 0): Unit {
-    homeCoverCard(model, item.arcid, item.title, cardMeta(item), coverW, item.coverAssetId,
-        {=> model.openDetail(item.arcid)}, {=> model.toggleFavoriteOnCard(item.arcid)},
-        {=> model.enterSelection(item.arcid)}, isNew: item.isnew, tank: false, favorited: item.isfavorite,
-        pct: progressPct(item.pagecount, item.progress), summary: item.description, tagsCsv: item.tagsCsv, index: index)
+    ContextMenu(
+        items: cardContextMenuItems(model, item.arcid, item.title, false, item.isnew, item.isfavorite, item.pagecount,
+            item.progress, "", sourceNamespace(item.arcid).size > 0),
+        key: "card:arc:${item.arcid}"
+    ) {
+        homeCoverCard(model, item.arcid, item.title, cardMeta(item), coverW, item.coverAssetId,
+            {=> model.openDetail(item.arcid)}, {=> model.toggleFavoriteOnCard(item.arcid)},
+            {=> model.enterSelection(item.arcid)}, isNew: item.isnew, tank: false, favorited: item.isfavorite,
+            pct: progressPct(item.pagecount, item.progress), summary: item.description, tagsCsv: item.tagsCsv,
+            index: index, coverUrl: item.coverUrl)
+    }
 }
 
 // 书架历史卡片复用同一封面骨架，但 meta 改为“相对阅读时间 · 页数”。
 public func archiveCardWithMeta(model: AppModel, item: SearchItem, coverW: Float32, meta: String, index!: Int64 = 0): Unit {
-    homeCoverCard(model, item.arcid, item.title, meta, coverW, item.coverAssetId, {=> model.openDetail(item.arcid)},
-        {=> model.toggleFavoriteOnCard(item.arcid)}, {=> model.enterSelection(item.arcid)}, isNew: item.isnew,
-        tank: false, favorited: item.isfavorite, pct: progressPct(item.pagecount, item.progress),
-        summary: item.description, tagsCsv: item.tagsCsv, index: index)
+    ContextMenu(
+        items: cardContextMenuItems(model, item.arcid, item.title, false, item.isnew, item.isfavorite, item.pagecount,
+            item.progress, "", sourceNamespace(item.arcid).size > 0),
+        key: "card:arc:${item.arcid}"
+    ) {
+        homeCoverCard(model, item.arcid, item.title, meta, coverW, item.coverAssetId, {=> model.openDetail(item.arcid)},
+            {=> model.toggleFavoriteOnCard(item.arcid)}, {=> model.enterSelection(item.arcid)}, isNew: item.isnew,
+            tank: false, favorited: item.isfavorite, pct: progressPct(item.pagecount, item.progress),
+            summary: item.description, tagsCsv: item.tagsCsv, index: index, coverUrl: item.coverUrl)
+    }
 }
 
 // 合集卡片（原型 .card.tank）：同骨架 + 封面后两层错位堆栈 + 左上开书图标「合集」角标，
 // meta 为「N 个档案 · X%」。点击进合集详情（T11 接通路由）。
 public func tankCard(model: AppModel, item: TankCardItem, coverW: Float32, index!: Int64 = 0): Unit {
-    homeCoverCard(model, item.id, item.title, "${item.archiveCount} 个档案 · ${item.readPct}%", coverW,
-        item.coverAssetId, {=> model.openTank(item.id)}, {=> model.toggleTankFavoriteOnCard(item.id)},
-        {=> model.enterSelection(item.id)}, isNew: false, tank: true, favorited: item.isfavorite, pct: item.readPct,
-        summary: item.description, tagsCsv: item.tagsCsv, index: index)
+    ContextMenu(
+        items: cardContextMenuItems(model, item.id, item.title, true, false, item.isfavorite, 0, item.readPct,
+            item.firstArcid, sourceNamespace(item.id).size > 0),
+        key: "card:tank:${item.id}"
+    ) {
+        homeCoverCard(model, item.id, item.title, "${item.archiveCount} 个档案 · ${item.readPct}%", coverW,
+            item.coverAssetId, {=> model.openTank(item.id)}, {=> model.toggleTankFavoriteOnCard(item.id)},
+            {=> model.enterSelection(item.id)}, isNew: false, tank: true, favorited: item.isfavorite, pct: item.readPct,
+            summary: item.description, tagsCsv: item.tagsCsv, index: index, coverUrl: item.coverUrl)
+    }
 }
 
 // 卡片公共骨架：封面 ZStack（可选叠层/封面/描边/角标/进度/悬浮信息层）+ 标题 + meta。
@@ -1651,7 +1806,8 @@ public func tankCard(model: AppModel, item: TankCardItem, coverW: Float32, index
 // 并选中本卡；tank 详情成员卡由调用方在回调里顺带记录 detailSelectionOwner（见 detail_view）。
 private func homeCoverCard(model: AppModel, id: String, title: String, meta: String, coverW: Float32,
     coverAssetId: Int64, onClick: () -> Unit, onFavorite: () -> Unit, onSelect: () -> Unit, isNew!: Bool, tank!: Bool,
-    favorited!: Bool, pct!: Int64, summary!: String = "", tagsCsv!: String = "", index!: Int64 = 0): Unit {
+    favorited!: Bool, pct!: Int64, summary!: String = "", tagsCsv!: String = "", index!: Int64 = 0,
+    coverUrl!: String = ""): Unit {
     let coverH = coverW * 4.0 / 3.0
     let cardKey = if (tank) {
         "tank:${id}"
@@ -1716,6 +1872,16 @@ private func homeCoverCard(model: AppModel, id: String, title: String, meta: Str
                     HoverLift(hoverId, zoomSpring, overlayTween, overlayHovered)
                     if (coverAssetId > 0) {
                         remoteImage(model, "asset:${coverAssetId}", "/api/assets/${coverAssetId}",
+                            Length(coverW, LengthUnit.Vp), Length(coverH, LengthUnit.Vp),
+                            zoom: 1.0 + CARD_ZOOM * zoomSpring.value,
+                            radius: if ((getVariable("LANLU_NO_RDD") ?? "0") == "1") {
+                                0.0
+                            } else {
+                                coverW * 0.072
+                            })
+                    } else if (coverUrl.trimAscii().size > 0) {
+                        let remoteUrl = coverUrl.trimAscii()
+                        remoteImage(model, model.remoteImageKey(remoteUrl), remoteUrl,
                             Length(coverW, LengthUnit.Vp), Length(coverH, LengthUnit.Vp),
                             zoom: 1.0 + CARD_ZOOM * zoomSpring.value,
                             radius: if ((getVariable("LANLU_NO_RDD") ?? "0") == "1") {
@@ -1955,7 +2121,8 @@ public func cardRow(model: AppModel, rowKey: String, items: SearchItemView, cove
                     pct: progressPct(item.pagecount, item.progress),
                     summary: item.description,
                     tagsCsv: item.tagsCsv,
-                    index: i
+                    index: i,
+                    coverUrl: item.coverUrl
                 )
             } else {
                 searchItemCard(model, item, coverW, index: i)
@@ -1994,17 +2161,52 @@ public func splitSelection(model: AppModel): (ArrayList<String>, ArrayList<Strin
     (arcids, tanks)
 }
 
-// 底部悬浮胶囊批量栏：已选计数 + 收藏/取消收藏/加入合集/删除/退出。
-// 删除（二次确认）与加入合集（选合集对话框）的弹窗状态由调用方持有，这里只透传回调；
-// 「加入合集」仅档案可加入，无档案选中时禁用。胶囊造型同阅读器页码 pill（panel 底 +
-// 全圆角 + StaticBorder 描边）。
-public func batchActionBar(model: AppModel, onAddToTank: () -> Unit, onDelete: () -> Unit): Unit {
+// 选中的档案是否全部为未读（决定「标为已读」还是「标为未读」）。
+// 按当前已加载的搜索/浏览行判断；未找到的 id 视为非未读，保证不会误标已读。
+private func selectedArchivesAllNew(model: AppModel, arcids: ArrayList<String>): Bool {
+    if (arcids.size == 0) {
+        return false
+    }
+    let want = HashSet<String>()
+    for (id in arcids) {
+        want.add(id)
+    }
+    let seen = HashSet<String>()
+    var allNew = true
+    for (item in model.items.value) {
+        if (!isTankItem(item) && want.contains(item.arcid) && !seen.contains(item.arcid)) {
+            seen.add(item.arcid)
+            if (!item.isnew) {
+                allNew = false
+            }
+        }
+    }
+    for (row in model.browseRows.value) {
+        for (item in row.items) {
+            if (!isTankItem(item) && want.contains(item.arcid) && !seen.contains(item.arcid)) {
+                seen.add(item.arcid)
+                if (!item.isnew) {
+                    allNew = false
+                }
+            }
+        }
+    }
+    allNew && seen.size == arcids.size
+}
+
+// 底部悬浮胶囊批量栏：已选计数 + 编辑/收藏/取消收藏/加入合集/下载/已读-未读/删除/退出。
+// 编辑、加入合集、删除弹窗状态由调用方持有，这里只透传回调；下载走目录选择器并把
+// 选中档案快照交给 model.beginBatchArchiveDownloadSelection；已读/未读按全部选中档案
+// 是否均为未读切换（对齐 Web HomeBatchActionBar）。「加入合集」与下载仅档案可用。
+public func batchActionBar(model: AppModel, onAddToTank: () -> Unit, onDelete: () -> Unit,
+    onEdit: () -> Unit): Unit {
     let panel = if (model.isLight()) {
         LANLU_L_PANEL
     } else {
         LANLU_PANEL
     }
     let (arcids, tankIds) = splitSelection(model)
+    let allNew = selectedArchivesAllNew(model, arcids)
     // 胶囊按内容宽度居中：外层 HStack 的 Spacer 吸收剩余宽，避免 ZStack 被 VStack 的
     // cross-axis stretch 拉满内容区导致描边横贯整行、按钮贴左。
     HStack {
@@ -2015,10 +2217,26 @@ public func batchActionBar(model: AppModel, onAddToTank: () -> Unit, onDelete: (
             LayerBreak()
             HStack {
                 Label("已选 ${model.selectedCount()} 项").fontSize(12.5.fp)
+                Button("编辑", onEdit).style(ghostStyleOf(model)).enabled(arcids.size + tankIds.size > 0)
+                    .testId("lib.batch.edit")
                 Button("收藏", {=> model.batchFavorite(arcids, tankIds, true)}).style(ghostStyleOf(model))
+                    .testId("lib.batch.favorite")
                 Button("取消收藏", {=> model.batchFavorite(arcids, tankIds, false)}).style(ghostStyleOf(model))
+                    .testId("lib.batch.unfavorite")
                 Button("加入合集", onAddToTank).style(ghostStyleOf(model)).enabled(arcids.size > 0)
-                Button("删除", onDelete).role(ButtonRole.Danger)
+                Button("下载", {
+                    =>
+                        let request = FileDialogs.openFolder()
+                        model.beginBatchArchiveDownloadSelection(request, arcids)
+                }).style(ghostStyleOf(model)).enabled(arcids.size > 0).testId("lib.batch.download")
+                Button(if (allNew) {
+                    "标为已读"
+                } else {
+                    "标为未读"
+                }, {=> model.batchSetIsNew(arcids, !allNew)}).style(ghostStyleOf(model))
+                    .enabled(arcids.size > 0)
+                    .testId("lib.batch.read")
+                Button("删除", onDelete).role(ButtonRole.Danger).testId("lib.batch.delete")
                 Button("退出", {=> model.exitSelection()}).style(ghostStyleOf(model))
             }
                 .spacing(8.vp)
@@ -2294,7 +2512,8 @@ public func memberReadPct(pagecount: Int64, progress: Int64): Int64 {
 // （封面 200vp 2:3 ｜ 中列 ｜ 176vp 玻璃操作卡）→ 1fr : 300vp 双列卡片流。
 // backdropKey 空串表示无封面（纯色底 + scrim）。
 public func detailSkeleton(model: AppModel, backdropKey: String, hero: DetailHeroData, coverAssetId: Int64,
-    actionIcons: () -> Unit, mainCards: Array<() -> Unit>, sideCards: Array<() -> Unit>, tank!: Bool): Unit {
+    actionIcons: () -> Unit, mainCards: Array<() -> Unit>, sideCards: Array<() -> Unit>, tank!: Bool,
+    coverUrl!: String = ""): Unit {
     let light = model.isLight()
     let panel = if (light) {
         LANLU_L_PANEL
@@ -2336,7 +2555,7 @@ public func detailSkeleton(model: AppModel, backdropKey: String, hero: DetailHer
                 // hero 顶占位 172（= 300-128），hero 自 172 起排。
                 VStack {
                     VStack {}.fillWidth().height(HERO_LIFT_H)
-                    detailHero(model, hero, coverAssetId, actionIcons, tank: tank)
+                    detailHero(model, hero, coverAssetId, actionIcons, tank: tank, coverUrl: coverUrl)
                 }
             }.alignment(Alignment.TopLeading)
 
@@ -2372,7 +2591,8 @@ public func detailSkeleton(model: AppModel, backdropKey: String, hero: DetailHer
 // hero grid（原型 .hero）：封面（200vp 2:3，合集带双层堆栈垫底，顶对齐横跨模糊带）｜
 // 中列（与封面顶对齐：badges/标题/meta/内联进度/3 行简介/标签 chips）｜
 // 玻璃操作卡（底对齐，主按钮 + 图标行）。
-public func detailHero(model: AppModel, data: DetailHeroData, coverAssetId: Int64, actionIcons: () -> Unit, tank!: Bool): Unit {
+public func detailHero(model: AppModel, data: DetailHeroData, coverAssetId: Int64, actionIcons: () -> Unit, tank!: Bool,
+    coverUrl!: String = ""): Unit {
     let light = model.isLight()
     // 标题字号（原型 clamp(24px,3vw,36px)）：windowWidth 未就绪时回退 30。
     let w = model.windowWidth.value
@@ -2422,6 +2642,10 @@ public func detailHero(model: AppModel, data: DetailHeroData, coverAssetId: Int6
                 }
                 if (coverAssetId > 0) {
                     remoteImage(model, "asset:${coverAssetId}", "/api/assets/${coverAssetId}",
+                        Length(HERO_COVER_W, LengthUnit.Vp), Length(HERO_COVER_H, LengthUnit.Vp), radius: 14.0)
+                } else if (coverUrl.trimAscii().size > 0) {
+                    let remoteUrl = coverUrl.trimAscii()
+                    remoteImage(model, model.remoteImageKey(remoteUrl), remoteUrl,
                         Length(HERO_COVER_W, LengthUnit.Vp), Length(HERO_COVER_H, LengthUnit.Vp), radius: 14.0)
                 } else {
                     noCoverBox(model, HERO_COVER_W, HERO_COVER_H)
@@ -2819,9 +3043,11 @@ private func tankCardItem(t: TankoubonInfo): TankCardItem {
     }
     c.tagsCsv = csv.toString()
     c.coverAssetId = t.coverAssetId
+    c.coverUrl = t.coverUrl
     c.archiveCount = t.archiveCount
     c.readPct = tankReadPct(t)
     c.isfavorite = t.isfavorite
+    c.firstArcid = t.coverArcid
     return c
 }
 
@@ -2852,7 +3078,8 @@ private func renderTankCardRow(model: AppModel, items: ArrayList<TankCardItem>, 
                     pct: item.readPct,
                     summary: item.description,
                     tagsCsv: item.tagsCsv,
-                    index: i
+                    index: i,
+                    coverUrl: item.coverUrl
                 )
             } else {
                 tankCard(model, item, REL_COVER_W, index: i)
@@ -2945,7 +3172,7 @@ func pagePreviewThumbUrl(arcid: String, page: PageInfo): String {
         return "/api/assets/${page.thumbAssetId}"
     }
     if ((page.pageType == "image" || page.pageType == "") && page.id.size > 0) {
-        return "/api/archives/${arcid}/page?path=${percentEncode(page.id)}"
+        return "/api/archives/${percentEncode(arcid)}/page?path=${percentEncode(page.id)}"
     }
     ""
 }
@@ -3189,7 +3416,7 @@ private func pageFileName(p: PageInfo): String {
 // onEnterSelection：hover 浮层「多选」入口回调（进入选择模式并选中该项；tank 详情由
 // 调用方顺带记录选择归属，见 detail_view.detailSelectionOwner）。
 public func memberGridContent(model: AppModel, members: SearchItemProjectionView, onEnterSelection: (String) -> Unit,
-    onRemove: (String) -> Unit): Unit {
+    onRemove: (String) -> Unit, readOnly!: Bool = false): Unit {
     let w = model.detailWidth.value - 36.0
     var cols = if (w <= 0.0) {
         4
@@ -3212,7 +3439,9 @@ public func memberGridContent(model: AppModel, members: SearchItemProjectionView
         itemAt: {i => (i, members[i])}) {
         pair =>
             let (index, item) = pair
-            if (model.selectionMode.value) {
+            if (readOnly) {
+                memberReadOnlyCard(model, item, cellW, index: index)
+            } else if (model.selectionMode.value) {
                 memberSelectCard(model, item, cellW)
             } else {
                 memberCard(model, item, cellW, onEnterSelection, onRemove, index: index)
@@ -3241,7 +3470,31 @@ private func memberCard(model: AppModel, item: SearchItem, coverW: Float32, onEn
             {=> model.openDetail(item.arcid)}, {=> model.toggleFavoriteOnCard(item.arcid)},
             {=> onEnterSelection(item.arcid)}, isNew: item.isnew, tank: false, favorited: item.isfavorite,
             pct: memberReadPct(item.pagecount, item.progress), summary: item.description, tagsCsv: item.tagsCsv,
-            index: index)
+            index: index, coverUrl: item.coverUrl)
+    }
+}
+
+// 只读成员卡（在线源合集）：仅展示封面（支持远端 cover_url）+ 标题/进度，点击打开详情，
+// 不提供收藏/多选/移除等会调用本地合集 API 的操作。
+private func memberReadOnlyCard(model: AppModel, item: SearchItem, coverW: Float32, index!: Int64 = 0): Unit {
+    let coverH = coverW * 4.0 / 3.0
+    let coverUrl = item.coverUrl.trimAscii()
+    let pct = memberReadPct(item.pagecount, item.progress)
+    ClickArea(onClick: {=> model.openDetail(item.arcid)}, label: item.title, testId: "member.card.${item.arcid}") {
+        VStack {
+            if (item.coverAssetId > 0) {
+                remoteImage(model, "asset:${item.coverAssetId}", "/api/assets/${item.coverAssetId}",
+                    Length(coverW, LengthUnit.Vp), Length(coverH, LengthUnit.Vp), radius: coverW * 0.072)
+            } else if (coverUrl.size > 0) {
+                remoteImage(model, model.remoteImageKey(coverUrl), coverUrl, Length(coverW, LengthUnit.Vp),
+                    Length(coverH, LengthUnit.Vp), radius: coverW * 0.072)
+            } else {
+                noCoverBox(model, coverW, coverH)
+            }
+            Label(item.title).fontSize(12.fp).maxLines(1)
+            Label(memberMeta(item, pct)).fontSize(11.fp).muted().maxLines(1)
+            ProgressTrack(pct, 4.0).width(coverW)
+        }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().width(Length(coverW, LengthUnit.Vp))
     }
 }
 
@@ -3297,7 +3550,7 @@ private let MEMBER_LIST_MAX_H: Float32 = 736.0
 // 非选择模式：序号位让位给行首勾选圆圈（frontend 列表项 hover 勾选入口），点击 = 进入
 // 选择模式并选中本行（onEnterSelection，tank 详情由调用方记录选择归属）。
 public func memberListContent(model: AppModel, members: SearchItemProjectionView, onEnterSelection: (String) -> Unit,
-    onRemove: (String) -> Unit): Unit {
+    onRemove: (String) -> Unit, readOnly!: Bool = false): Unit {
     let light = model.isLight()
     let accent = if (light) {
         LANLU_L_ACCENT
@@ -3314,24 +3567,27 @@ public func memberListContent(model: AppModel, members: SearchItemProjectionView
         i =>
             let it = members[i]
             let pct = memberReadPct(it.pagecount, it.progress)
-            let selecting = model.selectionMode.value
+            let selecting = !readOnly && model.selectionMode.value
             let selected = selecting && model.isSelected(it.arcid)
+            let coverUrl = it.coverUrl.trimAscii()
+            let menuItems = ArrayList<MenuItem>()
+            menuItems.add(MenuItem("打开详情", {=> model.openDetail(it.arcid)}))
+            if (!readOnly) {
+                menuItems.add(MenuItem(if (it.isfavorite) {
+                    "取消收藏"
+                } else {
+                    "收藏"
+                }, {=> model.toggleFavoriteOnCard(it.arcid)}))
+                menuItems.add(MenuItem("标为已读", {=> model.toggleIsNew(it.arcid, false)}))
+                menuItems.add(MenuItem.separator())
+                menuItems.add(MenuItem("从合集移除", {=> onRemove(it.arcid)}))
+            }
             ContextMenu(
-                items: [
-                    MenuItem("打开详情", {=> model.openDetail(it.arcid)}),
-                    MenuItem(if (it.isfavorite) {
-                        "取消收藏"
-                    } else {
-                        "收藏"
-                    }, {=> model.toggleFavoriteOnCard(it.arcid)}),
-                    MenuItem("标为已读", {=> model.toggleIsNew(it.arcid, false)}),
-                    MenuItem.separator(),
-                    MenuItem("从合集移除", {=> onRemove(it.arcid)})
-                ],
+                items: menuItems.toArray(),
                 key: "member-row:${it.arcid}"
             ) {
                 ClickArea(onClick: {
-                    => if (model.selectionMode.value) {
+                    => if (!readOnly && model.selectionMode.value) {
                         model.toggleSelected(it.arcid)
                     } else {
                         model.openDetail(it.arcid)
@@ -3344,13 +3600,16 @@ public func memberListContent(model: AppModel, members: SearchItemProjectionView
                                     Icon(IconName.Check, size: 12.vp, color: accent)
                                 }
                             }.crossAxisAlignment(CrossAxisAlignment.Center).width(18.vp)
-                        } else {
+                        } else if (!readOnly) {
                             MemberRowSelectEntry(it.arcid, {=> onEnterSelection(it.arcid)})
                         }
                         Label("${i + 1}").fontSize(11.fp).muted().width(30.vp)
                         if (it.coverAssetId > 0) {
                             remoteImage(model, "asset:${it.coverAssetId}", "/api/assets/${it.coverAssetId}",
                                 Length(40.0, LengthUnit.Vp), Length(56.0, LengthUnit.Vp))
+                        } else if (coverUrl.size > 0) {
+                            remoteImage(model, model.remoteImageKey(coverUrl), coverUrl, Length(40.0, LengthUnit.Vp),
+                                Length(56.0, LengthUnit.Vp))
                         } else {
                             noCoverBox(model, 40.0, 56.0)
                         }

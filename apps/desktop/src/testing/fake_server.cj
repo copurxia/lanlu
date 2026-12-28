@@ -1,6 +1,6 @@
 package lanlu_client_next.testing
 
-import std.collection.ArrayList
+import std.collection.{ArrayList, HashMap}
 import std.convert.Parsable
 import std.net.{IPSocketAddress, TcpServerSocket, TcpSocket}
 
@@ -11,11 +11,20 @@ public class FakeRequest {
     public let method: String
     public let path: String
     public let body: String
+    public let headers: HashMap<String, String>
 
-    init(method: String, path: String, body: String) {
+    init(method: String, path: String, body: String, headers!: HashMap<String, String> = HashMap<String, String>()) {
         this.method = method
         this.path = path
         this.body = body
+        this.headers = headers
+    }
+
+    public func header(name: String): String {
+        match (headers.get(name.toAsciiLower())) {
+            case Some(v) => v
+            case None => ""
+        }
     }
 }
 
@@ -138,8 +147,18 @@ private func readRequest(connection: TcpSocket): ?FakeRequest {
         ""
     }
     var contentLength: Int64 = 0
-    for (line in headText.toAsciiLower().split("\r\n")) {
-        if (line.startsWith("content-length:")) {
+    let headers = HashMap<String, String>()
+    for (line in headText.split("\r\n")) {
+        let colon = line.indexOf(":")
+        if (colon.isSome()) {
+            let idx = colon.getOrThrow()
+            let name = line[0..idx].trimAscii().toAsciiLower()
+            let value = line[(idx + 1)..line.size].trimAscii()
+            if (name.size > 0) {
+                headers[name] = value
+            }
+        }
+        if (line.toAsciiLower().startsWith("content-length:")) {
             contentLength = Int64.tryParse(line[15..].trimAscii()) ?? 0
         }
     }
@@ -163,7 +182,7 @@ private func readRequest(connection: TcpSocket): ?FakeRequest {
         body.add(all: buffer[0..n])
         left -= n
     }
-    Some(FakeRequest(method, path, String.fromUtf8(body.toArray())))
+    Some(FakeRequest(method, path, String.fromUtf8(body.toArray()), headers: headers))
 }
 
 private func statusReason(status: UInt16): String {

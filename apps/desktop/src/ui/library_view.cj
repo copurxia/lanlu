@@ -2,6 +2,7 @@ package lanlu_client_next.ui
 
 import cui.*
 import lanlu_client_next.app.*
+import lanlu_client_next.net.{SearchItem, SmartFilterItem}
 import std.collection.ArrayList
 
 // 与 app 包 SEARCH_SORT_FIELDS 按下标一一对应（改动须两边同步）。
@@ -43,9 +44,16 @@ private let GRID_SPACING: Float32 = 16.0
 // 分类计数 + 设置）｜右边线｜主区（顶部工具条 + 双模式内容：浏览=横排行，搜索/过滤=密网格+分页）。
 // 卡片/行组件在 widgets.cj（archiveCard/tankCard/cardRow/sectionHeader）。
 public func libraryView(model: AppModel): Unit {
+    // 公共智能筛选进场加载一次（与 Web AppSidebarNav 一致）。
+    let smartLoaded = rememberState<Bool>("lib.smartfilters.loaded", {=> false})
+    if (!smartLoaded.value) {
+        smartLoaded.value = true
+        model.loadPublicSmartFilters()
+    }
     // 批量操作相关弹窗状态：删除二次确认（confirmModal 同款）、加入合集对话框；
     // arcids 在打开对话框那一刻快照（选择可能在对话框存续期间继续变化）。
     let deleteOpen = rememberState<Bool>("lib.batchDeleteOpen", {=> false})
+    let batchForm = rememberBatchEditForm("lib")
     let addTankOpen = rememberState<Bool>("lib.addTankOpen", {=> false})
     let addTankArcids = rememberState<ArrayList<String>>("lib.addTankArcids", {=> ArrayList<String>()})
     // 根 HStack 默认 8vp 间距会在侧栏/边线/内容区之间留出死区，必须清零。
@@ -63,7 +71,7 @@ public func libraryView(model: AppModel): Unit {
                     VStack {
                         toolbar(model)
                         // 工具条下不画分割线：原型 .home-tools 无底边线，主区唯一的横向分界是顶栏底线。
-                        if (model.isBrowseMode()) {
+                        if (model.showsCategoryRows()) {
                             browseContent(model)
                         } else {
                             searchContent(model)
@@ -83,7 +91,12 @@ public func libraryView(model: AppModel): Unit {
                                         addTankArcids.value = arcids
                                         addTankOpen.value = true
                                 },
-                                {=> deleteOpen.value = true}
+                                {=> deleteOpen.value = true},
+                                {
+                                    =>
+                                        let (arcids, tankIds) = splitSelection(model)
+                                        openBatchEditForm(model, batchForm, arcids, tankIds)
+                                }
                             )
                         }.fillWidth().padding(0.vp, 0.vp, 0.vp, 14.vp)
                     }
@@ -105,6 +118,7 @@ public func libraryView(model: AppModel): Unit {
         }
     )
     addToTankDialog(model, addTankOpen, addTankArcids)
+    batchEditDialog(model, batchForm, "lib")
     advancedFilterDialog(model)
 }
 
@@ -137,6 +151,19 @@ private func sidebar(model: AppModel): Unit {
                 => model.selectBrowseFilter(3)
             }
         }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 8.vp)
+        // 公共智能筛选（Web 首页侧栏）：启用项按服务端排序展示，点击应用全部筛选条件。
+        if (model.publicSmartFilters.value.size > 0) {
+            VStack {
+                navGroupHeader(model.t("settings.smartCategories"))
+                VStack {
+                    ForEach(model.publicSmartFilters.value, key: {f: SmartFilterItem => "${f.id}"}) {
+                        f => NavItem(smartFilterName(model, f), testId: "library.nav.smart.${f.id}") {
+                            => model.applySmartFilter(f)
+                        }
+                    }
+                }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug()
+            }.spacing(2.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().padding(10.vp, 8.vp)
+        }
         // 「分类」分组：占满侧栏剩余高度，列表内部滚动；计数来自 CategoryItem.archiveCount。
         // 组间不画分割线：原型侧栏只靠 .side-sec 小标题分组，无分隔线。
         VStack {
@@ -163,6 +190,17 @@ private func navGroupHeader(text: String): Unit {
     Label(text).fontSize(11.fp).muted().padding(12.vp, 0.vp)
 }
 
+private func smartFilterName(model: AppModel, f: SmartFilterItem): String {
+    let lang = model.language.value
+    if (lang != "zh" && f.enName.size > 0) {
+        f.enName
+    } else if (f.name.size > 0) {
+        f.name
+    } else {
+        "智能筛选"
+    }
+}
+
 // 「全部档案」的激活态：无任何侧栏过滤且未选分类（搜索词不影响导航激活态）。
 private func allFilterInactive(model: AppModel): Bool {
     !model.favOnly.value && !model.newOnly.value && !model.untaggedOnly.value && model.dateFrom.value.size == 0 &&
@@ -171,6 +209,30 @@ private func allFilterInactive(model: AppModel): Bool {
 
 // ---- 工具条（原型 .home-tools：排序/方向/合集聚合下拉 + 右侧计数 + 纯图标刷新钮）----
 // 搜索框已上移顶栏（#topbar .search-shell）；工具条内按钮类元素一律无边框 icon-btn 风格。
+
+private func homeViewLabels(_model: AppModel): Array<String> {
+    ["分类行", "瀑布流", "列表", "推文", "频道"]
+}
+
+private func homeViewModeIndex(mode: String): Int64 {
+    match (mode) {
+        case "masonry" => 1
+        case "list" => 2
+        case "tweet" => 3
+        case "channel" => 4
+        case _ => 0
+    }
+}
+
+private func homeViewModeFromIndex(i: Int64): String {
+    match (i) {
+        case 1 => "masonry"
+        case 2 => "list"
+        case 3 => "tweet"
+        case 4 => "channel"
+        case _ => "category-rows"
+    }
+}
 
 private func toolbar(model: AppModel): Unit {
     // 窄宽适配（<1100vp，含 960 最小窗宽）：结果计数让位给下拉组（计数是纯信息，
@@ -223,9 +285,22 @@ private func toolbar(model: AppModel): Unit {
                 }
             )
         ).width(140.vp).testId("library.tankGroup")
+        // 首页视图模式（对齐 Web HomeViewMenu）：切换后持久化到设置，作用于搜索/筛选结果。
+        Dropdown(
+            homeViewLabels(model),
+            model.homeViewMode.project(
+                get: {m => homeViewModeIndex(m)},
+                set: {
+                    _, v =>
+                        let m = homeViewModeFromIndex(v)
+                        model.setHomeViewMode(m)
+                        return m
+                }
+            )
+        ).width(130.vp).testId("library.viewMode")
         Spacer()
         // 原型 .result-cnt：右对齐 muted 12fp；浏览模式无查询总数，只在搜索/过滤模式展示。
-        if (!model.isBrowseMode() && !narrow) {
+        if (!model.showsCategoryRows() && !narrow) {
             Label(model.t("library.count", params: [("count", "${model.recordsTotal.value}")])).fontSize(12.fp).muted()
         }
         // 多选入口对齐 frontend：无显式开关，由卡片 hover 浮层的勾选按钮进入
@@ -379,10 +454,287 @@ private func searchContent(model: AppModel): Unit {
         } else if (model.items.value.size == 0) {
             emptyState(model)
         } else {
-            searchGrid(model)
+            match (model.homeViewMode.value) {
+                case "list" => searchList(model)
+                case "tweet" => searchTweet(model)
+                case "channel" => searchChannel(model)
+                case _ => searchGrid(model)
+            }
         }
         // 分页条上不画分割线（原型 .pager 无顶边线）。
         pager(model)
+    }
+}
+
+// ---- 首页视图模式（对齐 Web HomeMediaList / HomeMediaTweet / HomeMediaChannel）----
+// 三种结果列表共享：档案/合集分派、封面图三态、点击进详情/合集（选择模式下切换选中）。
+
+private func altItemId(item: SearchItem): String {
+    if (item.itemType == "tankoubon") {
+        item.tankoubonId
+    } else {
+        item.arcid
+    }
+}
+
+private func altItemTestId(item: SearchItem): String {
+    if (item.itemType == "tankoubon") {
+        "library.tank.${item.tankoubonId}"
+    } else {
+        "library.card.${item.arcid}"
+    }
+}
+
+private func altItemTitle(item: SearchItem): String {
+    if (item.title.size > 0) {
+        item.title
+    } else {
+        "未命名"
+    }
+}
+
+private func altItemMeta(item: SearchItem): String {
+    let pct = if (item.pagecount > 0 && item.progress > 0) {
+        min(100, item.progress * 100 / item.pagecount)
+    } else {
+        0
+    }
+    if (item.itemType == "tankoubon") {
+        "${item.archiveCount} 个档案 · ${pct}%"
+    } else if (pct > 0) {
+        "${item.pagecount} 页 · 已读 ${pct}%"
+    } else {
+        "${item.pagecount} 页"
+    }
+}
+
+private func altItemAuthor(item: SearchItem): String {
+    for (raw in item.tagsCsv.split(",")) {
+        let tag = raw.trimAscii()
+        let lower = tag.toAsciiLower()
+        if (lower.startsWith("artist:")) {
+            let name = tag[7..tag.size].trimAscii()
+            if (name.size > 0) {
+                return name
+            }
+        }
+    }
+    "未知作者"
+}
+
+private func altItemTags(item: SearchItem): String {
+    let out = ArrayList<String>()
+    for (raw in item.tagsCsv.split(",")) {
+        let tag = raw.trimAscii()
+        if (tag.size == 0 || tag.toAsciiLower().startsWith("source:")) {
+            continue
+        }
+        let shown = match (tag.indexOf(":")) {
+            case Some(i) => tag[(i + 1)..tag.size].trimAscii()
+            case None => tag
+        }
+        if (shown.size > 0) {
+            out.add("#${shown}")
+            if (out.size >= 8) {
+                break
+            }
+        }
+    }
+    String.join(out.toArray(), delimiter: " ")
+}
+
+private func altItemClick(model: AppModel, item: SearchItem): Unit {
+    let id = altItemId(item)
+    if (model.selectionMode.value) {
+        model.toggleSelected(id)
+    } else if (item.itemType == "tankoubon") {
+        model.openTank(item.tankoubonId)
+    } else {
+        model.openDetail(item.arcid)
+    }
+}
+
+private func altItemCover(model: AppModel, item: SearchItem, w: Float32, h: Float32): Unit {
+    if (item.coverAssetId > 0) {
+        remoteImage(model, "asset:${item.coverAssetId}", "/api/assets/${item.coverAssetId}", Length(w, LengthUnit.Vp),
+            Length(h, LengthUnit.Vp), radius: 8.0)
+    } else if (item.coverUrl.trimAscii().size > 0) {
+        let url = item.coverUrl.trimAscii()
+        remoteImage(model, model.remoteImageKey(url), url, Length(w, LengthUnit.Vp), Length(h, LengthUnit.Vp),
+            radius: 8.0)
+    } else {
+        let field = if (model.isLight()) {
+            LANLU_L_FIELD
+        } else {
+            LANLU_FIELD
+        }
+        VStack {
+            Label("无封面").fontSize(11.fp).muted()
+        }
+            .mainAxisAlignment(MainAxisAlignment.Center)
+            .crossAxisAlignment(CrossAxisAlignment.Center)
+            .width(Length(w, LengthUnit.Vp))
+            .height(Length(h, LengthUnit.Vp))
+            .background(field, 8.vp)
+    }
+}
+
+private func altCardBg(model: AppModel): Color {
+    if (model.isLight()) {
+        LANLU_L_PANEL
+    } else {
+        LANLU_PANEL
+    }
+}
+
+private func altItemActions(model: AppModel, item: SearchItem): Unit {
+    let fav = if (item.itemType == "tankoubon") {
+        {=> model.toggleTankFavoriteOnCard(item.tankoubonId)}
+    } else {
+        {=> model.toggleFavoriteOnCard(item.arcid)}
+    }
+    Button(model.t("common.select"), {=> model.enterSelection(altItemId(item))})
+        .style(ghostStyleOf(model))
+        .testId("library.alt.select.${altItemId(item)}")
+    Button(if (item.isfavorite) {
+        model.t("detail.unfavorite")
+    } else {
+        model.t("detail.favorite")
+    }, fav).style(ghostStyleOf(model)).testId("library.alt.favorite.${altItemId(item)}")
+}
+
+private func searchList(model: AppModel): Unit {
+    let items = model.items.value
+    Flexible {
+        LazyColumn(items.size, 124.0, spacing: 12.0, key: {i => searchItemKey(items[i])}, id: "search-list") {
+            i =>
+                let item = items[i]
+                ContextMenu(items: itemContextMenuItems(model, item), key: "alt:list:${searchItemKey(item)}") {
+                    HStack {
+                    Flexible {
+                        ClickArea(onClick: {=> altItemClick(model, item)}, label: altItemTitle(item),
+                            testId: altItemTestId(item)) {
+                        HStack {
+                            altItemCover(model, item, 66.0, 88.0)
+                            VStack {
+                                Label(altItemTitle(item)).fontSize(14.fp).maxLines(1)
+                                Label(altItemMeta(item)).fontSize(11.fp).muted()
+                                if (item.description.size > 0) {
+                                    Label(item.description).fontSize(12.fp).muted().maxLines(2).tight()
+                                }
+                                let tags = altItemTags(item)
+                                if (tags.size > 0) {
+                                    Label(tags).fontSize(10.fp).muted().maxLines(1)
+                                }
+                            }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                        }.spacing(12.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                        }
+                    }
+                    VStack {
+                        altItemActions(model, item)
+                    }.spacing(6.vp).hug()
+                    }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Center).hug().fillWidth()
+                        .padding(12.vp)
+                        .background(altCardBg(model), 12.vp)
+                }
+        }.padding(20.vp)
+    }
+}
+
+private func searchTweet(model: AppModel): Unit {
+    let items = model.items.value
+    Flexible {
+        LazyColumn(items.size, 156.0, spacing: 12.0, key: {i => searchItemKey(items[i])}, id: "search-tweet") {
+            i =>
+                let item = items[i]
+                let author = altItemAuthor(item)
+                let initial = firstChar(author)
+                let accent = if (model.isLight()) {
+                    LANLU_L_ACCENT
+                } else {
+                    LANLU_ACCENT
+                }
+                ContextMenu(items: itemContextMenuItems(model, item), key: "alt:tweet:${searchItemKey(item)}") {
+                    HStack {
+                    VStack {
+                        Label(initial).fontSize(15.fp).foregroundColor(Color.rgb(255, 255, 255))
+                    }
+                        .mainAxisAlignment(MainAxisAlignment.Center)
+                        .crossAxisAlignment(CrossAxisAlignment.Center)
+                        .flexible(false)
+                        .width(36.vp)
+                        .height(36.vp)
+                        .background(accent, 18.vp)
+                    Flexible {
+                        ClickArea(onClick: {=> altItemClick(model, item)}, label: altItemTitle(item),
+                            testId: altItemTestId(item)) {
+                        HStack {
+                            VStack {
+                                HStack {
+                                    Label(author).fontSize(13.fp)
+                                    Label("· @${author}").fontSize(11.fp).muted()
+                                }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Center)
+                                Label(altItemTitle(item)).fontSize(14.fp).maxLines(1)
+                                if (item.description.size > 0) {
+                                    Label(item.description).fontSize(12.fp).muted().maxLines(2).tight()
+                                }
+                                let tags = altItemTags(item)
+                                if (tags.size > 0) {
+                                    Label(tags).fontSize(11.fp).muted().maxLines(1)
+                                }
+                            }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                            altItemCover(model, item, 84.0, 112.0)
+                        }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                        }
+                    }
+                    VStack {
+                        altItemActions(model, item)
+                    }.spacing(6.vp).hug()
+                    }.spacing(8.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                        .padding(12.vp)
+                        .background(altCardBg(model), 12.vp)
+                }
+        }.padding(20.vp)
+    }
+}
+
+private func searchChannel(model: AppModel): Unit {
+    let items = model.items.value
+    Flexible {
+        LazyColumn(items.size, 148.0, spacing: 12.0, key: {i => searchItemKey(items[i])}, id: "search-channel") {
+            i =>
+                let item = items[i]
+                let author = altItemAuthor(item)
+                ContextMenu(items: itemContextMenuItems(model, item), key: "alt:channel:${searchItemKey(item)}") {
+                    HStack {
+                    Flexible {
+                        ClickArea(onClick: {=> altItemClick(model, item)}, label: altItemTitle(item),
+                            testId: altItemTestId(item)) {
+                        HStack {
+                            altItemCover(model, item, 220.0, 124.0)
+                            VStack {
+                                Label(author).fontSize(12.fp).muted()
+                                Label(altItemTitle(item)).fontSize(16.fp).maxLines(2).tight()
+                                if (item.description.size > 0) {
+                                    Label(item.description).fontSize(12.fp).muted().maxLines(2).tight()
+                                }
+                                let tags = altItemTags(item)
+                                if (tags.size > 0) {
+                                    Label(tags).fontSize(11.fp).muted().maxLines(1)
+                                }
+                                Label(altItemMeta(item)).fontSize(11.fp).muted()
+                            }.spacing(4.vp).crossAxisAlignment(CrossAxisAlignment.Start).flex()
+                        }.spacing(14.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                        }
+                    }
+                    VStack {
+                        altItemActions(model, item)
+                    }.spacing(6.vp).hug()
+                    }.spacing(10.vp).crossAxisAlignment(CrossAxisAlignment.Start).hug().fillWidth()
+                        .padding(12.vp)
+                        .background(altCardBg(model), 12.vp)
+                }
+        }.padding(20.vp)
     }
 }
 

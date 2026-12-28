@@ -628,3 +628,104 @@ func tagTranslationMapKeepsCanonicalKeys(): Unit {
     @Expect(map.get("artist:alice") ?? "", "爱丽丝")
     @Expect(map.get("full color") ?? "", "全彩")
 }
+
+@Test
+func parsePluginParamsWithLeadingSchemaField(): Unit {
+    let params = parsePluginParams(
+        "{\"code\":0,\"message\":\"\",\"data\":{\"has_schema\":true,\"parameters\":[{\"name\":\"cookie\",\"type\":\"string\",\"desc\":\"Cookie\",\"default_value\":\"abc\",\"value\":\"\"},{\"name\":\"timeout\",\"type\":\"int\",\"desc\":\"Timeout\",\"default_value\":\"30\",\"value\":\"30\"}]}}")
+    @Expect(params.size, 2)
+    @Expect(params[0].name, "cookie")
+}
+
+@Test
+func parseAssistantStatusCombinesAvailabilityFlags(): Unit {
+    let ok = parseAssistantStatus(
+        "{\"code\":0,\"message\":\"\",\"data\":{\"enabled\":true,\"configured\":true,\"available\":true,\"model\":\"gpt-test\"}}")
+    @Expect(ok.enabled, true)
+    @Expect(ok.configured, true)
+    @Expect(ok.available, true)
+    @Expect(ok.model, "gpt-test")
+    let missing = parseAssistantStatus("{\"enabled\":true,\"configured\":false,\"available\":true,\"model\":\"x\"}")
+    @Expect(missing.available, false)
+    let disabled = parseAssistantStatus("{\"enabled\":false,\"configured\":true,\"available\":true,\"model\":\"x\"}")
+    @Expect(disabled.available, false)
+    let empty = parseAssistantStatus("")
+    @Expect(empty.available, false)
+}
+
+@Test
+func parseAssistantStepAndDoneEventsDecodeAttachments(): Unit {
+    let step = parseAssistantStepEvent(
+        "{\"stage\":\"tool_end\",\"round\":2,\"tool\":\"lanlu_search\",\"arguments\":\"query=sea\",\"ok\":true," +
+            "\"resultPreview\":\"找到 1 个\",\"attachments\":[{\"kind\":\"archive\",\"id\":\"ARC_D1\"," +
+            "\"title\":\"海边的故事\",\"summary\":\"简介\",\"tags\":\"parody:东方\",\"coverAssetId\":\"42\"," +
+            "\"pagecount\":\"24\"},{\"kind\":\"\",\"id\":\"bad\"}]}")
+    @Expect(step.stage, "tool_end")
+    @Expect(step.round, 2)
+    @Expect(step.tool, "lanlu_search")
+    @Expect(step.arguments, "query=sea")
+    @Expect(step.ok, true)
+    @Expect(step.resultPreview, "找到 1 个")
+    @Expect(step.attachments.size, 1)
+    @Expect(step.attachments[0].id, "ARC_D1")
+    @Expect(step.attachments[0].title, "海边的故事")
+    @Expect(step.attachments[0].coverAssetId, 42)
+    @Expect(step.attachments[0].pagecount, 24)
+    let failed = parseAssistantStepEvent(
+        "{\"stage\":\"tool_end\",\"round\":3,\"tool\":\"x\",\"ok\":false,\"resultPreview\":\"失败\"}")
+    @Expect(failed.ok, false)
+    @Expect(failed.attachments.size, 0)
+    let done = parseAssistantDoneEvent(
+        "{\"toolCalls\":[\"lanlu_search\",\"lanlu_get_archive\"],\"attachments\":[{\"kind\":\"archive\",\"id\":\"A2\",\"title\":\"T2\"}]}")
+    @Expect(done.toolCalls.size, 2)
+    @Expect(done.toolCalls[1], "lanlu_get_archive")
+    @Expect(done.attachments.size, 1)
+    @Expect(done.attachments[0].id, "A2")
+}
+
+@Test
+func parseAssistantMessageAndErrorBodies(): Unit {
+    @Expect(parseAssistantMessageEvent("{\"content\":\"你好\"}", "content", "fallback"), "你好")
+    @Expect(parseAssistantMessageEvent("{\"stage\":\"thinking\"}", "content", "fallback"), "fallback")
+    @Expect(parseAssistantMessageEvent("not-json", "message", "fallback"), "fallback")
+    @Expect(parseAssistantErrorBody("{\"code\":500,\"message\":\"余额不足\"}", "fallback"), "余额不足")
+    @Expect(parseAssistantErrorBody("{\"error\":\"模型不可用\"}", "fallback"), "模型不可用")
+    @Expect(parseAssistantErrorBody("{\"code\":500}", "fallback"), "fallback")
+    @Expect(parseAssistantErrorBody("", "fallback"), "fallback")
+}
+
+@Test
+func parsePluginCatalogReadsSourcesPluginsAndMetadata(): Unit {
+    let sources = parsePluginCatalog(
+        "{\"code\":0,\"message\":\"\",\"data\":{\"sources\":[{\"url\":\"https://a.example/releases\"," +
+            "\"ok\":true,\"error\":\"\",\"catalog\":{\"plugins\":[{\"plugin\":\"demo\"," +
+            "\"artifact\":\"demo.tar.gz\",\"asset\":\"demo.wasm\",\"namespace\":\"demo\",\"name\":\"Demo\"," +
+            "\"version\":\"1.2.0\",\"type\":\"Metadata\",\"description\":\"desc\",\"icon\":\"icon.png\"," +
+            "\"author\":\"store\",\"tags\":\"tag1,tag2\",\"pre\":[\"base\",\"core\"],\"size_bytes\":2048}," +
+            "{\"plugin\":\"plain\",\"namespace\":\"plain\"}]}},{\"url\":\"https://bad.example\",\"ok\":false," +
+            "\"error\":\"timeout\"}]}}")
+    @Expect(sources.size, 2)
+    @Expect(sources[0].ok, true)
+    @Expect(sources[0].plugins.size, 2)
+    let p = sources[0].plugins[0]
+    @Expect(p.plugin, "demo")
+    @Expect(p.artifact, "demo.tar.gz")
+    @Expect(p.asset, "demo.wasm")
+    @Expect(p.namespace, "demo")
+    @Expect(p.name, "Demo")
+    @Expect(p.version, "1.2.0")
+    @Expect(p.pluginType, "metadata")
+    @Expect(p.description, "desc")
+    @Expect(p.icon, "icon.png")
+    @Expect(p.author, "store")
+    @Expect(p.tags, "tag1,tag2")
+    @Expect(p.pre.size, 2)
+    @Expect(p.pre[1], "core")
+    @Expect(p.sizeBytes, 2048)
+    @Expect(sources[0].plugins[1].pre.size, 0)
+    @Expect(sources[1].ok, false)
+    @Expect(sources[1].error, "timeout")
+    @Expect(sources[1].plugins.size, 0)
+    let empty = parsePluginCatalog("not-json")
+    @Expect(empty.size, 0)
+}

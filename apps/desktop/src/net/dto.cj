@@ -1,6 +1,7 @@
 package lanlu_client_next.net
 
 import std.collection.{ArrayList, HashMap}
+import std.convert.*
 import std.io.ByteBuffer
 import std.sort.sort
 import stdx.encoding.json.stream.*
@@ -37,6 +38,22 @@ func fastInt64(b: Array<UInt8>, fallback: Int64): Int64 {
         return -v
     }
     v
+}
+
+// 兼容服务端把整数序列化为 JSON 数字或数字字符串（如 attachment.coverAssetId/pagecount）。
+func looseInt64(b: Array<UInt8>): Int64 {
+    if (b.size > 0 && b[0] != 0x22u8) {
+        return fastInt64(b, 0)
+    }
+    let raw = decodeRaw<String>(b, "").trimAscii()
+    if (raw.size == 0) {
+        return 0
+    }
+    try {
+        Int64.parse(raw)
+    } catch (_: Exception) {
+        0
+    }
 }
 
 // Bool 快路径：逐字节等于 "true"/"false" 直接定值，其余（null、空白、异常形态）回退
@@ -211,6 +228,7 @@ public class LoginData <: JsonDeserializable<LoginData> {
     public var username: String = ""
     public var isAdmin: Bool = false
     public var userId: Int64 = 0
+    public var avatarAssetId: Int64 = 0
 
     public static func fromJson(r: JsonReader): LoginData {
         let res = LoginData()
@@ -240,6 +258,7 @@ public class LoginData <: JsonDeserializable<LoginData> {
                 case "id" => userId = fastInt64(r.readValueBytes(), 0)
                 case "username" => username = decodeRaw<String>(r.readValueBytes(), "")
                 case "isAdmin" => isAdmin = fastBool(r.readValueBytes(), false)
+                case "avatarAssetId" => avatarAssetId = fastInt64(r.readValueBytes(), 0)
                 case _ => r.skip()
             }
         }
@@ -291,6 +310,7 @@ public class SearchItem <: JsonDeserializable<SearchItem> {
     public var archivetype: String = ""
     public var filename: String = ""
     public var coverAssetId: Int64 = 0
+    public var coverUrl: String = ""
     public var pagecount: Int64 = 0
     public var progress: Int64 = 0
     public var size: Int64 = 0
@@ -302,6 +322,8 @@ public class SearchItem <: JsonDeserializable<SearchItem> {
     public var itemType: String = ""
     public var tankoubonId: String = ""
     public var archiveCount: Int64 = 0
+    // 合集条目首个成员档案 id（children[0]）：用于卡片右键菜单「开始阅读」。
+    public var firstArchiveId: String = ""
 
     public static func fromJson(r: JsonReader): SearchItem {
         let res = SearchItem()
@@ -316,6 +338,7 @@ public class SearchItem <: JsonDeserializable<SearchItem> {
                             case "type" => res.itemType = decodeRaw<String>(r.readValueBytes(), "")
                             case "tankoubon_id" => res.tankoubonId = decodeRaw<String>(r.readValueBytes(), "")
                             case "archive_count" => res.archiveCount = fastInt64(r.readValueBytes(), 0)
+                            case "children" => res.firstArchiveId = firstChildArcid(r.readValueBytes())
                             case "title" => res.title = decodeRaw<String>(r.readValueBytes(), "")
                             case "description" => res.description = decodeRaw<String>(r.readValueBytes(), "")
                             case "tags" => res.tagsCsv = decodeRaw<String>(r.readValueBytes(), "")
@@ -328,6 +351,7 @@ public class SearchItem <: JsonDeserializable<SearchItem> {
                             case "isnew" => res.isnew = fastBool(r.readValueBytes(), false)
                             case "isfavorite" => res.isfavorite = fastBool(r.readValueBytes(), false)
                             case "assets" => res.coverAssetId = parseCoverFromAssetsObject(r.readValueBytes())
+                            case "cover_url" => res.coverUrl = decodeRaw<String>(r.readValueBytes(), "")
                             case _ => r.skip()
                         }
                     }
@@ -479,6 +503,7 @@ public class ArchiveMeta <: JsonDeserializable<ArchiveMeta> {
     public var tags: ArrayList<String> = ArrayList<String>()
     public var capabilities: ArrayList<String> = ArrayList<String>()
     public var coverAssetId: Int64 = 0
+    public var coverUrl: String = ""
     public var backdropAssetId: Int64 = 0
     public var clearlogoAssetId: Int64 = 0
     public var pagecount: Int64 = 0
@@ -521,6 +546,7 @@ public class ArchiveMeta <: JsonDeserializable<ArchiveMeta> {
                                 res.coverAssetId = assets[0]
                                 res.backdropAssetId = assets[1]
                                 res.clearlogoAssetId = assets[2]
+                            case "cover_url" => res.coverUrl = decodeRaw<String>(r.readValueBytes(), "")
                             case "release_at" => res.release_at = fastInt64(r.readValueBytes(), 0)
                             case "created_at" => res.created_at = fastInt64(r.readValueBytes(), 0)
                             case "updated_at" => res.updated_at = fastInt64(r.readValueBytes(), 0)
@@ -760,6 +786,18 @@ public class SubtitleAttachment {
     public var orderIndex: Int64 = 0
 }
 
+// 页面附件全量条目（编辑保存时需原样回写，避免丢掉歌词/字幕/其他附件）。
+public class PageAttachment {
+    public var slot: String = ""
+    public var name: String = ""
+    public var assetId: Int64 = 0
+    public var path: String = ""
+    public var mimeType: String = ""
+    public var kind: String = ""
+    public var language: String = ""
+    public var orderIndex: Int64 = 0
+}
+
 public class PageInfo {
     public var id: String = ""
     public var sourcePath: String = ""
@@ -771,6 +809,7 @@ public class PageInfo {
     public var hiddenInFiles: Bool = false
     public var lyricsAssetId: Int64 = 0
     public var thumbAssetId: Int64 = 0
+    public var attachments = ArrayList<PageAttachment>()
     public var subtitleAttachments = ArrayList<SubtitleAttachment>()
 }
 
@@ -915,7 +954,8 @@ private func applyPageMetadata(page: PageInfo, raw: String): Unit {
                         page.thumbAssetId = thumbId
                     }
                 case "attachments" =>
-                    let attachmentsRaw = "{\"attachments\":${rawText(r.readValueBytes())}}"
+                    let attachmentsArray = rawText(r.readValueBytes())
+                    let attachmentsRaw = "{\"attachments\":${attachmentsArray}}"
                     let assetId = metadataLyricsAssetId(attachmentsRaw)
                     if (assetId > 0) {
                         page.lyricsAssetId = assetId
@@ -924,6 +964,10 @@ private func applyPageMetadata(page: PageInfo, raw: String): Unit {
                     let subtitles = metadataSubtitleAttachments(attachmentsRaw)
                     if (!subtitles.isEmpty()) {
                         page.subtitleAttachments = subtitles
+                    }
+                    let full = parsePageAttachments(attachmentsArray)
+                    if (!full.isEmpty()) {
+                        page.attachments = full
                     }
                 case _ => r.skip()
             }
@@ -1084,6 +1128,50 @@ private func metadataSubtitleAttachments(raw: String): ArrayList<SubtitleAttachm
     list
 }
 
+// 解析页面 metadata.attachments 数组全量条目（保留 slot/kind/language/order_index 等字段）。
+private func parsePageAttachments(raw: String): ArrayList<PageAttachment> {
+    let list = ArrayList<PageAttachment>()
+    if (raw.size == 0) {
+        return list
+    }
+    let r = readerOf(raw)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            match (r.peek()) {
+                case Some(BeginObject) => ()
+                case Some(_) =>
+                    r.skip()
+                    continue
+                case None => break
+            }
+            r.startObject()
+            let item = PageAttachment()
+            while (r.peek() != EndObject) {
+                match (r.readName()) {
+                    case "slot" => item.slot = decodeRaw<String>(r.readValueBytes(), "").trimAscii().toAsciiLower()
+                    case "name" => item.name = decodeRaw<String>(r.readValueBytes(), "").trimAscii()
+                    case "asset_id" => item.assetId = fastInt64(r.readValueBytes(), 0)
+                    case "path" => item.path = decodeRaw<String>(r.readValueBytes(), "").trimAscii()
+                    case "mime_type" => item.mimeType = decodeRaw<String>(r.readValueBytes(), "").trimAscii()
+                    case "kind" => item.kind = decodeRaw<String>(r.readValueBytes(), "").trimAscii()
+                    case "language" => item.language = decodeRaw<String>(r.readValueBytes(), "").trimAscii().toAsciiLower()
+                    case "order_index" => item.orderIndex = fastInt64(r.readValueBytes(), 0)
+                    case _ => r.skip()
+                }
+            }
+            r.endObject()
+            if (item.slot.size > 0 || item.assetId > 0 || item.path.size > 0) {
+                list.add(item)
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {
+        return ArrayList<PageAttachment>()
+    }
+    list
+}
+
 private func pageSourcePath(raw: String): String {
     if (raw.size == 0) {
         return ""
@@ -1125,6 +1213,7 @@ public class TankoubonInfo <: JsonDeserializable<TankoubonInfo> {
     public var coverArcid: String = ""
     // 封面资产 id：列表形态 assets 为 {"cover":N} 对象，metadata 形态为 [{key,value}] 数组。
     public var coverAssetId: Int64 = 0
+    public var coverUrl: String = ""
     public var backdropAssetId: Int64 = 0
     public var clearlogoAssetId: Int64 = 0
     public var createdAt: String = ""
@@ -1155,6 +1244,7 @@ public class TankoubonInfo <: JsonDeserializable<TankoubonInfo> {
                                 res.clearlogoAssetId = assets[2]
                             case "created_at" => res.createdAt = decodeRaw<String>(r.readValueBytes(), "")
                             case "updated_at" => res.updatedAt = decodeRaw<String>(r.readValueBytes(), "")
+                            case "cover_url" => res.coverUrl = decodeRaw<String>(r.readValueBytes(), "")
                             case "isfavorite" => res.isfavorite = fastBool(r.readValueBytes(), false)
                             case _ => r.skip()
                         }
@@ -1192,7 +1282,7 @@ private func parseTankTags(b: Array<UInt8>): ArrayList<String> {
 
 // 合集 assets 两形态：对象 {"cover":N}（列表/recommendations）或 [{key,value}] 数组（metadata）。
 // children 首元素：列表形态是字符串，metadata 形态是 {"entity_id":...} 对象。
-private func firstChildArcid(b: Array<UInt8>): String {
+func firstChildArcid(b: Array<UInt8>): String {
     var id = ""
     let r = readerOf(rawText(b))
     try {
@@ -1554,6 +1644,97 @@ public func parseTotpStatus(body: String): TotpStatus {
     return s
 }
 
+public class TotpEnrollment {
+    public var challengeId: String = ""
+    public var secret: String = ""
+    public var manualEntryKey: String = ""
+    public var otpauthUri: String = ""
+    public var issuer: String = ""
+    public var accountName: String = ""
+}
+
+public func parseTotpEnrollment(body: String): TotpEnrollment {
+    let e = TotpEnrollment()
+    let env = parseEnvelope(body)
+    var raw = env.dataRaw
+    if (raw.size == 0) {
+        raw = unwrapDataRaw(body)
+    }
+    if (raw.size == 0) {
+        return e
+    }
+    let r = readerOf(raw)
+    while (let Some(tok) <- r.peek()) {
+        match (tok) {
+            case BeginObject =>
+                r.startObject()
+                while (r.peek() != EndObject) {
+                    match (r.readName()) {
+                        case "challengeId" => e.challengeId = decodeRaw<String>(r.readValueBytes(), "")
+                        case "secret" => e.secret = decodeRaw<String>(r.readValueBytes(), "")
+                        case "manualEntryKey" => e.manualEntryKey = decodeRaw<String>(r.readValueBytes(), "")
+                        case "otpauthUri" => e.otpauthUri = decodeRaw<String>(r.readValueBytes(), "")
+                        case "issuer" => e.issuer = decodeRaw<String>(r.readValueBytes(), "")
+                        case "accountName" => e.accountName = decodeRaw<String>(r.readValueBytes(), "")
+                        case _ => r.skip()
+                    }
+                }
+                r.endObject()
+                break
+            case _ => break
+        }
+    }
+    return e
+}
+
+public class TokenPermissionDef {
+    public var key: String = ""
+    public var label: String = ""
+    public var labelEn: String = ""
+    public var description: String = ""
+    public var descriptionEn: String = ""
+}
+
+public func parseTokenPermissions(body: String): ArrayList<TokenPermissionDef> {
+    let list = ArrayList<TokenPermissionDef>()
+    let raw = dataArrayRaw(body, "permissions")
+    if (raw.size == 0) {
+        return list
+    }
+    let r = readerOf(raw)
+    while (let Some(tok) <- r.peek()) {
+        match (tok) {
+            case BeginArray =>
+                r.startArray()
+                while (r.peek() != EndArray) {
+                    r.startObject()
+                    let d = TokenPermissionDef()
+                    while (r.peek() != EndObject) {
+                        match (r.readName()) {
+                            case "key" => d.key = decodeRaw<String>(r.readValueBytes(), "")
+                            case "label" => d.label = decodeRaw<String>(r.readValueBytes(), "")
+                            case "label_en" => d.labelEn = decodeRaw<String>(r.readValueBytes(), "")
+                            case "description" => d.description = decodeRaw<String>(r.readValueBytes(), "")
+                            case "description_en" => d.descriptionEn = decodeRaw<String>(r.readValueBytes(), "")
+                            case _ => r.skip()
+                        }
+                    }
+                    r.endObject()
+                    list.add(d)
+                }
+                r.endArray()
+                break
+            case _ => break
+        }
+    }
+    return list
+}
+
+public func parseStepUpMethods(body: String): ArrayList<String> {
+    let raw = dataArrayRaw(body, "methods")
+    parseStringArray(raw)
+}
+
 public class SessionItem {
     public var id: Int64 = 0
     public var name: String = ""
@@ -1606,6 +1787,8 @@ public class TokenItem {
     public var name: String = ""
     public var prefix: String = ""
     public var token: String = ""
+    public var permissions: ArrayList<String> = ArrayList<String>()
+    public var hasPermissions: Bool = false
 }
 
 public func parseTokenList(body: String): ArrayList<TokenItem> {
@@ -1629,6 +1812,9 @@ public func parseTokenList(body: String): ArrayList<TokenItem> {
                             case "prefix" => it.prefix = decodeRaw<String>(r.readValueBytes(), "")
                             // token 明文仅创建响应返回一次，列表里没有。
                             case "token" => it.token = decodeRaw<String>(r.readValueBytes(), "")
+                            case "permissions" =>
+                                it.hasPermissions = true
+                                it.permissions = parseStringArray(rawText(r.readValueBytes()))
                             case _ => r.skip()
                         }
                     }
@@ -1893,8 +2079,12 @@ public class AdminTagItem {
     public var namespace: String = ""
     public var name: String = ""
     public var zhText: String = ""
+    public var zhIntro: String = ""
     public var enText: String = ""
+    public var enIntro: String = ""
     public var links: String = ""
+    public var iconAssetId: Int64 = 0
+    public var backgroundAssetId: Int64 = 0
 }
 
 public class TagListPage {
@@ -1944,6 +2134,58 @@ private func parseTranslationText(raw: String, lang: String): String {
     return ""
 }
 
+// translations[lang] 既可能是 {"text": "...", "intro": "..."} 也可能是纯字符串。
+private func parseTranslationField(raw: String, lang: String, field: String): String {
+    if (raw.size == 0) {
+        return ""
+    }
+    let r = readerOf(raw)
+    while (let Some(tok) <- r.peek()) {
+        match (tok) {
+            case BeginObject =>
+                r.startObject()
+                while (r.peek() != EndObject) {
+                    if (r.readName() == lang) {
+                        let valueRaw = rawText(r.readValueBytes())
+                        if (valueRaw.trimAscii().size == 0) {
+                            return ""
+                        }
+                        if (valueRaw.trimAscii() == "null") {
+                            return ""
+                        }
+                        if (valueRaw.trimAscii().startsWith("\"")) {
+                            return decodeRaw<String>(valueRaw.toArray(), "")
+                        }
+                        let inner = readerOf(valueRaw)
+                        while (let Some(t2) <- inner.peek()) {
+                            match (t2) {
+                                case BeginObject =>
+                                    inner.startObject()
+                                    while (inner.peek() != EndObject) {
+                                        if (inner.readName() == field) {
+                                            return decodeRaw<String>(inner.readValueBytes(), "")
+                                        } else {
+                                            inner.skip()
+                                        }
+                                    }
+                                    inner.endObject()
+                                    return ""
+                                case _ => return ""
+                            }
+                        }
+                        return ""
+                    } else {
+                        r.skip()
+                    }
+                }
+                r.endObject()
+                return ""
+            case _ => return ""
+        }
+    }
+    ""
+}
+
 public func parseTagListPage(body: String): TagListPage {
     let page = TagListPage()
     let env = parseEnvelope(body)
@@ -1991,8 +2233,14 @@ public func parseTagListPage(body: String): TagListPage {
                             case "links" => it.links = decodeRaw<String>(ir.readValueBytes(), "")
                             case "translations" =>
                                 let tr = rawText(ir.readValueBytes())
-                                it.zhText = parseTranslationText(tr, "zh")
-                                it.enText = parseTranslationText(tr, "en")
+                                it.zhText = parseTranslationField(tr, "zh", "text")
+                                it.zhIntro = parseTranslationField(tr, "zh", "intro")
+                                it.enText = parseTranslationField(tr, "en", "text")
+                                it.enIntro = parseTranslationField(tr, "en", "intro")
+                            case "iconAssetId" => it.iconAssetId = fastInt64(ir.readValueBytes(), 0)
+                            case "icon_asset_id" => it.iconAssetId = fastInt64(ir.readValueBytes(), 0)
+                            case "backgroundAssetId" => it.backgroundAssetId = fastInt64(ir.readValueBytes(), 0)
+                            case "background_asset_id" => it.backgroundAssetId = fastInt64(ir.readValueBytes(), 0)
                             case _ => ir.skip()
                         }
                     }
@@ -2010,6 +2258,7 @@ public func parseTagListPage(body: String): TagListPage {
 public class SmartFilterItem {
     public var id: Int64 = 0
     public var name: String = ""
+    public var enName: String = ""
     public var icon: String = ""
     public var query: String = ""
     public var sortBy: String = ""
@@ -2049,6 +2298,9 @@ public func parseSmartFilterList(body: String): ArrayList<SmartFilterItem> {
                             case "newonly" => it.newonly = fastBool(r.readValueBytes(), false)
                             case "untaggedonly" => it.untaggedonly = fastBool(r.readValueBytes(), false)
                             case "sort_order_num" => it.sortOrderNum = fastInt64(r.readValueBytes(), 0)
+                            case "translations" =>
+                                let tr = rawText(r.readValueBytes())
+                                it.enName = parseTranslationField(tr, "en", "text")
                             case "enabled" => it.enabled = fastBool(r.readValueBytes(), false)
                             case _ => r.skip()
                         }
@@ -2477,6 +2729,26 @@ public func parseCreatedToken(body: String): TokenItem {
     if (raw.size == 0) {
         return t
     }
+    // 服务端 CreateToken 返回 data={"token":{...}}（TokenDataView）；兼容平铺 TokenView。
+    let probe = readerOf(raw)
+    var nested = ""
+    try {
+        probe.startObject()
+        while (probe.peek() != EndObject) {
+            if (probe.readName() == "token") {
+                let valueRaw = rawText(probe.readValueBytes()).trimAscii()
+                if (valueRaw.startsWith("{")) {
+                    nested = valueRaw
+                }
+            } else {
+                probe.skip()
+            }
+        }
+        probe.endObject()
+    } catch (_: Exception) {}
+    if (nested.size > 0) {
+        raw = nested
+    }
     let r = readerOf(raw)
     while (let Some(tok) <- r.peek()) {
         match (tok) {
@@ -2488,6 +2760,9 @@ public func parseCreatedToken(body: String): TokenItem {
                         case "name" => t.name = decodeRaw<String>(r.readValueBytes(), "")
                         case "prefix" => t.prefix = decodeRaw<String>(r.readValueBytes(), "")
                         case "token" => t.token = decodeRaw<String>(r.readValueBytes(), "")
+                        case "permissions" =>
+                            t.hasPermissions = true
+                            t.permissions = parseStringArray(rawText(r.readValueBytes()))
                         case _ => r.skip()
                     }
                 }
@@ -2498,3 +2773,879 @@ public func parseCreatedToken(body: String): TokenItem {
     }
     return t
 }
+
+// ==================== 在线源（source plugins / source library） ====================
+
+public class SourcePlugin {
+    public var namespace: String = ""
+    public var name: String = ""
+    public var version: String = ""
+    public var description: String = ""
+    public var author: String = ""
+    public var icon: String = ""
+    public var enabled: Bool = false
+    public var tags: String = ""
+}
+
+public func parseSourcePlugins(body: String): ArrayList<SourcePlugin> {
+    let list = ArrayList<SourcePlugin>()
+    var raw = body.trimAscii()
+    if (raw.size == 0) {
+        return list
+    }
+    let probe = readerOf(raw)
+    match (probe.peek()) {
+        case Some(BeginObject) => raw = unwrapDataRaw(raw).trimAscii()
+        case _ => ()
+    }
+    if (!raw.startsWith("[")) {
+        return list
+    }
+    let r = readerOf(raw)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            if (r.peek() == Some(BeginObject)) {
+                let it = SourcePlugin()
+                r.startObject()
+                while (r.peek() != EndObject) {
+                    match (r.readName()) {
+                        case "namespace" => it.namespace = decodeRaw<String>(r.readValueBytes(), "")
+                        case "name" => it.name = decodeRaw<String>(r.readValueBytes(), "")
+                        case "version" => it.version = decodeRaw<String>(r.readValueBytes(), "")
+                        case "description" => it.description = decodeRaw<String>(r.readValueBytes(), "")
+                        case "author" => it.author = decodeRaw<String>(r.readValueBytes(), "")
+                        case "icon" => it.icon = decodeRaw<String>(r.readValueBytes(), "")
+                        case "enabled" => it.enabled = fastBool(r.readValueBytes(), false)
+                        case "tags" =>
+                            let tagBytes = r.readValueBytes()
+                            let rawTags = rawText(tagBytes).trimAscii()
+                            if (rawTags.startsWith("[")) {
+                                it.tags = joinStringList(parseStringArray(rawTags))
+                            } else if (rawTags.startsWith("\"")) {
+                                it.tags = decodeRaw<String>(tagBytes, "")
+                            }
+                        case _ => r.skip()
+                    }
+                }
+                r.endObject()
+                if (it.namespace.size > 0) {
+                    if (it.name.size == 0) {
+                        it.name = it.namespace
+                    }
+                    list.add(it)
+                }
+            } else {
+                r.skip()
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {}
+    return list
+}
+
+public func joinStringList(items: ArrayList<String>): String {
+    var out = ""
+    for (i in 0..items.size) {
+        if (i > 0) {
+            out += ","
+        }
+        out += items[i]
+    }
+    out
+}
+
+func sourceTagsFromBytes(b: Array<UInt8>): String {
+    let raw = rawText(b).trimAscii()
+    if (raw.startsWith("[")) {
+        return joinStringList(parseStringArray(raw))
+    }
+    if (raw.startsWith("\"")) {
+        return decodeRaw<String>(b, "")
+    }
+    return ""
+}
+
+public class SourceItem {
+    public var sourceNamespace: String = ""
+    public var remoteId: String = ""
+    public var kind: String = "archive"
+    public var title: String = ""
+    public var subtitle: String = ""
+    public var cover: String = ""
+    public var tagsCsv: String = ""
+    public var description: String = ""
+    public var pageCount: Int64 = 0
+    public var children: ArrayList<SourceItem> = ArrayList<SourceItem>()
+
+    public func sourceId(): String {
+        "source:${sourceNamespace}:${remoteId}"
+    }
+
+    public func displayTitle(): String {
+        if (title.trimAscii().size > 0) {
+            title
+        } else {
+            remoteId
+        }
+    }
+
+    public func displaySummary(): String {
+        if (description.trimAscii().size > 0) {
+            description
+        } else {
+            subtitle
+        }
+    }
+
+    public func firstArchiveChild(): ?SourceItem {
+        for (child in children) {
+            if (child.kind == "archive") {
+                return Some(child)
+            }
+        }
+        None
+    }
+}
+
+private func readSourceItemValue(r: JsonReader, inheritedNamespace: String): SourceItem {
+    r.startObject()
+    let it = SourceItem()
+    it.sourceNamespace = inheritedNamespace
+    while (r.peek() != EndObject) {
+        match (r.readName()) {
+            case "source_namespace" => it.sourceNamespace = decodeRaw<String>(r.readValueBytes(), "")
+            case "remote_id" => it.remoteId = decodeRaw<String>(r.readValueBytes(), "")
+            case "kind" => it.kind = decodeRaw<String>(r.readValueBytes(), "archive")
+            case "title" => it.title = decodeRaw<String>(r.readValueBytes(), "")
+            case "subtitle" => it.subtitle = decodeRaw<String>(r.readValueBytes(), "")
+            case "cover" => it.cover = decodeRaw<String>(r.readValueBytes(), "")
+            case "tags" => it.tagsCsv = sourceTagsFromBytes(r.readValueBytes())
+            case "description" => it.description = decodeRaw<String>(r.readValueBytes(), "")
+            case "page_count" => it.pageCount = fastInt64(r.readValueBytes(), 0)
+            case "children" =>
+                let raw = rawText(r.readValueBytes())
+                let cr = readerOf(raw)
+                try {
+                    if (cr.peek() == Some(BeginArray)) {
+                        cr.startArray()
+                        while (cr.peek() != EndArray) {
+                            if (cr.peek() == Some(BeginObject)) {
+                                it.children.add(readSourceItemValue(cr, it.sourceNamespace))
+                            } else {
+                                cr.skip()
+                            }
+                        }
+                        cr.endArray()
+                    }
+                } catch (_: Exception) {}
+            case _ => r.skip()
+        }
+    }
+    r.endObject()
+    it
+}
+
+private func appendSourceItemsFromRaw(raw: String, target: ArrayList<SourceItem>, inheritedNamespace: String): Unit {
+    let trimmed = raw.trimAscii()
+    if (trimmed.size == 0 || !trimmed.startsWith("[")) {
+        return
+    }
+    let r = readerOf(trimmed)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            if (r.peek() == Some(BeginObject)) {
+                let it = readSourceItemValue(r, inheritedNamespace)
+                let kindOk = it.kind == "archive" || it.kind == "tankoubon"
+                if (kindOk && it.remoteId.size > 0 && it.sourceNamespace.size > 0) {
+                    if (it.title.trimAscii().size == 0) {
+                        it.title = it.remoteId
+                    }
+                    target.add(it)
+                }
+            } else {
+                r.skip()
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {}
+}
+
+public class SourceBrowsePage {
+    public var success: Bool = true
+    public var error: String = ""
+    public var items: ArrayList<SourceItem> = ArrayList<SourceItem>()
+    public var nextPage: Int64 = 0
+    public var hasNext: Bool = false
+}
+
+private func sourceFlexInt(b: Array<UInt8>): Int64 {
+    let raw = decodeRaw<String>(b, "").trimAscii()
+    if (raw.size == 0) {
+        return 0
+    }
+    try {
+        Int64.parse(raw)
+    } catch (_: Exception) {
+        0
+    }
+}
+
+public func parseSourceBrowse(body: String): SourceBrowsePage {
+    let res = SourceBrowsePage()
+    let trimmed = body.trimAscii()
+    if (trimmed.size == 0) {
+        res.success = false
+        res.error = "empty response"
+        return res
+    }
+    var dataRaw = ""
+    var rootItemsRaw = ""
+    var rootNext: Int64 = 0
+    let r = readerOf(trimmed)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "success" => res.success = fastBool(r.readValueBytes(), true)
+                case "error" => res.error = decodeRaw<String>(r.readValueBytes(), "")
+                case "data" => dataRaw = rawText(r.readValueBytes()).trimAscii()
+                case "items" => rootItemsRaw = rawText(r.readValueBytes())
+                case "next_page" => rootNext = sourceFlexInt(r.readValueBytes())
+                case "nextPage" => rootNext = sourceFlexInt(r.readValueBytes())
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (e: Exception) {
+        res.success = false
+        res.error = "invalid response: ${e.message}"
+        return res
+    }
+    if (!res.success) {
+        if (res.error.size == 0) {
+            res.error = "request failed"
+        }
+        return res
+    }
+    if (dataRaw.size > 0) {
+        if (dataRaw.startsWith("{")) {
+            let dr = readerOf(dataRaw)
+            try {
+                dr.startObject()
+                while (dr.peek() != EndObject) {
+                    match (dr.readName()) {
+                        case "items" => appendSourceItemsFromRaw(rawText(dr.readValueBytes()), res.items, "")
+                        case "next_page" => res.nextPage = sourceFlexInt(dr.readValueBytes())
+                        case "nextPage" => res.nextPage = sourceFlexInt(dr.readValueBytes())
+                        case _ => dr.skip()
+                    }
+                }
+                dr.endObject()
+            } catch (_: Exception) {}
+        } else if (dataRaw.startsWith("[")) {
+            appendSourceItemsFromRaw(dataRaw, res.items, "")
+        }
+    }
+    if (res.items.size == 0 && rootItemsRaw.size > 0) {
+        appendSourceItemsFromRaw(rootItemsRaw, res.items, "")
+    }
+    if (res.nextPage == 0) {
+        res.nextPage = rootNext
+    }
+    res.hasNext = res.nextPage > 0
+    res
+}
+
+public class SourceFilterOption {
+    public var label: String = ""
+    public var value: String = ""
+}
+
+public class SourceFilter {
+    public var key: String = ""
+    public var label: String = ""
+    public var filterType: String = ""
+    public var options: ArrayList<SourceFilterOption> = ArrayList<SourceFilterOption>()
+}
+
+public class SourceFilterResult {
+    public var success: Bool = true
+    public var error: String = ""
+    public var filters: ArrayList<SourceFilter> = ArrayList<SourceFilter>()
+}
+
+private func parseSourceFilterArray(raw: String): ArrayList<SourceFilter> {
+    let out = ArrayList<SourceFilter>()
+    let trimmed = raw.trimAscii()
+    if (trimmed.size == 0 || !trimmed.startsWith("[")) {
+        return out
+    }
+    let r = readerOf(trimmed)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            if (r.peek() == Some(BeginObject)) {
+                let f = SourceFilter()
+                r.startObject()
+                while (r.peek() != EndObject) {
+                    match (r.readName()) {
+                        case "key" => f.key = decodeRaw<String>(r.readValueBytes(), "")
+                        case "label" => f.label = decodeRaw<String>(r.readValueBytes(), "")
+                        case "type" => f.filterType = decodeRaw<String>(r.readValueBytes(), "")
+                        case "options" =>
+                            let optsRaw = rawText(r.readValueBytes())
+                            let or = readerOf(optsRaw)
+                            try {
+                                if (or.peek() == Some(BeginArray)) {
+                                    or.startArray()
+                                    while (or.peek() != EndArray) {
+                                        if (or.peek() == Some(BeginObject)) {
+                                            let opt = SourceFilterOption()
+                                            or.startObject()
+                                            while (or.peek() != EndObject) {
+                                                match (or.readName()) {
+                                                    case "label" => opt.label = decodeRaw<String>(or.readValueBytes(), "")
+                                                    case "value" => opt.value = decodeRaw<String>(or.readValueBytes(), "")
+                                                    case _ => or.skip()
+                                                }
+                                            }
+                                            or.endObject()
+                                            f.options.add(opt)
+                                        } else {
+                                            or.skip()
+                                        }
+                                    }
+                                    or.endArray()
+                                }
+                            } catch (_: Exception) {}
+                        case _ => r.skip()
+                    }
+                }
+                r.endObject()
+                let validType = f.filterType == "tabs" || f.filterType == "select" ||
+                    f.filterType == "multi-select" || f.filterType == "toggle" || f.filterType == "text" ||
+                    f.filterType == "range"
+                if (f.key.size > 0 && f.label.size > 0 && validType) {
+                    out.add(f)
+                }
+            } else {
+                r.skip()
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {}
+    return out
+}
+
+public func parseSourceFilters(body: String): SourceFilterResult {
+    let res = SourceFilterResult()
+    let trimmed = body.trimAscii()
+    if (trimmed.size == 0) {
+        res.success = false
+        res.error = "empty response"
+        return res
+    }
+    var dataRaw = ""
+    var rootFiltersRaw = ""
+    let r = readerOf(trimmed)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "success" => res.success = fastBool(r.readValueBytes(), true)
+                case "error" => res.error = decodeRaw<String>(r.readValueBytes(), "")
+                case "data" => dataRaw = rawText(r.readValueBytes()).trimAscii()
+                case "filters" => rootFiltersRaw = rawText(r.readValueBytes())
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (e: Exception) {
+        res.success = false
+        res.error = "invalid response: ${e.message}"
+        return res
+    }
+    if (!res.success) {
+        if (res.error.size == 0) {
+            res.error = "request failed"
+        }
+        return res
+    }
+    if (dataRaw.startsWith("{")) {
+        let dr = readerOf(dataRaw)
+        try {
+            dr.startObject()
+            while (dr.peek() != EndObject) {
+                match (dr.readName()) {
+                    case "filters" => res.filters = parseSourceFilterArray(rawText(dr.readValueBytes()))
+                    case _ => dr.skip()
+                }
+            }
+            dr.endObject()
+        } catch (_: Exception) {}
+    } else if (rootFiltersRaw.size > 0) {
+        res.filters = parseSourceFilterArray(rootFiltersRaw)
+    }
+    res
+}
+
+public class SourceLibraryItem {
+    public var id: Int64 = 0
+    public var sourceId: String = ""
+    public var sourceNamespace: String = ""
+    public var remoteId: String = ""
+    public var kind: String = "archive"
+    public var categoryId: Int64 = 0
+    public var title: String = ""
+    public var description: String = ""
+    public var tagsCsv: String = ""
+    public var cover: String = ""
+    public var pageCount: Int64 = 0
+    public var progress: Int64 = 0
+    public var isnew: Bool = false
+    public var isfavorite: Bool = false
+
+    public func normalizedSourceId(): String {
+        if (sourceId.size > 0) {
+            sourceId
+        } else {
+            "source:${sourceNamespace}:${remoteId}"
+        }
+    }
+
+    public func toSearchItem(): SearchItem {
+        let it = SearchItem()
+        it.arcid = normalizedSourceId()
+        it.title = if (title.trimAscii().size > 0) {
+            title
+        } else {
+            remoteId
+        }
+        it.description = description
+        it.tagsCsv = tagsCsv
+        it.archivetype = "image"
+        it.pagecount = pageCount
+        it.progress = progress
+        it.isnew = isnew
+        it.isfavorite = isfavorite
+        it.coverUrl = cover
+        it
+    }
+}
+
+private func readSourceLibraryRow(r: JsonReader): SourceLibraryItem {
+    let it = SourceLibraryItem()
+    r.startObject()
+    while (r.peek() != EndObject) {
+        match (r.readName()) {
+            case "id" => it.id = fastInt64(r.readValueBytes(), 0)
+            case "source_id" => it.sourceId = decodeRaw<String>(r.readValueBytes(), "")
+            case "source_namespace" => it.sourceNamespace = decodeRaw<String>(r.readValueBytes(), "")
+            case "remote_id" => it.remoteId = decodeRaw<String>(r.readValueBytes(), "")
+            case "kind" => it.kind = decodeRaw<String>(r.readValueBytes(), "archive")
+            case "category_id" => it.categoryId = sourceFlexInt(r.readValueBytes())
+            case "title" => it.title = decodeRaw<String>(r.readValueBytes(), "")
+            case "description" => it.description = decodeRaw<String>(r.readValueBytes(), "")
+            case "tags" => it.tagsCsv = sourceTagsFromBytes(r.readValueBytes())
+            case "cover" => it.cover = decodeRaw<String>(r.readValueBytes(), "")
+            case "page_count" => it.pageCount = fastInt64(r.readValueBytes(), 0)
+            case "progress" => it.progress = fastInt64(r.readValueBytes(), 0)
+            case "isnew" => it.isnew = fastBool(r.readValueBytes(), false)
+            case "isfavorite" => it.isfavorite = fastBool(r.readValueBytes(), false)
+            case _ => r.skip()
+        }
+    }
+    r.endObject()
+    if (it.kind != "tankoubon") {
+        it.kind = "archive"
+    }
+    it
+}
+
+public func parseSourceLibraryList(body: String): ArrayList<SourceLibraryItem> {
+    let list = ArrayList<SourceLibraryItem>()
+    let raw = unwrapDataRaw(body).trimAscii()
+    if (raw.size == 0 || !raw.startsWith("[")) {
+        return list
+    }
+    let r = readerOf(raw)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            if (r.peek() == Some(BeginObject)) {
+                let it = readSourceLibraryRow(r)
+                if (it.sourceNamespace.trimAscii().size > 0 && it.remoteId.trimAscii().size > 0) {
+                    if (it.sourceId.size == 0) {
+                        it.sourceId = it.normalizedSourceId()
+                    }
+                    list.add(it)
+                }
+            } else {
+                r.skip()
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {}
+    return list
+}
+
+public func parseSourceLibraryItem(body: String): ?SourceLibraryItem {
+    let raw = unwrapDataRaw(body).trimAscii()
+    if (raw.startsWith("{")) {
+        let r = readerOf(raw)
+        try {
+            let it = readSourceLibraryRow(r)
+            if (it.sourceNamespace.trimAscii().size > 0 && it.remoteId.trimAscii().size > 0) {
+                if (it.sourceId.size == 0) {
+                    it.sourceId = it.normalizedSourceId()
+                }
+                return Some(it)
+            }
+        } catch (_: Exception) {}
+    }
+    let list = parseSourceLibraryList(body)
+    if (list.size > 0) {
+        return Some(list[0])
+    }
+    None
+}
+
+public func sourceTagsList(tagsCsv: String): ArrayList<String> {
+    let out = ArrayList<String>()
+    for (part in tagsCsv.split(",")) {
+        let t = part.trimAscii()
+        if (t.size > 0) {
+            out.add(t)
+        }
+    }
+    out
+}
+
+public class SourceApiResult {
+    public var success: Bool = false
+    public var error: String = ""
+}
+
+public func parseSourceApiResult(body: String): SourceApiResult {
+    let res = SourceApiResult()
+    let trimmed = body.trimAscii()
+    if (trimmed.size == 0) {
+        res.error = "empty response"
+        return res
+    }
+    let r = readerOf(trimmed)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "success" =>
+                    let b = r.readValueBytes()
+                    res.success = fastBool(b, false) || decodeRaw<Int64>(b, 0) == 1
+                case "error" => res.error = decodeRaw<String>(r.readValueBytes(), "")
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (e: Exception) {
+        res.error = "invalid response: ${e.message}"
+    }
+    res
+}
+
+// ==================== AI 助手 ====================
+
+public class AssistantStatus {
+    public var enabled: Bool = false
+    public var configured: Bool = false
+    public var available: Bool = false
+    public var model: String = ""
+}
+
+public func parseAssistantStatus(body: String): AssistantStatus {
+    let status = AssistantStatus()
+    let trimmed = body.trimAscii()
+    if (trimmed.size == 0) {
+        return status
+    }
+    // 兼容裸对象与 {data:{...}} 包络。
+    let raw = unwrapDataRaw(trimmed)
+    let r = readerOf(raw)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "enabled" => status.enabled = fastBool(r.readValueBytes(), false)
+                case "configured" => status.configured = fastBool(r.readValueBytes(), false)
+                case "available" => status.available = fastBool(r.readValueBytes(), false)
+                case "model" => status.model = decodeRaw<String>(r.readValueBytes(), "")
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (_: Exception) {}
+    status.available = status.available && status.enabled && status.configured
+    status
+}
+
+public class AssistantAttachment {
+    public var kind: String = ""
+    public var id: String = ""
+    public var title: String = ""
+    public var summary: String = ""
+    public var tags: String = ""
+    public var coverAssetId: Int64 = 0
+    public var pagecount: Int64 = 0
+}
+
+private func parseAssistantAttachmentArray(raw: String): ArrayList<AssistantAttachment> {
+    let list = ArrayList<AssistantAttachment>()
+    if (raw.trimAscii().size == 0) {
+        return list
+    }
+    let r = readerOf(raw)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            if (r.peek() == Some(BeginObject)) {
+                r.startObject()
+                let item = AssistantAttachment()
+                while (r.peek() != EndObject) {
+                    match (r.readName()) {
+                        case "kind" => item.kind = decodeRaw<String>(r.readValueBytes(), "")
+                        case "id" => item.id = decodeRaw<String>(r.readValueBytes(), "")
+                        case "title" => item.title = decodeRaw<String>(r.readValueBytes(), "")
+                        case "summary" => item.summary = decodeRaw<String>(r.readValueBytes(), "")
+                        case "tags" => item.tags = decodeRaw<String>(r.readValueBytes(), "")
+                        case "coverAssetId" => item.coverAssetId = looseInt64(r.readValueBytes())
+                        case "pagecount" => item.pagecount = looseInt64(r.readValueBytes())
+                        case _ => r.skip()
+                    }
+                }
+                r.endObject()
+                if (item.kind.size > 0 && item.id.size > 0) {
+                    list.add(item)
+                }
+            } else {
+                r.skip()
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {}
+    list
+}
+
+public class AssistantStepEvent {
+    public var stage: String = ""
+    public var round: Int64 = 0
+    public var tool: String = ""
+    public var arguments: String = ""
+    public var ok: Bool = true
+    public var resultPreview: String = ""
+    public var attachments = ArrayList<AssistantAttachment>()
+}
+
+public func parseAssistantStepEvent(data: String): AssistantStepEvent {
+    let ev = AssistantStepEvent()
+    let r = readerOf(data)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "stage" => ev.stage = decodeRaw<String>(r.readValueBytes(), "")
+                case "round" => ev.round = looseInt64(r.readValueBytes())
+                case "tool" => ev.tool = decodeRaw<String>(r.readValueBytes(), "")
+                case "arguments" => ev.arguments = decodeRaw<String>(r.readValueBytes(), "")
+                case "ok" => ev.ok = fastBool(r.readValueBytes(), true)
+                case "resultPreview" => ev.resultPreview = decodeRaw<String>(r.readValueBytes(), "")
+                case "attachments" => ev.attachments = parseAssistantAttachmentArray(rawText(r.readValueBytes()))
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (_: Exception) {}
+    ev
+}
+
+public class AssistantDoneEvent {
+    public var toolCalls = ArrayList<String>()
+    public var attachments = ArrayList<AssistantAttachment>()
+}
+
+public func parseAssistantDoneEvent(data: String): AssistantDoneEvent {
+    let ev = AssistantDoneEvent()
+    let r = readerOf(data)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "toolCalls" => ev.toolCalls = parseStringArray(rawText(r.readValueBytes()))
+                case "attachments" => ev.attachments = parseAssistantAttachmentArray(rawText(r.readValueBytes()))
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (_: Exception) {}
+    ev
+}
+
+public func parseAssistantMessageEvent(data: String, field: String, fallback: String): String {
+    let r = readerOf(data)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case name =>
+                    if (name == field) {
+                        let value = decodeRaw<String>(r.readValueBytes(), "")
+                        if (value.size > 0) {
+                            return value
+                        }
+                    } else {
+                        r.skip()
+                    }
+            }
+        }
+        r.endObject()
+    } catch (_: Exception) {}
+    fallback
+}
+
+public func parseAssistantErrorBody(body: String, fallback: String): String {
+    let trimmed = body.trimAscii()
+    if (trimmed.size == 0) {
+        return fallback
+    }
+    let fromMessage = parseAssistantMessageEvent(trimmed, "message", "")
+    if (fromMessage.size > 0) {
+        return fromMessage
+    }
+    let fromError = parseAssistantMessageEvent(trimmed, "error", "")
+    if (fromError.size > 0) {
+        return fromError
+    }
+    fallback
+}
+
+// ==================== 插件在线目录与安装结果 ====================
+
+public class PluginCatalogEntry {
+    public var plugin: String = ""
+    public var artifact: String = ""
+    public var asset: String = ""
+    public var namespace: String = ""
+    public var name: String = ""
+    public var version: String = ""
+    public var pluginType: String = ""
+    public var description: String = ""
+    public var icon: String = ""
+    public var author: String = ""
+    public var tags: String = ""
+    public var pre = ArrayList<String>()
+    public var sizeBytes: Int64 = 0
+}
+
+public class PluginCatalogSource {
+    public var url: String = ""
+    public var ok: Bool = false
+    public var error: String = ""
+    public var plugins = ArrayList<PluginCatalogEntry>()
+}
+
+private func parseCatalogPlugins(raw: String): ArrayList<PluginCatalogEntry> {
+    let list = ArrayList<PluginCatalogEntry>()
+    if (raw.trimAscii().size == 0) {
+        return list
+    }
+    let r = readerOf(raw)
+    try {
+        r.startArray()
+        while (r.peek() != EndArray) {
+            if (r.peek() == Some(BeginObject)) {
+                r.startObject()
+                let item = PluginCatalogEntry()
+                while (r.peek() != EndObject) {
+                    match (r.readName()) {
+                        case "plugin" => item.plugin = decodeRaw<String>(r.readValueBytes(), "")
+                        case "artifact" => item.artifact = decodeRaw<String>(r.readValueBytes(), "")
+                        case "asset" => item.asset = decodeRaw<String>(r.readValueBytes(), "")
+                        case "namespace" => item.namespace = decodeRaw<String>(r.readValueBytes(), "")
+                        case "name" => item.name = decodeRaw<String>(r.readValueBytes(), "")
+                        case "version" => item.version = decodeRaw<String>(r.readValueBytes(), "")
+                        case "type" => item.pluginType = decodeRaw<String>(r.readValueBytes(), "").toAsciiLower()
+                        case "description" => item.description = decodeRaw<String>(r.readValueBytes(), "")
+                        case "icon" => item.icon = decodeRaw<String>(r.readValueBytes(), "")
+                        case "author" => item.author = decodeRaw<String>(r.readValueBytes(), "")
+                        case "tags" => item.tags = decodeRaw<String>(r.readValueBytes(), "")
+                        case "pre" => item.pre = parseStringArray(rawText(r.readValueBytes()))
+                        case "size_bytes" => item.sizeBytes = looseInt64(r.readValueBytes())
+                        case _ => r.skip()
+                    }
+                }
+                r.endObject()
+                list.add(item)
+            } else {
+                r.skip()
+            }
+        }
+        r.endArray()
+    } catch (_: Exception) {}
+    list
+}
+
+public func parsePluginCatalog(body: String): ArrayList<PluginCatalogSource> {
+    let sources = ArrayList<PluginCatalogSource>()
+    let raw0 = unwrapDataRaw(body)
+    let r = readerOf(raw0)
+    try {
+        r.startObject()
+        while (r.peek() != EndObject) {
+            match (r.readName()) {
+                case "sources" =>
+                    let sourcesRaw = rawText(r.readValueBytes())
+                    let sr = readerOf(sourcesRaw)
+                    sr.startArray()
+                    while (sr.peek() != EndArray) {
+                        if (sr.peek() == Some(BeginObject)) {
+                            sr.startObject()
+                            let s = PluginCatalogSource()
+                            var pluginsRaw = ""
+                            while (sr.peek() != EndObject) {
+                                match (sr.readName()) {
+                                    case "url" => s.url = decodeRaw<String>(sr.readValueBytes(), "")
+                                    case "ok" => s.ok = fastBool(sr.readValueBytes(), false)
+                                    case "error" => s.error = decodeRaw<String>(sr.readValueBytes(), "")
+                                    case "catalog" =>
+                                        let catRaw = rawText(sr.readValueBytes())
+                                        let cr = readerOf(catRaw)
+                                        cr.startObject()
+                                        while (cr.peek() != EndObject) {
+                                            if (cr.readName() == "plugins") {
+                                                pluginsRaw = rawText(cr.readValueBytes())
+                                            } else {
+                                                cr.skip()
+                                            }
+                                        }
+                                        cr.endObject()
+                                    case _ => sr.skip()
+                                }
+                            }
+                            sr.endObject()
+                            s.plugins = parseCatalogPlugins(pluginsRaw)
+                            sources.add(s)
+                        } else {
+                            sr.skip()
+                        }
+                    }
+                    sr.endArray()
+                case _ => r.skip()
+            }
+        }
+        r.endObject()
+    } catch (_: Exception) {
+        sources.clear()
+    }
+    sources
+}
+
