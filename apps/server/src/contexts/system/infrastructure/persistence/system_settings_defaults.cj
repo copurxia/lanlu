@@ -45,6 +45,11 @@ public class SystemSettingsDefaults {
             case "AI_TIMEOUT_SECONDS" => return "60"
             case "AI_MAX_TOKENS" => return "1024"
             case "AI_MAX_TOOL_ROUNDS" => return "16"
+            case "AI_SUPPORT_IMAGE_INPUT" => return "false"
+            // 远程 MCP：默认关闭；可选 Bearer 令牌；请求超时限制在 5-300 秒。
+            case "AI_MCP_ENABLED" => return "false"
+            case "AI_MCP_URL" => return ""
+            case "AI_MCP_TIMEOUT_SECONDS" => return "30"
             case "AI_SYSTEM_PROMPT" => return "你是兰鹿（Lanlu）的内置 AI 助手，帮助用户查找、整理和理解漫画归档。回答使用用户的语言，简洁准确；涉及归档检索时优先调用工具，不要编造不存在的归档。"
             case _ => return ""
         }

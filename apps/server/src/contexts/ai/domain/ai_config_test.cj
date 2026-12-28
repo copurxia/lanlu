@@ -62,3 +62,71 @@ func aiConfigMaxToolRoundsClampTest() {
     let cfg = AiConfig.fromValues("true", "https://api.example.com/v1", "k", "m", "", "60", "512", "999")
     @Expect(cfg.maxToolRounds, 50)
 }
+
+@Test
+func aiConfigRemoteMcpDefaultsTest() {
+    let cfg = AiConfig.fromValues("", "", "", "", "", "", "", "")
+    @Expect(cfg.mcpEnabled, false)
+    @Expect(cfg.mcpUrl, "")
+    @Expect(cfg.mcpToken, "")
+    @Expect(cfg.mcpTimeoutSeconds, 30)
+    @Expect(cfg.hasRemoteMcp(), false)
+}
+
+@Test
+func aiConfigRemoteMcpNormalizeTest() {
+    let cfg = AiConfig.fromValues(
+        "true",
+        "https://api.example.com/v1",
+        "k",
+        "m",
+        "",
+        "60",
+        "512",
+        "16",
+        mcpEnabled: "TRUE",
+        mcpUrl: " https://mcp.example.com/mcp/ ",
+        mcpToken: " tok ",
+        mcpTimeoutSeconds: "120"
+    )
+    @Expect(cfg.mcpEnabled, true)
+    @Expect(cfg.mcpUrl, "https://mcp.example.com/mcp")
+    @Expect(cfg.mcpToken, "tok")
+    @Expect(cfg.mcpTimeoutSeconds, 120)
+    @Expect(cfg.hasRemoteMcp(), true)
+
+    let clampLow = AiConfig.fromValues(
+        "true", "https://api.example.com/v1", "k", "m", "", "60", "512", "16",
+        mcpEnabled: "1", mcpUrl: "http://127.0.0.1:9000/mcp", mcpTimeoutSeconds: "1"
+    )
+    @Expect(clampLow.mcpTimeoutSeconds, 5)
+    let clampHigh = AiConfig.fromValues(
+        "true", "https://api.example.com/v1", "k", "m", "", "60", "512", "16",
+        mcpEnabled: "true", mcpUrl: "http://127.0.0.1:9000/mcp", mcpTimeoutSeconds: "999"
+    )
+    @Expect(clampHigh.mcpTimeoutSeconds, 300)
+}
+
+@Test
+func aiConfigRemoteMcpRequiresEnabledAndUrlTest() {
+    let aiDisabled = AiConfig.fromValues(
+        "false", "https://api.example.com/v1", "k", "m", "", "60", "512", "16",
+        mcpEnabled: "true", mcpUrl: "https://mcp.example.com/mcp"
+    )
+    @Expect(aiDisabled.hasRemoteMcp(), false)
+    let mcpDisabled = AiConfig.fromValues(
+        "true", "https://api.example.com/v1", "k", "m", "", "60", "512", "16",
+        mcpEnabled: "false", mcpUrl: "https://mcp.example.com/mcp"
+    )
+    @Expect(mcpDisabled.hasRemoteMcp(), false)
+    let noUrl = AiConfig.fromValues(
+        "true", "https://api.example.com/v1", "k", "m", "", "60", "512", "16",
+        mcpEnabled: "true", mcpUrl: "   "
+    )
+    @Expect(noUrl.hasRemoteMcp(), false)
+    let badScheme = AiConfig.fromValues(
+        "true", "https://api.example.com/v1", "k", "m", "", "60", "512", "16",
+        mcpEnabled: "true", mcpUrl: "ftp://mcp.example.com/mcp"
+    )
+    @Expect(badScheme.hasRemoteMcp(), false)
+}

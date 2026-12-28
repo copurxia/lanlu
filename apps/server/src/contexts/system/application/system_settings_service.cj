@@ -218,6 +218,11 @@ public class SystemSettingsService {
         settings.add(createSetting("AI_TIMEOUT_SECONDS", SystemSettingsDefaults.codeDefault("AI_TIMEOUT_SECONDS"), "integer", "ai", "AI 请求超时（秒）"))
         settings.add(createSetting("AI_MAX_TOKENS", SystemSettingsDefaults.codeDefault("AI_MAX_TOKENS"), "integer", "ai", "AI 单次回复最大 Token"))
         settings.add(createSetting("AI_MAX_TOOL_ROUNDS", SystemSettingsDefaults.codeDefault("AI_MAX_TOOL_ROUNDS"), "integer", "ai", "AI 工具调用最大轮数"))
+        settings.add(createSetting("AI_SUPPORT_IMAGE_INPUT", SystemSettingsDefaults.codeDefault("AI_SUPPORT_IMAGE_INPUT"), "boolean", "ai", "模型支持图片输入"))
+        settings.add(createSetting("AI_MCP_ENABLED", SystemSettingsDefaults.codeDefault("AI_MCP_ENABLED"), "boolean", "ai", "启用远程 MCP 工具"))
+        settings.add(createSetting("AI_MCP_URL", SystemSettingsDefaults.codeDefault("AI_MCP_URL"), "string", "ai", "远程 MCP 服务器地址（Streamable HTTP 或 HTTP+SSE）"))
+        settings.add(createSetting("AI_MCP_TOKEN", "", "string", "ai", "远程 MCP Bearer 令牌（可选）"))
+        settings.add(createSetting("AI_MCP_TIMEOUT_SECONDS", SystemSettingsDefaults.codeDefault("AI_MCP_TIMEOUT_SECONDS"), "integer", "ai", "远程 MCP 请求超时（秒）"))
         settings.add(createSetting("AI_SYSTEM_PROMPT", SystemSettingsDefaults.codeDefault("AI_SYSTEM_PROMPT"), "text", "ai", "AI 系统提示词"))
 
         // 定时任务/启动任务设置 - 归类到 cron 分类（不在系统设置页面显示，由定时任务管理页面管理）
@@ -313,6 +318,11 @@ public class SystemSettingsService {
         translations["AI 单次回复最大 Token"] = "Max Tokens per AI Reply"
         translations["AI 工具调用最大轮数"] = "Max AI Tool Call Rounds"
         translations["AI 系统提示词"] = "AI System Prompt"
+        translations["模型支持图片输入"] = "Model Supports Image Input"
+        translations["启用远程 MCP 工具"] = "Enable Remote MCP Tools"
+        translations["远程 MCP 服务器地址（Streamable HTTP 或 HTTP+SSE）"] = "Remote MCP Server URL (Streamable HTTP or HTTP+SSE)"
+        translations["远程 MCP Bearer 令牌（可选）"] = "Remote MCP Bearer Token (optional)"
+        translations["远程 MCP 请求超时（秒）"] = "Remote MCP Request Timeout (seconds)"
 
         return translations.get(zhDescription) ?? "System Setting"
     }

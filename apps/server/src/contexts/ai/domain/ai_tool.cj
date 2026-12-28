@@ -113,7 +113,7 @@ public class AiToolRegistry {
     }
 
     /**
-     * 只读工具集：覆盖检索、统计、归档详情、分类、标签、合集、推荐、智能筛选、在线源收藏、服务器信息、当前账号信息与下载任务查询。
+     * 只读工具集：覆盖检索、统计、归档详情、分类、标签、合集、推荐、智能筛选、在线源收藏、服务器信息、当前账号信息、下载任务查询与交互式选择卡片。
      */
     public static func readOnlyRegistry(): AiToolRegistry {
         let reg = AiToolRegistry()
@@ -129,11 +129,12 @@ public class AiToolRegistry {
         reg.register(lanluServerInfoTool())
         reg.register(lanluAccountInfoTool())
         reg.register(lanluDownloadStatusTool())
+        reg.register(lanluAskUserTool())
         reg
     }
 
     /**
-     * 默认工具集：12 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 插件工具
+     * 默认工具集：13 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 插件工具
      * + 18 个管理/批量工具（文件资产、用户、系统设置、在线源、批量归档）。
      */
     public static func defaultRegistry(): AiToolRegistry {
@@ -191,7 +192,7 @@ public class AiToolRegistry {
      */
     public static func scheduledRegistry(allowWrite: Bool): AiToolRegistry {
         if (!allowWrite) {
-            return readOnlyRegistry()
+            return readOnlyRegistry().withoutNames(["lanlu_ask_user"])
         }
         defaultRegistry().withoutNames(scheduledBlockedToolNames())
     }
@@ -250,8 +251,26 @@ public class AiToolRegistry {
             "lanlu_smart_filter_reorder",
             "lanlu_task_metrics",
             "lanlu_task_rpc_select",
-            "lanlu_db_explain"
+            "lanlu_db_explain",
+            "lanlu_ask_user"
         ]
+    }
+
+    private static func lanluAskUserTool(): AiToolSpec {
+        let schema = "{\"type\":\"object\",\"properties\":{\"question\":{\"type\":\"string\",\"description\":\"向用户提出的问题，简短明确\"},\"options\":{\"type\":\"array\",\"minItems\":2,\"maxItems\":6,\"items\":{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\",\"description\":\"选项名称（简短）\"},\"description\":{\"type\":\"string\",\"description\":\"选项说明，可选\"}},\"required\":[\"label\"]}}},\"required\":[\"question\",\"options\"]}"
+        AiToolSpec(
+            "lanlu_ask_user",
+            "向用户展示一张选择卡片，让用户在 2-6 个明确选项中选择（question 为问题，options 为选项列表，每项含 label 与可选 description）。交互式对话中调用后本轮会暂停并等待用户点击选项；适用于让用户在明确候选中挑选分类、排序方式或下一步操作，不要用它替代破坏性操作的文字说明与确认。",
+            schema,
+            {
+                argumentsJson, _ =>
+                    let (choice, parseError) = AiChoice.parse(argumentsJson)
+                    match (choice) {
+                        case Some(card) => AiToolResult.ok("已向用户展示选择卡片：「${card.title}」，等待用户选择。")
+                        case None => AiToolResult.error(parseError)
+                    }
+            }
+        )
     }
 
     private static func lanluSearchTool(): AiToolSpec {

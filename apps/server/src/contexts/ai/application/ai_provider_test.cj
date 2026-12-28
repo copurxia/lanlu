@@ -1,6 +1,7 @@
 package lanlu.contexts.ai.application
 
 import std.collection.ArrayList
+import std.fs.*
 import lanlu.contexts.ai.domain.*
 
 /**
@@ -41,6 +42,83 @@ func aiProviderBuildRequestJsonWithToolCallsTest() {
     @Expect(json.contains("\"role\":\"tool\""))
     @Expect(json.contains("\"tool_call_id\":\"call_1\""))
     @Expect(!json.contains("\"tools\""))
+}
+
+@Test
+func aiProviderStreamRequestAndChunkParseTest() {
+    let cfg = AiConfig.fromValues("true", "https://api.example.com/v1", "key", "gpt-test", "", "30", "256", "16")
+    let messages = ArrayList<AiMessage>()
+    messages.add(AiMessage.user("hi"))
+    let streamJson = AiProvider.buildChatRequestJson(cfg, messages, [], stream: true)
+    @Expect(streamJson.contains("\"stream\":true"), true)
+    let normalJson = AiProvider.buildChatRequestJson(cfg, messages, [])
+    @Expect(normalJson.contains("\"stream\""), false)
+
+    let doneChunk = AiProvider.parseChatStreamChunk("[DONE]")
+    @Expect(doneChunk.content, "")
+    @Expect(doneChunk.error, "")
+
+    let contentChunk = AiProvider.parseChatStreamChunk(
+        "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"你\"}}]}"
+    )
+    @Expect(contentChunk.content, "你")
+    @Expect(contentChunk.toolCalls.size, 0)
+    @Expect(contentChunk.error, "")
+
+    let toolChunk1 = AiProvider.parseChatStreamChunk(
+        "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"lanlu_search\",\"arguments\":\"{\\\"query\\\":\"}}]}}]}"
+    )
+    @Expect(toolChunk1.toolCalls.size, 1)
+    @Expect(toolChunk1.toolCalls[0].index, 0)
+    @Expect(toolChunk1.toolCalls[0].id, "call_1")
+    @Expect(toolChunk1.toolCalls[0].name, "lanlu_search")
+    @Expect(toolChunk1.toolCalls[0].argumentsFragment, "{\"query\":")
+    let toolChunk2 = AiProvider.parseChatStreamChunk(
+        "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"sea\"}}]}}]}"
+    )
+    @Expect(toolChunk2.toolCalls[0].argumentsFragment, "sea")
+
+    let errorChunk = AiProvider.parseChatStreamChunk("{\"error\":{\"message\":\"quota exceeded\"}}")
+    @Expect(errorChunk.error, "quota exceeded")
+    @Expect(errorChunk.content, "")
+}
+
+@Test
+func aiProviderUserAttachmentRequestJsonTest() {
+    let dir = "./data/cache/ai_provider_attachment_test"
+    if (exists(Path(dir))) {
+        remove(Path(dir), recursive: true)
+    }
+    Directory.create(Path(dir), recursive: true)
+    let filePath = dir + "/pixel.png"
+    let f = File(Path(filePath), Write)
+    try {
+        f.write("abc".toArray())
+    } finally {
+        f.close()
+    }
+
+    let atts = ArrayList<AiAttachment>()
+    atts.add(AiAttachment.media("image", "7-img", "/api/assistant/attachments/7-img", "pixel.png", "image/png", 3, filePath))
+    let messages = ArrayList<AiMessage>()
+    messages.add(AiMessage.userWithAttachments("看图", atts))
+
+    let imageCfg = AiConfig.fromValues("true", "https://api.example.com/v1", "key", "gpt-test", "", "30", "256", "16", supportImageInput: "true")
+    let json = AiProvider.buildChatRequestJson(imageCfg, messages, [])
+    @Expect(json.contains("\"type\":\"image_url\""), true)
+    @Expect(json.contains("data:image/png;base64,"), true)
+    @Expect(json.contains("\"type\":\"text\""), true)
+    @Expect(json.contains("看图"), true)
+    @Expect(json.contains("localPath"), false)
+
+    let textCfg = AiConfig.fromValues("true", "https://api.example.com/v1", "key", "gpt-test", "", "30", "256", "16", supportImageInput: "false")
+    let json2 = AiProvider.buildChatRequestJson(textCfg, messages, [])
+    @Expect(json2.contains("image_url"), false)
+    @Expect(json2.contains("[用户附件] pixel.png"), true)
+    @Expect(json2.contains("image/png"), true)
+    @Expect(json2.contains(filePath), true)
+
+    remove(Path(dir), recursive: true)
 }
 
 @Test

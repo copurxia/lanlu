@@ -39,7 +39,8 @@ public class TokenPermissionCatalog {
             TokenPermissionDef("tasks", "任务与调度", "Tasks & cron", "查看/管理任务池、任务指标与系统定时任务", "Inspect/manage task pool, task metrics and system cron tasks"),
             TokenPermissionDef("ai", "AI 任务", "AI schedules", "管理当前用户的 AI 定时任务", "Manage the current user's AI scheduled tasks"),
             TokenPermissionDef("users", "用户管理", "Users", "查看/创建/改角色/重置密码/删除用户", "List/create/update role/reset password/delete users"),
-            TokenPermissionDef("system", "系统设置", "System settings", "查看/批量修改系统设置、重载配置与数据库 EXPLAIN 诊断", "Inspect/batch update system settings, reload configuration and run database EXPLAIN diagnostics")
+            TokenPermissionDef("system", "系统设置", "System settings", "查看/批量修改系统设置、重载配置与数据库 EXPLAIN 诊断", "Inspect/batch update system settings, reload configuration and run database EXPLAIN diagnostics"),
+            TokenPermissionDef("mcp", "远程 MCP", "Remote MCP", "调用管理员配置的远程 MCP 服务器工具", "Call tools provided by the administrator-configured remote MCP server")
         ]
     }
 
@@ -132,8 +133,11 @@ public class TokenPermissionCatalog {
 
     /** 工具名到权限键的映射。未知工具默认归入 system，避免新管理工具被低权限令牌意外调用。 */
     public static func toolPermission(toolName: String): String {
+        if (toolName.startsWith("mcp__")) {
+            return "mcp"
+        }
         match (toolName) {
-            case "lanlu_recommendations" | "lanlu_source_library" | "lanlu_smart_filters" | "lanlu_categories" | "lanlu_tags" | "lanlu_tankoubons" | "lanlu_archive_detail" | "lanlu_stats" | "lanlu_search" | "lanlu_server_info" | "lanlu_account_info" | "lanlu_download_status" => return "read"
+            case "lanlu_recommendations" | "lanlu_source_library" | "lanlu_smart_filters" | "lanlu_categories" | "lanlu_tags" | "lanlu_tankoubons" | "lanlu_archive_detail" | "lanlu_stats" | "lanlu_search" | "lanlu_server_info" | "lanlu_account_info" | "lanlu_download_status" | "lanlu_ask_user" => return "read"
             case "lanlu_archive_files" | "lanlu_archive_assets" | "lanlu_delete_archive_asset" => return "files"
             case "lanlu_set_favorite" | "lanlu_set_read_status" | "lanlu_update_progress" | "lanlu_update_archive_metadata" | "lanlu_tankoubon_create" | "lanlu_tankoubon_update" | "lanlu_tankoubon_delete" | "lanlu_tankoubon_archives" | "lanlu_source_library_add" | "lanlu_source_library_remove" | "lanlu_delete_archive" | "lanlu_batch_archive_action" | "lanlu_batch_delete_archives" | "lanlu_download_url" => return "write"
             case "lanlu_category_create" | "lanlu_category_update" | "lanlu_category_delete" | "lanlu_scan_categories" | "lanlu_smart_filter_create" | "lanlu_smart_filter_update" | "lanlu_smart_filter_delete" | "lanlu_smart_filter_toggle" | "lanlu_smart_filter_reorder" | "lanlu_tag_create" | "lanlu_tag_update" | "lanlu_tag_delete" => return "categories"

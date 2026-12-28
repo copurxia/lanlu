@@ -18,9 +18,9 @@ func aiAdminToolsRegistryAndPermissionsTest() {
         @Expect(reg.get(name).isSome(), true)
     }
     // 全部工具按权限过滤：* 保留全部
-    @Expect(reg.filteredForPermissions("*").size(), 87)
+    @Expect(reg.filteredForPermissions("*").size(), 88)
     // 各权限组数量
-    @Expect(reg.filteredForPermissions("read").size(), 12)
+    @Expect(reg.filteredForPermissions("read").size(), 13)
     @Expect(reg.filteredForPermissions("write").size(), 14)
     @Expect(reg.filteredForPermissions("categories").size(), 12)
     @Expect(reg.filteredForPermissions("files").size(), 3)
@@ -32,7 +32,7 @@ func aiAdminToolsRegistryAndPermissionsTest() {
     @Expect(reg.filteredForPermissions("users").size(), 5)
     @Expect(reg.filteredForPermissions("system").size(), 5)
     // 组合权限与空权限
-    @Expect(reg.filteredForPermissions("read,files").size(), 15)
+    @Expect(reg.filteredForPermissions("read,files").size(), 16)
     @Expect(reg.filteredForPermissions("").size(), 0)
     @Expect(reg.filteredForPermissions("read").get("lanlu_user_delete").isSome(), false)
     @Expect(reg.filteredForPermissions("read").get("lanlu_search").isSome(), true)
@@ -143,5 +143,6 @@ func aiAdminToolsScheduledRegistryBlocksAdminToolsTest() {
     let scheduledRead = AiToolRegistry.scheduledRegistry(false)
     @Expect(scheduledRead.get("lanlu_archive_files").isSome(), false)
     @Expect(scheduledRead.get("lanlu_batch_archive_action").isSome(), false)
+    @Expect(scheduledRead.get("lanlu_ask_user").isSome(), false)
     @Expect(scheduledRead.size(), 12)
 }

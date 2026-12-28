@@ -53,6 +53,7 @@ public class MigrationBootstrap {
             MigrationRegistry.register(V031_TaskLeaseAndRetry())
             MigrationRegistry.register(V032_SourceLibraryItems())
             MigrationRegistry.register(V033_UserTokenPermissions())
+            MigrationRegistry.register(V034_AssistantConversations())
             ExtensionMigrationRegistry.register(X013_PgTrgmCurrentState())
             ExtensionMigrationRegistry.register(X013_UnaccentCurrentState())
             registered = true

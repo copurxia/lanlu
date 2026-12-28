@@ -22,7 +22,8 @@ public class AiToolCall {
  *
  * role: system / user / assistant / tool
  * - assistant 带 toolCalls 时表示模型请求执行工具；
- * - tool 消息用 toolCallId 对应某次工具调用结果。
+ * - tool 消息用 toolCallId 对应某次工具调用结果；
+ * - user 消息可携带媒体附件（图片/音频/文件），由 Provider 按配置转换为多模态内容或本地路径提示。
  */
 public class AiMessage {
     public var role: String
@@ -30,6 +31,7 @@ public class AiMessage {
     public var toolCalls: ArrayList<AiToolCall>
     public var toolCallId: String
     public var name: String
+    public var attachments: ArrayList<AiAttachment>
 
     public init(role: String, content: String) {
         this.role = role
@@ -37,6 +39,7 @@ public class AiMessage {
         this.toolCalls = ArrayList<AiToolCall>()
         this.toolCallId = ""
         this.name = ""
+        this.attachments = ArrayList<AiAttachment>()
     }
 
     public static func system(content: String): AiMessage {
@@ -45,6 +48,12 @@ public class AiMessage {
 
     public static func user(content: String): AiMessage {
         AiMessage("user", content)
+    }
+
+    public static func userWithAttachments(content: String, attachments: ArrayList<AiAttachment>): AiMessage {
+        let msg = AiMessage("user", content)
+        msg.attachments = attachments
+        msg
     }
 
     public static func assistant(content: String): AiMessage {

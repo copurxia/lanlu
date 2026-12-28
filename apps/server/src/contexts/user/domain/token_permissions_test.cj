@@ -6,9 +6,9 @@ package lanlu.contexts.user.domain
 @Test
 func tokenPermissionCatalogDefinitionsTest() {
     let defs = TokenPermissionCatalog.definitions()
-    @Expect(defs.size, 11)
-    @Expect(TokenPermissionCatalog.allKeys().size, 11)
-    @Expect(TokenPermissionCatalog.allCsv(), "read,write,categories,files,sources,scrape,plugins,tasks,ai,users,system")
+    @Expect(defs.size, 12)
+    @Expect(TokenPermissionCatalog.allKeys().size, 12)
+    @Expect(TokenPermissionCatalog.allCsv(), "read,write,categories,files,sources,scrape,plugins,tasks,ai,users,system,mcp")
     @Expect(TokenPermissionCatalog.isValidKey("read"), true)
     @Expect(TokenPermissionCatalog.isValidKey("users"), true)
     @Expect(TokenPermissionCatalog.isValidKey("bogus"), false)
@@ -41,7 +41,7 @@ func tokenPermissionNormalizeTest() {
 
 @Test
 func tokenPermissionEffectiveKeysTest() {
-    @Expect(TokenPermissionCatalog.effectiveKeys("*").size, 11)
+    @Expect(TokenPermissionCatalog.effectiveKeys("*").size, 12)
     let keys = TokenPermissionCatalog.effectiveKeys("read,files")
     @Expect(keys.size, 2)
     @Expect(keys[0], "read")
@@ -94,11 +94,18 @@ func tokenPermissionToolMappingTest() {
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_server_info"), "read")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_account_info"), "read")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_download_status"), "read")
+    @Expect(TokenPermissionCatalog.toolPermission("lanlu_ask_user"), "read")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_download_url"), "write")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_smart_filter_reorder"), "categories")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_task_metrics"), "tasks")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_task_rpc_select"), "tasks")
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_db_explain"), "system")
+    // 远程 MCP 工具统一映射到 mcp 权限
+    @Expect(TokenPermissionCatalog.toolPermission("mcp__search_docs"), "mcp")
+    @Expect(TokenPermissionCatalog.toolPermission("mcp__tool"), "mcp")
+    @Expect(TokenPermissionCatalog.isToolAllowed("mcp", "mcp__search_docs"), true)
+    @Expect(TokenPermissionCatalog.isToolAllowed("read", "mcp__search_docs"), false)
+    @Expect(TokenPermissionCatalog.isValidKey("mcp"), true)
     // 未知工具默认收紧到 system
     @Expect(TokenPermissionCatalog.toolPermission("lanlu_future_admin_tool"), "system")
     @Expect(TokenPermissionCatalog.isToolAllowed("sources", "lanlu_source_browse"), true)

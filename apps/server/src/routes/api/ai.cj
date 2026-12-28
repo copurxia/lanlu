@@ -18,4 +18,24 @@ public func registerAssistantRoutes(router: App) {
     assistant.post("/chat", audited("assistant.chat", {
         ctx => AssistantController.chat(ctx)
     }, riskLevel: 1))
+
+    assistant.post("/attachments", audited("assistant.upload_attachment", {
+        ctx => AssistantController.uploadAttachment(ctx)
+    }, riskLevel: 1))
+
+    assistant.get("/attachments/:id", {
+        ctx => AssistantController.getAttachment(ctx)
+    })
+
+    assistant.get("/conversations", {
+        ctx => AssistantController.listConversations(ctx)
+    })
+
+    assistant.get("/conversations/:id", {
+        ctx => AssistantController.getConversation(ctx)
+    })
+
+    assistant.delete("/conversations/:id", {
+        ctx => AssistantController.deleteConversation(ctx)
+    })
 }

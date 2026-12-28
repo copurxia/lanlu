@@ -10,7 +10,7 @@ import stdx.encoding.json.stream.*
 func aiExtraToolsSchemasAreValidJsonTest() {
     let reg = AiToolRegistry.defaultRegistry()
     let specs = reg.list()
-    @Expect(specs.size, 87)
+    @Expect(specs.size, 88)
     for (spec in specs) {
         @Expect(isValidSchemaJson(spec.parametersJson), true)
     }
@@ -42,10 +42,11 @@ func aiExtraToolsRegistryAndPermissionsTest() {
         @Expect(reg.get(name).isSome(), true)
     }
     let readOnly = AiToolRegistry.readOnlyRegistry()
-    @Expect(readOnly.size(), 12)
+    @Expect(readOnly.size(), 13)
     @Expect(readOnly.get("lanlu_server_info").isSome(), true)
     @Expect(readOnly.get("lanlu_account_info").isSome(), true)
     @Expect(readOnly.get("lanlu_download_status").isSome(), true)
+    @Expect(readOnly.get("lanlu_ask_user").isSome(), true)
     @Expect(readOnly.get("lanlu_download_url").isSome(), false)
     @Expect(reg.filteredForPermissions("read").get("lanlu_server_info").isSome(), true)
     @Expect(reg.filteredForPermissions("read").get("lanlu_account_info").isSome(), true)
@@ -169,7 +170,9 @@ func aiExtraToolsValidationTest() {
     @Expect(scheduledWrite.get("lanlu_server_info").isSome(), true)
     @Expect(scheduledWrite.get("lanlu_account_info").isSome(), true)
     @Expect(scheduledWrite.get("lanlu_download_status").isSome(), true)
+    @Expect(scheduledWrite.get("lanlu_ask_user").isSome(), false)
     let scheduledRead = AiToolRegistry.scheduledRegistry(false)
+    @Expect(scheduledRead.get("lanlu_ask_user").isSome(), false)
     @Expect(scheduledRead.get("lanlu_server_info").isSome(), true)
     @Expect(scheduledRead.get("lanlu_account_info").isSome(), true)
     @Expect(scheduledRead.get("lanlu_download_status").isSome(), true)

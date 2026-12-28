@@ -8,8 +8,8 @@ import std.collection.ArrayList
 @Test
 func aiToolRegistryDefaultHasSearchTest() {
     let reg = AiToolRegistry.defaultRegistry()
-    // 12 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 + 18 个管理/批量
-    @Expect(reg.size(), 87)
+    // 13 个只读 + 24 个写操作 + 23 个运维/刮削 + 6 个 AI 定时任务 + 4 个 WASIP1 + 18 个管理/批量
+    @Expect(reg.size(), 88)
     @Expect(reg.get("lanlu_search").isSome())
     @Expect(reg.get("lanlu_stats").isSome())
     @Expect(reg.get("lanlu_archive_detail").isSome())
@@ -22,6 +22,7 @@ func aiToolRegistryDefaultHasSearchTest() {
     @Expect(reg.get("lanlu_server_info").isSome())
     @Expect(reg.get("lanlu_account_info").isSome())
     @Expect(reg.get("lanlu_download_status").isSome())
+    @Expect(reg.get("lanlu_ask_user").isSome())
     @Expect(reg.get("lanlu_set_favorite").isSome())
     @Expect(reg.get("lanlu_set_read_status").isSome())
     @Expect(reg.get("lanlu_update_progress").isSome())
@@ -98,7 +99,7 @@ func aiToolRegistryDefaultHasSearchTest() {
     @Expect(reg.get("lanlu_task_rpc_select").isSome())
     @Expect(reg.get("lanlu_db_explain").isSome())
     @Expect(!reg.get("missing_tool").isSome())
-    @Expect(reg.list().size, 87)
+    @Expect(reg.list().size, 88)
     var hasSearch = false
     for (spec in reg.list()) {
         if (spec.name == "lanlu_search") {
