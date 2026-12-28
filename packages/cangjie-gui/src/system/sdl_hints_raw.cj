@@ -14,10 +14,4 @@ internal let SDL_HINT_VIDEO_ALLOW_SCREENSAVER = "SDL_VIDEO_ALLOW_SCREENSAVER"
 internal let SDL_HINT_VIDEO_DRIVER = "SDL_VIDEO_DRIVER"
 internal let SDL_HINT_WINDOWS_CLOSE_ON_ALT_F4 = "SDL_WINDOWS_CLOSE_ON_ALT_F4"
 
-foreign {
-    func SDL_SetHintWithPriority(name: CString, value: CString, priority: Int32): Bool
-
-
-
-
-}
+// P5：hints 已改为进程内存储，SDL hint FFI 已移除（常量保留用于名称映射测试）。

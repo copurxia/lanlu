@@ -14,4 +14,4 @@ internal let SDL_KMOD_CAPS: UInt16 = UInt16(0x2000)
 internal let SDL_KMOD_MODE: UInt16 = UInt16(0x4000)
 internal let SDL_KMOD_SCROLL: UInt16 = UInt16(0x8000)
 
-foreign func SDL_GetModState(): UInt16
+// P5：修饰键由 LWP 键事件携带，SDL_GetModState FFI 已移除。

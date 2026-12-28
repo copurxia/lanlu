@@ -6,31 +6,4 @@ internal struct SdlDialogFileFilter {
     var pattern = CString(CPointer<UInt8>())
 }
 
-foreign {
-    func SDL_ShowOpenFileDialog(
-        callback: CFunc<(CPointer<Unit>, CPointer<CPointer<UInt8>>, Int32) -> Unit>,
-        userdata: CPointer<Unit>,
-        window: CPointer<Unit>,
-        filters: CPointer<SdlDialogFileFilter>,
-        nfilters: Int32,
-        defaultLocation: CString,
-        allowMany: Bool
-    ): Unit
-
-    func SDL_ShowSaveFileDialog(
-        callback: CFunc<(CPointer<Unit>, CPointer<CPointer<UInt8>>, Int32) -> Unit>,
-        userdata: CPointer<Unit>,
-        window: CPointer<Unit>,
-        filters: CPointer<SdlDialogFileFilter>,
-        nfilters: Int32,
-        defaultLocation: CString
-    ): Unit
-
-    func SDL_ShowOpenFolderDialog(
-        callback: CFunc<(CPointer<Unit>, CPointer<CPointer<UInt8>>, Int32) -> Unit>,
-        userdata: CPointer<Unit>,
-        window: CPointer<Unit>,
-        defaultLocation: CString,
-        allowMany: Bool
-    ): Unit
-}
+// P5：文件选择走系统 picker 桥（filedlg_req.txt / filedlg_result.txt），不再调用 SDL 对话框。

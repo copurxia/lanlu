@@ -109,11 +109,9 @@ public class Texture <: Resource {
         this.backendOnly = false
         this.id = nextTextureId
         nextTextureId++
-        var w: Float32 = 0.0
-        var h: Float32 = 0.0
-        ensureSdl(unsafe { SDL_GetTextureSize(ptr, inout w, inout h) }, "SDL_GetTextureSize")
-        this.width = w
-        this.height = h
+        // P5：SDL 纹理已移除；尺寸由后端纹理构造（backendW/backendH）提供。
+        this.width = 0.0
+        this.height = 0.0
     }
 
     public func size(): Size {

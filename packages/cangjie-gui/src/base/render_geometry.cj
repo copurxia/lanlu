@@ -736,9 +736,7 @@ internal class GeometryBatch {
             unsafe { verts.write(i, vertex) }
             i += 1
         }
-        let _ = unsafe {
-            SDL_RenderGeometry(renderer, CPointer<Unit>(), verts, Int32(vc), mesh.indices, Int32(ic))
-        }
+        // P5：SDL 渲染后端已移除；几何批次由 lgpu 后端 canvas 绘制。
     }
 
     // Emits a cached mesh rotated by (cosT, sinT) around the origin and then translated by
@@ -782,9 +780,7 @@ internal class GeometryBatch {
             unsafe { verts.write(i, vertex) }
             i += 1
         }
-        let _ = unsafe {
-            SDL_RenderGeometry(renderer, CPointer<Unit>(), verts, Int32(vc), mesh.indices, Int32(ic))
-        }
+        // P5：SDL 渲染后端已移除；几何批次由 lgpu 后端 canvas 绘制。
     }
 
     // 发射缓存的纹理扇形网格：圆周顶点平移 (frame.x, frame.y) 到屏幕坐标，扇心顶点与每个
@@ -818,9 +814,7 @@ internal class GeometryBatch {
             pushTexturedVertex(x, y, (x - destination.x) / destination.w, (y - destination.y) / destination.h, 1.0)
             i += 1
         }
-        let _ = unsafe {
-            SDL_RenderGeometry(renderer, texture, verts, Int32(n + 1), mesh.indices, Int32(ic))
-        }
+        // P5：SDL 渲染后端已移除；几何批次由 lgpu 后端 canvas 绘制。
     }
 
     private func addTri(indices: ArrayList<Int32>, a: Int64, b: Int64, c: Int64): Unit {
@@ -1078,12 +1072,8 @@ internal class GeometryBatch {
     }
 
     private func flushWith(texture: CPointer<Unit>): Unit {
-        if (idxCount == 0 || target.isNull() || verts.isNull() || idxs.isNull()) {
-            return
-        }
-        let _ = unsafe {
-            SDL_RenderGeometry(target, texture, verts, Int32(vertCount), idxs, Int32(idxCount))
-        }
+        // P5：SDL 渲染后端已移除；几何批次由 lgpu 后端 canvas 绘制。
+        ()
     }
 }
 

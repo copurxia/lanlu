@@ -6,12 +6,6 @@ import std.collection.{ArrayList, HashMap}
 import std.env.getVariable
 import std.fs.{File, Path}
 import cui.textkit.{NativeTextColor, NativeTextException, NativeTextMetrics, NativeTextRenderer}
-import sdl_stub_ffi.SDL_STUB_LINK_MARKER
-
-// 引用桩依赖包的标记常量：保持 sdl_stub_ffi 出现在本包的链接闭包里，让
-// 「cjpm test」把 -lSDL3/-lSDL3_ttf 透传给测试可执行文件（本机桩库由
-// tools/verify-cui-interactions.sh 提供；SDL 后端路径运行期不会被触达）。
-private let sdlStubLinkMarker: UInt8 = SDL_STUB_LINK_MARKER
 
 /**
  * Standard text sizes shared by the renderer, widgets, and applications.
@@ -334,18 +328,10 @@ public class Renderer <: Canvas {
     }
 
     /**
-     * Throws `CuiException` when SDL cannot clear the current render target.
+     * P5：SDL 渲染目标已移除；清屏统一走后端 canvas 的 beginFrame，这里保持 no-op。
      */
     public func clear(color: Color): Unit {
-        // Headless renderers no-op like every other draw entry point, so canvas or shell
-        // code that clears explicitly stays testable off-screen.
-        if (ptr.isNull()) {
-            return
-        }
-        setColor(color)
-        if (!unsafe { SDL_RenderClear(ptr) }) {
-            throw CuiException("SDL_RenderClear failed: ${lastSdlError()}")
-        }
+        ()
     }
 
     public func beginFrame(clear: Color): Unit {

@@ -2,8 +2,6 @@ package cui.system
 
 import lbase.CuiException
 
-import cui.base.{ensureSdl}
-
 internal func hintPriorityCode(priority: HintPriority): Int32 {
     match (priority) {
         case HintPriority.Default => SDL_HINT_DEFAULT
@@ -48,16 +46,6 @@ internal func boolHintValue(value: Bool): String {
 }
 
 internal func withHintStrings(hint: SdlHint, value: String, priority: HintPriority): Unit {
-    let cName = unsafe { LibC.mallocCString(checkedHintName(hint)) }
-    let cValue = unsafe { LibC.mallocCString(value) }
-    try {
-        ensureSdl(unsafe {
-            SDL_SetHintWithPriority(cName, cValue, hintPriorityCode(priority))
-        }, "SDL_SetHintWithPriority")
-    } finally {
-        unsafe {
-            LibC.free(cName)
-            LibC.free(cValue)
-        }
-    }
+    // P5：SDL 运行时已移除；提示写入进程内存储，与 get/reset 同源。
+    hintStoreSet(checkedHintName(hint), value)
 }

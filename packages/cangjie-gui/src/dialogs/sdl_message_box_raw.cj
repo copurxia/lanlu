@@ -43,8 +43,4 @@ internal struct SdlMessageBoxData {
     var colorScheme = CPointer<SdlMessageBoxColorScheme>()
 }
 
-foreign {
-    func SDL_ShowMessageBox(messageboxdata: CPointer<SdlMessageBoxData>, buttonid: CPointer<Int32>): Bool
-
-    func SDL_ShowSimpleMessageBox(flags: UInt32, title: CString, message: CString, window: CPointer<Unit>): Bool
-}
+// P5：SDL 原生消息框已移除，常量/布局结构保留供既有标志位测试使用。

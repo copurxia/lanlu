@@ -104,7 +104,7 @@ public class SdlHints {
 // P5：提示（hints）不再走 SDL，改为进程内存储（OHOS 上这些提示本就无意义）。
 private let hintStore = HashMap<String, String>()
 
-private func hintStoreSet(name: String, value: String): Unit {
+internal func hintStoreSet(name: String, value: String): Unit {
     hintStore[name] = value
 }
 

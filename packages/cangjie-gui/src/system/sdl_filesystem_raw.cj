@@ -17,32 +17,4 @@ internal let SDL_PATHTYPE_DIRECTORY: Int32 = 2
 internal let SDL_PATHTYPE_OTHER: Int32 = 3
 internal let SDL_GLOB_CASEINSENSITIVE: UInt32 = UInt32(0x00000001)
 
-@C
-internal struct SdlPathInfo {
-    var pathType: Int32 = 0
-    var size: UInt64 = 0
-    var createTime: Int64 = 0
-    var modifyTime: Int64 = 0
-    var accessTime: Int64 = 0
-}
-
-foreign {
-    func SDL_free(mem: CPointer<UInt8>): Unit
-
-
-
-
-
-
-
-
-
-    func SDL_GetPathInfo(path: CString, info: CPointer<SdlPathInfo>): Bool
-
-    func SDL_GlobDirectory(
-        path: CString,
-        pattern: CString,
-        flags: UInt32,
-        count: CPointer<Int32>
-    ): CPointer<CPointer<UInt8>>
-}
+// P5：路径/目录枚举改用 std.fs，SDL 文件系统 FFI 已移除（常量保留用于枚举映射测试）。

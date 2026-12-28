@@ -1,7 +1,3 @@
 package cui.input
 
-foreign {
-    func SDL_GetMouseState(x: CPointer<Float32>, y: CPointer<Float32>): UInt32
-
-    func SDL_CaptureMouse(enabled: Bool): Bool
-}
+// P5：鼠标输入由 L 层 pointer 事件驱动，SDL 鼠标 FFI 已移除。

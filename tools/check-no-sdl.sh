@@ -38,7 +38,9 @@ echo "[cui] SDL 过渡债：cui 层引用=$cui_refs（含吸收自 lgui 的遗�
 # 需要临时放宽时显式 export BASELINE_CUI。
 # 2026-11-19：421 → 425（并行色彩补丁触及 events/sdl_types_raw）；随后 P6 拆包
 # 重构 + 清理不可编译的 SDL 读回测试后降至 400，基线同步收紧。
-BASELINE_CUI=${BASELINE_CUI:-400}
+# 2026-12-28：移除 cui 中剩余 SDL 运行时调用/FFI 声明与宿主 -lSDL3/-lSDL3_ttf 链接
+# 参数后降至 338（剩余为 SDL 命名的常量/类型/兼容 API 与测试），基线同步收紧。
+BASELINE_CUI=${BASELINE_CUI:-338}
 BASELINE_CN=${BASELINE_CN:-0}
 if [ "$cui_refs" -gt "$BASELINE_CUI" ]; then
   echo "[FAIL] cui 对 SDL 的引用增加了（$cui_refs > $BASELINE_CUI）"

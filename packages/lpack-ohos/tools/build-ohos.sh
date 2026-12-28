@@ -163,18 +163,16 @@ export OHOS_LIBCXX=$LPACK/assets/libcxx/libc++.so
 export OHOS_UI=sdl3
 # 应用元数据唯一来源（计划 §4.3）：包名/版本/API/设备/权限/querySchemes
 export OHOS_APP_PROFILE=${OHOS_APP_PROFILE:-$LPACK/app-profiles/lanlu/app.toml}
-# prefix-nov：同一份 libSDL3，但 SONAME 被改短为 "libSDL3.so"，让壳(libmain)与引擎/ttf
-# 依赖同一个名字，进程里只加载一份 SDL3（双实例会导致钩子/事件队列错位、push 恒失败）。
+# P5 完成态：壳与引擎都走 LWP + lgpu，不再链接/打包 SDL3；不设置 OHOS_SDL3_PREFIX，
+# hapgen 因此不会把 libSDL3.so/libSDL3_ttf.so 拷进 HAP。
 export OHOS_LGPU_LIB=$PKGS/lgpu/native/target/release/liblgpu_native.a
 # 壳侧 lwp_client.c 需要生成的协议头（计划 §5.1）
 export OHOS_LWP_INCLUDE=$PKG/packages/lwp/include
-export OHOS_SDL3_PREFIX=$RES/sdl3-ohos/prefix-nov
 ST=$RES/ohos-stubs
-PFX=$RES/sdl3-ohos/prefix-single/lib
 PK=$PKGS
 ENG=$BUILD/target/aarch64-linux-ohos/release/lanlu_client_next
 export OHOS_STRIP=$NATIVE/llvm/bin/llvm-strip
-export OHOS_EXTRA_LIBS="$ST:$ST/ffmpeg:$PFX:$PK/webview/native/target/release:$PK/fontkit_ffi/native/target/release:$PK/lcodec/native/target/ohos:$ENG:$LWP_OHOS_LIB"
+export OHOS_EXTRA_LIBS="$ST:$ST/ffmpeg:$PK/webview/native/target/release:$PK/fontkit_ffi/native/target/release:$PK/lcodec/native/target/ohos:$ENG:$LWP_OHOS_LIB"
 ps aux | grep -iE 'hvigor|daemon-process-boot-script' | grep -v grep | awk '{print $2}' | xargs -r kill -9 2>/dev/null || true
 true
 # 不动 .hvigor（守护进程持有 FUSE 句柄），只清生成物
@@ -187,7 +185,7 @@ rm -f "$RES/ohos-stubs/libvips.so" \
   "$RES/ohos-stubs/libgobject-2.0.so" \
   "$RES/ohos-stubs/libgio-2.0.so" 2>/dev/null || true
 # 4.5) 瘦身：strip 源库调试信息（hapgen 复制时带入 HAP）
-for d in "$ST" "$ST/ffmpeg" "$PFX" "$PK/webview/native/target/release" "$PK/fontkit_ffi/native/target/release" "$ENG"; do
+for d in "$ST" "$ST/ffmpeg" "$PK/webview/native/target/release" "$PK/fontkit_ffi/native/target/release" "$ENG"; do
   find "$d" -maxdepth 1 -name '*.so*' -type f -exec "$NATIVE/llvm/bin/llvm-strip" --strip-debug {} \; 2>/dev/null || true
 done
 HAPGEN=$LPACK/target/release/bin/main

@@ -1,6 +1,6 @@
 package cui.input
 
-import cui.base.{ensureSdl, normalizedScale}
+import cui.base.normalizedScale
 
 public struct MouseState {
     public let x: Float32
@@ -22,25 +22,14 @@ public struct MouseState {
 
 public class Mouse {
     public static func state(scale!: Float32 = 1.0): MouseState {
-        var x: Float32 = 0.0
-        var y: Float32 = 0.0
-        let buttons = unsafe { SDL_GetMouseState(inout x, inout y) }
+        // P5：SDL 输入运行时已移除；鼠标状态由 L 层 pointer 事件驱动，这里保留
+        // API 并返回中性状态。
         let safeScale = normalizedScale(scale)
-        MouseState(
-            x / safeScale,
-            y / safeScale,
-            hasButton(buttons, UInt32(1)),
-            hasButton(buttons, UInt32(2)),
-            hasButton(buttons, UInt32(4)),
-            buttons
-        )
+        MouseState(0.0 / safeScale, 0.0 / safeScale, false, false, false, UInt32(0))
     }
 
     public static func capture(enabled: Bool): Unit {
-        ensureSdl(unsafe { SDL_CaptureMouse(enabled) }, "SDL_CaptureMouse")
+        // P5：无 SDL 窗口，不捕获鼠标；L 层按需处理指针捕获。
+        ()
     }
-}
-
-private func hasButton(buttons: UInt32, mask: UInt32): Bool {
-    (buttons & mask) != UInt32(0)
 }

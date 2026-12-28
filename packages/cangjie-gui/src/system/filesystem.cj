@@ -4,7 +4,6 @@ import lbase.CuiException
 
 import std.collection.ArrayList
 import std.fs.{Directory, FileInfo, Path, copy, exists, remove, rename}
-import cui.base.{ensureSdl, lastSdlError}
 
 public enum FileSystemEntryType {
     | Missing
@@ -126,7 +125,8 @@ public class FileSystem {
     }
 
     /**
-     * Throws `CuiException` when the path is empty or SDL cannot enumerate the directory.
+     * Throws `CuiException` when the path is empty or cannot be enumerated.
+     * P5：改用 std.fs 枚举目录，不再经 SDL_GlobDirectory。
      */
     public static func globDirectory(
         path: String,
@@ -134,20 +134,23 @@ public class FileSystem {
         caseInsensitive!: Bool = false
     ): Array<String> {
         ensurePathValue(path, "Path")
-        let cPath = unsafe { LibC.mallocCString(path) }
-        let flags = globFlags(caseInsensitive)
-        var results: Array<String> = []
-        try (pathResource = cPath.asResource()) {
-            match (pattern) {
-                case Some(value) =>
-                    let cPattern = unsafe { LibC.mallocCString(value) }
-                    try (patternResource = cPattern.asResource()) {
-                        results = globDirectoryRaw(pathResource.value, patternResource.value, flags)
-                    }
-                case None => results = globDirectoryRaw(pathResource.value, nullCString(), flags)
+        let entries = try {
+            Directory.readFrom(Path(path))
+        } catch (e: Exception) {
+            throw CuiException("globDirectory failed: ${e}")
+        }
+        let results = ArrayList<String>()
+        for (entry in entries) {
+            let name = entry.name
+            let matched = match (pattern) {
+                case Some(glob) => globMatch(glob, name, caseInsensitive)
+                case None => true
+            }
+            if (matched) {
+                results.add(joinDirectoryEntry(path, name))
             }
         }
-        results
+        results.toArray()
     }
 }
 
@@ -173,32 +176,58 @@ internal func globFlags(caseInsensitive: Bool): UInt32 {
     }
 }
 
-/**
- * Throws `CuiException` when SDL cannot enumerate the directory.
- */
-private func globDirectoryRaw(path: CString, pattern: CString, flags: UInt32): Array<String> {
-    var count: Int32 = 0
-    let entries = unsafe { SDL_GlobDirectory(path, pattern, flags, inout count) }
-    if (entries.isNull()) {
-        throw CuiException("SDL_GlobDirectory failed: ${lastSdlError()}")
-    }
-
-    try {
-        let results = ArrayList<String>()
-        for (i in 0..Int64(count)) {
-            let entry = unsafe { entries.read(i) }
-            if (entry.isNotNull()) {
-                results.add(CString(entry).toString())
-            }
+// 轻量 glob：支持 '*'、'?' 以及可选 ASCII 大小写不敏感。
+private func globMatch(pattern: String, text: String, caseInsensitive: Bool): Bool {
+    let p = pattern.toArray()
+    let t = text.toArray()
+    var pi = 0
+    var ti = 0
+    var star = -1
+    var matchStart = 0
+    while (ti < t.size) {
+        if (pi < p.size && (p[pi] == UInt8(63) || globByteEquals(p[pi], t[ti], caseInsensitive))) {
+            pi += 1
+            ti += 1
+        } else if (pi < p.size && p[pi] == UInt8(42)) {
+            star = pi
+            matchStart = ti
+            pi += 1
+        } else if (star >= 0) {
+            pi = star + 1
+            matchStart += 1
+            ti = matchStart
+        } else {
+            return false
         }
-        results.toArray()
-    } finally {
-        unsafe { SDL_free(CPointer<UInt8>(entries)) }
+    }
+    while (pi < p.size && p[pi] == UInt8(42)) {
+        pi += 1
+    }
+    pi == p.size
+}
+
+private func globByteEquals(a: UInt8, b: UInt8, caseInsensitive: Bool): Bool {
+    if (!caseInsensitive) {
+        a == b
+    } else {
+        globLowerAscii(a) == globLowerAscii(b)
     }
 }
 
-private func nullCString(): CString {
-    CString(CPointer<UInt8>())
+private func globLowerAscii(value: UInt8): UInt8 {
+    if (value >= UInt8(65) && value <= UInt8(90)) {
+        value + UInt8(32)
+    } else {
+        value
+    }
+}
+
+private func joinDirectoryEntry(dir: String, name: String): String {
+    if (dir.endsWith("/") || dir.endsWith("\\")) {
+        dir + name
+    } else {
+        dir + "/" + name
+    }
 }
 
 /**

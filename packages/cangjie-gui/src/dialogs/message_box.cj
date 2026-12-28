@@ -1,8 +1,6 @@
 package cui.dialogs
 
-import lbase.CuiException
-
-import cui.base.{SdlWindow, ensureSdl}
+import cui.base.SdlWindow
 
 public enum MessageBoxKind {
     | Error
@@ -88,7 +86,7 @@ public struct MessageBoxOptions {
 }
 
 /**
- * Throws `CuiException` when SDL cannot show the native message box.
+ * P5：SDL 原生消息框已移除；系统消息框桥尚未接入时保留 API 为空操作。
  */
 public func showSimpleMessageBox(
     title: String,
@@ -96,48 +94,24 @@ public func showSimpleMessageBox(
     kind!: MessageBoxKind = MessageBoxKind.Information,
     window!: ?SdlWindow = None
 ): Unit {
-    let cTitle = unsafe { LibC.mallocCString(title) }
-    let cMessage = unsafe { LibC.mallocCString(message) }
-    try (titleResource = cTitle.asResource()) {
-        try (messageResource = cMessage.asResource()) {
-            ensureSdl(unsafe {
-                SDL_ShowSimpleMessageBox(messageBoxFlag(kind), titleResource.value, messageResource.value,
-                    messageBoxWindow(window))
-            }, "SDL_ShowSimpleMessageBox")
-        }
-    }
+    ()
 }
 
 /**
- * Throws `CuiException` when options are invalid or SDL cannot show the native message box.
+ * Throws `CuiException` when options are invalid.
+ * P5：SDL 原生消息框已移除；无系统桥时按默认按钮（回车/ESC/首个）返回。
  */
 public func showMessageBox(options: MessageBoxOptions, window!: ?SdlWindow = None): Int32 {
     ensureMessageBoxOptions(options)
-    let cTitle = unsafe { LibC.mallocCString(options.title) }
-    let cMessage = unsafe { LibC.mallocCString(options.message) }
-    let rawButtons = unsafe { LibC.malloc<SdlMessageBoxButtonData>(count: options.buttons.size) }
-    let rawColorScheme = allocateRawColorScheme(options.colorScheme)
-    let buttonTexts = Array<CString>(options.buttons.size, repeat: nullMessageBoxCString())
-    var selectedButton: Int32 = -1
-
-    try {
-        fillRawButtons(rawButtons, buttonTexts, options.buttons)
-        var raw = SdlMessageBoxData()
-        raw.flags = messageBoxFlags(options.kind, options.buttonOrder)
-        raw.window = messageBoxWindow(window)
-        raw.title = cTitle
-        raw.message = cMessage
-        raw.numbuttons = Int32(options.buttons.size)
-        raw.buttons = rawButtons
-        raw.colorScheme = rawColorScheme
-        ensureSdl(unsafe { SDL_ShowMessageBox(inout raw, inout selectedButton) }, "SDL_ShowMessageBox")
-    } finally {
-        freeButtonTexts(buttonTexts)
-        freeRawColorScheme(rawColorScheme)
-        unsafe { LibC.free(rawButtons) }
-        freeCString(cTitle)
-        freeCString(cMessage)
+    for (button in options.buttons) {
+        if (button.returnKeyDefault) {
+            return button.id
+        }
     }
-
-    selectedButton
+    for (button in options.buttons) {
+        if (button.escapeKeyDefault) {
+            return button.id
+        }
+    }
+    options.buttons[0].id
 }

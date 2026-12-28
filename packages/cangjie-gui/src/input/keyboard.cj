@@ -29,8 +29,8 @@ public struct KeyModifiers {
 }
 
 private var modifierOverride: ?KeyModifiers = None
-// 平台事件携带的最近一次修饰键状态（LWP 键事件）；LWP 路径没有 SDL 输入状态，
-// Keyboard.modifiers() 之前读 SDL_GetModState 恒为 0，导致 Shift/Ctrl 组合键失效。
+// 平台事件携带的最近一次修饰键状态（LWP 键事件）；P5 后没有 SDL 输入状态，
+// 键盘事件到达前保持全 0，到达后由 setPlatformModifiers 更新。
 private var platformModifiers: ?KeyModifiers = None
 
 public class Keyboard {
@@ -40,7 +40,7 @@ public class Keyboard {
             case None =>
                 match (platformModifiers) {
                     case Some(value) => value
-                    case None => KeyModifiers(unsafe { SDL_GetModState() })
+                    case None => KeyModifiers(0)
                 }
         }
     }

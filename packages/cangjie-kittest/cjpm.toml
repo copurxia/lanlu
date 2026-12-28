@@ -4,7 +4,6 @@ name = "cui_kittest"
 version = "0.1.0"
 output-type = "static"
 description = "UI automation and semantics testing harness for CUI applications."
-link-option = "-lSDL3 -lSDL3_ttf"
 
 [dependencies]
 cui = { path = "../cangjie-gui" }

@@ -1,15 +1,3 @@
 package cui.base
 
-foreign {
-    
-    func SDL_Quit(): Unit
-
-
-
-
-    
-    
-    
-    func SDL_GetTicks(): UInt64
-
-}
+// P5：SDL 核心运行时已移除，不再声明外部符号。
