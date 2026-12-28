@@ -5,6 +5,7 @@ import lbase.{Canvas, Color, Insets, Pen, Point, Rect, Size, clampF32}
 // P5：窗口已全部由 L 层承担（OHOS 上不再创建 SDL 窗口、不再初始化 SDL 视频子系统）。
 // 这个文件保留 SdlWindow 的公开 API（视图/业务代码零改动），内部是纯状态 + L 层事件桥。
 
+import std.sync.Mutex
 import std.time.MonoTime
 
 public struct WindowSpec {
@@ -94,6 +95,8 @@ public class SdlWindow <: Resource {
     public let windowPtr: CPointer<Unit> = CPointer<Unit>()
     private let rendererPtr: CPointer<Unit> = CPointer<Unit>()
     private var closed = false
+    private let wakeLock = Mutex()
+    private var wakePending: Bool = false
 
     public var width: Int32
     public var height: Int32
@@ -110,6 +113,9 @@ public class SdlWindow <: Resource {
         this.scale = spec.scale
         this.vsync = spec.vsync
         this.renderer = Renderer.headless()
+        // 窗口后端由宿主随后注入（useCanvasBackend）；注入前/无头测试期间绘制为 no-op，
+        // 不因尚未安装 lgpu 画布而抛异常。
+        this.renderer.enableHeadlessDraw()
     }
 
     public static func headless(spec: WindowSpec): SdlWindow {
@@ -143,9 +149,22 @@ public class SdlWindow <: Resource {
 
     public func pollEvent(): ?UiEvent {
         match (headlessEventSource) {
-            case Some(source) => source()
-            case None => None
+            case Some(source) =>
+                match (source()) {
+                    case Some(event) => return Some(event)
+                    case None => ()
+                }
+            case None => ()
         }
+        let pending = synchronized(wakeLock) {
+            let had = wakePending
+            wakePending = false
+            had
+        }
+        if (pending) {
+            return Some(UiEvent.Unknown(UInt32(0)))
+        }
+        None
     }
 
     /// R6：空闲阻塞等待（不再 4ms 忙轮询）。
@@ -190,7 +209,11 @@ public class SdlWindow <: Resource {
     public func pushWakeEvent(): Unit {
         match (eventWakeSink) {
             case Some(wake) => wake()
-            case None => ()
+            case None =>
+                // 无平台唤醒源（单测/无宿主）：排队一条 wake 事件让 waitEventTimeout 立即返回。
+                synchronized(wakeLock) {
+                    wakePending = true
+                }
         }
     }
 

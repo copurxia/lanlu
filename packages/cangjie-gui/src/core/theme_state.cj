@@ -274,6 +274,9 @@ public class UiContext {
     public init(renderer: Renderer, theme: Theme) {
         this.renderer = renderer
         this.theme = theme
+        // 直接构造的无头上下文（单测常用）同样遵守 headless 绘制 no-op 契约；
+        // 宿主注入 lgpu 后端后，绘制仍走后端而不受此开关影响。
+        this.renderer.enableHeadlessDraw()
     }
 
     /** Converts a unit-carrying length into logical (virtual) pixels. */

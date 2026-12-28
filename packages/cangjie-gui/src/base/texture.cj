@@ -290,7 +290,11 @@ extend Renderer {
                         sink(tex.id, width, height, pixels)
                         tex
                     case None =>
-                        throw CuiException("textureFromPixelsRgba: 无渲染后端（SDL 路径已移除）")
+                        if (headlessDrawEnabled()) {
+                            tex
+                        } else {
+                            throw CuiException("textureFromPixelsRgba: 无渲染后端（SDL 路径已移除）")
+                        }
                 }
         }
     }
@@ -303,11 +307,23 @@ extend Renderer {
      * Throws `CuiException`：pixels.size 不等于 width*height*4，或 SDL 创建/写入失败。
      */
     public func streamingTextureFromPixelsRgba(width: Int32, height: Int32, pixels: Array<UInt8>): Texture {
+        let expected = Int64(width) * Int64(height) * 4
+        if (pixels.size != expected) {
+            throw CuiException(
+                "streamingTextureFromPixelsRgba: pixel buffer size ${pixels.size} does not match ${width}x${height}x4 = ${expected}.")
+        }
         // P5：无 SDL —— 后端纹理 + 每次 updateStreamingTextureRgba 重传像素
         let tex = Texture(Float32(width), Float32(height), 1)
         match (backendCanvas()) {
             case Some(canvas) => canvas.uploadTexture(tex.id, width, height, pixels)
-            case None => throw CuiException("streamingTextureFromPixelsRgba: 无渲染后端（SDL 路径已移除）")
+            case None =>
+                match (texturePixelsSink) {
+                    case Some(sink) => sink(tex.id, width, height, pixels)
+                    case None =>
+                        if (!headlessDrawEnabled()) {
+                            throw CuiException("streamingTextureFromPixelsRgba: 无渲染后端（SDL 路径已移除）")
+                        }
+                }
         }
         tex
     }
@@ -340,7 +356,10 @@ extend Renderer {
             case None =>
                 match (texturePixelsSink) {
                     case Some(sink) => sink(texture.id, width, height, pixels)
-                    case None => throw CuiException("updateStreamingTextureRgba: 无渲染后端（SDL 路径已移除）")
+                    case None =>
+                        if (!headlessDrawEnabled()) {
+                            throw CuiException("updateStreamingTextureRgba: 无渲染后端（SDL 路径已移除）")
+                        }
                 }
         }
     }
@@ -442,6 +461,9 @@ extend Renderer {
                 // setAlpha 记录的透明度此前从未传给后端（淡出/纵深效果失效）。
                 b.drawTexture(texture.id, destination, source, texture.alphaFactor())
             case None =>
+                if (headlessDrawEnabled()) {
+                    return
+                }
                 // 真机诊断：纹理绘制走到的 Renderer 没有后端画布（封面画不出来的直接原因）。
                 try {
                     let home = getVariable("HOME") ?? "."

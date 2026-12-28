@@ -1294,9 +1294,8 @@ jobs:
     if: needs.plan.outputs.desktop == 'true'
     outputs:
       ran: ${{ steps.mark.outputs.ran }}
-    # 桌面端 261 例。此前只在 .github 跑，而 GitHub 镜像停在 cd914c29，等于无验证。
-    # 复用 build job 的 26.04 容器：SDL3 走 Ubuntu 26.04 的 apt（3.4.2 / ttf 3.2.2），
-    # soname 与仓库原先期望的 libSDL3.so.0.4.2 / libSDL3_ttf.so.0.2.2 一致。
+    # 桌面端测试。此前只在 .github 跑，而 GitHub 镜像停在 cd914c29，等于无验证。
+    # 复用 build job 的 26.04 容器。
     runs-on: ubuntu-latest
     # 编译与执行拆步后最坏耗时 = 30(编译看门狗) + 15(执行看门狗) + 约 20(准备阶段)。
     timeout-minutes: 90
@@ -1309,11 +1308,8 @@ jobs:
     env:
       # 桌面端工具链统一到 1.3.0（toolchain/versions.toml 的 desktop）：
       # 完整版本由仓库根 cangjie-sdk.toml 固定，manifest 的 cjc-version 是最低版本。
-      LGUI_SDL_LIB_DIR: /usr/lib/x86_64-linux-gnu
       LWP_LIB_DIR: ${{ github.workspace }}/packages/lwp/lib
       LD_LIBRARY_PATH: /usr/lib/x86_64-linux-gnu:${{ github.workspace }}/packages/lwp/lib
-      SDL_VIDEODRIVER: dummy
-      SDL_AUDIODRIVER: dummy
     steps:
       - name: Prepare container for Node actions
         run: |
@@ -1403,7 +1399,6 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential pkg-config wget unzip tar xz-utils \
-            libsdl3-dev libsdl3-ttf-dev \
             libfontconfig1-dev libfreetype-dev libharfbuzz-dev \
             libvips-dev libvlc-dev librocksdb-dev \
             libavformat-dev libavcodec-dev libavutil-dev libass-dev \
@@ -1411,14 +1406,6 @@ jobs:
             libasound2t64 libpulse0 libwayland-client0 libwayland-cursor0 libwayland-egl1 \
             libxkbcommon0 libx11-6 libxcursor1 libxext6 libxfixes3 libxi6 libxrandr2 \
             libxss1 libxtst6
-
-      - name: Verify SDL3 versions
-        run: |
-          set -eux
-          test "$(pkg-config --modversion sdl3)" = "3.4.2"
-          test "$(pkg-config --modversion sdl3-ttf)" = "3.2.2"
-          ls -l /usr/lib/x86_64-linux-gnu/libSDL3.so.0.4.2 \
-                /usr/lib/x86_64-linux-gnu/libSDL3_ttf.so.0.2.2
 
       - name: Install Cangjie SDK (cjv)
         # 同上：替代 Zxilly/setup-cangjie@v3，改用 cjv（版本固定在仓库根
@@ -1744,7 +1731,7 @@ jobs:
       ran: ${{ steps.mark.outputs.ran }}
     # 静态门禁在 Gitea 侧始终运行：Gitea 是唯一实际验收通道，而 .github 的
     # guards job 受镜像阻塞。本 job 覆盖 .github/workflows/client-next.yml 的 guards
-    # 中**不需要仓颉工具链**的部分：静态扫描（deps/platform/layering/SDL/文件桥/docs）
+    # 中**不需要仓颉工具链**的部分：静态扫描（deps/platform/layering/文件桥/docs）
     # + LWP 生成物与 ABI + 壳侧 selftest + lwp/test.sh（仓颉侧自动跳过）+ 导出符号 ↔ liblwp.map 一致性。
     # 全部在仓库根执行（这些脚本依赖 CWD=根或自行 cd 到脚本上级）。
     runs-on: ubuntu-latest
@@ -1930,7 +1917,7 @@ jobs:
           fi
           echo "[PASS] liblwp_native.so 导出符号与 liblwp.map 一致（$(echo "$want" | wc -w) 个）"
 
-      - name: Layering / SDL / docs guards
+      - name: Layering / docs guards
         run: |
           set -eux
           bash tools/check-layering.sh

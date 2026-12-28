@@ -149,7 +149,7 @@ jobs:
           fi
           echo "[PASS] liblwp_native.so 导出符号与 liblwp.map 一致（$(echo "$want" | wc -w) 个）"
 
-      - name: Legacy layering / SDL guards
+      - name: Layering and cross-platform guards
         run: |
           set -euo pipefail
           bash tools/check-layering.sh
@@ -259,22 +259,11 @@ jobs:
   build-test:
     name: Build, test and headless smoke test
     # 与 Gitea `client-next-test`（run 1511：261/261 PASSED，13m03s）同一份已验证配方。
-    # 旧版把 SDL3 期待为仓库内 packages/cangjie-gui/sdl/.sdl3，但该路径在树里一个文件
-    # 都没有（git ls-tree 计数 0），run 44873527549 因此死在第 3 步；26.04 才有
-    # libsdl3-dev / libsdl3-ttf-dev，soname 3.4.2 / 3.2.2 与原先期望一致。
     runs-on: ubuntu-latest
     timeout-minutes: 90
     container:
       image: ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
-    env:
-      LGUI_SDL_LIB_DIR: /usr/lib/x86_64-linux-gnu
-      # LWP_LIB_DIR / LGPU_LIB_DIR / LD_LIBRARY_PATH 不能在这里用 ${{ github.workspace }}：
-      # 容器内工作目录是 /__w/<owner>/<repo>，而该表达式仍是宿主路径 /home/runner/work/...，
-      # 运行时 loader 会因路径不存在而找不到 liblwp_native.so / liblgpu_native.so
-      # （run 46370469996 实测）。改由 checkout 后的 "Export native library paths" 步骤
-      # 按 $PWD 写入 GITHUB_ENV。
-      SDL_VIDEODRIVER: dummy
-      SDL_AUDIODRIVER: dummy
+    env: {}
     steps:
       - name: Prepare container for Node actions
         # 该镜像不自带 git/node：git 供 checkout 使用，node 供仍以 `uses:` 运行的 action。
@@ -330,7 +319,6 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential pkg-config wget unzip tar xz-utils zstd ca-certificates curl git \
             xvfb mesa-vulkan-drivers weston \
-            libsdl3-dev libsdl3-ttf-dev \
             libfontconfig1-dev libfreetype-dev libharfbuzz-dev \
             libvips-dev libvlc-dev librocksdb-dev \
             libavformat-dev libavcodec-dev libavutil-dev libass-dev \
@@ -339,15 +327,9 @@ jobs:
             libxkbcommon0 libx11-6 libxcursor1 libxext6 libxfixes3 libxi6 libxrandr2 \
             libxss1 libxtst6
 
-      - name: Verify SDL3 versions
-        # 守门值与 Gitea 同一组：apt 的 sdl3 提供 libSDL3.so.0.4.2，sdl3-ttf 提供
-        # libSDL3_ttf.so.0.2.2；版本漂移时在这里显式失败而不是等到链接期。
+      - name: Verify native dependency pkg-config entries
         run: |
           set -eux
-          test "$(pkg-config --modversion sdl3)" = "3.4.2"
-          test "$(pkg-config --modversion sdl3-ttf)" = "3.2.2"
-          ls -l /usr/lib/x86_64-linux-gnu/libSDL3.so.0.4.2 \
-                /usr/lib/x86_64-linux-gnu/libSDL3_ttf.so.0.2.2
           pkg-config --modversion libavformat libavcodec libavutil libass
 
       - name: Set up Cangjie 1.3.0
@@ -445,7 +427,7 @@ jobs:
           bash packages/lwp/native/build.sh
           (cd packages/lwindow && cjpm test --no-color)
 
-      # 17 例纯逻辑测试，无需 SDL/Vulkan
+      # 纯逻辑测试，无需图形后端
       - name: Run lcodec tests
         run: |
           set -eux
@@ -472,8 +454,6 @@ jobs:
 
       - name: Run client-next tests
         working-directory: apps/desktop
-        env:
-          SDL_VIDEODRIVER: dummy
         run: |
           set -euo pipefail
           mkdir -p target/test-results
@@ -496,20 +476,13 @@ jobs:
 
       # P5 渲染迁移遗留缺口：见下方步骤内注释。
       - name: Run headless snapshot smoke test
-        # P5 渲染迁移遗留缺口：renderer 只认 lgpu Canvas 后端，而无壳环境（Xvfb、无
-        # OHOS 壳、无 LANLU_*_SURFACE_ID）下 installLgpuBackendIfRequested 拿不到
-        # surface，首帧 beginScene 抛「需要渲染后端（SDL 路径已移除）」（run 47446736252
-        # 第 23 步实测；Client Next CI 在 GitHub 从未跑到过这一步，属历史欠账不是新回归）。
-        # 离屏渲染需要 lgpu offscreen surface 支持（产品级工作，待专项 issue），在此之前
-        # 本步骤保持 advisory：失败可见（annotation + warning），但不阻塞 job。
+        # 渲染后端只认 lgpu Canvas；无壳环境（Xvfb、无 LANLU_*_SURFACE_ID）下
+        # 拿不到 surface，首帧 beginScene 会失败（run 47446736252 实测；Client Next CI
+        # 在 GitHub 从未跑到过这一步，属历史欠账不是新回归）。离屏渲染需要 lgpu offscreen
+        # surface 支持（产品级工作，待专项 issue），在此之前本步骤保持 advisory：
+        # 失败可见（annotation + warning），但不阻塞 job。
         continue-on-error: true
         working-directory: apps/desktop
-        env:
-          # cangjie-gui 建窗硬带 SDL_WINDOW_VULKAN flag，X11 下 SDL 需 dlopen libvulkan.so.1
-          # （apt 已装 libvulkan1 loader，无 ICD 也只需 loader 符号）；窗口建成后渲染器
-          # 走 software（无 GPU）。dummy 驱动无 Vulkan_LoadLibrary 实现，故用 Xvfb。
-          SDL_VIDEODRIVER: x11
-          SDL_RENDER_DRIVER: software
         run: |
           set -euo pipefail
           timeout 60s xvfb-run -a ./target/release/bin/main --snapshot "${PWD}/client-next.bmp"
@@ -601,9 +574,8 @@ jobs:
         run: Add-Content -LiteralPath $env:GITHUB_ENV -Value "CANGJIE_STDX_PATH=${env:CANGJIE_STDX_PATH_STATIC}\stdx"
 
       - name: Set up MSYS2 native dependencies
-        # SDL3/TTF 由 UCRT64 提供（包名已按 packages.msys2.org 核实：
-        # mingw-w64-sdl3 3.4.20、mingw-w64-sdl3-ttf 3.2.2，与 Linux 侧同源）。
-        # 旧工作流期望仓库内 packages/cangjie-gui/sdl/.sdl3，该目录在树里为空。
+        # 桌面端统一 LWP + lgpu，渲染后端不再依赖外部图形窗口库；
+        # 这里只安装原生媒体/图像/FFI 依赖。
         # 注意：注释必须写在 install: 之外——>- 折叠标量里的 # 不是注释，
         # 会被当作包名传给 pacman。
         id: msys2
@@ -629,8 +601,6 @@ jobs:
             mingw-w64-ucrt-x86_64-libass
             mingw-w64-ucrt-x86_64-dlfcn
             mingw-w64-ucrt-x86_64-rocksdb
-            mingw-w64-ucrt-x86_64-sdl3
-            mingw-w64-ucrt-x86_64-sdl3-ttf
 
       - name: Cache Cangjie and Rust dependencies
         uses: actions/cache@v4
@@ -654,9 +624,8 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $mingwBin
           $mingwLibraryPath = $mingwLib.Replace("\", "/")
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "MINGW_LIBRARY_PATH=$mingwLibraryPath"
-          # Windows 的 link-option 只用 MINGW_LIBRARY_PATH；SDL3/SDL3_ttf 由 UCRT64
-          # 提供（ucrt64/lib 与 ucrt64/bin 就是上面两个变量指向的目录），不另设
-          # LGUI_SDL_LIB_DIR——那是 Linux target 段专用的变量。
+          # Windows 的 link-option 只用 MINGW_LIBRARY_PATH（ucrt64/lib 与 ucrt64/bin
+          # 就是上面两个变量指向的目录）。
 
       - name: Show tool versions
         run: |
@@ -690,7 +659,7 @@ jobs:
 
       - name: Collect Windows runtime DLLs
         # 从 main.exe 出发用 objdump 递归解析 DLL Name，在候选目录里查找并
-        # 逐个展开（传递依赖如 libarchive-13/libffi-8/SDL3_ttf 都会收录）；
+        # 逐个展开（传递依赖如 libarchive-13/libffi-8 都会收录）；
         # libvips、ImageMagick 与 LibVLC 的运行时模块也作为递归根加入。不依赖
         # ldd/PATH，仓颉 runtime 目录（libcangjie-runtime.dll）直接列入候选。
         shell: msys2 {0}
@@ -721,9 +690,9 @@ jobs:
             "${runtime_dir}"
           )
 
-          # PE 的 import 表记录的名字可能与磁盘文件名不一致（SDL3 同时存在
-          # libSDL3.dll / SDL3.dll 两种形态）；精确名找不到时尝试变体，命中后
-          # 两种名字都落盘，保证 PE 记录的那个名字一定存在。
+          # PE 的 import 表记录的名字可能与磁盘文件名不一致（部分 DLL 同时存在
+          # 带/不带 lib 前缀两种形态）；精确名找不到时尝试变体，命中后落盘，
+          # 保证 PE 记录的那个名字一定存在。
           variant_of() {
             case "$1" in
               lib*) printf '%s' "${1#lib}" ;;
@@ -874,8 +843,6 @@ jobs:
           done
 
           # 关键库校验：任一缺失直接失败，避免打出跑不起来的 zip。
-          # SDL3/SDL3_ttf 磁盘与 PE import 表的名字可能是带/不带 lib 前缀的任一形态，
-          # 收集时已按 PE 记录名落盘（必要时经变体别名），这里按"对内任一存在"判定。
           for required in libcangjie-runtime.dll librocksdb.dll libvlc.dll libvlccore.dll; do
             if ! ls "${stage}"/"${required}" >/dev/null 2>&1; then
               echo "::error::Required runtime DLL ${required} was not collected."
@@ -912,19 +879,6 @@ jobs:
             if ! find "${stage}/plugins/${category}" -maxdepth 1 -type f -iname '*.dll' -print -quit \
               | grep -q .; then
               echo "::error::LibVLC ${category} plugins were not collected."
-              exit 1
-            fi
-          done
-          for pair in "libSDL3.dll SDL3.dll" "libSDL3_ttf.dll SDL3_ttf.dll"; do
-            present=0
-            for name in $pair; do
-              if ls "${stage}"/"${name}" >/dev/null 2>&1; then
-                present=1
-                break
-              fi
-            done
-            if [ "$present" -eq 0 ]; then
-              echo "::error::Required runtime DLL (${pair}) was not collected."
               exit 1
             fi
           done

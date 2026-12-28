@@ -165,6 +165,10 @@ public class Renderer <: Canvas {
         }
     }
 
+    func headlessDrawEnabled(): Bool {
+        headlessDrawNoop
+    }
+
     private func noBackend(op: String): Unit {
         if (!headlessDrawNoop) {
             throw CuiException(op + ": 无渲染后端（SDL 路径已移除）")
@@ -272,7 +276,12 @@ public class Renderer <: Canvas {
         // 它依赖 SDL 渲染目标与渲染缩放，而 lgpu 自己管理缩放与呈现。
         match (backend) {
             case Some(b) => b.beginFrame(clearColor)
-            case None => throw CuiException("beginScene: 需要渲染后端（SDL 路径已移除）")
+            case None =>
+                // 无头渲染器（ptr 为空或已启用 headless 绘制）没有目标可清，保持 no-op。
+                if (headlessDrawNoop || ptr.isNull()) {
+                    return
+                }
+                throw CuiException("beginScene: 需要渲染后端（SDL 路径已移除）")
         }
     }
 
@@ -371,6 +380,10 @@ public class Renderer <: Canvas {
 
 
     public func vsync(): Int32 {
+        // Headless（无设备/无后端）按契约返回中性值 0；有后端时 lgpu 固定开启 vsync。
+        if (backend.isNone() && (headlessDrawNoop || ptr.isNull())) {
+            return 0
+        }
         1
     }
 
@@ -1072,6 +1085,10 @@ public class Renderer <: Canvas {
      * Throws `CuiException` when SDL cannot read the pixels or save the file.
      */
     public func captureBmp(path: String): Unit {
+        // Headless 无像素可抓：按契约保持 no-op（plain Renderer.headless 也不应抛）。
+        if (ptr.isNull() && backend.isNone()) {
+            return
+        }
         // P5：改用 L 层离屏抓帧 + 自写 BMP（24 位 BGR，自下而上），不再经 SDL 读像素/SaveBMP。
         let frame = match (captureFramePixels()) {
             case Some(f) => f

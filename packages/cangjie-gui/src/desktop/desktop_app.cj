@@ -933,7 +933,7 @@ public class FpsMeter {
         var minFps = fps
         let span = if (head < ends.size) { nowNs - ends[head] } else { UInt64(0) }
         let fullBuckets = Int64(span / NS_PER_SEC)
-        for (b in 1..min(fullBuckets + 1, 5)) {
+        for (b in 1..min(fullBuckets, 5)) {
             if (buckets[b] < minFps) {
                 minFps = buckets[b]
             }
