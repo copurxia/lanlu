@@ -4,6 +4,7 @@ import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import {BottomSheetModalProvider} from '@gorhom/bottom-sheet';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
+import {AssistantProvider} from './src/assistant/AssistantContext';
 import {AuthProvider} from './src/auth/AuthContext';
 import {I18nProvider} from './src/i18n';
 import {RootNavigator} from './src/navigation/RootNavigator';
@@ -40,7 +41,9 @@ function AppShell() {
         <BottomSheetModalProvider>
           <I18nProvider>
             <AuthProvider>
-              <RootNavigator />
+              <AssistantProvider>
+                <RootNavigator />
+              </AssistantProvider>
             </AuthProvider>
           </I18nProvider>
         </BottomSheetModalProvider>

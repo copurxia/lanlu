@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {Moon, Sun, Languages, Repeat, LogOut} from 'lucide-react-native';
+import {Moon, Sun, Languages, Repeat, LogOut, Globe} from 'lucide-react-native';
 import {Drawer} from './Drawer';
 import {useTheme} from '../theme/ThemeContext';
 import {useI18n} from '../i18n';
@@ -23,6 +23,7 @@ type SidebarProps = {
   smartFilters?: SmartFilter[];
   selectedCategoryId: string | null;
   onSelectCategory: (category: Category | null) => void;
+  onOpenSource?: () => void;
   serverName?: string;
   onSwitchServer?: () => void;
   onSignOut?: () => void;
@@ -35,6 +36,7 @@ export function Sidebar({
   smartFilters = [],
   selectedCategoryId,
   onSelectCategory,
+  onOpenSource,
   serverName,
   onSwitchServer,
   onSignOut,
@@ -216,6 +218,24 @@ export function Sidebar({
           ) : null}
         </View>
         <ScrollView contentContainerStyle={styles.scrollContent}>
+          {onOpenSource ? (
+            <>
+              <Text style={styles.sectionTitle}>{t('source.title')}</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t('source.browse')}
+                style={styles.navItem}
+                onPress={() => {
+                  onOpenSource();
+                  onClose();
+                }}>
+                <View style={{alignItems: 'center', flexDirection: 'row', gap: spacing.sm}}>
+                  <Globe color={colors.textMuted} size={16} />
+                  <Text style={styles.navText}>{t('source.browse')}</Text>
+                </View>
+              </TouchableOpacity>
+            </>
+          ) : null}
           <Text style={styles.sectionTitle}>{t('home.categories')}</Text>
           <TouchableOpacity
             style={[styles.navItem, selectedCategoryId === null && styles.navItemActive]}

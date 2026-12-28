@@ -16,10 +16,12 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {
   buildAuthorizedAssetImageSource,
+  buildAuthorizedImageSource,
   buildAuthorizedImageSourceForSession,
   extractApiError,
   isNetworkError,
 } from '../api/client';
+import {SourceLibraryService, parseSourceId} from '../api/source';
 import {getSession} from '../auth/session';
 import {
   archiveCoverAsset,
@@ -52,6 +54,7 @@ import {ReaderSidebar, type SbPage} from './reader/ReaderSidebar';
 import {ArchiveCard} from '../components/ArchiveCard';
 import {ArchiveRelated} from './archive-detail/ArchiveRelated';
 import {ArchiveEditDialog} from './archive-detail/ArchiveEditDialog';
+import {CategoryPickerModal} from '../components/CategoryPickerModal';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ArchiveDetail'>;
 
@@ -62,6 +65,8 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
   const {user, status: authStatus, activeServer, isOffline} = useAuth();
   const {archiveId, archive, tankoubonId, children, childIndex} = route.params;
   const serverId = activeServer?.id || '';
+  const sourceParsed = useMemo(() => parseSourceId(archiveId), [archiveId]);
+  const isSourceMode = sourceParsed !== null;
   const cacheArchive = useOfflineArchiveStore(s => s.cacheArchive);
   const getCachedArchive = useOfflineArchiveStore(s => s.getCachedArchive);
   const [metadata, setMetadata] = useState<ArchiveMetadata | null>(null);
@@ -78,6 +83,11 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
 
   // Edit dialog state
   const [editDialogOpen, setEditDialogOpen] = useState(false);
+
+  // Source library category dialog state
+  const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
+  const [libraryInitialCategoryId, setLibraryInitialCategoryId] = useState<number | undefined>();
+  const [librarySaving, setLibrarySaving] = useState(false);
 
   // Sidebar state
   const [sidebarPages, setSidebarPages] = useState<SbPage[]>([]);
@@ -143,8 +153,14 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
         setFavorite(Boolean(cached.metadata.isfavorite));
         setIsNew(Boolean(cached.metadata.isnew));
         const coverAsset = archiveCoverAsset(cached.metadata) || archiveCoverAsset(archive);
-        buildAuthorizedAssetImageSource(coverAsset, {priority: FastImage.priority.high})
-          .then(src => { if (src) setCover(src); });
+        const cachedCoverUrl = cached.metadata.cover_url || archive?.cover_url;
+        if (coverAsset) {
+          buildAuthorizedAssetImageSource(coverAsset, {priority: FastImage.priority.high})
+            .then(src => { if (src) setCover(src); });
+        } else if (cachedCoverUrl) {
+          buildAuthorizedImageSource(cachedCoverUrl)
+            .then(src => { if (src) setCover(src); });
+        }
         buildAuthorizedAssetImageSource(cached.metadata.assets?.backdrop, {priority: FastImage.priority.low})
           .then(src => { if (src) setBackdrop(src); });
         if (showLoading) setLoading(false);
@@ -161,11 +177,18 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
         cacheArchive(serverId, archiveId, {metadata: result});
       }
       const coverAsset = archiveCoverAsset(result) || archiveCoverAsset(archive);
-      setCover(
-        await buildAuthorizedAssetImageSource(coverAsset, {
-          priority: FastImage.priority.high,
-        }),
-      );
+      const coverUrl = result.cover_url || archive?.cover_url;
+      if (coverAsset) {
+        setCover(
+          await buildAuthorizedAssetImageSource(coverAsset, {
+            priority: FastImage.priority.high,
+          }),
+        );
+      } else if (coverUrl) {
+        setCover(await buildAuthorizedImageSource(coverUrl));
+      } else {
+        setCover(null);
+      }
 
       setBackdrop(
         await buildAuthorizedAssetImageSource(result.assets?.backdrop, {
@@ -299,9 +322,51 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
       isfavorite: archive?.isfavorite,
       archivetype: archive?.archivetype,
       size: archive?.size,
+      cover_url: archive?.cover_url,
       ...metadata,
     };
   }, [archive, archiveId, metadata]);
+
+  const openSourceLibraryDialog = useCallback(async () => {
+    const existing = await SourceLibraryService.getBySourceId(merged.arcid);
+    setLibraryInitialCategoryId(existing?.category_id);
+    setLibraryDialogOpen(true);
+  }, [merged.arcid]);
+
+  const handleConfirmAddToLibrary = useCallback(
+    async (categoryId: number) => {
+      if (!sourceParsed || librarySaving) return;
+      setLibrarySaving(true);
+      const coverValue =
+        merged.cover_url ||
+        (archiveCoverAsset(merged) ? `/api/assets/${archiveCoverAsset(merged)}` : '');
+      const tags = Array.isArray(merged.tags)
+        ? merged.tags.map(tag => String(tag || '').trim()).filter(Boolean)
+        : String(merged.tags || '')
+            .split(',')
+            .map(tag => tag.trim())
+            .filter(Boolean);
+      const result = await SourceLibraryService.upsert({
+        source_namespace: sourceParsed.namespace,
+        remote_id: sourceParsed.remoteId,
+        kind: 'archive',
+        category_id: categoryId,
+        title: merged.title || sourceParsed.remoteId,
+        description: merged.description || '',
+        tags,
+        cover: coverValue,
+        page_count: merged.pagecount || 0,
+      });
+      setLibrarySaving(false);
+      if (result.success) {
+        setLibraryDialogOpen(false);
+        Alert.alert(t('common.success'), t('archive.addedToCategory'));
+      } else {
+        Alert.alert(t('common.error'), result.error || t('archive.addToCategoryFailed'));
+      }
+    },
+    [librarySaving, merged, sourceParsed, t],
+  );
 
   async function toggleFavorite() {
     const next = !favorite;
@@ -514,7 +579,7 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
       <ArchiveDetailActions
         metadata={merged}
         favorite={favorite}
-        favoriteLoading={false}
+        favoriteLoading={isSourceMode}
         onToggleFavorite={toggleFavorite}
         onStartReading={() =>
           navigation.navigate('Reader', {
@@ -528,10 +593,11 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
         onDownload={handleDownload}
         onMarkAsRead={isNew ? handleMarkAsRead : undefined}
         onMarkAsNew={!isNew && isNew !== undefined ? handleMarkAsNew : undefined}
-        onEdit={isAuthenticated ? () => setEditDialogOpen(true) : undefined}
-        onDelete={isAdmin ? handleDeleteArchive : undefined}
+        onEdit={isAuthenticated && !isSourceMode ? () => setEditDialogOpen(true) : undefined}
+        onDelete={isAdmin && !isSourceMode ? handleDeleteArchive : undefined}
+        onAddToCategory={isSourceMode ? () => { openSourceLibraryDialog().catch(() => undefined); } : undefined}
         t={t}
-        capabilities={metadata?.capabilities}
+        capabilities={isSourceMode ? ['read'] : metadata?.capabilities}
       />
       <ArchiveDescription description={merged.description} t={t} />
       <ArchiveTags tags={tags} onTagPress={handleTagPress} t={t} />
@@ -584,6 +650,19 @@ export function ArchiveDetailScreen({route, navigation}: Props) {
       />
 
       <ArchiveBasicInfo metadata={merged} archive={archive} t={t} />
+
+      {isSourceMode ? (
+        <CategoryPickerModal
+          visible={libraryDialogOpen}
+          title={t('archive.addToCategory')}
+          description={t('source.addDescription', {title: merged.title || archiveId})}
+          confirmLabel={t('source.confirmAdd')}
+          initialCategoryId={libraryInitialCategoryId}
+          loading={librarySaving}
+          onClose={() => setLibraryDialogOpen(false)}
+          onConfirm={handleConfirmAddToLibrary}
+        />
+      ) : null}
 
       <ArchiveEditDialog
         visible={editDialogOpen}

@@ -40,6 +40,8 @@ const mockApi = {
   revokeSession: jest.fn(),
   revokeOtherSessions: jest.fn(),
   createToken: jest.fn(),
+  getTokenPermissions: jest.fn(),
+  updateTokenPermissions: jest.fn(),
   revokeToken: jest.fn(),
 };
 
@@ -107,6 +109,8 @@ jest.mock('../../src/api/lanlu', () => {
     revokeSession: (...args: unknown[]) => mockApi.revokeSession(...args),
     revokeOtherSessions: (...args: unknown[]) => mockApi.revokeOtherSessions(...args),
     createToken: (...args: unknown[]) => mockApi.createToken(...args),
+    getTokenPermissions: (...args: unknown[]) => mockApi.getTokenPermissions(...args),
+    updateTokenPermissions: (...args: unknown[]) => mockApi.updateTokenPermissions(...args),
     revokeToken: (...args: unknown[]) => mockApi.revokeToken(...args),
   };
 });
@@ -173,6 +177,27 @@ beforeEach(() => {
   mockApi.createToken.mockResolvedValue({
     data: {token: {token: 'lanlu_tok_secret'}},
   });
+  mockApi.getTokenPermissions.mockResolvedValue({
+    data: {
+      permissions: [
+        {
+          key: 'read',
+          label: '读取数据',
+          label_en: 'Read data',
+          description: '读取数据',
+          description_en: 'Read data',
+        },
+        {
+          key: 'write',
+          label: '写入数据',
+          label_en: 'Write data',
+          description: '写入数据',
+          description_en: 'Write data',
+        },
+      ],
+    },
+  });
+  mockApi.updateTokenPermissions.mockResolvedValue({});
   mockApi.revokeToken.mockResolvedValue({});
   launchImageLibrary.mockResolvedValue({assets: []});
 });
@@ -539,6 +564,47 @@ test('creates and revokes an API token', async () => {
     expect(mockApi.listTokens.mock.calls.length).toBeGreaterThan(
       tokenLoadsBeforeRevoke,
     ),
+  );
+  alertSpy.mockRestore();
+});
+
+test('creates a token with selected permissions and edits token permissions', async () => {
+  const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await renderWithProviders(<AccountSecurityScreen />);
+  await screen.findByText('CI');
+
+  const readCheckbox = screen.getByRole('checkbox', {name: 'Read data'});
+  const writeCheckbox = screen.getByRole('checkbox', {name: 'Write data'});
+  expect(readCheckbox).toBeChecked();
+  expect(writeCheckbox).toBeChecked();
+
+  await fireEvent.press(writeCheckbox);
+  expect(screen.getByRole('checkbox', {name: 'Write data'})).not.toBeChecked();
+
+  await fireEvent.changeText(
+    screen.getByPlaceholderText('e.g. CI token'),
+    'Restricted',
+  );
+  await fireEvent.press(screen.getByText('Create token'));
+  await waitFor(() =>
+    expect(mockApi.createToken).toHaveBeenCalledWith('Restricted', ['read']),
+  );
+  expect(await screen.findByText('lanlu_tok_secret')).toBeOnTheScreen();
+
+  alertSpy.mockClear();
+  await fireEvent.press(
+    screen.getByRole('button', {name: 'Edit permissions CI'}),
+  );
+  const readCheckboxes = screen.getAllByRole('checkbox', {name: 'Read data'});
+  await fireEvent.press(readCheckboxes[readCheckboxes.length - 1]);
+  await fireEvent.press(
+    screen.getByRole('button', {name: 'Save permissions'}),
+  );
+  await waitFor(() =>
+    expect(mockApi.updateTokenPermissions).toHaveBeenCalledWith(5, ['write']),
+  );
+  await waitFor(() =>
+    expect(alertSpy).toHaveBeenCalledWith('', 'Token permissions updated'),
   );
   alertSpy.mockRestore();
 });

@@ -32,7 +32,7 @@ export type SystemSetting = {
   value: string;
   valueType: string;
   category: string;
-  description?: Record<string, string>;
+  description?: Record<string, string> | string;
   isEncrypted?: boolean;
 };
 

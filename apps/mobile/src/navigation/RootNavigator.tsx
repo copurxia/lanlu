@@ -14,9 +14,12 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BlurView} from '@sbaiahmed1/react-native-blur';
 import {Heart, Home, Settings, Upload} from 'lucide-react-native';
 
+import {useAssistant} from '../assistant/AssistantContext';
 import {useAuth} from '../auth/AuthContext';
 import {ScreenState} from '../components/ScreenState';
 import {Sidebar} from '../components/Sidebar';
+import {AssistantFab} from '../components/assistant/AssistantFab';
+import {AssistantPanel} from '../components/assistant/AssistantPanel';
 import {fetchCategoriesShared, fetchSmartFiltersShared} from '../api/catalog';
 import {useOfflineFeedStore} from '../stores/offlineFeedStore';
 import {AddServerScreen} from '../screens/AddServerScreen';
@@ -60,6 +63,7 @@ const TaskSettingsRoute = lazyScreen(() => import('../screens/TaskSettingsScreen
 const CronSettingsRoute = lazyScreen(() => import('../screens/CronSettingsScreen'), 'CronSettingsScreen');
 const PluginSettingsRoute = lazyScreen(() => import('../screens/PluginSettingsScreen'), 'PluginSettingsScreen');
 const StatsSettingsRoute = lazyScreen(() => import('../screens/StatsSettingsScreen'), 'StatsSettingsScreen');
+const SourceRoute = lazyScreen(() => import('../screens/SourceScreen'), 'SourceScreen');
 
 // Keep the heavy, non-initial screens out of the startup module graph. Their
 // code (ReaderShell, VLC, file pickers, admin panels) is evaluated on first use.
@@ -213,6 +217,7 @@ function MainTabs() {
 
 export function RootNavigator() {
   const {status, isOffline, reconnect, activeServer, showServerList, signOut} = useAuth();
+  const assistant = useAssistant();
   const {t} = useI18n();
   const {colors, effectiveScheme} = useTheme();
   const insets = useSafeAreaInsets();
@@ -450,6 +455,11 @@ export function RootNavigator() {
                 options={{headerShown: false}}
               />
               <Stack.Screen
+                name="Source"
+                component={SourceRoute}
+                options={{headerShown: false}}
+              />
+              <Stack.Screen
                 name="ArchiveDetail"
                 component={ArchiveDetailRoute}
                 options={{headerShown: false}}
@@ -515,6 +525,24 @@ export function RootNavigator() {
           }}
         />
       ) : null}
+      {status === 'authenticated' && activeRouteName !== 'Reader' ? (
+        <>
+          <AssistantFab />
+          <AssistantPanel
+            pageContext={
+              activeRouteName && activeRouteName !== 'Home'
+                ? `当前页面路径: /${activeRouteName.toLowerCase()}`
+                : ''
+            }
+            onOpenArchive={archiveId => {
+              assistant.closePanel();
+              if (navigationRef.isReady()) {
+                navigationRef.navigate('ArchiveDetail', {archiveId});
+              }
+            }}
+          />
+        </>
+      ) : null}
       {status === 'authenticated' ? (
         <Sidebar
           open={sidebarOpen}
@@ -523,6 +551,9 @@ export function RootNavigator() {
           smartFilters={sidebarSmartFilters}
           selectedCategoryId={null}
           onSelectCategory={() => {}}
+          onOpenSource={() => {
+            if (navigationRef.isReady()) navigationRef.navigate('Source');
+          }}
           serverName={activeServer?.name}
           onSwitchServer={() => showServerList()}
           onSignOut={() => signOut()}

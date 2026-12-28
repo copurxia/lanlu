@@ -44,6 +44,27 @@ const systemSettings = [
     category: 'performance',
     description: 'Enable performance mode',
   },
+  {
+    key: 'AI_ENABLED',
+    value: 'true',
+    valueType: 'boolean',
+    category: 'ai',
+    description: {en: 'Enable AI', zh: '启用 AI'},
+  },
+  {
+    key: 'AI_API_KEY',
+    value: 'sk-test',
+    valueType: 'string',
+    category: 'ai',
+    description: 'API key',
+  },
+  {
+    key: 'AI_SYSTEM_PROMPT',
+    value: 'You are a helper',
+    valueType: 'text',
+    category: 'ai',
+    description: JSON.stringify({en: 'System prompt', zh: '系统提示'}),
+  },
 ];
 
 beforeEach(() => {
@@ -95,6 +116,35 @@ test('toggles boolean settings on another category tab', async () => {
   await waitFor(() =>
     expect(mockUpdateSettings).toHaveBeenCalledWith({
       'performance.enabled': 'false',
+    }),
+  );
+  await waitFor(() =>
+    expect(alertSpy).toHaveBeenCalledWith('', 'Settings saved'),
+  );
+  alertSpy.mockRestore();
+});
+
+test('shows AI settings notice, JSON descriptions and multiline text', async () => {
+  const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await renderWithProviders(<SystemSettingsScreen />);
+  await screen.findByText('Storage path');
+
+  await fireEvent.press(screen.getByRole('button', {name: /AI Assistant/}));
+  expect(
+    await screen.findByText(/AI assistant settings: once enabled/),
+  ).toBeOnTheScreen();
+  expect(screen.getByText('Enable AI')).toBeOnTheScreen();
+  expect(screen.getByText('System prompt')).toBeOnTheScreen();
+
+  const promptInput = screen.getByDisplayValue('You are a helper');
+  await fireEvent.changeText(promptInput, 'You are a better helper');
+  const saveButton = screen.getByRole('button', {name: 'Save'});
+  expect(saveButton).toBeEnabled();
+  await fireEvent.press(saveButton);
+
+  await waitFor(() =>
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      AI_SYSTEM_PROMPT: 'You are a better helper',
     }),
   );
   await waitFor(() =>

@@ -22,6 +22,7 @@ import {
   fetchArchiveFiles,
   getPageDefaultSource,
   isTankoubon,
+  mediaItemId,
   mediaItemTitle,
   pagePath,
   setArchiveFavorite,
@@ -222,6 +223,7 @@ export function HomeFeedCard({item, mode, onPress, onDetailPress, onChanged, onT
   const [expanded, setExpanded] = useState(false);
   const title = mediaItemTitle(item);
   const archive = isTankoubon(item) ? null : item;
+  const sourceCoverUrl = !isTankoubon(item) ? item.cover_url?.trim() || '' : '';
   const tags = isTankoubon(item) ? '' : item.tags || '';
   const author = authorFromTags(tags, isTankoubon(item) ? t('home.rows') : t('home.unknownArtist'));
   const tagItems = feedTags(tags);
@@ -404,6 +406,33 @@ export function HomeFeedCard({item, mode, onPress, onDetailPress, onChanged, onT
       setPreviewItems([]);
       return;
     }
+    if (sourceCoverUrl) {
+      let cancelled = false;
+      setLoadingPreview(true);
+      buildPreviewSource(sourceCoverUrl)
+        .then(source => {
+          if (cancelled) return;
+          setPreviewItems(
+            source
+              ? [{
+                  id: `${mediaItemId(item)}:cover`,
+                  kind: 'image',
+                  label: '',
+                  measurementKey: `${mediaItemId(item)}:cover`,
+                  aspectRatio: 0.72,
+                  source,
+                }]
+              : [],
+          );
+        })
+        .catch(error => console.warn('Failed to load source cover:', extractApiError(error)))
+        .finally(() => {
+          if (!cancelled) setLoadingPreview(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     const cachedItems = resolvedPreviewCache.get(id);
     if (cachedItems) {
       setPreviewItems(cachedItems);
@@ -425,7 +454,7 @@ export function HomeFeedCard({item, mode, onPress, onDetailPress, onChanged, onT
     return () => {
       cancelled = true;
     };
-  }, [currentPreviewArchiveId, isOffline]);
+  }, [currentPreviewArchiveId, isOffline, sourceCoverUrl, item]);
 
   async function toggleFavorite() {
     if (!archive) return;

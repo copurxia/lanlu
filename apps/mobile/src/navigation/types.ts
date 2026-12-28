@@ -23,6 +23,7 @@ export type RootStackParamList = {
   CronSettings: undefined;
   PluginSettings: undefined;
   StatsSettings: undefined;
+  Source: undefined;
   TankoubonDetail: {tankoubonId: string; tankoubon?: Tankoubon};
   ArchiveDetail: {
     archiveId: string;

@@ -19,12 +19,13 @@ import {Check, Eye, Heart, Square} from 'lucide-react-native';
 import {
   isTankoubon,
   mediaItemCoverAsset,
+  mediaItemCoverUrl,
   mediaItemId,
   mediaItemTitle,
   setArchiveFavorite,
   setTankoubonFavorite,
 } from '../api/lanlu';
-import {buildAuthorizedAssetImageSource, extractApiError} from '../api/client';
+import {buildAuthorizedAssetImageSource, buildAuthorizedImageSource, extractApiError} from '../api/client';
 import {useI18n} from '../i18n';
 import {radius, spacing} from '../theme/colors';
 import {useTheme} from '../theme/ThemeContext';
@@ -81,6 +82,7 @@ export function ArchiveCard({
   const [imageSource, setImageSource] = useState<FastImageSource | null>(null);
   const [imageError, setImageError] = useState('');
   const coverAsset = mediaItemCoverAsset(archive);
+  const coverUrl = mediaItemCoverUrl(archive);
   const [favoriteState, setFavoriteState] = useState(Boolean(archive.isfavorite));
   const [tagsOpen, setTagsOpen] = useState(false);
   const [coverTouching, setCoverTouching] = useState(false);
@@ -126,7 +128,12 @@ export function ArchiveCard({
   useEffect(() => {
     let cancelled = false;
     async function loadCover() {
-      const source = await buildAuthorizedAssetImageSource(coverAsset);
+      let source: FastImageSource | null = null;
+      if (coverAsset) {
+        source = await buildAuthorizedAssetImageSource(coverAsset);
+      } else if (coverUrl) {
+        source = await buildAuthorizedImageSource(coverUrl);
+      }
       if (!cancelled) {
         setImageError('');
         setImageSource(source);
@@ -136,7 +143,7 @@ export function ArchiveCard({
     return () => {
       cancelled = true;
     };
-  }, [coverAsset]);
+  }, [coverAsset, coverUrl]);
 
   useEffect(() => {
     return () => {

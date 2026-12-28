@@ -24,7 +24,13 @@ import {
   searchArchives,
   setTankoubonFavorite,
 } from '../api/lanlu';
-import {buildAuthorizedAssetImageSource, extractApiError, isNetworkError} from '../api/client';
+import {
+  buildAuthorizedAssetImageSource,
+  buildAuthorizedImageSource,
+  extractApiError,
+  isNetworkError,
+} from '../api/client';
+import {parseSourceId} from '../api/source';
 import {ArchiveCard} from '../components/ArchiveCard';
 import {ScreenState} from '../components/ScreenState';
 import {useI18n} from '../i18n';
@@ -66,6 +72,8 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
   const cacheTankoubon = useOfflineTankoubonStore(s => s.cacheTankoubon);
   const getCachedTankoubon = useOfflineTankoubonStore(s => s.getCachedTankoubon);
   const {tankoubonId, tankoubon} = route.params;
+  const sourceParsed = useMemo(() => parseSourceId(tankoubonId), [tankoubonId]);
+  const isSourceMode = sourceParsed !== null;
 
   const [metadata, setMetadata] = useState<TankoubonMetadata | null>(null);
   const [cover, setCover] = useState<FastImageSource | null>(null);
@@ -107,8 +115,14 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
         setMetadata(cached.metadata);
         setFavorite(Boolean(cached.metadata.isfavorite));
         const coverAsset = archiveCoverAsset(cached.metadata) || archiveCoverAsset(tankoubon);
-        buildAuthorizedAssetImageSource(coverAsset, {priority: FastImage.priority.high})
-          .then(src => { if (src) setCover(src); });
+        const cachedCoverUrl = cached.metadata.cover_url || tankoubon?.cover_url;
+        if (coverAsset) {
+          buildAuthorizedAssetImageSource(coverAsset, {priority: FastImage.priority.high})
+            .then(src => { if (src) setCover(src); });
+        } else if (cachedCoverUrl) {
+          buildAuthorizedImageSource(cachedCoverUrl)
+            .then(src => { if (src) setCover(src); });
+        }
         buildAuthorizedAssetImageSource(cached.metadata.assets?.backdrop, {priority: FastImage.priority.low})
           .then(src => { if (src) setBackdrop(src); });
         if (showLoading) setLoading(false);
@@ -125,11 +139,18 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
       }
 
       const coverAsset = archiveCoverAsset(result) || archiveCoverAsset(tankoubon);
-      setCover(
-        await buildAuthorizedAssetImageSource(coverAsset, {
-          priority: FastImage.priority.high,
-        }),
-      );
+      const coverUrl = result.cover_url || tankoubon?.cover_url;
+      if (coverAsset) {
+        setCover(
+          await buildAuthorizedAssetImageSource(coverAsset, {
+            priority: FastImage.priority.high,
+          }),
+        );
+      } else if (coverUrl) {
+        setCover(await buildAuthorizedImageSource(coverUrl));
+      } else {
+        setCover(null);
+      }
 
       setBackdrop(
         await buildAuthorizedAssetImageSource(result.assets?.backdrop, {
@@ -157,6 +178,10 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
   const loadArchives = useCallback(
     async (page = 1, mode: 'replace' | 'append' = 'replace') => {
       if (!tankoubonId) return;
+      if (isSourceMode) {
+        setArchivesLoading(false);
+        return;
+      }
       if (mode === 'replace') setArchivesLoading(true);
       else setArchivesLoadingMore(true);
 
@@ -223,7 +248,7 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
         setArchivesLoadingMore(false);
       }
     },
-    [language, tankoubonId, isOffline, serverId, cacheTankoubon, getCachedTankoubon],
+    [language, tankoubonId, isOffline, serverId, cacheTankoubon, getCachedTankoubon, isSourceMode],
   );
 
   const ensureAllArchiveIds = useCallback(async () => {
@@ -231,6 +256,10 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
       return allArchiveIdsRef.current;
     }
     const loadedIds = archives.map(item => item.arcid);
+    if (isSourceMode) {
+      allArchiveIdsRef.current = loadedIds;
+      return loadedIds;
+    }
     const total = archivesTotal || loadedIds.length;
     if (!tankoubonId || loadedIds.length >= total) {
       allArchiveIdsRef.current = loadedIds;
@@ -252,7 +281,7 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
       .map(item => item.arcid);
     allArchiveIdsRef.current = ids.length ? ids : loadedIds;
     return allArchiveIdsRef.current;
-  }, [archives, archivesTotal, language, tankoubonId]);
+  }, [archives, archivesTotal, language, tankoubonId, isSourceMode]);
 
   const loadRelated = useCallback(async () => {
     if (!tankoubonId) return;
@@ -298,6 +327,64 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
   }, [loadArchives]);
 
   useEffect(() => {
+    if (!isSourceMode || !sourceParsed) return;
+    const rawChildren = (metadata as {children?: unknown} | null)?.children;
+    const children = Array.isArray(rawChildren) ? rawChildren : [];
+    const mapped: Archive[] = [];
+    for (const raw of children) {
+      if (typeof raw === 'string') {
+        const arcid = raw.startsWith('source:') ? raw : `source:${sourceParsed.namespace}:${raw}`;
+        mapped.push({
+          arcid,
+          title: raw,
+          filename: '',
+          description: '',
+          tags: '',
+          pagecount: 0,
+          progress: 0,
+          isnew: false,
+          archivetype: 'image',
+          lastreadtime: 0,
+          size: 0,
+          assets: {},
+        });
+        continue;
+      }
+      if (!raw || typeof raw !== 'object') continue;
+      const child = raw as Record<string, unknown>;
+      const rawId = String(child.remote_id ?? child.entity_id ?? child.arcid ?? '').trim();
+      if (!rawId) continue;
+      const arcid = rawId.startsWith('source:')
+        ? rawId
+        : `source:${sourceParsed.namespace}:${rawId}`;
+      const rawTags = child.tags;
+      const tags = Array.isArray(rawTags)
+        ? rawTags.map(tag => String(tag ?? '').trim()).filter(Boolean).join(', ')
+        : typeof rawTags === 'string'
+          ? rawTags
+          : '';
+      mapped.push({
+        arcid,
+        title: String(child.title ?? rawId),
+        filename: '',
+        description: String(child.description ?? child.subtitle ?? ''),
+        tags,
+        pagecount: Number(child.page_count ?? child.pagecount ?? 0) || 0,
+        progress: 0,
+        isnew: Boolean(child.isnew),
+        archivetype: 'image',
+        lastreadtime: 0,
+        size: 0,
+        assets: child.assets as Archive['assets'],
+        cover_url: String(child.cover_url ?? child.cover ?? '') || undefined,
+      });
+    }
+    setArchives(mapped);
+    setArchivesTotal(mapped.length);
+    allArchiveIdsRef.current = mapped.map(item => item.arcid);
+  }, [isSourceMode, metadata, sourceParsed]);
+
+  useEffect(() => {
     setVisibleCount(60);
   }, [archiveFilter, tankoubonId, viewMode]);
 
@@ -322,6 +409,7 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
       pagecount: tankoubon?.pagecount,
       progress: tankoubon?.progress,
       isfavorite: tankoubon?.isfavorite,
+      cover_url: tankoubon?.cover_url,
       ...metadata,
     }),
     [metadata, tankoubon, tankoubonId],
@@ -619,13 +707,13 @@ export function TankoubonDetailScreen({route, navigation}: Props) {
         <TankoubonDetailActions
           progress={merged.progress}
           favorite={favorite}
-          favoriteLoading={false}
+          favoriteLoading={isSourceMode}
           onStartReading={handleStartReading}
           startReadingLoading={preparingReader}
           onToggleFavorite={handleFavoriteToggle}
-          onEdit={() => setEditDialogOpen(true)}
-          onDelete={handleDelete}
-          onAddArchive={() => setAddDialogOpen(true)}
+          onEdit={isSourceMode ? undefined : () => setEditDialogOpen(true)}
+          onDelete={isSourceMode ? undefined : handleDelete}
+          onAddArchive={isSourceMode ? undefined : () => setAddDialogOpen(true)}
           t={t}
         />
 

@@ -8,6 +8,7 @@ import type {
   AuthToken,
   AuthTokenFull,
   AuthUser,
+  TokenPermission,
   Category,
   LoginResponse,
   MediaItem,
@@ -899,6 +900,11 @@ export function mediaItemCoverAsset(item: MediaItem): number | undefined {
   );
 }
 
+export function mediaItemCoverUrl(item: MediaItem): string | undefined {
+  const url = (item as {cover_url?: string}).cover_url;
+  return typeof url === 'string' && url.trim() ? url.trim() : undefined;
+}
+
 export function archiveCoverAsset(item?: {assets?: unknown} | null): number | undefined {
   if (!item) return undefined;
   return (
@@ -992,8 +998,34 @@ export async function listTokens(): Promise<ApiEnvelope<{tokens: AuthToken[]}>> 
   return response.data;
 }
 
-export async function createToken(name: string): Promise<ApiEnvelope<{token: AuthTokenFull}>> {
-  const response = await apiClient.post<ApiEnvelope<{token: AuthTokenFull}>>('/api/auth/tokens', {name});
+export async function getTokenPermissions(): Promise<ApiEnvelope<{permissions: TokenPermission[]}>> {
+  const response = await apiClient.get<ApiEnvelope<{permissions: TokenPermission[]}>>(
+    '/api/auth/token-permissions',
+  );
+  return response.data;
+}
+
+export async function createToken(
+  name: string,
+  permissions?: string[],
+): Promise<ApiEnvelope<{token: AuthTokenFull}>> {
+  const payload: {name: string; permissions?: string[]} = {name};
+  if (permissions) payload.permissions = permissions;
+  const response = await apiClient.post<ApiEnvelope<{token: AuthTokenFull}>>(
+    '/api/auth/tokens',
+    payload,
+  );
+  return response.data;
+}
+
+export async function updateTokenPermissions(
+  id: number,
+  permissions: string[],
+): Promise<ApiEnvelope<{id: number; permissions: string[]}>> {
+  const response = await apiClient.put<ApiEnvelope<{id: number; permissions: string[]}>>(
+    `/api/auth/tokens/${id}/permissions`,
+    {permissions},
+  );
   return response.data;
 }
 

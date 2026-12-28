@@ -1,7 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Alert,
-  Dimensions,
   Modal,
   PanResponder,
   Platform,
@@ -9,7 +8,6 @@ import {
   Share,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -18,9 +16,7 @@ import {
   Check,
   Copy,
   Download,
-  KeyRound,
   LogOut,
-  Plus,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -52,8 +48,8 @@ import type {
   ApiEnvelope,
   AuthSession,
   AuthToken,
-  AuthTokenFull,
   PasskeyCredential,
+  TokenPermission,
   TotpEnrollmentPayload,
   TotpStatus,
 } from '../types/api';
@@ -145,7 +141,7 @@ async function waitForTaskChain(taskId: number): Promise<void> {
 }
 
 export function AccountSecurityScreen() {
-  const {t} = useI18n();
+  const {t, language} = useI18n();
   const {colors} = useTheme();
   const {user, signOut, refreshMe, isOffline} = useAuth();
   const insets = useSafeAreaInsets();
@@ -187,6 +183,11 @@ export function AccountSecurityScreen() {
   const [tokensLoading, setTokensLoading] = useState(false);
   const [newTokenName, setNewTokenName] = useState('');
   const [newTokenValue, setNewTokenValue] = useState<string | null>(null);
+  const [permissionDefs, setPermissionDefs] = useState<TokenPermission[]>([]);
+  const [newTokenPermissions, setNewTokenPermissions] = useState<string[]>([]);
+  const [editingTokenId, setEditingTokenId] = useState<number | null>(null);
+  const [editingPermissions, setEditingPermissions] = useState<string[]>([]);
+  const [savingPermissions, setSavingPermissions] = useState(false);
 
   // Step-up modal
   const [stepUpOpen, setStepUpOpen] = useState(false);
@@ -227,7 +228,7 @@ export function AccountSecurityScreen() {
 
   const showSuccess = useCallback((msg: string) => {
     Alert.alert('', msg);
-  }, [t]);
+  }, []);
 
   const requestStepUp = useCallback(async (): Promise<boolean> => {
     try {
@@ -283,7 +284,7 @@ export function AccountSecurityScreen() {
         });
       }
       closeStepUp(true);
-    } catch (e) {
+    } catch {
       setStepUpError(t('auth.stepUpFailed'));
     } finally {
       setStepUpLoading(false);
@@ -341,12 +342,24 @@ export function AccountSecurityScreen() {
     }
   }, []);
 
+  const loadPermissionDefs = useCallback(async () => {
+    try {
+      const resp = await LanluApi.getTokenPermissions();
+      const defs = resp.data?.permissions || [];
+      setPermissionDefs(defs);
+      setNewTokenPermissions(defs.map(def => def.key));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     loadTotpStatus();
     loadPasskeys();
     loadSessions();
     loadTokens();
-  }, [loadTotpStatus, loadPasskeys, loadSessions, loadTokens]);
+    loadPermissionDefs();
+  }, [loadTotpStatus, loadPasskeys, loadSessions, loadTokens, loadPermissionDefs]);
 
   useEffect(() => {
     if (user?.avatarAssetId) {
@@ -601,17 +614,68 @@ export function AccountSecurityScreen() {
 
   // ─── Tokens ────────────────────────────────────────────────────
 
+  const permissionLabelOf = (perm: TokenPermission) =>
+    language === 'en' ? perm.label_en || perm.label : perm.label;
+
+  const permissionDescriptionOf = (perm: TokenPermission) =>
+    language === 'en' ? perm.description_en || perm.description || '' : perm.description || '';
+
+  const allPermissionKeys = () => permissionDefs.map(def => def.key);
+
+  const togglePermission = (keys: string[], key: string) =>
+    keys.includes(key) ? keys.filter(item => item !== key) : [...keys, key];
+
+  const tokenPermissionLabels = (token: AuthToken) => {
+    const keys = token.permissions ?? allPermissionKeys();
+    return keys.map(key => {
+      const def = permissionDefs.find(item => item.key === key);
+      return def ? permissionLabelOf(def) : key;
+    });
+  };
+
+  const toggleEditingToken = (token: AuthToken) => {
+    if (editingTokenId === token.id) {
+      setEditingTokenId(null);
+      return;
+    }
+    setEditingTokenId(token.id);
+    setEditingPermissions([...(token.permissions ?? allPermissionKeys())]);
+  };
+
+  const saveTokenPermissions = async (id: number) => {
+    setSavingPermissions(true);
+    try {
+      await LanluApi.updateTokenPermissions(id, editingPermissions);
+      setEditingTokenId(null);
+      await loadTokens();
+      showSuccess(t('auth.permissionsUpdated'));
+    } catch (e) {
+      showError(extractApiError(e, t('auth.permissionsUpdateFailed')));
+    } finally {
+      setSavingPermissions(false);
+    }
+  };
+
   const createToken = async () => {
     if (!newTokenName.trim()) return;
     setLoading(true);
     setNewTokenValue(null);
     try {
-      const resp = await LanluApi.createToken(newTokenName.trim());
+      const permissions = newTokenPermissions;
+      const permissionsArg =
+        permissionDefs.length === 0 || permissions.length === allPermissionKeys().length
+          ? undefined
+          : permissions;
+      const resp =
+        permissionsArg === undefined
+          ? await LanluApi.createToken(newTokenName.trim())
+          : await LanluApi.createToken(newTokenName.trim(), permissionsArg);
       setNewTokenValue(resp.data?.token?.token || null);
       setNewTokenName('');
+      setNewTokenPermissions(allPermissionKeys());
       await loadTokens();
-    } catch {
-      showError(t('auth.confirmRevokeTokenTitle'));
+    } catch (e) {
+      showError(extractApiError(e, t('auth.permissionsUpdateFailed')));
     } finally {
       setLoading(false);
     }
@@ -1195,6 +1259,53 @@ export function AccountSecurityScreen() {
             placeholder={t('auth.tokenNamePlaceholder')}
             editable={!loading}
           />
+          <View style={styles.permissionBox}>
+            <View style={styles.permissionHeader}>
+              <Text style={styles.sectionLabel}>{t('auth.tokenPermissions')}</Text>
+              <View style={styles.permissionActions}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={t('auth.selectAllPermissions')}
+                  disabled={loading || permissionDefs.length === 0}
+                  onPress={() => setNewTokenPermissions(allPermissionKeys())}
+                  style={styles.permissionActionBtn}>
+                  <Text style={styles.permissionActionText}>{t('auth.selectAllPermissions')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={t('auth.clearPermissions')}
+                  disabled={loading || permissionDefs.length === 0}
+                  onPress={() => setNewTokenPermissions([])}
+                  style={styles.permissionActionBtn}>
+                  <Text style={styles.permissionActionText}>{t('auth.clearPermissions')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <Text style={styles.hintMuted}>{t('auth.tokenPermissionsHint')}</Text>
+            {permissionDefs.map(perm => {
+              const selected = newTokenPermissions.includes(perm.key);
+              const label = permissionLabelOf(perm);
+              const desc = permissionDescriptionOf(perm);
+              return (
+                <TouchableOpacity
+                  key={perm.key}
+                  accessibilityRole="checkbox"
+                  accessibilityLabel={label}
+                  accessibilityState={{checked: selected, disabled: loading}}
+                  disabled={loading}
+                  onPress={() => setNewTokenPermissions(prev => togglePermission(prev, perm.key))}
+                  style={styles.permissionRow}>
+                  <View style={[styles.permissionCheck, selected && styles.permissionCheckSelected]}>
+                    {selected ? <Check color={colors.white} size={12} /> : null}
+                  </View>
+                  <View style={styles.permissionInfo}>
+                    <Text style={styles.permissionLabel}>{label}</Text>
+                    {desc ? <Text style={styles.permissionDesc}>{desc}</Text> : null}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
           <FluentButton
             label={t('auth.createToken')}
             variant="primary"
@@ -1219,27 +1330,92 @@ export function AccountSecurityScreen() {
           ) : tokens.length === 0 ? (
             <Text style={styles.hintMuted}>{t('auth.noTokens')}</Text>
           ) : (
-            tokens.map(tk => (
-              <View key={tk.id} style={[styles.listItem, {borderColor: colors.border}]}>
-                <View style={styles.listItemInfo}>
-                  <View style={styles.badgeRow}>
-                    <Text style={styles.itemTitle}>{tk.name || t('auth.unnamedToken')}</Text>
-                    <View style={styles.smallBadge}>
-                      <Text style={styles.smallBadgeText}>{tk.prefix}</Text>
+            tokens.map(tk => {
+              const tokenName = tk.name || t('auth.unnamedToken');
+              const permissionLabels = tokenPermissionLabels(tk);
+              const editing = editingTokenId === tk.id;
+              return (
+                <View
+                  key={tk.id}
+                  style={[styles.listItem, {borderColor: colors.border, flexDirection: 'column', alignItems: 'stretch'}]}>
+                  <View style={styles.tokenRow}>
+                    <View style={styles.listItemInfo}>
+                      <View style={styles.badgeRow}>
+                        <Text style={styles.itemTitle}>{tokenName}</Text>
+                        <View style={styles.smallBadge}>
+                          <Text style={styles.smallBadgeText}>{tk.prefix}</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.tokenPermissionText}>
+                        {permissionLabels.length > 0
+                          ? permissionLabels.join(', ')
+                          : t('auth.noPermissions')}
+                      </Text>
                     </View>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t('auth.editPermissions')} ${tokenName}`}
+                      onPress={() => toggleEditingToken(tk)}
+                      disabled={loading}
+                      style={styles.permissionEditBtn}>
+                      <Text style={styles.permissionActionText}>
+                        {editing ? t('common.cancel') : t('auth.editPermissions')}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t('auth.revokeToken')} ${tokenName}`}
+                      onPress={() => revokeToken(tk)}
+                      disabled={loading}
+                      style={styles.dangerIconBtn}
+                    >
+                      <Trash2 color={colors.danger} size={18} />
+                    </TouchableOpacity>
                   </View>
+                  {editing ? (
+                    <View style={styles.permissionBox}>
+                      {permissionDefs.map(perm => {
+                        const selected = editingPermissions.includes(perm.key);
+                        const label = permissionLabelOf(perm);
+                        return (
+                          <TouchableOpacity
+                            key={perm.key}
+                            accessibilityRole="checkbox"
+                            accessibilityLabel={label}
+                            accessibilityState={{checked: selected, disabled: savingPermissions}}
+                            disabled={savingPermissions}
+                            onPress={() =>
+                              setEditingPermissions(prev => togglePermission(prev, perm.key))
+                            }
+                            style={styles.permissionRow}>
+                            <View
+                              style={[
+                                styles.permissionCheck,
+                                selected && styles.permissionCheckSelected,
+                              ]}>
+                              {selected ? <Check color={colors.white} size={12} /> : null}
+                            </View>
+                            <View style={styles.permissionInfo}>
+                              <Text style={styles.permissionLabel}>{label}</Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('auth.savePermissions')}
+                        disabled={savingPermissions}
+                        onPress={() => saveTokenPermissions(tk.id)}
+                        style={styles.permissionSaveBtn}>
+                        <Text style={styles.permissionSaveText}>
+                          {savingPermissions ? t('common.saving') : t('auth.savePermissions')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
                 </View>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel={`${t('auth.revokeToken')} ${tk.name || t('auth.unnamedToken')}`}
-                  onPress={() => revokeToken(tk)}
-                  disabled={loading}
-                  style={styles.dangerIconBtn}
-                >
-                  <Trash2 color={colors.danger} size={18} />
-                </TouchableOpacity>
-              </View>
-            ))
+              );
+            })
           )}
         </FluentCard>
       </ScrollView>
@@ -1754,6 +1930,93 @@ function createStyles(colors: ThemeColors) {
     listItemInfo: {
       flex: 1,
       gap: spacing.xs,
+    },
+    tokenRow: {
+      alignItems: 'center',
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    tokenPermissionText: {
+      color: colors.textMuted,
+      fontSize: 11,
+      lineHeight: 15,
+    },
+    permissionBox: {
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      gap: spacing.xs,
+      padding: spacing.md,
+    },
+    permissionHeader: {
+      alignItems: 'center',
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+    },
+    permissionActions: {
+      flexDirection: 'row',
+      gap: spacing.xs,
+    },
+    permissionActionBtn: {
+      paddingHorizontal: spacing.xs,
+      paddingVertical: 2,
+    },
+    permissionEditBtn: {
+      paddingHorizontal: spacing.xs,
+      paddingVertical: spacing.xs,
+    },
+    permissionActionText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    permissionRow: {
+      alignItems: 'flex-start',
+      flexDirection: 'row',
+      gap: spacing.sm,
+      paddingVertical: spacing.xs,
+    },
+    permissionCheck: {
+      alignItems: 'center',
+      borderColor: colors.borderStrong,
+      borderRadius: radius.sm,
+      borderWidth: StyleSheet.hairlineWidth,
+      height: 18,
+      justifyContent: 'center',
+      marginTop: 1,
+      width: 18,
+    },
+    permissionCheckSelected: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    permissionInfo: {
+      flex: 1,
+      gap: 1,
+    },
+    permissionLabel: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    permissionDesc: {
+      color: colors.textMuted,
+      fontSize: 11,
+      lineHeight: 15,
+    },
+    permissionSaveBtn: {
+      alignItems: 'center',
+      alignSelf: 'flex-end',
+      backgroundColor: colors.primary,
+      borderRadius: radius.md,
+      marginTop: spacing.xs,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+    },
+    permissionSaveText: {
+      color: colors.white,
+      fontSize: 13,
+      fontWeight: '800',
     },
     itemTitle: {
       color: colors.text,

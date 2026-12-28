@@ -30,6 +30,7 @@ export type Archive = {
   lastreadtime: number;
   size: number;
   assets?: ArchiveAssets;
+  cover_url?: string;
 };
 
 export type Tankoubon = {
@@ -43,6 +44,7 @@ export type Tankoubon = {
   progress?: number;
   pagecount?: number;
   lastreadtime?: number;
+  cover_url?: string;
 };
 
 export type TankoubonMetadata = {
@@ -56,6 +58,7 @@ export type TankoubonMetadata = {
   pagecount?: number;
   progress?: number;
   isfavorite?: boolean;
+  cover_url?: string;
 };
 
 export type MediaItem = Archive | Tankoubon;
@@ -104,6 +107,7 @@ export type ArchiveMetadata = {
   updated_at?: string;
   created_at?: string;
   capabilities?: string[];
+  cover_url?: string;
 };
 
 export type PageInfo = {
@@ -166,6 +170,15 @@ export type AuthToken = {
   name: string;
   prefix: string;
   token?: string;
+  permissions?: string[];
+};
+
+export type TokenPermission = {
+  key: string;
+  label: string;
+  label_en?: string;
+  description?: string;
+  description_en?: string;
 };
 
 export type AuthLoginPendingTotp = {

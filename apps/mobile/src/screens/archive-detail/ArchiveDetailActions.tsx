@@ -1,6 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {StyleSheet, Text, TouchableOpacity, View} from 'react-native';
-import {CheckCircle, Download, Edit, FolderOpen, Heart, MoreHorizontal, RotateCcw, Trash2} from 'lucide-react-native';
+import {CheckCircle, Download, Edit, FolderOpen, FolderPlus, Heart, MoreHorizontal, RotateCcw, Trash2} from 'lucide-react-native';
 
 import {Drawer} from '../../components/Drawer';
 import {useTheme} from '../../theme/ThemeContext';
@@ -19,6 +19,7 @@ type Props = {
   onEdit?: () => void;
   onDelete?: () => void;
   onAddToTankoubon?: () => void;
+  onAddToCategory?: () => void;
   t: TFunction;
   capabilities?: string[];
 };
@@ -35,6 +36,7 @@ export function ArchiveDetailActions({
   onEdit,
   onDelete,
   onAddToTankoubon,
+  onAddToCategory,
   t,
   capabilities: caps,
 }: Props) {
@@ -187,6 +189,11 @@ export function ArchiveDetailActions({
             t('tankoubon.addArchive'),
             <FolderOpen color={colors.text} size={20} />,
             onAddToTankoubon,
+          )}
+          {renderMenuItem(
+            t('archive.addToCategory'),
+            <FolderPlus color={colors.text} size={20} />,
+            onAddToCategory,
           )}
           {hasCap('update_metadata') &&
             renderMenuItem(

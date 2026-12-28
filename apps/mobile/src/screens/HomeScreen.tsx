@@ -50,6 +50,7 @@ import {
 
 import {extractApiError, isNetworkError} from '../api/client';
 import {fetchCategoriesShared, fetchSmartFiltersShared} from '../api/catalog';
+import {SourceLibraryService, sourceLibraryItemToArchive} from '../api/source';
 import {
   fetchDiscover,
   fetchTagAutocomplete,
@@ -418,22 +419,42 @@ export function HomeScreen() {
           });
           return;
         }
+        const allowSourceLibraryMerge =
+          nextPage === 1 &&
+          !activeFilter &&
+          !favoriteOnly &&
+          !newOnly &&
+          !untaggedOnly &&
+          !dateFrom &&
+          !dateTo &&
+          Boolean(selectedCategory);
+        let mergedSourceItems: MediaItem[] = [];
+        if (allowSourceLibraryMerge && selectedCategory) {
+          const libraryItems = await SourceLibraryService.list(
+            selectedCategory.catid || selectedCategory.id,
+          );
+          if (requestId !== requestIdRef.current) return;
+          mergedSourceItems = libraryItems
+            .filter(item => item.kind === 'archive')
+            .map(item => sourceLibraryItemToArchive(item));
+        }
+        const pageData: MediaItem[] = [...mergedSourceItems, ...result.data];
         setTotal(result.recordsFiltered || result.recordsTotal || 0);
         if (mode === 'refresh') {
           // Replace the first page in place so loaded pages and scroll position survive.
-          const freshIds = new Set(result.data.map(mediaItemId));
+          const freshIds = new Set(pageData.map(mediaItemId));
           setItems(current =>
             current.length
-              ? [...result.data, ...current.slice(PAGE_SIZE).filter(item => !freshIds.has(mediaItemId(item)))]
-              : result.data,
+              ? [...pageData, ...current.slice(PAGE_SIZE).filter(item => !freshIds.has(mediaItemId(item)))]
+              : pageData,
           );
         } else {
           setPage(nextPage);
-          setItems(current => (mode === 'append' ? [...current, ...result.data] : result.data));
+          setItems(current => (mode === 'append' ? [...current, ...pageData] : pageData));
         }
         if (serverId && (mode === 'replace' || mode === 'refresh')) {
           cacheFeed(serverId, cacheKey, {
-            items: result.data,
+            items: pageData,
             total: result.recordsFiltered || result.recordsTotal || 0,
             page: mode === 'refresh' ? 1 : nextPage,
           });
@@ -596,6 +617,32 @@ export function HomeScreen() {
           for (const group of result.groups || []) {
             if (!group.category_id) continue;
             rows[group.category_id] = group.data || [];
+          }
+        }
+        const allowSourceMerge =
+          !favoriteOnly && !newOnly && !untaggedOnly && !dateFrom && !dateTo;
+        if (allowSourceMerge && categoryIds.length > 0) {
+          const libraryItems = await SourceLibraryService.list(undefined);
+          if (requestId !== requestIdRef.current) return;
+          const sourceItemsByCategory = new Map<string, MediaItem[]>();
+          for (const item of libraryItems) {
+            if (item.kind !== 'archive') continue;
+            const key = String(item.category_id);
+            const list = sourceItemsByCategory.get(key) ?? [];
+            list.push(sourceLibraryItemToArchive(item));
+            sourceItemsByCategory.set(key, list);
+          }
+          for (const category of enabled) {
+            const sourceItems =
+              sourceItemsByCategory.get(String(category.id)) ||
+              sourceItemsByCategory.get(String(category.catid));
+            if (!sourceItems || sourceItems.length === 0) continue;
+            const idKey = String(category.id);
+            const catidKey = category.catid;
+            rows[idKey] = [...sourceItems, ...(rows[idKey] || [])].slice(0, ROW_SIZE);
+            if (catidKey) {
+              rows[catidKey] = [...sourceItems, ...(rows[catidKey] || [])].slice(0, ROW_SIZE);
+            }
           }
         }
 
